@@ -22,6 +22,7 @@ void Functions<Real,DefaultDevice>
   const Scalar&                Ck_sh,
   const bool&                  shoc_1p5tke,
   const bool&                  do_3d_turb,
+  const bool&                  alt_eddy_form,
   const view_2d<const Pack>&  wthv_sec,
   const view_3d<const Pack>&  shear_strain3d_components,
   const view_2d<Pack>&        shear_strain3d,
@@ -59,7 +60,7 @@ void Functions<Real,DefaultDevice>
 
     shoc_tke(team, nlev, nlevi, dtime,
              lambda_low, lambda_high, lambda_slope, lambda_thresh,
-             Ckh, Ckm, Ck_sh, shoc_1p5tke, do_3d_turb,
+             Ckh, Ckm, Ck_sh, shoc_1p5tke, do_3d_turb, alt_eddy_form,
              ekat::subview(wthv_sec, i),
              shear_strain3d_components_s,
              ekat::subview(shear_strain3d, i),
