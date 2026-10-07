@@ -273,6 +273,9 @@ be lost if SCREAM_HACK_XML is not enabled.
       <spa_ccn_to_nc_factor       COMPSET="1850.*_SCREAM%BETA.*">750.0</spa_ccn_to_nc_factor>
       <autoconversion_prefactor   COMPSET="1850.*_SCREAM%BETA.*">2960.0</autoconversion_prefactor>
       <autoconversion_qc_exponent COMPSET="1850.*_SCREAM%BETA.*">2.47</autoconversion_qc_exponent>
+      <shoc_enable_condensation type="logical" doc="turn on condensation in SHOC">true</shoc_enable_condensation>
+      <p3_super_sat type="logical" doc="the switch of prognostic supersaturation treatment in P3">false</p3_super_sat>
+      <p3_WBFoff type="logical" doc="the switch of WBF process in P3. Suggest tuning off WBF with p3_super_sat on">false</p3_WBFoff>
     </p3>
 
     <!-- SHOC macrophysics -->
@@ -298,6 +301,8 @@ be lost if SCREAM_HACK_XML is not enabled.
       <shoc_1p5tke type="logical" doc="turn off SGS variability in SHOC, effectively reducing it to a 1.5 TKE closure">false</shoc_1p5tke>
       <!-- update defaults for BETA config only (recipe 2+) -->
       <length_fac COMPSET="1850.*_SCREAM%BETA.*">0.51</length_fac>
+      <shoc_enable_condensation type="logical" doc="turn on condensation in SHOC">true</shoc_enable_condensation>
+      <p3_super_sat type="logical" doc="the switch of prognostic supersaturation treatment in P3">false</p3_super_sat>
     </shoc>
 
     <!-- ZM deep convection -->
