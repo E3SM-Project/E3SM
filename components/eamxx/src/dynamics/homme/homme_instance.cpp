@@ -47,6 +47,19 @@ extern "C" void gfr_init_hxx();
 namespace scream
 {
 
+int get_phys_grid_fv_param (const std::string& grid_name)
+{
+  const std::string prefix = "physics_pg";
+  if (grid_name.size()<=prefix.size() or grid_name.substr(0,prefix.size())!=prefix) {
+    return -1;
+  }
+  try {
+    return std::stoi(grid_name.substr(prefix.size()));
+  } catch (...) {
+    return -1;
+  }
+}
+
 std::shared_ptr<HommeInstance> HommeInstance::get ()
 {
   static std::weak_ptr<HommeInstance> weak_instance;
@@ -464,6 +477,32 @@ remap_dyn_to_fv_phys (const Field& ps, const Field& phis,
     gfr.run_dyn_to_fv_phys(time_idx, ps_p, phis_p, T_p, omega_p,
                            nullptr, nullptr, uv_p, q_p, &dp_p);
   }
+  Kokkos::fence();
+}
+
+void HommeInstance::
+remap_tracer_dyn_to_fv_phys (const Field& f_dgll, const Field& f_phys)
+{
+  EKAT_REQUIRE_MSG (m_pgN>0, "Error! The FV physics grid was not setup in HommeInstance.\n");
+
+  const auto& c = Homme::Context::singleton();
+  auto& gfr = c.get<Homme::GllFvRemap>();
+  const auto time_idx = c.get<Homme::TimeLevel>().n0;
+  constexpr int NGP = HOMMEXX_NP;
+  constexpr int ngll = NGP*NGP;
+  const int npg = m_pgN*m_pgN;
+
+  const auto& v_dgll = f_dgll.get_view<const Real****>();
+  const auto& v_phys = f_phys.get_view<Real**>();
+  const int nelem = v_dgll.extent_int(0);
+  assert(v_dgll.extent_int(1)*v_dgll.extent_int(2) == ngll);
+  assert(nelem*npg == v_phys.extent_int(0));
+
+  const auto in_dgll = Homme::GllFvRemap::CPhys3T(
+    v_dgll.data(), nelem, 1, ngll, v_dgll.extent_int(3));
+  const auto out_phys = Homme::GllFvRemap::Phys3T(
+    v_phys.data(), nelem, npg, 1, v_phys.extent_int(1));
+  gfr.remap_tracer_dyn_to_fv_phys(time_idx, 1, in_dgll, out_phys);
   Kokkos::fence();
 }
 

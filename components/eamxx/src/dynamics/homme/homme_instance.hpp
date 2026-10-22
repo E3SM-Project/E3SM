@@ -23,6 +23,10 @@ namespace scream
 // holds a pointer to it, and it is re-created by the next call to get() if it was destroyed.
 // Since the Fields in the instance must not outlive Kokkos, clients should release their
 // pointer before Kokkos is finalized.
+// Parse a name of the form "physics_pgN". Return N if the name is that of a FV physics grid,
+// -1 otherwise.
+int get_phys_grid_fv_param (const std::string& grid_name);
+
 class HommeInstance {
 public:
   static std::shared_ptr<HommeInstance> get ();
@@ -97,6 +101,12 @@ public:
                              const Field& T, const Field& omega,
                              const Field& uv, const Field& q,
                              const Field& dp, const Field& strain3d_fv = Field());
+
+  // Remap a single 3d scalar field at the current n0 time level, from the dyn (DGLL) grid
+  // to the FV physics grid, as Homme would remap a tracer.
+  //  - f_dgll: (EL,GP,GP,LEV)
+  //  - f_phys: (COL,LEV), output
+  void remap_tracer_dyn_to_fv_phys (const Field& f_dgll, const Field& f_phys);
 
   // Remap the forcing fields from the FV physics grid to the dyn grid, into Homme's
   // forcing data structures, and DSS the result.
