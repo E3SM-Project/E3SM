@@ -279,9 +279,9 @@ void Functions<S,D>::shoc_main_internal(
     // Call the PDF to close on SGS cloud and turbulence
     team.team_barrier();
     shoc_assumed_pdf(team,nlev,nlevi,thetal,qw,w_field,thl_sec,qw_sec, // Input
-                  dtime,extra_diags,shoc_enable_condensation,p3_super_sat,         //
- 		     wthl_sec,w_sec,wqw_sec,qwthl_sec,w3,pres,         // Input
-                     zt_grid, zi_grid,                                 // Input
+                     dtime,extra_diags,shoc_enable_condensation,       // Input
+                     p3_super_sat,wthl_sec,w_sec,wqw_sec,qwthl_sec,    // Input
+                     w3,pres, zt_grid, zi_grid,                        // Input
                      workspace,                                        // Workspace
                      shoc_cond,shoc_evap,                              // Output
                      shoc_cldfrac,shoc_ql,wqls_sec,wthv_sec,shoc_ql2); // Ouptut
