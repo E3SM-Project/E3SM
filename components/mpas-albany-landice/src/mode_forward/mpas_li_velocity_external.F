@@ -79,7 +79,8 @@ module li_velocity_external
          li_mask_ValueDynamicIce, li_mask_ValueIce, config_use_glp, fem_extension_method_code, &
          config_fem_flat_cliff_slope_limit, land_wall_velocity_code, config_fem_land_wall_slope, &
          flat_cliff_mixed_ramp, config_fem_flat_cliff_freeboard_ramp_start, config_fem_flat_cliff_freeboard_ramp_end, &
-         config_fem_land_downhill_slope_max) &
+         config_fem_land_downhill_slope_max, &
+         melting_temperature, seconds_per_year, gas_constant) &
          bind(C, name="velocity_solver_set_parameters")
 
          use iso_c_binding, only: C_INT, C_DOUBLE
@@ -102,7 +103,8 @@ module li_velocity_external
                            config_thermal_thickness, config_fem_flat_cliff_slope_limit, &
                            config_fem_land_wall_slope, config_fem_flat_cliff_freeboard_ramp_start, &
                            config_fem_flat_cliff_freeboard_ramp_end, &
-                           config_fem_land_downhill_slope_max
+                           config_fem_land_downhill_slope_max, &
+                           melting_temperature, seconds_per_year, gas_constant
       end subroutine velocity_solver_set_parameters
 
       subroutine velocity_solver_prune_unanchored(vertexMask, cellMask, dirichletVelocityMask, thickness, &
@@ -487,7 +489,8 @@ contains
          land_wall_velocity_code, config_fem_land_wall_slope, &
          merge(1_C_INT, 0_C_INT, config_fem_flat_cliff_mixed_ramp), &
          config_fem_flat_cliff_freeboard_ramp_start, config_fem_flat_cliff_freeboard_ramp_end, &
-         config_fem_land_downhill_slope_max )
+         config_fem_land_downhill_slope_max, &
+         kelvin_to_celsius, scyr, idealGasConstant )
 
       call interface_reset_stdout()
 #endif
