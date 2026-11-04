@@ -228,17 +228,19 @@ void call_function_dropmixnuc(
     const MAMAci::view_2d cloud_frac_prev,
     const mam_coupling::AerosolState &dry_aero, const int nlev,
     const int top_lev, const bool &enable_aero_vertical_mix,
+    const mam4::ndrop::MixingOptions &mixing_options,
 
     // Following outputs are all diagnostics
     MAMAci::view_3d coltend,
     MAMAci::view_3d coltend_cw, MAMAci::view_2d qcld,
     MAMAci::view_2d ndropcol, MAMAci::view_2d ndropmix, MAMAci::view_2d nsource,
     MAMAci::view_2d wtke, MAMAci::view_3d ccn,
+    detail::NdropMixingDiagnostics mixing_diagnostics,
+    const bool reset_ndrop_accumulators,
 #ifdef MAM4XX_EVAL_DIAGNOSTICS
     mam_coupling::view_1d ndrop_nsubmix,
     mam_coupling::view_1d ndrop_sum_nsubmix,
     mam_coupling::view_1d ndrop_max_nsubmix,
-    const bool reset_ndrop_nsubmix_accumulators,
 #endif
 
     // ## outputs to be used by other processes ##
@@ -259,7 +261,12 @@ void call_function_dropmixnuc(
     MAMAci::view_4d raercol, 
     MAMAci::view_3d state_q_work,
     MAMAci::view_3d nact, MAMAci::view_3d mact,
-    MAMAci::view_2d dropmixnuc_scratch_mem[MAMAci::dropmix_scratch_]) {
+    MAMAci::view_2d dropmixnuc_scratch_mem[MAMAci::dropmix_scratch_],
+    // implicit vertical-mixing workspace (empty with forward_euler)
+    MAMAci::view_3d mixing_rhs_cloud, MAMAci::view_3d mixing_rhs_inter,
+    MAMAci::view_3d mixing_rhs_drop, MAMAci::view_2d mixing_dl,
+    MAMAci::view_2d mixing_d, MAMAci::view_2d mixing_du,
+    MAMAci::view_4d mixing_be_factor) {
   using CO = scream::ColumnOps<DefaultDevice, Real>;
   // Extract atmosphere variables
   MAMAci::const_view_2d T_mid  = dry_atmosphere.T_mid;
@@ -316,6 +323,9 @@ void call_function_dropmixnuc(
                           num2vol_ratio_max_nmodes);
   //---------------------------------------------------------------------------
   const bool local_enable_aero_vertical_mix = enable_aero_vertical_mix;
+  const mam4::ndrop::MixingOptions local_mixing_options = mixing_options;
+  const bool use_implicit_mixing =
+      mixing_options.integrator != mam4::ndrop::MixingIntegrator::ForwardEuler;
   Kokkos::parallel_for(
       "MAMAci::run_impl::call_function_dropmixnuc", team_policy,
       KOKKOS_LAMBDA(const mam4::ThreadTeam &team) {
@@ -386,6 +396,20 @@ void call_function_dropmixnuc(
               }
             });
         team.team_barrier();
+        // Per-column views into the implicit workspace; left empty (and never
+        // read) when forward_euler is selected.
+        mam4::ndrop::ImplicitWorkspace mixing_ws;
+        if(use_implicit_mixing) {
+          mixing_ws.rhs_cloud = ekat::subview(mixing_rhs_cloud, icol);
+          mixing_ws.rhs_inter = ekat::subview(mixing_rhs_inter, icol);
+          mixing_ws.rhs_drop  = ekat::subview(mixing_rhs_drop, icol);
+          mixing_ws.dl        = ekat::subview(mixing_dl, icol);
+          mixing_ws.d         = ekat::subview(mixing_d, icol);
+          mixing_ws.du        = ekat::subview(mixing_du, icol);
+          mixing_ws.be_factor = ekat::subview(mixing_be_factor, icol);
+        }
+        // Every team thread receives identical values (team reductions).
+        mam4::ndrop::MixingStatus mixing_status;
 #ifdef MAM4XX_EVAL_DIAGNOSTICS
         int nsubmix = 0;
 #endif
@@ -419,16 +443,19 @@ void call_function_dropmixnuc(
             ekat::subview(eddy_diff_km, icol), ekat::subview(qncld, icol),
             ekat::subview(srcn, icol), ekat::subview(source, icol),
             ekat::subview(dz, icol), ekat::subview(csbot_cscen, icol),
-            ekat::subview(raertend, icol), ekat::subview(qqcwtend, icol));
+            ekat::subview(raertend, icol), ekat::subview(qqcwtend, icol),
+            local_mixing_options, mixing_ws, &mixing_status);
 
-#ifdef MAM4XX_EVAL_DIAGNOSTICS
         Kokkos::single(Kokkos::PerTeam(team), [&]() {
+          mixing_diagnostics.accumulate(icol, reset_ndrop_accumulators,
+                                        mixing_status);
+#ifdef MAM4XX_EVAL_DIAGNOSTICS
           detail::accumulate_ndrop_nsubmix(
-              nsubmix, reset_ndrop_nsubmix_accumulators,
+              nsubmix, reset_ndrop_accumulators,
               ndrop_nsubmix(icol), ndrop_sum_nsubmix(icol),
               ndrop_max_nsubmix(icol));
-        });
 #endif
+        });
       });
 }
 

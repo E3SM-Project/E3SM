@@ -11,6 +11,8 @@ CreateADUnitTest(${TEST_BASE_NAME}
   FIXTURES_SETUP_INDIVIDUAL ${FIXTURES_BASE_NAME}
 )
 
+target_sources(${TEST_BASE_NAME} PRIVATE ndrop_mixing_tests.cpp)
+
 # Set AD configurable options
 set (ATM_TIME_STEP 1800)
 SetVarDependingOnTestSize(NUM_STEPS 2 5 48)  # 1h 2.5h 24h

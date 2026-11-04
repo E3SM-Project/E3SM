@@ -51,6 +51,8 @@ MAMAci::MAMAci(const ekat::Comm &comm, const ekat::ParameterList &params)
       "ERROR: top_level_mam4xx is missing from mam_aci parameter list.");
   check_fields_intervals_ =
       m_params.get<bool>("create_fields_interval_checks", false);
+
+  mixing_options_ = detail::ndrop_mixing_options(m_params);
 }
 
 // ================================================================
@@ -162,6 +164,9 @@ void MAMAci::create_requests() {
   add_field<Computed>("ndrop_sum_nsubmix", scalar2d, none, grid_name);
   add_field<Computed>("ndrop_max_nsubmix", scalar2d, none, grid_name);
 #endif
+
+  for (const auto name : detail::NdropMixingDiagnostics::names)
+    add_field<Computed>(name, scalar2d, none, grid_name);
 
   // FIXME: [TEMPORARY]droplet number mixing ratio tendency due to mixing
   // [#/kg/s]
@@ -311,7 +316,7 @@ void MAMAci::initialize_impl(const RunType run_type) {
   // Check the interval values for the following fields used by this interface.
   // NOTE: We do not include aerosol and gas species, e.g., soa_a1, num_a1,
   // because we automatically added these fields.
-  const std::map<std::string, std::pair<Real, Real>> ranges_aci = {
+  std::map<std::string, std::pair<Real, Real>> ranges_aci = {
       // aci compute
       {"ni_activated", {-1e100, 1e100}},                     // FIXME
       {"nc_nuceat_tend", {-1e100, 1e100}},                   // FIXME
@@ -340,6 +345,8 @@ void MAMAci::initialize_impl(const RunType run_type) {
       {"dgnum", {-1e10, 1e10}},             // FIXME
   };
 
+  for (const auto name : detail::NdropMixingDiagnostics::names)
+    ranges_aci[name] = {0, detail::NdropMixingDiagnostics::max_exact};
   set_ranges_process(ranges_aci);
   add_interval_checks();
   wsubmin_                  = m_params.get<double>("wsubmin");
@@ -452,6 +459,27 @@ void MAMAci::initialize_impl(const RunType run_type) {
   // Temporarily output nc_inp_to_aci_
   nc_inp_to_aci_ = get_field_out("nc_inp_to_aci").get_view<Real **>();
 
+  for (int i = 0; i < detail::NdropMixingDiagnostics::size; ++i) {
+    auto &field = mixing_diagnostics_.fields[i];
+    field = get_field_out(detail::NdropMixingDiagnostics::names[i]).get_view<Real *>();
+    Kokkos::deep_copy(field, Real(0));
+  }
+  reset_ndrop_accumulators_ = true;
+
+  // The implicit workspace exists only when an implicit integrator runs.
+  if(mixing_options_.integrator !=
+     mam4::ndrop::MixingIntegrator::ForwardEuler) {
+    constexpr int ncnst = mam4::ndrop::ncnst_tot;
+    constexpr int nfam  = 2 * mam4::AeroConfig::num_modes();
+    mixing_rhs_cloud_ = view_3d("mixing_rhs_cloud", ncol_, nlev_, ncnst + 1);
+    mixing_rhs_inter_ = view_3d("mixing_rhs_inter", ncol_, nlev_, ncnst);
+    mixing_rhs_drop_  = view_3d("mixing_rhs_drop", ncol_, nlev_, 1);
+    mixing_dl_        = view_2d("mixing_dl", ncol_, nlev_);
+    mixing_d_         = view_2d("mixing_d", ncol_, nlev_);
+    mixing_du_        = view_2d("mixing_du", ncol_, nlev_);
+    mixing_be_factor_ = view_4d("mixing_be_factor", ncol_, nlev_, nfam, 4);
+  }
+
 #ifdef MAM4XX_EVAL_DIAGNOSTICS
   ndrop_nsubmix_ = get_field_out("ndrop_nsubmix").get_view<Real *>();
   ndrop_sum_nsubmix_ =
@@ -461,7 +489,6 @@ void MAMAci::initialize_impl(const RunType run_type) {
   Kokkos::deep_copy(ndrop_nsubmix_, Real(0));
   Kokkos::deep_copy(ndrop_sum_nsubmix_, Real(0));
   Kokkos::deep_copy(ndrop_max_nsubmix_, Real(0));
-  reset_ndrop_nsubmix_accumulators_ = true;
 #endif
 
   // FIXME: [TEMPORARY] remove the following ccn outputs
@@ -518,12 +545,6 @@ void MAMAci::initialize_impl(const RunType run_type) {
 // ================================================================
 void MAMAci::run_impl(const double dt) {
   using TPF = ekat::TeamPolicyFactory<KT::ExeSpace>;
-
-#ifdef MAM4XX_EVAL_DIAGNOSTICS
-  const bool completes_physics_step =
-      do_update_time_stamp() &&
-      get_subcycle_iter() == get_num_subcycles() - 1;
-#endif
 
   const auto scan_policy = TPF::get_thread_range_parallel_scan_team_policy(ncol_, nlev_);
 
@@ -591,17 +612,19 @@ void MAMAci::run_impl(const double dt) {
   call_function_dropmixnuc(
       team_policy, dt, wet_atm_, dry_atm_, rpdel_, kvh_mid_, kvh_int_, wsub_, cloud_frac_,
       cloud_frac_prev_, dry_aero_, nlev_, top_lev_, enable_aero_vertical_mix_,
+      mixing_options_,
       // output
       coltend_, coltend_cw_, qcld_, ndropcol_, ndropmix_, nsource_, wtke_, ccn_,
+      mixing_diagnostics_, reset_ndrop_accumulators_,
 #ifdef MAM4XX_EVAL_DIAGNOSTICS
       ndrop_nsubmix_, ndrop_sum_nsubmix_, ndrop_max_nsubmix_,
-      reset_ndrop_nsubmix_accumulators_,
 #endif
       // ## output to be used by the other processes ##
       qqcw_fld_work_, ptend_q_, factnum_, tendnd_,
       // work arrays
       raercol_cw_, raercol_, state_q_work_, nact_, mact_,
-      dropmixnuc_scratch_mem_);
+      dropmixnuc_scratch_mem_, mixing_rhs_cloud_, mixing_rhs_inter_,
+      mixing_rhs_drop_, mixing_dl_, mixing_d_, mixing_du_, mixing_be_factor_);
   Kokkos::fence();  // wait for ptend_q_ to be computed.
 
   Kokkos::deep_copy(ccn_0p02_,
@@ -650,12 +673,9 @@ void MAMAci::run_impl(const double dt) {
 
   post_process(wet_aero_, dry_aero_, dry_atm_);
   Kokkos::fence();  // wait before returning to calling function
-#ifdef MAM4XX_EVAL_DIAGNOSTICS
-  reset_ndrop_nsubmix_accumulators_ = false;
-  if(completes_physics_step) {
-    reset_ndrop_nsubmix_accumulators_ = true;
-  }
-#endif
+  // A parent group updates timestamps only on its final subcycle.
+  reset_ndrop_accumulators_ =
+      do_update_time_stamp() && get_subcycle_iter() == get_num_subcycles() - 1;
 }
 
 }  // namespace scream
