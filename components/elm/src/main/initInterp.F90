@@ -92,6 +92,8 @@ contains
     integer            :: begl_o, endl_o  ! output file landunit bounds
     integer            :: begg_i, endg_i  ! input file gridcell bounds
     integer            :: begg_o, endg_o  ! output file gridcell bounds
+    integer            :: begt_i, endt_i  ! input file topounit bounds
+    integer            :: begt_o, endt_o  ! output file topounit bounds
     integer            :: nlevi,nlevo     ! input/output number of levels
     type(file_desc_t)  :: ncidi, ncido    ! input/output pio fileids 
     integer            :: dimleni,dimleno ! input/output dimension length       
@@ -117,14 +119,17 @@ contains
     integer            :: decomp_cascade_state_i, decomp_cascade_state_o 
     integer            :: npftsi, ncolsi, nlunsi, ngrcsi 
     integer            :: npftso, ncolso, nlunso, ngrcso 
+    integer            :: ntpusi, ntpuso
     integer , pointer  :: pftindx(:)     
     integer , pointer  :: colindx(:)     
     integer , pointer  :: lunindx(:)     
     integer , pointer  :: grcindx(:) 
+    integer , pointer  :: tpuindx(:)
     logical , pointer  :: pft_activei(:), pft_activeo(:) 
     logical , pointer  :: col_activei(:), col_activeo(:) 
     logical , pointer  :: lun_activei(:), lun_activeo(:) 
     logical , pointer  :: grc_activei(:), grc_activeo(:) 
+    logical , pointer  :: tpu_activei(:), tpu_activeo(:)
     integer , pointer  :: sgridindex(:)
     logical , pointer  :: activei(:), activeo(:)
     !--------------------------------------------------------------------
@@ -149,9 +154,11 @@ contains
     call check_dim_subgrid(ncidi, ncido, dimname ='column'  , dimleni=ncolsi, dimleno=ncolso)
     call check_dim_subgrid(ncidi, ncido, dimname ='landunit', dimleni=nlunsi, dimleno=nlunso)
     call check_dim_subgrid(ncidi, ncido, dimname ='gridcell', dimleni=ngrcsi, dimleno=ngrcso)
+    call check_dim_subgrid(ncidi, ncido, dimname ='topounit', dimleni=ntpusi, dimleno=ntpuso)
 
     if (masterproc) then
        write (iulog,*) 'input gridcells = ',ngrcsi,' output gridcells = ',ngrcso
+       write (iulog,*) 'input topounits = ',ntpusi,' output topounits = ',ntpuso
        write (iulog,*) 'input landuntis = ',nlunsi,' output landunits = ',nlunso
        write (iulog,*) 'input columns   = ',ncolsi,' output columns   = ',ncolso
        write (iulog,*) 'input pfts      = ',npftsi,' output pfts      = ',npftso
@@ -196,26 +203,31 @@ contains
     begc_i = 1 ;  endc_i = ncolsi
     begl_i = 1 ;  endl_i = nlunsi
     begg_i = 1 ;  endg_i = ngrcsi
+    begt_i = 1 ;  endt_i = ntpusi
 
     begp_o = bounds%begp ;  endp_o = bounds%endp
     begc_o = bounds%begc ;  endc_o = bounds%endc
     begl_o = bounds%begl ;  endl_o = bounds%endl
     begg_o = bounds%begg ;  endg_o = bounds%endg
+    begt_o = bounds%begt ;  endt_o = bounds%endt
 
     allocate(pft_activei(begp_i:endp_i))
     allocate(col_activei(begc_i:endc_i))
     allocate(lun_activei(begl_i:endl_i))
     allocate(grc_activei(begg_i:endg_i))
+    allocate(tpu_activei(begt_i:endt_i))
 
     allocate(pft_activeo(begp_o:endp_o))
     allocate(col_activeo(begc_o:endc_o))
     allocate(lun_activeo(begl_o:endl_o))
     allocate(grc_activeo(begg_o:endg_o))
+    allocate(tpu_activeo(begt_o:endt_o))
 
     allocate(pftindx(begp_o:endp_o))
     allocate(colindx(begc_o:endc_o))
     allocate(lunindx(begl_o:endl_o))
     allocate(grcindx(begg_o:endg_o))
+    allocate(tpuindx(begt_o:endt_o))
 
     ! For each output pft, find the input pft, pftindx, that is closest
 
@@ -252,6 +264,15 @@ contains
     vec_dimname = 'gridcell'
     call findMinDist(vec_dimname, begg_i, endg_i, begg_o, endg_o, ncidi, ncido, &
          grc_activei, grc_activeo, grcindx )
+
+    ! For each output topounit, find the input topounit, tpuindx, that is closest
+
+    if (masterproc) then
+       write(iulog,*)'finding minimum distance for topounits'
+    end if
+    vec_dimname = 'topounit'
+    call findMinDist(vec_dimname, begt_i, endt_i, begt_o, endt_o, ncidi, ncido, &
+         tpu_activei, tpu_activeo, tpuindx )
 
     !------------------------------------------------------------------------          
     ! Read input initial data and write output initial data
@@ -409,6 +430,14 @@ contains
              activei => grc_activei
              activeo => grc_activeo
              sgridindex => grcindx
+          else if ( vec_dimname == 'topounit' )then
+             begi = begt_i
+             endi = endt_i
+             bego = begt_o
+             endo = endt_o
+             activei => tpu_activei
+             activeo => tpu_activeo
+             sgridindex => tpuindx
           else
              call endrun(msg='ERROR interpinic: 1D variable '//trim(varname)//&
                   'with unknown subgrid dimension: '//trim(vec_dimname)//&
@@ -627,6 +656,10 @@ contains
        call ncd_io(ncid=ncid, varname='grid1d_lon'    , flag='read', data=subgrid%lon  , dim1name='gridunit') 
        call ncd_io(ncid=ncid, varname='grid1d_lat'    , flag='read', data=subgrid%lat  , dim1name='gridunit') 
        itemp(:) = 1
+    else if (dimname == 'topounit') then
+       call ncd_io(ncid=ncid, varname='topo1d_lon'    , flag='read', data=subgrid%lon  , dim1name='topounit')
+       call ncd_io(ncid=ncid, varname='topo1d_lat'    , flag='read', data=subgrid%lat  , dim1name='topounit')
+       itemp(:) = 1
     end if
 
     do n = beg,end
@@ -708,6 +741,11 @@ contains
     else if (dimname == 'gridcell') then
        call ncd_io(ncid=ncid, varname='grid1d_lon'    , flag='read', data=subgrid%lon  )
        call ncd_io(ncid=ncid, varname='grid1d_lat'    , flag='read', data=subgrid%lat  )
+       itemp(:) = 1
+    else if (dimname == 'topounit') then
+       call ncd_io(ncid=ncid, varname='topo1d_lon'    , flag='read', data=subgrid%lon  )
+       call ncd_io(ncid=ncid, varname='topo1d_lat'    , flag='read', data=subgrid%lat  )
+       itemp(:) = 1
     end if
 
     do n = beg,end
@@ -862,6 +900,8 @@ contains
           is_sametype = .true.
        end if
     else if (trim(subgridi%name) == 'gridcell' .and. trim(subgrido%name) == 'gridcell') then
+       is_sametype = .true.
+    else if (trim(subgridi%name) == 'topounit' .and. trim(subgrido%name) == 'topounit') then
        is_sametype = .true.
     else 
        if (masterproc) then

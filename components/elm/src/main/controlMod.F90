@@ -96,6 +96,7 @@ module controlMod
                         fates_radiation_model, fates_electron_transport_model, &
                         fates_history_dimlevel, fates_lu_transition_logic, elm_varctl_set, &
                         use_nofire, use_lch4, use_vertsoilc, use_extralakelayers, &
+                        use_firenet2, firenet2_paramfile, firenet2_diag_only, &
                         use_vichydro, use_century_decomp, use_cn, use_crop, &
                         use_snicar_frc, use_snicar_ad, use_firn_percolation_and_compaction, &
                         use_extrasnowlayers, use_T_rho_dependent_snowthk, &
@@ -340,6 +341,9 @@ contains
 
     ! max number of plant functional types in naturally vegetated landunit
     namelist /elm_inparm/ maxpatch_pft
+
+    namelist /elm_inparm/ &
+         use_firenet2, firenet2_paramfile, firenet2_diag_only
 
     namelist /elm_inparm/ &
          use_nofire, use_lch4, use_vertsoilc, use_extralakelayers, &
@@ -742,6 +746,9 @@ contains
     call mpi_bcast (nsrest, 1, MPI_INTEGER, 0, mpicom, ier)
 
     call mpi_bcast (use_nofire, 1, MPI_LOGICAL, 0, mpicom, ier)
+    call mpi_bcast (use_firenet2, 1, MPI_LOGICAL, 0, mpicom, ier)
+    call mpi_bcast (firenet2_paramfile, len(firenet2_paramfile), MPI_CHARACTER, 0, mpicom, ier)
+    call mpi_bcast (firenet2_diag_only, 1, MPI_LOGICAL, 0, mpicom, ier)
     call mpi_bcast (use_lch4, 1, MPI_LOGICAL, 0, mpicom, ier)
     call mpi_bcast (use_vertsoilc, 1, MPI_LOGICAL, 0, mpicom, ier)
     call mpi_bcast (use_extralakelayers, 1, MPI_LOGICAL, 0, mpicom, ier)
@@ -1055,6 +1062,11 @@ contains
     write(iulog,*) '   hostname              = ',trim(hostname)
     write(iulog,*) 'process control parameters:'
     write(iulog,*) '    use_nofire = ', use_nofire
+    write(iulog,*) '    use_firenet2 = ', use_firenet2
+    if (use_firenet2) then
+       write(iulog,*) '    firenet2_paramfile = ', trim(firenet2_paramfile)
+       write(iulog,*) '    firenet2_diag_only = ', firenet2_diag_only
+    end if
     write(iulog,*) '    use_lch4 = ', use_lch4
     write(iulog,*) '    use_vertsoilc = ', use_vertsoilc
     write(iulog,*) '    use_var_soil_thick = ', use_var_soil_thick

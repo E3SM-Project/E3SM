@@ -783,6 +783,25 @@ If TRUE, fineTOP radiation parameterization will be activated, which considers t
 Toggle to make wild-fires inactive for biogeochemistry=CN mode
 </entry>
 
+<entry id="use_firenet2" type="logical" category="bgc"
+       group="elm_inparm" valid_values="" value=".false.">
+Use the FireNet2 AI fire model (daily fire potential x sub-daily fire-weather kernel)
+for the total burned area fraction in CN/BGC mode. Network weights, normalization and the
+GFED basis region map (FN2_GFED_REGION) are read from fsurdat unless firenet2_paramfile is set.
+</entry>
+
+<entry id="firenet2_paramfile" type="char*256" category="bgc"
+       input_pathname="abs" group="elm_inparm" valid_values="" >
+Optional FireNet2 parameter file (NetCDF) overriding the weights on fsurdat: network weights,
+region embedding and feature normalization (same fn2_* variables as on fsurdat).
+</entry>
+
+<entry id="firenet2_diag_only" type="logical" category="bgc"
+       group="elm_inparm" valid_values="" value=".false.">
+If .true. (with use_firenet2), FireNet2 computes and outputs its daily input features (FN2_X01-29),
+P_d and g, but the ELM-Li burned area is kept. Used to generate FireNet2 training data.
+</entry>
+
 <entry id="use_lch4" type="logical" category="bgc"
        group="elm_inparm" valid_values="" value=".false.">
 Turn on methane model. Standard part of ELMBGC model.

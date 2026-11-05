@@ -109,6 +109,7 @@ contains
     use WaterBudgetMod, only : WaterBudget_Restart
     use HeatBudgetMod , only : HeatBudget_Restart
     use CNPBudgetMod  , only : CNPBudget_Restart
+    use FireMod       , only : FireNet2Restart
     use elm_varctl    , only : do_budgets, use_cn
     !
     implicit none
@@ -278,6 +279,8 @@ contains
     end if
 
 
+    call FireNet2Restart(bounds, ncid, flag='define')
+
     if (present(rdate)) then 
        call hist_restart_ncd (bounds, ncid, flag='define', rdate=rdate )
     end if
@@ -416,6 +419,8 @@ contains
     end if
 
 
+    call FireNet2Restart(bounds, ncid, flag='write')
+
     call hist_restart_ncd (bounds, ncid, flag='write' )
 
     if (do_budgets) then
@@ -469,6 +474,7 @@ contains
     use WaterBudgetMod   , only : WaterBudget_Restart
     use HeatBudgetMod    , only : HeatBudget_Restart
     use CNPBudgetMod     , only : CNPBudget_Restart
+    use FireMod          , only : FireNet2Restart
     use elm_varctl       , only : do_budgets, use_cn
     !
     ! !ARGUMENTS:
@@ -639,6 +645,8 @@ contains
 
 
         
+    call FireNet2Restart(bounds, ncid, flag='read')
+
     call hist_restart_ncd (bounds, ncid, flag='read')
 
     if (do_budgets) then

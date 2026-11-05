@@ -1,0 +1,6 @@
+ use_firenet2   = .true.
+ fsurdat        = '/pscratch/sd/q/qzhu/KGML_Fire/model/firenet2/surfdata_1.9x2.5_simyr1850_c180306_fn2untrained.nc'
+ hist_nhtfrq    = -24, 1
+ hist_mfilt     = 1, 72
+ hist_fincl1    = 'FAREA_BURNED', 'FIRENET2_PDAY', 'FIRENET2_G', 'FN2_WTG', 'FN2_X01', 'FN2_X17', 'FN2_X29', 'NFIRE', 'FUELC', 'BAF_CROP', 'BAF_PEATF'
+ hist_fincl2    = 'FAREA_BURNED', 'FIRENET2_G', 'TBOT', 'RH2M'

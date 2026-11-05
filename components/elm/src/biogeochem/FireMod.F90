@@ -46,6 +46,7 @@ module FireMod
   use VegetationDataType     , only : veg_ps, veg_pf
   use mct_mod
   use elm_varctl             , only : nu_com
+  use elm_varctl             , only : use_firenet2, firenet2_diag_only
   use timeInfoMod
   !
   implicit none
@@ -57,12 +58,18 @@ module FireMod
   public :: FireInterp  ! Interpolate fire data
   public :: FireArea    ! Calculate fire area
   public :: FireFluxes  ! Calculate fire fluxes
+  public :: FireNet2    ! FireNet2 AI burned area (daily potential x sub-daily fire-weather kernel)
+  public :: FireNet2Restart ! FireNet2 daily accumulators on the restart file
   !
   ! !PRIVATE MEMBER FUNCTIONS:
   private :: hdm_init    ! position datasets for dynamic human population density
   private :: hdm_interp  ! interpolates between two years of human pop. density file data
   private :: lnfm_init   ! position datasets for Lightning
   private :: lnfm_interp ! interpolates between two years of Lightning file data
+  private :: firenet2_init     ! read FireNet2 parameters and allocate its state
+  private :: firenet2_potential ! FireNet2 MLP: daily fire potential P_d
+  private :: firenet2_tf_potential ! FireNet2-TF transformer: daily fire potential P_d
+  private :: fn2t_layernorm     ! LayerNorm of one token
 
   ! !PRIVATE MEMBER DATA:
   real(r8), pointer     :: forc_lnfm(:)        ! Lightning frequency
@@ -76,6 +83,75 @@ module FireMod
 
  type(shr_strdata_type) :: sdat_hdm    ! Human population density input data stream
  type(shr_strdata_type) :: sdat_lnfm   ! Lightning input data stream
+
+  ! FireNet2: farea_burned(t) = P_d * g(x_t) / secspday, so that the daily burned fraction is
+  ! BF_d = P_d * mean_{t in day d}(g). P_d is computed once a day (first step of the day) by an MLP
+  ! from the previous day's weather statistics, the current land state, human/lightning/land cover
+  ! inputs and the GFED basis region. g is evaluated every step from the current forcing.
+  integer , parameter   :: fn2_nfeat_elm = 29      ! features from the ELM state (see FireNet2)
+  integer , parameter   :: fn2_nfeat_lc  = 35      ! + 6 LUH2-GCB land-cover features (FN2_* drivers)
+  integer               :: fn2_nfeat = fn2_nfeat_elm ! number of input features, set by the weights
+  integer , parameter   :: fn2_nstat = 10          ! accumulated daily weather statistics
+  integer               :: fn2_nhid, fn2_nlay, fn2_nemb, fn2_nreg
+  real(r8), allocatable :: fn2_xmean(:), fn2_xstd(:)   ! feature normalization (nfeat)
+  real(r8), allocatable :: fn2_emb(:,:)                ! region embedding (nemb, nreg)
+  real(r8), allocatable :: fn2_win(:,:), fn2_bin(:)    ! input layer (nhid, nfeat+nemb), (nhid)
+  real(r8), allocatable :: fn2_whid(:,:,:)             ! hidden layers (nhid, nhid, nlay-1)
+  real(r8), allocatable :: fn2_bhid(:,:)               ! hidden biases (nhid, nlay-1)
+  real(r8), allocatable :: fn2_wout(:,:,:)             ! region heads (2, nhid, nreg)
+  real(r8), allocatable :: fn2_bout(:,:)               ! region head biases (2, nreg)
+  integer , allocatable :: fn2_region(:)               ! GFED basis region per gridcell (0 = unknown)
+  real(r8), pointer     :: fn2_acc(:,:)                ! weather statistics of the current day (col, nstat)
+  real(r8), pointer     :: fn2_pday(:)                 ! daily fire potential P_d (fraction/day)
+  real(r8), pointer     :: fn2_g(:)                    ! sub-daily fire-weather kernel g (0-1)
+  real(r8), pointer     :: fn2_feat(:,:)               ! input features of the current day (col, nfeat)
+  real(r8), pointer     :: fn2_wtg(:)                  ! column weight on gridcell (for training targets)
+  ! FireNet2 architecture, chosen by the weights on file: MLP on today's features (fn2_* variables)
+  ! or transformer FireNet2-TF on the last fn2t_L days of features (fn2t_* variables). The TF shares
+  ! fn2_xmean, fn2_xstd, fn2_emb (d, nreg), fn2_wout (2, d, nreg), fn2_bout and fn2_nreg with the MLP.
+  integer , parameter   :: fn2_arch_mlp = 1, fn2_arch_tf = 2
+  integer               :: fn2_arch = 0
+  integer               :: fn2t_L, fn2t_d, fn2t_nhead, fn2t_nl, fn2t_dff
+  real(r8)              :: fn2t_clip                    ! clip of normalized features
+  real(r8), allocatable :: fn2t_we(:,:), fn2t_be(:)     ! token embedding (d, nfeat), (d)
+  real(r8), allocatable :: fn2t_pos(:,:)                ! lag position embedding (d, L), L = today
+  real(r8), allocatable :: fn2t_ln1g(:,:), fn2t_ln1b(:,:), fn2t_ln2g(:,:), fn2t_ln2b(:,:)  ! (d, nl)
+  real(r8), allocatable :: fn2t_wqkv(:,:,:), fn2t_bqkv(:,:)  ! attention q,k,v (3d, d, nl), (3d, nl)
+  real(r8), allocatable :: fn2t_wo(:,:,:), fn2t_bo(:,:)      ! attention output (d, d, nl), (d, nl)
+  real(r8), allocatable :: fn2t_w1(:,:,:), fn2t_b1(:,:)      ! FFN in (dff, d, nl), (dff, nl)
+  real(r8), allocatable :: fn2t_w2(:,:,:), fn2t_b2(:,:)      ! FFN out (d, dff, nl), (d, nl)
+  real(r8), allocatable :: fn2t_lnfg(:), fn2t_lnfb(:)        ! final LayerNorm (d)
+  real(r8), pointer     :: fn2t_xbuf(:,:)               ! raw feature window (col, nfeat*L), oldest day
+                                                        ! first; spval = empty (cold start)
+  ! Knowledge-guided human factor H of FireNet2-TF (train_fn2tf.py human = "kg"/"both"), added to the
+  ! log-magnitude output: y2 = y2 - sum_k beta(k,r) xn(hidx(k)) + sum_j gamma(j,r) xn(lcidx(j)) (today's
+  ! normalized features; beta >= 0, so BA is non-increasing in population, GDP and crop fraction).
+  integer               :: fn2t_nh = 0, fn2t_nlc = 0    ! number of human / land-cover terms (0 = no H)
+  integer , allocatable :: fn2t_hidx(:), fn2t_lcidx(:)  ! their feature indices (1-based)
+  real(r8), allocatable :: fn2t_hbeta(:,:)              ! (nh, nreg) human slopes
+  real(r8), allocatable :: fn2t_hgamma(:,:)             ! (nlc, nreg) land-cover slopes
+  ! Annual human/land-cover drivers on fsurdat (FN2_* variables on dimension fn2_year, from LUH2-GCB2025,
+  ! PIK population, Kummu-2025 GDP and GLWD v2 peat, script/make_firenet2_params.py --drivers). They
+  ! replace the ELM population, GDP, crop and peat features and add the land-cover features when the
+  ! weights have fn2_nfeat_lc features, as in training (build_proxy_features.py --luh). Model years
+  ! outside the record (e.g. spin-up years 1-200) use the nearest record year.
+  logical               :: fn2_use_drv = .false.
+  integer               :: fn2_drv_y0, fn2_drv_ny       ! first year and number of years on file
+  real(r8), allocatable :: fn2_drv_pop(:,:)             ! (gridcell, year) population density (/km2 land)
+  real(r8), allocatable :: fn2_drv_gdp(:,:)             ! GDP per capita (k constant-2021 $)
+  real(r8), allocatable :: fn2_drv_crop(:,:), fn2_drv_forest(:,:), fn2_drv_grass(:,:)  ! fraction of land
+  real(r8), allocatable :: fn2_drv_defor(:,:)           ! gross deforestation (fraction of land/yr)
+  real(r8), allocatable :: fn2_drv_peatf(:)             ! peatland fraction
+  !$acc declare create(fn2_nhid, fn2_nlay, fn2_nemb, fn2_nreg, fn2_nfeat)
+  !$acc declare create(fn2_xmean, fn2_xstd, fn2_emb, fn2_win, fn2_bin, fn2_whid, fn2_bhid)
+  !$acc declare create(fn2_wout, fn2_bout, fn2_region, fn2_acc, fn2_pday, fn2_g, fn2_feat, fn2_wtg)
+  !$acc declare create(fn2_arch, fn2t_L, fn2t_d, fn2t_nhead, fn2t_nl, fn2t_dff, fn2t_clip)
+  !$acc declare create(fn2t_we, fn2t_be, fn2t_pos, fn2t_ln1g, fn2t_ln1b, fn2t_ln2g, fn2t_ln2b)
+  !$acc declare create(fn2t_wqkv, fn2t_bqkv, fn2t_wo, fn2t_bo, fn2t_w1, fn2t_b1, fn2t_w2, fn2t_b2)
+  !$acc declare create(fn2t_lnfg, fn2t_lnfb, fn2t_xbuf)
+  !$acc declare create(fn2t_nh, fn2t_nlc, fn2t_hidx, fn2t_lcidx, fn2t_hbeta, fn2t_hgamma)
+  !$acc declare create(fn2_use_drv, fn2_drv_y0, fn2_drv_ny, fn2_drv_pop, fn2_drv_gdp, fn2_drv_crop)
+  !$acc declare create(fn2_drv_forest, fn2_drv_grass, fn2_drv_defor, fn2_drv_peatf)
   !-----------------------------------------------------------------------
 
 contains
@@ -95,6 +171,7 @@ contains
     call lnfm_init(bounds)
     call lnfm_interp(bounds)
 #endif
+    if (use_firenet2) call firenet2_init(bounds)
   end subroutine FireInit
 
   !-----------------------------------------------------------------------
@@ -663,9 +740,688 @@ contains
 
      end do  ! end of column loop
 
+     if (use_firenet2 .and. .not. use_nofire) then
+#ifdef CPL_BYPASS
+        call FireNet2(bounds, num_soilc, filter_soilc, btran_col, fsat(bounds%begc:bounds%endc), &
+             atm2lnd_vars%forc_hdm(bounds%begg:bounds%endg), atm2lnd_vars%forc_lnfm(bounds%begg:bounds%endg), &
+             cnstate_vars)
+#else
+        call FireNet2(bounds, num_soilc, filter_soilc, btran_col, fsat(bounds%begc:bounds%endc), &
+             forc_hdm(bounds%begg:bounds%endg), forc_lnfm(bounds%begg:bounds%endg), cnstate_vars)
+#endif
+     end if
+
    end associate
 
  end subroutine FireArea
+
+ !-----------------------------------------------------------------------
+ subroutine FireNet2 (bounds, num_soilc, filter_soilc, btran_col, fsat, hdm, lnfm, cnstate_vars)
+   !
+   ! !DESCRIPTION:
+   ! FireNet2 AI burned area. Overwrites the ELM-Li total burned fraction computed in FireArea:
+   !
+   !   farea_burned(t) = P_d * g(x_t) / secspday                           [fraction s-1]
+   !   g(x_t) = (1 - rh_term) * min(1, exp(pi*(T-Tf)/10)) * Lb(wind)/11 * dry(precip)
+   !
+   ! P_d (fraction day-1 per unit mean g) comes from firenet2_potential (MLP), evaluated at the first
+   ! step of each day on the previous day's weather statistics and the current land state, or from
+   ! firenet2_tf_potential (transformer) on the window of the last fn2t_L such daily feature vectors.
+   ! The ELM-Li crop, peat and deforestation terms are kept as partition shares and rescaled to
+   ! the FireNet2 total, so FireFluxes is unchanged. With firenet2_diag_only the features, P_d
+   ! and g are computed and saved for history output, and the ELM-Li burned area is kept.
+   ! Features 1-29 come from the ELM state (make_firenet2_params.py:FEATURES). With 35-feature weights,
+   ! population (x18), GDP (x20), crop fraction (x21) and peat (x24) come from the annual FN2_* drivers
+   ! instead, plus x30-35 = forest, grass, their and the crop 1-yr changes, and gross deforestation.
+   !
+   !$acc routine seq
+   ! !USES:
+   use elm_varcon     , only : secspday, spval
+   use timeinfoMod    , only : dtime_mod, secs_curr, thiscalday_mod, dayspyr_mod, year_curr
+   !
+   ! !ARGUMENTS:
+   type(bounds_type)  , intent(in)    :: bounds
+   integer            , intent(in)    :: num_soilc       ! number of soil columns in filter
+   integer            , intent(in)    :: filter_soilc(:) ! filter for soil columns
+   real(r8)           , intent(in)    :: btran_col(bounds%begc:) ! root zone wetness of non-crop patches (col)
+   real(r8)           , intent(in)    :: fsat(bounds%begc:)      ! fractional area with water table at surface
+   real(r8)           , intent(in)    :: hdm(bounds%begg:)  ! population density (counts/km2)
+   real(r8)           , intent(in)    :: lnfm(bounds%begg:) ! lightning frequency (counts/km2/hr)
+   type(cnstate_type) , intent(inout) :: cnstate_vars
+   !
+   ! !LOCAL VARIABLES:
+   real(r8), parameter :: dry_prec = 0.25_r8 / secsphr  ! precip threshold for a dry step (mm/s)
+   integer  :: fc, c, g, t, l, nb, iy
+   logical  :: day_start      ! first step of a new day
+   logical  :: new_day        ! compute P_d for this column now
+   real(r8) :: dt, rh_term, lb, dry, n, elm_tot, ai_tot, r
+   real(r8) :: stat(fn2_nstat-1)
+   real(r8) :: x(fn2_nfeat)
+   !-----------------------------------------------------------------------
+
+   associate(                                                       &
+        forc_rh      => top_as%rhbot                              , & ! Input:  relative humidity (%)
+        forc_wind    => top_as%windbot                            , & ! Input:  wind speed (m/s)
+        forc_t       => top_as%tbot                               , & ! Input:  air temperature (K)
+        forc_rain    => top_af%rain                               , & ! Input:  rain rate (mm/s)
+        forc_snow    => top_af%snow                               , & ! Input:  snow rate (mm/s)
+        prec60       => top_af%prec60d                            , & ! Input:  60-day mean precip (mm/s)
+        prec10       => top_af%prec10d                            , & ! Input:  10-day mean precip (mm/s)
+        tsoi17       => col_es%t_soi17cm                          , & ! Input:  soil T top 0.17 m (K)
+        wf           => col_ws%wf                                 , & ! Input:  soil water frac. of whc top 0.05 m
+        wf2          => col_ws%wf2                                , & ! Input:  soil water frac. of whc top 0.17 m
+        fuelc        => col_cs%fuelc                              , & ! Input:  fuel load (gC/m2)
+        cropf_col    => cnstate_vars%cropf_col                    , & ! Input:  cropland fraction in veg column
+        lfwt         => cnstate_vars%lfwt_col                     , & ! Input:  non-crop, non-bare-soil fraction
+        wtlf         => cnstate_vars%wtlf_col                     , & ! Input:  non-crop fraction
+        trotr1_col   => cnstate_vars%trotr1_col                   , & ! Input:  BET weight on gridcell
+        trotr2_col   => cnstate_vars%trotr2_col                   , & ! Input:  BDT weight on gridcell
+        gdp_lf       => cnstate_vars%gdp_lf_col                   , & ! Input:  GDP (k 1995US$/capita)
+        peatf_lf     => cnstate_vars%peatf_lf_col                 , & ! Input:  peatland fraction
+        fsr_col      => cnstate_vars%fsr_col                      , & ! Input:  fire spread rate (m/s)
+        fd_col       => cnstate_vars%fd_col                       , & ! Input:  fire duration (s)
+        farea_burned => cnstate_vars%farea_burned_col             , & ! InOut:  total burned fraction (/s)
+        baf_crop     => cnstate_vars%baf_crop_col                 , & ! InOut:  cropland burned fraction (/s)
+        baf_peatf    => cnstate_vars%baf_peatf_col                , & ! InOut:  peatland burned fraction (/s)
+        fbac         => cnstate_vars%fbac_col                     , & ! InOut:  burned fraction out of conversion (/s)
+        fbac1        => cnstate_vars%fbac1_col                      & ! InOut:  conversion-region LU fire part (/s)
+        )
+
+     dt        = dtime_mod
+     day_start = (secs_curr == nint(dt))
+     ! driver record index of the current year; the previous year (land-cover change) is iy-1
+     if (fn2_use_drv) iy = min(max(year_curr - fn2_drv_y0 + 1, 2), fn2_drv_ny)
+
+     do fc = 1, num_soilc
+        c = filter_soilc(fc)
+        g = col_pp%gridcell(c)
+        t = col_pp%topounit(c)
+
+        ! sub-daily fire-weather kernel from the current forcing (ELM-Li fire terms)
+        rh_term  = max(0._r8, min(1._r8, (forc_rh(t)-30._r8)/(80._r8-30._r8)))
+        lb       = 1._r8 + 10.0_r8*(1._r8 - exp(-0.06_r8*forc_wind(t)))
+        dry      = merge(1._r8, 0._r8, forc_rain(t)+forc_snow(t) < dry_prec)
+        fn2_g(c) = (1._r8 - rh_term) * min(1._r8, exp(SHR_CONST_PI*(forc_t(t)-SHR_CONST_TKFRZ)/10._r8)) &
+                   * lb/11._r8 * dry
+
+        ! also start a column that has no accumulated steps yet (first step of the run)
+        new_day = day_start .or. fn2_acc(c,fn2_nstat) == 0._r8
+        if (new_day) then
+           ! previous-day weather statistics (current step if no full day accumulated yet)
+           n = fn2_acc(c,fn2_nstat)
+           if (n > 0._r8) then
+              stat(1) = fn2_acc(c,1)/n - SHR_CONST_TKFRZ       ! Tmean (degC)
+              stat(2) = fn2_acc(c,2) - SHR_CONST_TKFRZ         ! Tmax (degC)
+              stat(3) = fn2_acc(c,3)                           ! RHmin (%)
+              stat(4) = fn2_acc(c,4)/n                         ! RHmean (%)
+              stat(5) = fn2_acc(c,5)/n                         ! wind mean (m/s)
+              stat(6) = fn2_acc(c,6)                           ! wind max (m/s)
+              stat(7) = fn2_acc(c,7)/n*secspday                ! precip (mm/day)
+              stat(8) = fn2_acc(c,8)/n                         ! dry-step fraction
+              stat(9) = fn2_acc(c,9)/n                         ! mean g
+           else
+              stat(1:2) = forc_t(t) - SHR_CONST_TKFRZ
+              stat(3:4) = forc_rh(t)
+              stat(5:6) = forc_wind(t)
+              stat(7)   = (forc_rain(t)+forc_snow(t))*secspday
+              stat(8)   = dry
+              stat(9)   = fn2_g(c)
+           end if
+
+           ! feature vector; order must match script/make_firenet2_params.py:FEATURES
+           x(1:9) = stat(1:9)
+           x(10)  = prec10(t)*secspday
+           x(11)  = prec60(t)*secspday
+           x(12)  = max(0._r8, wf(c))
+           x(13)  = max(0._r8, wf2(c))
+           if (wtlf(c) > 0._r8) then
+              x(14) = btran_col(c)/wtlf(c)
+           else
+              x(14) = 0._r8
+           end if
+           x(15)  = fsat(c)
+           x(16)  = tsoi17(c) - SHR_CONST_TKFRZ
+           if (fuelc(c) < 1.e10_r8) then   ! fuelc is spval in columns FireArea skips
+              x(17) = log(1._r8 + max(0._r8, fuelc(c)))
+           else
+              x(17) = 0._r8
+           end if
+           x(18)  = log(1._r8 + max(0._r8, hdm(g)))
+           x(19)  = lnfm(g)
+           x(20)  = log(1._r8 + max(0._r8, gdp_lf(c)))
+           x(21)  = cropf_col(c)
+           x(22)  = lfwt(c)
+           x(23)  = trotr1_col(c) + trotr2_col(c)
+           x(24)  = peatf_lf(c)
+           x(25)  = fsr_col(c)
+           x(26)  = fd_col(c)/secsphr
+           x(27)  = sin(2._r8*SHR_CONST_PI*thiscalday_mod/dayspyr_mod)
+           x(28)  = cos(2._r8*SHR_CONST_PI*thiscalday_mod/dayspyr_mod)
+           x(29)  = grc_pp%latdeg(g)/90._r8
+           if (fn2_use_drv) then
+              ! LUH2-GCB / PIK / Kummu / GLWD drivers as in training (build_proxy_features.py --luh)
+              x(18) = log(1._r8 + max(0._r8, fn2_drv_pop(g,iy)))
+              x(20) = log(1._r8 + max(0._r8, fn2_drv_gdp(g,iy)))
+              x(21) = fn2_drv_crop(g,iy)
+              x(24) = fn2_drv_peatf(g)
+              x(30) = fn2_drv_forest(g,iy)
+              x(31) = fn2_drv_grass(g,iy)
+              x(32) = fn2_drv_crop(g,iy)   - fn2_drv_crop(g,iy-1)
+              x(33) = fn2_drv_forest(g,iy) - fn2_drv_forest(g,iy-1)
+              x(34) = fn2_drv_grass(g,iy)  - fn2_drv_grass(g,iy-1)
+              x(35) = fn2_drv_defor(g,iy)
+           end if
+
+           fn2_feat(c,:) = x(:)
+           if (fn2_arch == fn2_arch_tf) then
+              ! push today's features into the window (cold start: repeat them over the window)
+              nb = fn2_nfeat*fn2t_L
+              if (fn2t_xbuf(c,1) == spval) then
+                 do l = 1, fn2t_L
+                    fn2t_xbuf(c,(l-1)*fn2_nfeat+1:l*fn2_nfeat) = x(:)
+                 end do
+              else
+                 fn2t_xbuf(c,1:nb-fn2_nfeat)    = fn2t_xbuf(c,fn2_nfeat+1:nb)
+                 fn2t_xbuf(c,nb-fn2_nfeat+1:nb) = x(:)
+              end if
+              fn2_pday(c) = firenet2_tf_potential(fn2t_xbuf(c,:), fn2_region(g))
+           else
+              fn2_pday(c) = firenet2_potential(x, fn2_region(g))
+           end if
+
+           fn2_acc(c,:) = 0._r8
+           fn2_acc(c,2) = -huge(1._r8)
+           fn2_acc(c,3) =  huge(1._r8)
+           fn2_acc(c,6) = -huge(1._r8)
+        end if
+
+        ! accumulate the current step into today's statistics
+        fn2_acc(c,1)  = fn2_acc(c,1) + forc_t(t)
+        fn2_acc(c,2)  = max(fn2_acc(c,2), forc_t(t))
+        fn2_acc(c,3)  = min(fn2_acc(c,3), forc_rh(t))
+        fn2_acc(c,4)  = fn2_acc(c,4) + forc_rh(t)
+        fn2_acc(c,5)  = fn2_acc(c,5) + forc_wind(t)
+        fn2_acc(c,6)  = max(fn2_acc(c,6), forc_wind(t))
+        fn2_acc(c,7)  = fn2_acc(c,7) + forc_rain(t) + forc_snow(t)
+        fn2_acc(c,8)  = fn2_acc(c,8) + dry
+        fn2_acc(c,9)  = fn2_acc(c,9) + fn2_g(c)
+        fn2_acc(c,10) = fn2_acc(c,10) + 1._r8
+        fn2_wtg(c)    = col_pp%wtgcell(c)
+
+        if (firenet2_diag_only) cycle
+
+        ! FireNet2 total burned fraction; rescale ELM-Li partition terms to it
+        elm_tot = farea_burned(c)
+        ai_tot  = min(1._r8, fn2_pday(c)*fn2_g(c)/secspday)
+        if (elm_tot > 0._r8) then
+           r         = ai_tot/elm_tot
+           baf_crop(c)  = baf_crop(c)*r
+           baf_peatf(c) = baf_peatf(c)*r
+           fbac(c)      = fbac(c)*r
+           fbac1(c)     = fbac1(c)*r
+        else
+           baf_crop(c)  = 0._r8
+           baf_peatf(c) = 0._r8
+           fbac(c)      = ai_tot
+           fbac1(c)     = 0._r8
+        end if
+        farea_burned(c) = ai_tot
+     end do
+
+   end associate
+
+ end subroutine FireNet2
+
+ !-----------------------------------------------------------------------
+ function firenet2_potential(x, region) result(pday)
+   !
+   ! !DESCRIPTION:
+   ! FireNet2 MLP: P_d = sigmoid(y1) * exp(min(y2, 0)), y = head_r(silu(...silu(W_in [xn; emb_r])))
+   !
+   !$acc routine seq
+   ! !ARGUMENTS:
+   real(r8), intent(in) :: x(fn2_nfeat)  ! raw features
+   integer , intent(in) :: region        ! GFED basis region (0 = unknown)
+   real(r8)             :: pday          ! daily fire potential (fraction/day per unit mean g)
+   !
+   ! !LOCAL VARIABLES:
+   integer  :: l, ir
+   real(r8) :: h0(fn2_nfeat+fn2_nemb), a(fn2_nhid), z(fn2_nhid), y(2)
+   !-----------------------------------------------------------------------
+
+   ir = max(0, min(fn2_nreg-1, region)) + 1
+   h0(1:fn2_nfeat)  = (x - fn2_xmean)/fn2_xstd
+   h0(fn2_nfeat+1:) = fn2_emb(:,ir)
+   z = matmul(fn2_win, h0) + fn2_bin
+   a = z/(1._r8 + exp(-max(z, -50._r8)))
+   do l = 1, fn2_nlay-1
+      z = matmul(fn2_whid(:,:,l), a) + fn2_bhid(:,l)
+      a = z/(1._r8 + exp(-max(z, -50._r8)))
+   end do
+   y = matmul(fn2_wout(:,:,ir), a) + fn2_bout(:,ir)
+   pday = exp(max(-50._r8, min(y(2), 0._r8)))/(1._r8 + exp(-max(y(1), -50._r8)))
+
+ end function firenet2_potential
+
+ !-----------------------------------------------------------------------
+ function firenet2_tf_potential(xwin, region) result(pday)
+   !
+   ! !DESCRIPTION:
+   ! FireNet2-TF: pre-LayerNorm transformer over the window of the last L daily feature vectors
+   ! (model/firenet2/train_fn2tf.py:FireTF, reference numpy_forward). Token l (l = L is today):
+   !   h_l = W_e clip((x_l - mean)/std) + b_e + pos_l + emb_r
+   ! then nl blocks h = h + Attn(LN1(h)); h = h + FFN(LN2(h)) with multi-head attention over all L
+   ! tokens and FFN = W_2 silu(W_1 . + b_1) + b_2; the last block is evaluated for today only.
+   ! P_d = sigmoid(y1) * exp(min(y2 + log H, 0)), y = head_r(LN_f(h_L)), with the human factor
+   ! log H = - sum_k beta(k,r) xn_L(hidx(k)) + sum_j gamma(j,r) xn_L(lcidx(j)) if the weights have one.
+   !
+   !$acc routine seq
+   ! !ARGUMENTS:
+   real(r8), intent(in) :: xwin(fn2_nfeat*fn2t_L)  ! raw features, oldest day first, today last
+   integer , intent(in) :: region                  ! GFED basis region (0 = unknown)
+   real(r8)             :: pday                    ! daily fire potential (fraction/day per unit mean g)
+   !
+   ! !LOCAL VARIABLES:
+   integer  :: ir, i, l, lq, m, hd, j0, dh, d
+   real(r8) :: xn(fn2_nfeat), h(fn2t_d,fn2t_L), z(fn2t_d,fn2t_L), kk(fn2t_d,fn2t_L), vv(fn2t_d,fn2t_L)
+   real(r8) :: q(fn2t_d), o(fn2t_d), u(fn2t_d), s(fn2t_L), f(fn2t_dff), y(2)
+   !-----------------------------------------------------------------------
+
+   d  = fn2t_d
+   dh = d/fn2t_nhead
+   ir = max(0, min(fn2_nreg-1, region)) + 1
+   do l = 1, fn2t_L
+      xn = max(-fn2t_clip, min(fn2t_clip, (xwin((l-1)*fn2_nfeat+1:l*fn2_nfeat) - fn2_xmean)/fn2_xstd))
+      h(:,l) = matmul(fn2t_we, xn) + fn2t_be + fn2t_pos(:,l) + fn2_emb(:,ir)
+   end do
+
+   do i = 1, fn2t_nl
+      do l = 1, fn2t_L
+         z(:,l)  = fn2t_layernorm(h(:,l), fn2t_ln1g(:,i), fn2t_ln1b(:,i), d)
+         kk(:,l) = matmul(fn2t_wqkv(d+1:2*d,:,i), z(:,l)) + fn2t_bqkv(d+1:2*d,i)
+         vv(:,l) = matmul(fn2t_wqkv(2*d+1:3*d,:,i), z(:,l)) + fn2t_bqkv(2*d+1:3*d,i)
+      end do
+      ! queries: all tokens, last block today only; h(:,lq) is only needed for its own residual
+      do lq = merge(fn2t_L, 1, i == fn2t_nl), fn2t_L
+         q = matmul(fn2t_wqkv(1:d,:,i), z(:,lq)) + fn2t_bqkv(1:d,i)
+         do hd = 1, fn2t_nhead
+            j0 = (hd-1)*dh
+            do m = 1, fn2t_L
+               s(m) = dot_product(q(j0+1:j0+dh), kk(j0+1:j0+dh,m))/sqrt(real(dh, r8))
+            end do
+            s = exp(s - maxval(s))
+            s = s/sum(s)
+            o(j0+1:j0+dh) = matmul(vv(j0+1:j0+dh,:), s)
+         end do
+         u = h(:,lq) + matmul(fn2t_wo(:,:,i), o) + fn2t_bo(:,i)
+         f = matmul(fn2t_w1(:,:,i), fn2t_layernorm(u, fn2t_ln2g(:,i), fn2t_ln2b(:,i), d)) + fn2t_b1(:,i)
+         f = f/(1._r8 + exp(-max(f, -50._r8)))
+         h(:,lq) = u + matmul(fn2t_w2(:,:,i), f) + fn2t_b2(:,i)
+      end do
+   end do
+
+   u = fn2t_layernorm(h(:,fn2t_L), fn2t_lnfg, fn2t_lnfb, d)
+   y = matmul(fn2_wout(:,:,ir), u) + fn2_bout(:,ir)
+   ! xn holds today's (l = L) normalized features
+   if (fn2t_nh > 0)  y(2) = y(2) - dot_product(fn2t_hbeta(:,ir), xn(fn2t_hidx))
+   if (fn2t_nlc > 0) y(2) = y(2) + dot_product(fn2t_hgamma(:,ir), xn(fn2t_lcidx))
+   pday = exp(max(-50._r8, min(y(2), 0._r8)))/(1._r8 + exp(-max(y(1), -50._r8)))
+
+ end function firenet2_tf_potential
+
+ !-----------------------------------------------------------------------
+ function fn2t_layernorm(x, gam, bet, n) result(z)
+   ! LayerNorm (eps 1e-5, biased variance) as torch.nn.LayerNorm
+   !$acc routine seq
+   integer , intent(in) :: n
+   real(r8), intent(in) :: x(n), gam(n), bet(n)
+   real(r8)             :: z(n)
+   real(r8)             :: mu, var
+   mu  = sum(x)/n
+   var = sum((x - mu)**2)/n
+   z   = (x - mu)/sqrt(var + 1.e-5_r8)*gam + bet
+ end function fn2t_layernorm
+
+ !-----------------------------------------------------------------------
+ subroutine firenet2_init(bounds)
+   !
+   ! !DESCRIPTION:
+   ! Read FireNet2 parameters and the GFED basis region map, allocate state, add history fields.
+   ! Weights are read from fsurdat unless firenet2_paramfile is set: fn2t_* variables select the
+   ! transformer FireNet2-TF, else fn2_* the MLP. The region map (FN2_GFED_REGION, 0 = unknown,
+   ! 1-14 = GFED basis regions) is always read from fsurdat.
+   !
+   ! !USES:
+   use elm_varctl   , only : fsurdat, firenet2_paramfile
+   use elm_varcon   , only : spval, grlnd
+   use fileutils    , only : getfil
+   use ncdio_pio    , only : file_desc_t, ncd_pio_openfile, ncd_pio_closefile, ncd_io, ncd_inqdlen, ncd_inqdid
+   use histFileMod  , only : hist_addfld1d
+   !
+   ! !ARGUMENTS:
+   type(bounds_type), intent(in) :: bounds
+   !
+   ! !LOCAL VARIABLES:
+   type(file_desc_t)  :: ncid
+   character(len=256) :: locfn, srcfile
+   character(len=8)   :: fname
+   integer            :: dimid, nin, nhl, k
+   logical            :: readv
+   real(r8), pointer  :: region_r(:)
+   real(r8), pointer  :: p1(:), p2(:,:)   ! FN2_* driver read buffers
+   real(r8), pointer  :: ptr(:)
+   !-----------------------------------------------------------------------
+
+   if (len_trim(firenet2_paramfile) > 0) then
+      srcfile = firenet2_paramfile
+   else
+      srcfile = fsurdat
+   end if
+   if (masterproc) write(iulog,*) 'FireNet2: reading weights from ', trim(srcfile)
+
+   call getfil(srcfile, locfn, 0)
+   call ncd_pio_openfile(ncid, trim(locfn), 0)
+   call ncd_inqdid(ncid, 'fn2t_L', dimid, dimexist=readv)
+   if (readv) then
+      call firenet2_tf_read()
+   else
+      call firenet2_mlp_read()
+   end if
+   call ncd_pio_closefile(ncid)
+   if (any(fn2_xstd <= 0._r8)) call endrun(msg='ERROR: FireNet2 x_std <= 0'//errMsg(__FILE__, __LINE__))
+
+   ! annual human/land-cover drivers (required by, and only used with, the land-cover feature set)
+   fn2_use_drv = (fn2_nfeat == fn2_nfeat_lc)
+   if (fn2_use_drv) call firenet2_drivers_read()
+
+   ! GFED basis region per gridcell (0 = unknown)
+   allocate(fn2_region(bounds%begg:bounds%endg))
+   allocate(region_r(bounds%begg:bounds%endg))
+   call getfil(fsurdat, locfn, 0)
+   call ncd_pio_openfile(ncid, trim(locfn), 0)
+   call ncd_io('FN2_GFED_REGION', region_r, 'gridcell', 'read', ncid, readvar=readv)
+   call ncd_pio_closefile(ncid)
+   if (readv) then
+      fn2_region(:) = nint(region_r(:))
+   else
+      fn2_region(:) = 0
+      if (masterproc) write(iulog,*) 'FireNet2: WARNING FN2_GFED_REGION not on fsurdat, using region 0'
+   end if
+   deallocate(region_r)
+
+   allocate(fn2_acc(bounds%begc:bounds%endc, fn2_nstat)); fn2_acc(:,:)  = 0._r8
+   allocate(fn2_pday(bounds%begc:bounds%endc));           fn2_pday(:)   = spval
+   allocate(fn2_g(bounds%begc:bounds%endc));              fn2_g(:)      = spval
+   allocate(fn2_wtg(bounds%begc:bounds%endc));            fn2_wtg(:)    = spval
+   allocate(fn2_feat(bounds%begc:bounds%endc, fn2_nfeat)); fn2_feat(:,:) = spval
+   if (fn2_arch == fn2_arch_tf) then
+      allocate(fn2t_xbuf(bounds%begc:bounds%endc, fn2_nfeat*fn2t_L)); fn2t_xbuf(:,:) = spval
+   end if
+
+   !$acc update device(fn2_nhid, fn2_nlay, fn2_nemb, fn2_nreg, fn2_xmean, fn2_xstd, fn2_emb, &
+   !$acc    fn2_win, fn2_bin, fn2_whid, fn2_bhid, fn2_wout, fn2_bout, fn2_region, fn2_acc, fn2_pday, &
+   !$acc    fn2_g, fn2_feat, fn2_wtg, fn2_arch, fn2_nfeat)
+   if (fn2_arch == fn2_arch_tf) then
+      !$acc update device(fn2t_L, fn2t_d, fn2t_nhead, fn2t_nl, fn2t_dff, fn2t_clip, fn2t_we, fn2t_be, &
+      !$acc    fn2t_pos, fn2t_ln1g, fn2t_ln1b, fn2t_ln2g, fn2t_ln2b, fn2t_wqkv, fn2t_bqkv, fn2t_wo, fn2t_bo, &
+      !$acc    fn2t_w1, fn2t_b1, fn2t_w2, fn2t_b2, fn2t_lnfg, fn2t_lnfb, fn2t_xbuf)
+      !$acc update device(fn2t_nh, fn2t_nlc, fn2t_hidx, fn2t_lcidx, fn2t_hbeta, fn2t_hgamma)
+   end if
+
+   call hist_addfld1d (fname='FIRENET2_PDAY', units='fraction/day', &
+        avgflag='A', long_name='FireNet2 daily fire potential (BF_d = PDAY * mean g)', &
+        ptr_col=fn2_pday, l2g_scale_type='veg', default='inactive')
+   call hist_addfld1d (fname='FIRENET2_G', units='unitless', &
+        avgflag='A', long_name='FireNet2 sub-daily fire-weather kernel g', &
+        ptr_col=fn2_g, l2g_scale_type='veg', default='inactive')
+   call hist_addfld1d (fname='FN2_WTG', units='unitless', &
+        avgflag='A', long_name='FireNet2 vegetated column weight on gridcell', &
+        ptr_col=fn2_wtg, l2g_scale_type='veg', default='inactive')
+   do k = 1, fn2_nfeat
+      write(fname,'(a,i2.2)') 'FN2_X', k
+      ptr(bounds%begc:bounds%endc) => fn2_feat(:,k)
+      call hist_addfld1d (fname=trim(fname), units='see make_firenet2_params.py:FEATURES', &
+           avgflag='A', long_name='FireNet2 daily input feature (constant within each day)', &
+           ptr_col=ptr, l2g_scale_type='veg', default='inactive')
+   end do
+
+   if (masterproc) then
+      if (fn2_arch == fn2_arch_tf) then
+         write(iulog,*) 'FireNet2-TF: nfeat=', fn2_nfeat, ' L=', fn2t_L, ' d=', fn2t_d, ' nhead=', fn2t_nhead, &
+              ' nl=', fn2t_nl, ' dff=', fn2t_dff, ' nreg=', fn2_nreg, ' diag_only=', firenet2_diag_only
+         write(iulog,*) 'FireNet2-TF: human factor terms nh=', fn2t_nh, ' nlc=', fn2t_nlc
+         if (fn2_use_drv) write(iulog,*) 'FireNet2: FN2_* drivers ', fn2_drv_y0, '-', fn2_drv_y0+fn2_drv_ny-1
+      else
+         write(iulog,*) 'FireNet2: nfeat=', fn2_nfeat, ' nemb=', fn2_nemb, &
+              ' nhid=', fn2_nhid, ' nlay=', fn2_nlay, ' nreg=', fn2_nreg, ' diag_only=', firenet2_diag_only
+      end if
+   end if
+
+ contains
+
+   subroutine firenet2_tf_read()
+     ! FireNet2-TF weights (fn2t_* variables, script/make_firenet2_params.py --arch fn2tf)
+     fn2_arch = fn2_arch_tf
+     call ncd_inqdlen(ncid, dimid, fn2t_L,     name='fn2t_L')
+     call ncd_inqdlen(ncid, dimid, nin,        name='fn2t_nfeat')
+     call ncd_inqdlen(ncid, dimid, fn2t_d,     name='fn2t_d')
+     call ncd_inqdlen(ncid, dimid, fn2t_nhead, name='fn2t_nhead')
+     call ncd_inqdlen(ncid, dimid, fn2t_nl,    name='fn2t_nl')
+     call ncd_inqdlen(ncid, dimid, fn2t_dff,   name='fn2t_dff')
+     call ncd_inqdlen(ncid, dimid, fn2_nreg,   name='fn2t_nreg')
+     if (nin /= fn2_nfeat_elm .and. nin /= fn2_nfeat_lc) &
+          call endrun(msg='ERROR: FireNet2 fn2t_nfeat on file not 29 or 35'//errMsg(__FILE__, __LINE__))
+     fn2_nfeat = nin
+     if (mod(fn2t_d, fn2t_nhead) /= 0) call endrun(msg='ERROR: FireNet2 fn2t_d not a multiple of fn2t_nhead'// &
+          errMsg(__FILE__, __LINE__))
+     fn2_nemb = fn2t_d
+     fn2_nhid = 0
+     fn2_nlay = 0
+
+     allocate(fn2_xmean(fn2_nfeat), fn2_xstd(fn2_nfeat), fn2_emb(fn2t_d,fn2_nreg))
+     allocate(fn2_wout(2,fn2t_d,fn2_nreg), fn2_bout(2,fn2_nreg))
+     allocate(fn2t_we(fn2t_d,fn2_nfeat), fn2t_be(fn2t_d), fn2t_pos(fn2t_d,fn2t_L))
+     allocate(fn2t_ln1g(fn2t_d,fn2t_nl), fn2t_ln1b(fn2t_d,fn2t_nl), fn2t_ln2g(fn2t_d,fn2t_nl), fn2t_ln2b(fn2t_d,fn2t_nl))
+     allocate(fn2t_wqkv(3*fn2t_d,fn2t_d,fn2t_nl), fn2t_bqkv(3*fn2t_d,fn2t_nl))
+     allocate(fn2t_wo(fn2t_d,fn2t_d,fn2t_nl), fn2t_bo(fn2t_d,fn2t_nl))
+     allocate(fn2t_w1(fn2t_dff,fn2t_d,fn2t_nl), fn2t_b1(fn2t_dff,fn2t_nl))
+     allocate(fn2t_w2(fn2t_d,fn2t_dff,fn2t_nl), fn2t_b2(fn2t_d,fn2t_nl))
+     allocate(fn2t_lnfg(fn2t_d), fn2t_lnfb(fn2t_d))
+
+     call ncd_io('fn2t_clip',   fn2t_clip, 'read', ncid, readvar=readv); call fn2_check(readv, 'fn2t_clip')
+     call ncd_io('fn2t_x_mean', fn2_xmean, 'read', ncid, readvar=readv); call fn2_check(readv, 'fn2t_x_mean')
+     call ncd_io('fn2t_x_std',  fn2_xstd,  'read', ncid, readvar=readv); call fn2_check(readv, 'fn2t_x_std')
+     call ncd_io('fn2t_w_e',    fn2t_we,   'read', ncid, readvar=readv); call fn2_check(readv, 'fn2t_w_e')
+     call ncd_io('fn2t_b_e',    fn2t_be,   'read', ncid, readvar=readv); call fn2_check(readv, 'fn2t_b_e')
+     call ncd_io('fn2t_pos',    fn2t_pos,  'read', ncid, readvar=readv); call fn2_check(readv, 'fn2t_pos')
+     call ncd_io('fn2t_emb',    fn2_emb,   'read', ncid, readvar=readv); call fn2_check(readv, 'fn2t_emb')
+     call ncd_io('fn2t_ln1_g',  fn2t_ln1g, 'read', ncid, readvar=readv); call fn2_check(readv, 'fn2t_ln1_g')
+     call ncd_io('fn2t_ln1_b',  fn2t_ln1b, 'read', ncid, readvar=readv); call fn2_check(readv, 'fn2t_ln1_b')
+     call ncd_io('fn2t_ln2_g',  fn2t_ln2g, 'read', ncid, readvar=readv); call fn2_check(readv, 'fn2t_ln2_g')
+     call ncd_io('fn2t_ln2_b',  fn2t_ln2b, 'read', ncid, readvar=readv); call fn2_check(readv, 'fn2t_ln2_b')
+     call ncd_io('fn2t_w_qkv',  fn2t_wqkv, 'read', ncid, readvar=readv); call fn2_check(readv, 'fn2t_w_qkv')
+     call ncd_io('fn2t_b_qkv',  fn2t_bqkv, 'read', ncid, readvar=readv); call fn2_check(readv, 'fn2t_b_qkv')
+     call ncd_io('fn2t_w_o',    fn2t_wo,   'read', ncid, readvar=readv); call fn2_check(readv, 'fn2t_w_o')
+     call ncd_io('fn2t_b_o',    fn2t_bo,   'read', ncid, readvar=readv); call fn2_check(readv, 'fn2t_b_o')
+     call ncd_io('fn2t_w_ff1',  fn2t_w1,   'read', ncid, readvar=readv); call fn2_check(readv, 'fn2t_w_ff1')
+     call ncd_io('fn2t_b_ff1',  fn2t_b1,   'read', ncid, readvar=readv); call fn2_check(readv, 'fn2t_b_ff1')
+     call ncd_io('fn2t_w_ff2',  fn2t_w2,   'read', ncid, readvar=readv); call fn2_check(readv, 'fn2t_w_ff2')
+     call ncd_io('fn2t_b_ff2',  fn2t_b2,   'read', ncid, readvar=readv); call fn2_check(readv, 'fn2t_b_ff2')
+     call ncd_io('fn2t_lnf_g',  fn2t_lnfg, 'read', ncid, readvar=readv); call fn2_check(readv, 'fn2t_lnf_g')
+     call ncd_io('fn2t_lnf_b',  fn2t_lnfb, 'read', ncid, readvar=readv); call fn2_check(readv, 'fn2t_lnf_b')
+     call ncd_io('fn2t_w_out',  fn2_wout,  'read', ncid, readvar=readv); call fn2_check(readv, 'fn2t_w_out')
+     call ncd_io('fn2t_b_out',  fn2_bout,  'read', ncid, readvar=readv); call fn2_check(readv, 'fn2t_b_out')
+
+     ! optional knowledge-guided human factor
+     call ncd_inqdid(ncid, 'fn2t_nh', dimid, dimexist=readv)
+     if (readv) then
+        call ncd_inqdlen(ncid, dimid, fn2t_nh, name='fn2t_nh')
+        allocate(fn2t_hidx(fn2t_nh), fn2t_hbeta(fn2t_nh,fn2_nreg))
+        call ncd_io('fn2t_h_idx',  fn2t_hidx,  'read', ncid, readvar=readv); call fn2_check(readv, 'fn2t_h_idx')
+        call ncd_io('fn2t_h_beta', fn2t_hbeta, 'read', ncid, readvar=readv); call fn2_check(readv, 'fn2t_h_beta')
+        if (any(fn2t_hidx < 1 .or. fn2t_hidx > fn2_nfeat)) &
+             call endrun(msg='ERROR: FireNet2 fn2t_h_idx out of range'//errMsg(__FILE__, __LINE__))
+     end if
+     call ncd_inqdid(ncid, 'fn2t_nlc', dimid, dimexist=readv)
+     if (readv) then
+        call ncd_inqdlen(ncid, dimid, fn2t_nlc, name='fn2t_nlc')
+        allocate(fn2t_lcidx(fn2t_nlc), fn2t_hgamma(fn2t_nlc,fn2_nreg))
+        call ncd_io('fn2t_lc_idx',  fn2t_lcidx,  'read', ncid, readvar=readv); call fn2_check(readv, 'fn2t_lc_idx')
+        call ncd_io('fn2t_h_gamma', fn2t_hgamma, 'read', ncid, readvar=readv); call fn2_check(readv, 'fn2t_h_gamma')
+        if (any(fn2t_lcidx < 1 .or. fn2t_lcidx > fn2_nfeat)) &
+             call endrun(msg='ERROR: FireNet2 fn2t_lc_idx out of range'//errMsg(__FILE__, __LINE__))
+     end if
+   end subroutine firenet2_tf_read
+
+   subroutine firenet2_drivers_read()
+     ! FN2_* annual drivers (fn2_year, lsmlat, lsmlon) and static FN2_PEATF from fsurdat
+     integer, allocatable :: years(:)
+     call getfil(fsurdat, locfn, 0)
+     call ncd_pio_openfile(ncid, trim(locfn), 0)
+     call ncd_inqdid(ncid, 'fn2_year', dimid, dimexist=readv)
+     if (.not. readv) call endrun(msg='ERROR: FireNet2 weights with land-cover features need the FN2_* '// &
+          'drivers on fsurdat (make_firenet2_params.py --drivers)'//errMsg(__FILE__, __LINE__))
+     call ncd_inqdlen(ncid, dimid, fn2_drv_ny, name='fn2_year')
+     if (fn2_drv_ny < 2) call endrun(msg='ERROR: FireNet2 fn2_year < 2'//errMsg(__FILE__, __LINE__))
+     allocate(years(fn2_drv_ny))
+     call ncd_io('FN2_YEAR', years, 'read', ncid, readvar=readv); call fn2_check(readv, 'FN2_YEAR')
+     fn2_drv_y0 = years(1)
+     if (any(years /= fn2_drv_y0 + (/(k, k = 0, fn2_drv_ny-1)/))) &
+          call endrun(msg='ERROR: FireNet2 FN2_YEAR not consecutive'//errMsg(__FILE__, __LINE__))
+     allocate(fn2_drv_pop(bounds%begg:bounds%endg, fn2_drv_ny), fn2_drv_gdp(bounds%begg:bounds%endg, fn2_drv_ny))
+     allocate(fn2_drv_crop(bounds%begg:bounds%endg, fn2_drv_ny), fn2_drv_forest(bounds%begg:bounds%endg, fn2_drv_ny))
+     allocate(fn2_drv_grass(bounds%begg:bounds%endg, fn2_drv_ny), fn2_drv_defor(bounds%begg:bounds%endg, fn2_drv_ny))
+     allocate(fn2_drv_peatf(bounds%begg:bounds%endg))
+     allocate(p2(bounds%begg:bounds%endg, fn2_drv_ny), p1(bounds%begg:bounds%endg))
+     call drv2('FN2_POP', fn2_drv_pop)
+     call drv2('FN2_GDP', fn2_drv_gdp)
+     call drv2('FN2_CROP', fn2_drv_crop)
+     call drv2('FN2_FOREST', fn2_drv_forest)
+     call drv2('FN2_GRASS', fn2_drv_grass)
+     call drv2('FN2_DEFOR', fn2_drv_defor)
+     call ncd_io(ncid=ncid, varname='FN2_PEATF', flag='read', data=p1, dim1name=grlnd, readvar=readv)
+     call fn2_check(readv, 'FN2_PEATF')
+     fn2_drv_peatf(:) = p1(:)
+     deallocate(p1, p2)
+     call ncd_pio_closefile(ncid)
+     deallocate(years)
+     !$acc update device(fn2_use_drv, fn2_drv_y0, fn2_drv_ny, fn2_drv_pop, fn2_drv_gdp, fn2_drv_crop, &
+     !$acc    fn2_drv_forest, fn2_drv_grass, fn2_drv_defor, fn2_drv_peatf)
+   end subroutine firenet2_drivers_read
+
+   subroutine drv2(name, dat)
+     ! (fn2_year, lsmlat, lsmlon) driver field into dat(gridcell, year), via the pointer buffer p2
+     character(len=*), intent(in)  :: name
+     real(r8)        , intent(out) :: dat(bounds%begg:, :)
+     call ncd_io(ncid=ncid, varname=name, flag='read', data=p2, dim1name=grlnd, readvar=readv)
+     call fn2_check(readv, name)
+     dat(:,:) = p2(:,:)
+   end subroutine drv2
+
+   subroutine firenet2_mlp_read()
+     ! MLP weights (fn2_* variables, script/make_firenet2_params.py)
+     fn2_arch = fn2_arch_mlp
+     call ncd_inqdid(ncid, 'fn2_nin', dimid, dimexist=readv)
+     if (.not. readv) call endrun(msg='ERROR: FireNet2 weights (fn2_* or fn2t_*) not found on '// &
+          trim(srcfile)//errMsg(__FILE__, __LINE__))
+     call ncd_inqdlen(ncid, dimid, nin,      name='fn2_nin')
+     call ncd_inqdlen(ncid, dimid, fn2_nhid, name='fn2_nhid')
+     call ncd_inqdlen(ncid, dimid, nhl,      name='fn2_nhidlay')
+     call ncd_inqdlen(ncid, dimid, fn2_nemb, name='fn2_nemb')
+     call ncd_inqdlen(ncid, dimid, fn2_nreg, name='fn2_nreg')
+     if (nin /= fn2_nfeat) call endrun(msg='ERROR: FireNet2 fn2_nin on file /= fn2_nfeat'//errMsg(__FILE__, __LINE__))
+
+     allocate(fn2_xmean(fn2_nfeat), fn2_xstd(fn2_nfeat), fn2_emb(fn2_nemb,fn2_nreg))
+     allocate(fn2_win(fn2_nhid,fn2_nfeat+fn2_nemb), fn2_bin(fn2_nhid))
+     allocate(fn2_whid(fn2_nhid,fn2_nhid,nhl), fn2_bhid(fn2_nhid,nhl))
+     allocate(fn2_wout(2,fn2_nhid,fn2_nreg), fn2_bout(2,fn2_nreg))
+
+     call ncd_io('fn2_nlay',   fn2_nlay,  'read', ncid, readvar=readv); call fn2_check(readv, 'fn2_nlay')
+     call ncd_io('fn2_x_mean', fn2_xmean, 'read', ncid, readvar=readv); call fn2_check(readv, 'fn2_x_mean')
+     call ncd_io('fn2_x_std',  fn2_xstd,  'read', ncid, readvar=readv); call fn2_check(readv, 'fn2_x_std')
+     call ncd_io('fn2_emb',    fn2_emb,   'read', ncid, readvar=readv); call fn2_check(readv, 'fn2_emb')
+     call ncd_io('fn2_w_in',   fn2_win,   'read', ncid, readvar=readv); call fn2_check(readv, 'fn2_w_in')
+     call ncd_io('fn2_b_in',   fn2_bin,   'read', ncid, readvar=readv); call fn2_check(readv, 'fn2_b_in')
+     call ncd_io('fn2_w_hid',  fn2_whid,  'read', ncid, readvar=readv); call fn2_check(readv, 'fn2_w_hid')
+     call ncd_io('fn2_b_hid',  fn2_bhid,  'read', ncid, readvar=readv); call fn2_check(readv, 'fn2_b_hid')
+     call ncd_io('fn2_w_out',  fn2_wout,  'read', ncid, readvar=readv); call fn2_check(readv, 'fn2_w_out')
+     call ncd_io('fn2_b_out',  fn2_bout,  'read', ncid, readvar=readv); call fn2_check(readv, 'fn2_b_out')
+     if (fn2_nlay < 1 .or. fn2_nlay-1 > nhl) call endrun(msg='ERROR: FireNet2 nlay'//errMsg(__FILE__, __LINE__))
+   end subroutine firenet2_mlp_read
+
+   subroutine fn2_check(readv, name)
+     logical         , intent(in) :: readv
+     character(len=*), intent(in) :: name
+     if (.not. readv) call endrun(msg='ERROR: FireNet2 variable '//trim(name)//' not found on '// &
+          trim(srcfile)//errMsg(__FILE__, __LINE__))
+   end subroutine fn2_check
+
+ end subroutine firenet2_init
+
+ !-----------------------------------------------------------------------
+ subroutine FireNet2Restart(bounds, ncid, flag)
+   !
+   ! !DESCRIPTION:
+   ! Write/read the FireNet2 weather accumulators of the current day, so that the first day after a
+   ! restart sees the same previous-day statistics as a continuous run, and for FireNet2-TF the
+   ! feature window (FN2T_XBUF; missing or of another window length -> cold start).
+   !
+   ! !USES:
+   use ncdio_pio  , only : file_desc_t, ncd_double, ncd_defdim, ncd_inqdid, ncd_inqdlen
+   use restUtilMod, only : restartvar
+   use elm_varcon , only : spval
+   !
+   ! !ARGUMENTS:
+   type(bounds_type), intent(in)    :: bounds
+   type(file_desc_t), intent(inout) :: ncid
+   character(len=*) , intent(in)    :: flag   ! 'define', 'write' or 'read'
+   !
+   ! !LOCAL VARIABLES:
+   integer           :: k, dimid, nb
+   logical           :: readvar
+   character(len=16) :: vname
+   real(r8), pointer :: ptr(:)
+   real(r8), pointer :: ptr2(:,:)
+   !-----------------------------------------------------------------------
+   if (.not. use_firenet2) return
+   do k = 1, fn2_nstat
+      write(vname,'(a,i2.2)') 'FN2_ACC', k
+      ptr(bounds%begc:bounds%endc) => fn2_acc(:,k)
+      call restartvar(ncid=ncid, flag=flag, varname=trim(vname), xtype=ncd_double, &
+           dim1name='column', long_name='FireNet2 daily weather accumulator', units='', &
+           interpinic_flag='skip', readvar=readvar, data=ptr)
+      if (flag == 'read' .and. .not. readvar) fn2_acc(:,:) = 0._r8   ! start a fresh day
+   end do
+   if (fn2_arch == fn2_arch_tf) then
+      nb = fn2_nfeat*fn2t_L
+      if (flag == 'define') call ncd_defdim(ncid, 'fn2t_buf', nb, dimid)
+      readvar = .true.
+      if (flag == 'read') then
+         call ncd_inqdid(ncid, 'fn2t_buf', dimid, dimexist=readvar)
+         if (readvar) then
+            call ncd_inqdlen(ncid, dimid, k)
+            readvar = (k == nb)
+         end if
+      end if
+      if (readvar) then
+         ptr2 => fn2t_xbuf
+         call restartvar(ncid=ncid, flag=flag, varname='FN2T_XBUF', xtype=ncd_double, &
+              dim1name='column', dim2name='fn2t_buf', switchdim=.true., &
+              long_name='FireNet2-TF raw daily feature window (oldest day first)', units='', &
+              interpinic_flag='skip', readvar=readvar, data=ptr2)
+      end if
+      if (flag == 'read' .and. .not. readvar) then
+         fn2t_xbuf(:,:) = spval
+         if (masterproc) write(iulog,*) 'FireNet2-TF: no matching FN2T_XBUF on restart, cold-start window'
+      end if
+   end if
+   if (flag == 'read') then
+      !$acc update device(fn2_acc)
+      if (fn2_arch == fn2_arch_tf) then
+         !$acc update device(fn2t_xbuf)
+      end if
+   end if
+ end subroutine FireNet2Restart
 
  !-----------------------------------------------------------------------
  subroutine FireFluxes (num_soilc, filter_soilc, num_soilp, filter_soilp, &

@@ -375,6 +375,9 @@ module elm_varctl
   !----------------------------------------------------------
 
   logical, public :: use_nofire          = .false.
+  logical, public :: use_firenet2        = .false.  ! FireNet2 AI burned area (replaces ELM-Li total burned fraction)
+  character(len=fname_len), public :: firenet2_paramfile  = ' '  ! optional FireNet2 weights file (default: read from fsurdat)
+  logical, public :: firenet2_diag_only  = .false.  ! compute/output FireNet2 inputs and P_d but keep ELM-Li burned area
   logical, public :: use_lch4            = .false.
   logical, public :: use_vertsoilc       = .false.
   logical, public :: use_extralakelayers = .false.
@@ -514,6 +517,8 @@ module elm_varctl
   !$acc declare copyin(use_c14)
   !$acc declare copyin(glcmec_downscale_longwave, subgridflag)
   !$acc declare copyin(use_nofire         )
+  !$acc declare copyin(use_firenet2       )
+  !$acc declare copyin(firenet2_diag_only )
   !$acc declare copyin(use_lch4           )
   !$acc declare copyin(use_nitrif_denitrif)
   !$acc declare copyin(use_vertsoilc      )
