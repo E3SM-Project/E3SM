@@ -43,6 +43,8 @@ module ocn_constants
    real (kind=RKIND), public ::      &
       rho_fw                ,&! density of fresh water (kg/m^3)
       rho_sw                ,&! density of salt water (kg/m^3)
+      rho_ice               ,&! density of sea ice (kg/m^3)
+      rho_sw_floatation     ,&! density of seawater used to determine land ice floatation (kg/m^3)
       cp_sw                 ,&! specific heat salt water (J/kg/K)
       cp_ice                ,&! specific heat fresh ice (J/kg/K)
       vonkar                ,&! von Karman constant
