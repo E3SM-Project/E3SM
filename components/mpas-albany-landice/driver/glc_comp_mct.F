@@ -42,7 +42,6 @@ module glc_comp_mct
   use mpas_timekeeping
   use mpas_bootstrapping
   use mpas_dmpar
-  use mpas_constants
   use mpas_log
 
   use iso_c_binding, only : c_char, c_loc, c_ptr, c_int
@@ -1402,7 +1401,7 @@ contains
 !
 ! !INPUT/OUTPUT PARAMETERS:
 
-    use shr_const_mod, only: SHR_CONST_PI
+    use shr_const_mod, only: SHR_CONST_PI, SHR_CONST_REARTH
 
     implicit none
     integer        , intent(in)    :: lsize
@@ -1530,7 +1529,8 @@ contains
 
       do i = 1, nCellsSolve
         n = n + 1
-        data(n) = areaCell(i) * 0.24635127E-13_RKIND  ! This is the conversion factor to rad^2
+        ! Convert m^2 to rad^2 with the same radius the coupler uses to convert back
+        data(n) = areaCell(i) / SHR_CONST_REARTH**2
       end do
       block_ptr => block_ptr % next
     end do
@@ -1561,7 +1561,7 @@ contains
 !  Set the domain tags (lat, lon, area, mask, frac) on the MOAB mesh for MALI;
 !  same values as the mct domain set by glc_domain_mct
 
-    use shr_const_mod, only: SHR_CONST_PI
+    use shr_const_mod, only: SHR_CONST_PI, SHR_CONST_REARTH
     use iMOAB, only: iMOAB_SetDoubleTagStorage, iMOAB_GetMeshInfo
 
     implicit none
@@ -1635,7 +1635,8 @@ contains
       ! Note: only supporting planar meshes, same as glc_domain_mct
       do i = 1, nCellsSolve
         n = n + 1
-        data(n) = areaCell(i) * 0.24635127E-13_RKIND  ! This is the conversion factor to rad^2
+        ! Convert m^2 to rad^2 with the same radius the coupler uses to convert back
+        data(n) = areaCell(i) / SHR_CONST_REARTH**2
       end do
       block_ptr => block_ptr % next
     end do
@@ -1821,6 +1822,7 @@ contains
   subroutine glc_export_mct(g2x_g, errorCode)
 
    use li_mask
+   use shr_const_mod, only: SHR_CONST_G
 
    !-------------------------------------------------------------------
 
