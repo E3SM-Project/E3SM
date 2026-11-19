@@ -158,7 +158,6 @@
 <config_mom_del2 ocn_grid="u04-oi6to18">0.0</config_mom_del2>
 <config_mom_del2 ocn_grid="u05-oi6to18">0.0</config_mom_del2>
 <config_mom_del2 ocn_grid="MAB45to5rr1">10.0</config_mom_del2>
->>>>>>> f46aa0d197 (Add namelist definitions for subgrid wetting/drying on MAB45to5rr1)
 <config_use_tracer_del2>.false.</config_use_tracer_del2>
 <config_tracer_del2>10.0</config_tracer_del2>
 
@@ -518,7 +517,6 @@
 <config_use_tidal_potential_forcing>.false.</config_use_tidal_potential_forcing>
 <config_use_tidal_potential_forcing ocn_grid="MAB45to5rr1">.true.</config_use_tidal_potential_forcing>
 <config_tidal_potential_reference_time>'0001-01-01_00:00:00'</config_tidal_potential_reference_time>
-<config_tidal_potential_reference_time ocn_grid="MAB45to5rr1">'2011-01-01_01:00:00'</config_tidal_potential_reference_time>
 <config_use_tidal_potential_forcing_M2>.true.</config_use_tidal_potential_forcing_M2>
 <config_use_tidal_potential_forcing_S2>.true.</config_use_tidal_potential_forcing_S2>
 <config_use_tidal_potential_forcing_N2>.true.</config_use_tidal_potential_forcing_N2>

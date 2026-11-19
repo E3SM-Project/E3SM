@@ -52,6 +52,7 @@ def buildnml(case, caseroot, compname):
     run_refcase       = case.get_value("RUN_REFCASE")
     run_refdate       = case.get_value("RUN_REFDATE")
     run_reftod        = case.get_value("RUN_REFTOD")
+    ocn_points_overwrite = case.get_value("MPASO_POINT_STATS_FILE")
     stream_name       = 'streams.ocean'
 
     # Use 'pnetcdf,cdf5' when OCN_PIO_NETCDF_FORMAT requests 64-bit data, else use the standard type
@@ -498,7 +499,10 @@ def buildnml(case, caseroot, compname):
         decomp_prefix = 'partitions/mpas-o.graph.info.'
         ic_date = '20261117'
         ic_prefix = 'mpaso.MAB45to5rr1'
-        point_stats_file = 'pointstats.MAB45to5rr1.20261117.nc'
+        if ocn_points_overwrite:
+            point_stats_file = ocn_points_overwrite
+        else:
+            point_stats_file = 'points.MAB45to5rr1.sandy.20261123.nc'
         topo_wave_drag_file = 'topographicwavedrag.MAB45to5rr1.20261117.nc'
         use_subgrid_wetting_and_drying = True
         use_variable_bottom_drag = True

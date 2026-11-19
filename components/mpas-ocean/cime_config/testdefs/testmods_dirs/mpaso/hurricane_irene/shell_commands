@@ -1,0 +1,3 @@
+./xmlchange RUN_STARTDATE="2011-08-01"
+./xmlchange STOP_N=30
+./xmlchange MPASO_POINT_STATS_FILE="points.MAB45to5rr1.irene.20261123.nc"

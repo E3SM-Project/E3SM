@@ -165,6 +165,16 @@
          that is only available on a limited set of machines/compilers.</desc>
  </entry>
 
+  <entry id="MPASO_POINT_STATS_FILE">
+        <type>char</type>
+        <default_value></default_value>
+        <group>run_component_mpaso</group>
+        <file>env_run.xml</file>
+        <desc>Optional point output locations file (in the MPASO inputdata mesh
+         directory) for the MAB45to5rr1 grid. Empty means use the default set in
+         buildnml. Set by the hurricane_sandy and hurricane_irene testmods.</desc>
+ </entry>
+
   <description>
     <desc compset="_MPASO">mpas ocean default:</desc>
   </description>
