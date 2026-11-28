@@ -37,9 +37,12 @@ program cime_driver
   use cime_comp_mod, only : cime_run
   use cime_comp_mod, only : cime_final
   use cime_comp_mod, only : cime_pre_init2_lb
+  use iMOAB,         only : iMOAB_Finalize
   use seq_comm_mct,  only : logunit
 
   implicit none
+
+  integer :: imoab_ierr
 
   !--------------------------------------------------------------------------
   ! timing variables
@@ -152,6 +155,10 @@ program cime_driver
   !--------------------------------------------------------------------------
   call cime_run()
   call cime_final()
+
+  ! Finalize iMOAB on every rank: frees registered apps and lets MOAB print its
+  ! opt-in MOAB_APPLY_TIMERS report (collective). Timing files are already written.
+  imoab_ierr = iMOAB_Finalize()
 
   !--------------------------------------------------------------------------
   ! Clean-up
