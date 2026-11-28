@@ -4516,6 +4516,7 @@ module li_calving
       integer, dimension(:,:), pointer :: cellsOnCell ! list of cells that neighbor each cell
       integer, dimension(:), pointer :: cellMask
       integer, pointer :: nCells
+      integer, pointer :: nCellsSolve
       integer :: iCell, iNeighbor, jCell, iNeighbor2, kCell
       logical, dimension(:), allocatable :: marineDynMarginMask
       integer :: err_tmp
@@ -4528,6 +4529,7 @@ module li_calving
 
       ! get fields
       call mpas_pool_get_dimension(meshPool, 'nCells', nCells)
+      call mpas_pool_get_dimension(meshPool, 'nCellsSolve', nCellsSolve)
       call mpas_pool_get_array(geometryPool, 'cellMask', cellMask)
       call mpas_pool_get_array(geometryPool, 'thickness', thickness)
       call mpas_pool_get_array(geometryPool, 'bedTopography', bedTopography)
@@ -4612,6 +4614,12 @@ module li_calving
               (damage .ge. damageCalvingThreshold) )
               seedMask = 1
       end where
+      ! Only the owner of a cell decides whether it seeds threshold calving.
+      ! Halo copies of damage and of the margin masks are computed locally and can
+      ! disagree with the owner, and li_flood_fill does no halo update when there are
+      ! no owned seeds anywhere, so locally computed halo seeds would otherwise calve
+      ! this rank's cells next to processor boundaries.
+      seedMask(nCellsSolve+1:) = 0
       deallocate(marineDynMarginMask)
 
       where ( seedMask == 0 .and. &
@@ -4621,6 +4629,8 @@ module li_calving
       end where
 
       call li_flood_fill(domain)
+      ! Make halo copies of the seeds match their owners before calving neighbors.
+      call mpas_dmpar_field_halo_exch(domain, 'seedMask')
 
       ! Remove ice from flood-filled mask, and any neighboring non-dynamic ice
       do iCell = 1, nCells
