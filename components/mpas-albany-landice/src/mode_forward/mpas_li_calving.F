@@ -1618,6 +1618,7 @@ module li_calving
       real (kind=RKIND), pointer :: dtCalvingCFLratio
       integer, dimension(:), pointer :: cellMask
       integer, dimension(:), pointer :: calvingFrontMask
+      integer, dimension(:), pointer :: openOceanMask
       real (kind=RKIND), pointer :: deltat  !< time step (s)
       integer, pointer :: nCells
       integer :: iCell
@@ -1671,6 +1672,7 @@ module li_calving
          call mpas_pool_get_array(geometryPool, 'calvingThicknessFromThreshold', calvingThicknessFromThreshold)
          call mpas_pool_get_array(geometryPool, 'calvingCFLdt', calvingCFLdt)
          call mpas_pool_get_array(geometryPool, 'dtCalvingCFLratio', dtCalvingCFLratio)
+         call mpas_pool_get_array(geometryPool, 'openOceanMask', openOceanMask)
          call mpas_pool_get_array(geometryPool, 'totalRatebasedCalvedVolume', totalRatebasedCalvedVolume)
          call mpas_pool_get_array(geometryPool, 'totalRatebasedUncalvedVolume', totalRatebasedUncalvedVolume)
 
@@ -1761,6 +1763,8 @@ module li_calving
          ! update mask
          call li_calculate_mask(meshPool, velocityPool, geometryPool, err_tmp)
          err = ior(err, err_tmp)
+         call find_open_ocean(domain, openOceanMask, err_tmp)
+         err = ior(err, err_tmp)
 
          ! Now also remove thin floating, dynamic ice (based on chosen thickness threshold) after mask is updated.
 
@@ -1775,7 +1779,7 @@ module li_calving
          ! removing ice backward until all connected too-thin ice has been removed.
          ! Tests of the current implementation show reasonable behavior.
          ! calvingFrontMask must be calculated from the post-calving mask (updated above).
-         call calculate_calving_front_mask(meshPool, geometryPool, calvingFrontMask)
+         call calculate_calving_front_mask(meshPool, geometryPool, calvingFrontMask, openOceanMask)
          if (deltat > 0.0_RKIND) then
             do iCell = 1, nCells
                if (calvingFrontMask(iCell) == 1 .and. thickness(iCell) < config_calving_thickness) then
@@ -1871,6 +1875,7 @@ module li_calving
       real (kind=RKIND), pointer :: dtCalvingCFLratio
       integer, dimension(:), pointer :: cellMask
       integer, dimension(:), pointer :: calvingFrontMask
+      integer, dimension(:), pointer :: openOceanMask
       real (kind=RKIND), pointer :: deltat  !< time step (s)
       real (kind=RKIND), dimension(:), pointer :: dvEdge
       integer, pointer :: nCells
@@ -1912,6 +1917,7 @@ module li_calving
          call mpas_pool_get_array(geometryPool, 'calvingThicknessFromThreshold', calvingThicknessFromThreshold)
          call mpas_pool_get_array(geometryPool, 'calvingCFLdt', calvingCFLdt)
          call mpas_pool_get_array(geometryPool, 'dtCalvingCFLratio', dtCalvingCFLratio)
+         call mpas_pool_get_array(geometryPool, 'openOceanMask', openOceanMask)
          call mpas_pool_get_array(geometryPool, 'totalRatebasedCalvedVolume', totalRatebasedCalvedVolume)
          call mpas_pool_get_array(geometryPool, 'totalRatebasedUncalvedVolume', totalRatebasedUncalvedVolume)
 
@@ -1962,6 +1968,8 @@ module li_calving
          ! update mask
          call li_calculate_mask(meshPool, velocityPool, geometryPool, err_tmp)
          err = ior(err, err_tmp)
+         call find_open_ocean(domain, openOceanMask, err_tmp)
+         err = ior(err, err_tmp)
 
          ! Now also remove thin floating, dynamic ice (based on chosen thickness threshold) after mask is updated.
 
@@ -1976,7 +1984,7 @@ module li_calving
          ! removing ice backward until all connected too-thin ice has been removed.
          ! Tests of the current implementation show reasonable behavior.
          ! calvingFrontMask must be calculated from the post-calving mask (updated above).
-         call calculate_calving_front_mask(meshPool, geometryPool, calvingFrontMask)
+         call calculate_calving_front_mask(meshPool, geometryPool, calvingFrontMask, openOceanMask)
          if (deltat > 0.0_RKIND) then
             do iCell = 1, nCells
                if (calvingFrontMask(iCell) == 1 .and. thickness(iCell) < config_calving_thickness) then
@@ -4913,13 +4921,14 @@ module li_calving
 !> \details Mmake mask for effective calving front.
 !> This is last dynamic floating cell, but also make sure it has a neighbor that is open ocean or thin floating ice.
 !-----------------------------------------------------------------------
-   subroutine calculate_calving_front_mask(meshPool, geometryPool, calvingFrontMask)
+   subroutine calculate_calving_front_mask(meshPool, geometryPool, calvingFrontMask, openOceanMask)
 
       !-----------------------------------------------------------------
       ! input variables
       !-----------------------------------------------------------------
       type (mpas_pool_type), intent(in) :: meshPool !< Input: Mesh pool
       type (mpas_pool_type), intent(in) :: geometryPool !< Input: geometry pool
+      integer, dimension(:), intent(in), optional :: openOceanMask !< Input: mask of open ocean cells
 
       !-----------------------------------------------------------------
       ! input/output variables
@@ -4935,7 +4944,7 @@ module li_calving
       !-----------------------------------------------------------------
       integer, pointer :: nCells
       integer :: iCell, iNeighbor, jCell, jNeighbor, kCell
-      logical :: oceanNeighborCell, oceanNeighborEdge
+      logical :: oceanNeighborCell, oceanNeighborEdge, openOceanNeighbor
       integer, dimension(:), pointer :: nEdgesOnCell ! number of cells that border each cell
       integer, dimension(:,:), pointer :: cellsOnCell ! list of cells that neighbor each cell
       integer, dimension(:,:), pointer :: edgesOnCell ! list of edges that neighbor each cell
@@ -4966,12 +4975,18 @@ module li_calving
                   ! make sure this neighbor is adjacent to open ocean (and not thin floating ice up against the coast)
                   do jNeighbor = 1, nEdgesOnCell(jCell)
                      kCell = cellsOnCell(jNeighbor, jCell)
-                     if (.not. li_mask_is_ice(cellMask(kCell)) .and. bedTopography(kCell) < config_sea_level) then
+                     openOceanNeighbor = .true.
+                     if (present(openOceanMask)) openOceanNeighbor = openOceanMask(kCell) == 1
+                     if (.not. li_mask_is_ice(cellMask(kCell)) .and. bedTopography(kCell) < config_sea_level .and. &
+                         openOceanNeighbor) then
                         oceanNeighborEdge = .true. ! iCell neighbors thin ice that in turn neighbors open ocean
                      endif
                   enddo
                endif
-               if (.not. li_mask_is_ice(cellMask(jCell)) .and. bedTopography(jCell) < config_sea_level) then
+               openOceanNeighbor = .true.
+               if (present(openOceanMask)) openOceanNeighbor = openOceanMask(jCell) == 1
+               if (.not. li_mask_is_ice(cellMask(jCell)) .and. bedTopography(jCell) < config_sea_level .and. &
+                   openOceanNeighbor) then
                   oceanNeighborEdge = .true. ! this is an open ocean neighbor
                endif
                !if (oceanNeighborEdge) then
