@@ -1,6 +1,7 @@
 module prep_ocn_mod
 
   use shr_kind_mod,     only: R8 => SHR_KIND_R8
+  use shr_moab_mod, only: mbDefineDoubleTags, mbSetTagsMember  ! nens-aware tag definitions / sets
   use shr_kind_mod,     only: cs => SHR_KIND_CS
   use shr_kind_mod,     only: cl => SHR_KIND_CL
   use shr_kind_mod,     only: CX => shr_kind_CX, CXX => shr_kind_CXX
@@ -471,7 +472,7 @@ contains
             tagname = trim(seq_flds_a2x_fields)//C_NULL_CHAR
             tagtype = 1 ! dense
             numco = 1 !
-            ierr = iMOAB_DefineTagStorage(mboxid, tagname, tagtype, numco, tagindex )
+            ierr = mbDefineDoubleTags(mboxid, tagname)
             if (ierr .ne. 0) then
                write(logunit,*) subname,' error in defining tags for seq_flds_a2x_fields on OCN cpl'
                call shr_sys_abort(subname//' ERROR in coin defining tags for seq_flds_a2x_fields on OCN cpl')
@@ -770,7 +771,7 @@ contains
             tagtype = 1  ! dense, double
             numco = 1 !  one value per cell / entity
             tagname = trim(seq_flds_i2x_fields)//C_NULL_CHAR
-            ierr = iMOAB_DefineTagStorage(mboxid, tagname, tagtype, numco,  tagindex )
+            ierr = mbDefineDoubleTags(mboxid, tagname)
             if ( ierr == 1 ) then
                call shr_sys_abort( subname//' ERROR: cannot define tags for ice proj to ocn' )
             end if
@@ -835,7 +836,7 @@ contains
             tagname=trim(seq_flds_r2x_fields)//C_NULL_CHAR
             tagtype = 1 ! dense, double
             numco = 1 ! only 1 component DoF per node
-            ierr = iMOAB_DefineTagStorage(mboxid, tagname, tagtype, numco, tagindex )
+            ierr = mbDefineDoubleTags(mboxid, tagname)
             if (ierr .ne. 0) then
                write(logunit,*) subname,' error in defining ' // trim(seq_flds_r2x_fields) // ' tags on coupler side in MOAB, for ocean app'
                call shr_sys_abort(subname//' ERROR in defining MOAB tags ')
@@ -859,7 +860,8 @@ contains
          allocate (tmparray(arrsize)) ! mlsize is the size of local land
          ! do we need to zero out others or just river ?
          tmparray = 0._R8
-         ierr = iMOAB_SetDoubleTagStorage(mboxid, tagname, arrsize , ent_type, tmparray)
+         call mbSetTagsMember(mboxid, tagname, mlsize, ent_type, 0, tmparray)  ! every member
+         ierr = 0
          if (ierr .ne. 0) then
             write(logunit,*) subname,' cant zero out r2x tags on OCN'
             call shr_sys_abort(subname//' cant zero out r2x tags on OCN')

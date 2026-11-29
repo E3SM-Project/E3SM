@@ -69,7 +69,7 @@ module cime_comp_mod
   use seq_comm_mct, only: CPLALLGLCID,CPLALLROFID,CPLALLWAVID,CPLALLESPID
   use seq_comm_mct, only: CPLATMID,CPLLNDID,CPLOCNID,CPLICEID,CPLGLCID,CPLROFID,CPLWAVID,CPLESPID
   use seq_comm_mct, only: IACID, ALLIACID, CPLALLIACID, CPLIACID
-  use seq_comm_mct, only: num_inst_atm, num_inst_lnd, num_inst_rof
+  use seq_comm_mct, only: num_inst_atm, num_inst_lnd, num_inst_rof, nens
   use seq_comm_mct, only: num_inst_ocn, num_inst_ice, num_inst_glc
   use seq_comm_mct, only: num_inst_wav, num_inst_esp
   use seq_comm_mct, only: num_inst_iac
@@ -183,7 +183,7 @@ module cime_comp_mod
   use component_mod,      only: component_init_aream
   use component_mod,      only: component_init_areacor_moab
   use component_mod,      only: component_exch, component_diag
-  use cplcomp_exchange_mod,      only: component_exch_moab
+  use cplcomp_exchange_mod,      only: component_exch_moab, component_exch_moab_all
 
 ! used to send from components to coupler instances
   ! use component_mod,      only: ocn_cpl_moab
@@ -2391,7 +2391,7 @@ contains
                wav(ens1), iac(ens1),                                    &
                fractions_ax(efi), fractions_ix(efi), fractions_lx(efi), &
                fractions_ox(efi), fractions_gx(efi), fractions_rx(efi), &
-               fractions_wx(efi), fractions_zx(efi))
+               fractions_wx(efi), fractions_zx(efi), member=efi)
 
           if (iamroot_CPLID) then
              write(logunit,*) ' '
@@ -2399,7 +2399,7 @@ contains
           endif
 
           call seq_frac_set(infodata, ice(eii), ocn(ens1), &
-               fractions_ax(efi), fractions_ix(efi), fractions_ox(efi))
+               fractions_ax(efi), fractions_ix(efi), fractions_ox(efi), member=efi)
 
        enddo
        if (drv_threading) call seq_comm_setnthreads(nthreads_GLOID)
@@ -2416,6 +2416,27 @@ contains
 
     if (iamin_CPLID) then
        call prep_aoflux_init(infodata)
+    endif
+
+    !----------------------------------------------------------
+    !| MOAB ensembles (nens > 1): phase 1 stops here.
+    !  Component init, per-instance comm graphs, c2x exchange into
+    !  member slots of the coupler vector tags, area corrections,
+    !  fractions and prep_*_init (maps, tag definitions) are
+    !  instance aware.  Ocean albedos, atm/ocn fluxes, merges,
+    !  accumulators, diagnostics and history/restart are not yet
+    !  (phase 2), so stop before they would silently mix members.
+    !----------------------------------------------------------
+
+    if (nens > 1) then
+       if (iamroot_CPLID) then
+          write(logunit,*) ' '
+          write(logunit,'(a,i0,a)') trim(subname)//' MOAB driver ensemble phase 1: nens = ', nens, &
+               ' ; init/exchange/fractions complete, stopping before albedos/fluxes/merges (phase 2)'
+          call shr_sys_flush(logunit)
+       endif
+       call shr_sys_abort(subname//' MOAB driver ensembles (NINST>1): only phase 1 '// &
+            '(init + component exchange) is implemented; see MOAB_ENSEMBLE_VECTOR_TAG_PLAN.md')
     endif
 
     !----------------------------------------------------------
@@ -2560,7 +2581,7 @@ contains
        endif
 
        ! Send atm input data from coupler pes to atm pes
-       call component_exch_moab(atm(1), mbaxid, mphaid, 'x2c', seq_flds_x2a_fields, &
+       call component_exch_moab_all(atm, mbaxid, mphaid, 'x2c', seq_flds_x2a_fields, &
             infodata=infodata, infodata_string='cpl2atm_init')
 
        ! Set atm init phase to 2 for all atm instances on component instance pes
@@ -2577,7 +2598,7 @@ contains
             seq_flds_c2x_fluxes=seq_flds_a2x_fluxes)
 
        ! Send atm output data from atm pes to cpl pes
-       call component_exch_moab(atm(1), mphaid, mbaxid, 'c2x', seq_flds_a2x_fields, &
+       call component_exch_moab_all(atm, mphaid, mbaxid, 'c2x', seq_flds_a2x_fields, &
             infodata=infodata, infodata_string='atm2cpl_init')
 
        if (iamin_CPLID) then
@@ -4204,7 +4225,7 @@ contains
 
     if (iamin_CPLALLATMID .and. atm_prognostic) then
        ! will migrate the tag from coupler pes to component pes, on atm mesh
-       call component_exch_moab(atm(1), mbaxid, mphaid, 'x2c', seq_flds_x2a_fields, &
+       call component_exch_moab_all(atm, mbaxid, mphaid, 'x2c', seq_flds_x2a_fields, &
             infodata=infodata, infodata_string='cpl2atm_run', &
             mpicom_barrier=mpicom_CPLALLATMID, run_barriers=run_barriers, &
             timer_barrier='CPL:C2A_BARRIER', timer_comp_exch='CPL:C2A', &
@@ -4223,7 +4244,7 @@ contains
     !----------------------------------------------------------
     if (iamin_CPLALLATMID) then
        ! will migrate the tag from component pes to coupler pes, on atm mesh
-       call component_exch_moab(atm(1), mphaid, mbaxid, 'c2x', seq_flds_a2x_fields, &
+       call component_exch_moab_all(atm, mphaid, mbaxid, 'c2x', seq_flds_a2x_fields, &
             infodata=infodata, infodata_string='atm2cpl_run', &
             mpicom_barrier=mpicom_CPLALLATMID, run_barriers=run_barriers, &
             timer_barrier='CPL:A2C_BARRIER', timer_comp_exch='CPL:A2C', &
@@ -4296,7 +4317,7 @@ contains
     ! cpl -> ocn
     !----------------------------------------------------
     if (iamin_CPLALLOCNID .and. ocn_prognostic) then
-       call component_exch_moab(ocn(1), mboxid, mpoid, 'x2c', seq_flds_x2o_fields, &
+       call component_exch_moab_all(ocn, mboxid, mpoid, 'x2c', seq_flds_x2o_fields, &
             infodata=infodata, infodata_string='cpl2ocn_run', &
             mpicom_barrier=mpicom_CPLALLOCNID, run_barriers=run_barriers, &
             timer_barrier='CPL:C2O_BARRIER', timer_comp_exch='CPL:C2O', &
@@ -4316,7 +4337,7 @@ contains
     ! ocn -> cpl
     !----------------------------------------------------------
     if (iamin_CPLALLOCNID) then
-       call component_exch_moab(ocn(1), mpoid, mboxid, 'c2x', seq_flds_o2x_fields, &
+       call component_exch_moab_all(ocn, mpoid, mboxid, 'c2x', seq_flds_o2x_fields, &
             infodata=infodata, infodata_string='ocn2cpl_run', &
             mpicom_barrier=mpicom_CPLALLOCNID, run_barriers=run_barriers, &
             timer_barrier='CPL:O2CT_BARRIER', timer_comp_exch='CPL:O2CT', &
@@ -4556,7 +4577,7 @@ contains
     !| cpl -> lnd
     !----------------------------------------------------
     if (iamin_CPLALLLNDID) then
-       call component_exch_moab(lnd(1), mblxid, mlnid, 'x2c', seq_flds_x2l_fields, &
+       call component_exch_moab_all(lnd, mblxid, mlnid, 'x2c', seq_flds_x2l_fields, &
             infodata=infodata, infodata_string='cpl2lnd_run', &
             mpicom_barrier=mpicom_CPLALLLNDID, run_barriers=run_barriers, &
             timer_barrier='CPL:C2L_BARRIER', timer_comp_exch='CPL:C2L', &
@@ -4576,7 +4597,7 @@ contains
     !----------------------------------------------------------
     if (iamin_CPLALLLNDID) then
        ! send from land to coupler,
-       call component_exch_moab(lnd(1), mlnid, mblxid, 'c2x', seq_flds_l2x_fields, &
+       call component_exch_moab_all(lnd, mlnid, mblxid, 'c2x', seq_flds_l2x_fields, &
             infodata=infodata, infodata_string='lnd2cpl_run', &
             mpicom_barrier=mpicom_CPLALLLNDID, run_barriers=run_barriers, &
             timer_barrier='CPL:L2C_BARRIER', timer_comp_exch='CPL:L2C', &
@@ -4670,7 +4691,7 @@ contains
     !| cpl -> glc
     !----------------------------------------------------
     if (iamin_CPLALLGLCID .and. glc_prognostic) then
-       call component_exch_moab(glc(1), mbgxid, mbglid, 'x2c', seq_flds_x2g_fields, &
+       call component_exch_moab_all(glc, mbgxid, mbglid, 'x2c', seq_flds_x2g_fields, &
             infodata=infodata, infodata_string='cpl2glc_run', &
             mpicom_barrier=mpicom_CPLALLGLCID, run_barriers=run_barriers, &
             timer_barrier='CPL:C2G_BARRIER', timer_comp_exch='CPL:C2G', &
@@ -4710,7 +4731,7 @@ contains
     ! glc -> cpl
     !----------------------------------------------------------
     if (iamin_CPLALLGLCID) then
-       call component_exch_moab(glc(1), mbglid, mbgxid, 'c2x', seq_flds_g2x_fields, &
+       call component_exch_moab_all(glc, mbglid, mbgxid, 'c2x', seq_flds_g2x_fields, &
             infodata=infodata, infodata_string='glc2cpl_run', &
             mpicom_barrier=mpicom_CPLALLGLCID, run_barriers=run_barriers, &
             timer_barrier='CPL:G2C_BARRIER', timer_comp_exch='CPL:G2C', &
@@ -4773,7 +4794,7 @@ contains
     ! cpl -> rof
     !----------------------------------------------------
     if (iamin_CPLALLROFID .and. rof_prognostic) then
-       call component_exch_moab(rof(1), mbrxid, mrofid, 'x2c', seq_flds_x2r_fields, &
+       call component_exch_moab_all(rof, mbrxid, mrofid, 'x2c', seq_flds_x2r_fields, &
             infodata=infodata, infodata_string='cpl2rof_run', &
             mpicom_barrier=mpicom_CPLALLLNDID, run_barriers=run_barriers, &
             timer_barrier='CPL:C2R_BARRIER', timer_comp_exch='CPL:C2R', &
@@ -4792,7 +4813,7 @@ contains
     ! rof -> cpl
     !----------------------------------------------------------
     if (iamin_CPLALLROFID) then
-       call component_exch_moab(rof(1), mrofid, mbrxid, 'c2x', seq_flds_r2x_fields, &
+       call component_exch_moab_all(rof, mrofid, mbrxid, 'c2x', seq_flds_r2x_fields, &
             infodata=infodata, infodata_string='rof2cpl_run', &
             mpicom_barrier=mpicom_CPLALLROFID, run_barriers=run_barriers, &
             timer_barrier='CPL:R2C_BARRIER', timer_comp_exch='CPL:R2C', &
@@ -4865,7 +4886,7 @@ contains
     ! cpl -> ice
     !----------------------------------------------------
     if (iamin_CPLALLICEID .and. ice_prognostic) then
-       call component_exch_moab(ice(1), mbixid, mpsiid, 'x2c', seq_flds_x2i_fields, &
+       call component_exch_moab_all(ice, mbixid, mpsiid, 'x2c', seq_flds_x2i_fields, &
             infodata=infodata, infodata_string='cpl2ice_run', &
             mpicom_barrier=mpicom_CPLALLICEID, run_barriers=run_barriers, &
             timer_barrier='CPL:C2I_BARRIER', timer_comp_exch='CPL:C2I', &
@@ -4885,7 +4906,7 @@ contains
     use seq_flds_mod , only : seq_flds_i2x_fields
     use seq_comm_mct , only : mpsiid, mbixid !
     if (iamin_CPLALLICEID) then
-       call component_exch_moab(ice(1), mpsiid, mbixid, 'c2x', seq_flds_i2x_fields, &
+       call component_exch_moab_all(ice, mpsiid, mbixid, 'c2x', seq_flds_i2x_fields, &
             infodata=infodata, infodata_string='ice2cpl_run', &
             mpicom_barrier=mpicom_CPLALLICEID, run_barriers=run_barriers, &
             timer_barrier='CPL:I2C_BARRIER', timer_comp_exch='CPL:I2C', &
@@ -4991,7 +5012,8 @@ contains
 
        do efi = 1,num_inst_frc
           eii = mod((efi-1),num_inst_ice) + 1
-          call seq_frac_set(infodata, ice(eii), ocn(1), fractions_ax(efi), fractions_ix(efi), fractions_ox(efi))
+          call seq_frac_set(infodata, ice(eii), ocn(1), fractions_ax(efi), fractions_ix(efi), fractions_ox(efi), &
+               member=efi)
        enddo
        call t_drvstopf  ('CPL:fracset_fracset')
 

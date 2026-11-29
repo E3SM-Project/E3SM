@@ -12,6 +12,7 @@ module map_glc2lnd_mod
 
 #include "shr_assert.h"
   use seq_comm_mct, only : logunit
+  use shr_moab_mod, only: mbDefineDoubleTags  ! dense double tags, nens components for data fields
   use shr_kind_mod, only : r8 => shr_kind_r8
   use shr_kind_mod, only : cxx => SHR_KIND_CXX
   use glc_elevclass_mod, only : glc_get_num_elevation_classes, glc_get_elevation_class, &
@@ -337,17 +338,17 @@ contains
     numco = 1
 
     tagname = trim(seq_flds_x2l_fields_from_glc)//C_NULL_CHAR
-    ierr = iMOAB_DefineTagStorage(glc_mbid, tagname, tagtype, numco, tagindex)
+    ierr = mbDefineDoubleTags(glc_mbid, tagname)
     if (ierr .ne. 0) then
        call shr_sys_abort(subname//' ERROR defining glc per-EC staging tags on the glc mesh')
     endif
 
     tagname = scratch_icemask_num//C_NULL_CHAR
-    ierr = iMOAB_DefineTagStorage(glc_mbid, tagname, tagtype, numco, tagindex)
+    ierr = mbDefineDoubleTags(glc_mbid, tagname)
     if (ierr .ne. 0) then
        call shr_sys_abort(subname//' ERROR defining '//scratch_icemask_num//' on the glc mesh')
     endif
-    ierr = iMOAB_DefineTagStorage(lnd_mbid, tagname, tagtype, numco, tagindex)
+    ierr = mbDefineDoubleTags(lnd_mbid, tagname)
     if (ierr .ne. 0) then
        call shr_sys_abort(subname//' ERROR defining '//scratch_icemask_num//' on the land mesh')
     endif

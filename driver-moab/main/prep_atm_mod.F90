@@ -1,6 +1,7 @@
 module prep_atm_mod
 
   use shr_kind_mod,     only: r8 => SHR_KIND_R8
+  use shr_moab_mod, only: mbDefineDoubleTags  ! dense double tags, nens components for data fields
   use shr_kind_mod,     only: cs => SHR_KIND_CS
   use shr_kind_mod,     only: cl => SHR_KIND_CL
   use shr_kind_mod,     only: CX => shr_kind_CX, CXX => shr_kind_CXX
@@ -294,7 +295,7 @@ contains
             tagname = trim(seq_flds_o2x_fields)//C_NULL_CHAR
             tagtype = 1 ! dense
             numco = 1 !
-            ierr = iMOAB_DefineTagStorage(mbaxid, tagname, tagtype, numco,  tagindex )
+            ierr = mbDefineDoubleTags(mbaxid, tagname)
             if (ierr .ne. 0) then
                write(logunit,*) subname,' error in defining tags for seq_flds_o2x_fields'
                call shr_sys_abort(subname//' ERROR in coin defining tags for seq_flds_o2x_fields')
@@ -549,7 +550,7 @@ contains
       tagname = trim(seq_flds_i2x_fields)//C_NULL_CHAR
       tagtype = 1 ! dense
       numco = 1 !
-      ierr = iMOAB_DefineTagStorage(mbaxid, tagname, tagtype, numco,  tagindex )
+      ierr = mbDefineDoubleTags(mbaxid, tagname)
       if (ierr .ne. 0) then
          write(logunit,*) subname,' error in defining tags for seq_flds_i2x_fields'
          call shr_sys_abort(subname//' ERROR in coin defining tags for seq_flds_i2x_fields')
@@ -799,7 +800,7 @@ contains
          tagname = trim(seq_flds_l2x_fields)//C_NULL_CHAR
          tagtype = 1 ! dense
          numco = 1 !
-         ierr = iMOAB_DefineTagStorage(mbaxid, tagname, tagtype, numco,  tagindex )
+         ierr = mbDefineDoubleTags(mbaxid, tagname)
          if (ierr .ne. 0) then
             write(logunit,*) subname,' error in defining tags for seq_flds_l2x_fields'
             call shr_sys_abort(subname//' ERROR in coin defining tags for seq_flds_l2x_fields')

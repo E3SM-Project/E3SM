@@ -2,6 +2,7 @@ module prep_glc_mod
 
 #include "shr_assert.h"
   use shr_kind_mod    , only: r8 => SHR_KIND_R8
+  use shr_moab_mod, only: mbDefineDoubleTags  ! dense double tags, nens components for data fields
   use shr_kind_mod    , only: cl => SHR_KIND_CL
   use shr_kind_mod    , only: CXX => SHR_KIND_CXX
   use shr_sys_mod     , only: shr_sys_abort, shr_sys_flush
@@ -349,7 +350,7 @@ contains
              tagtype = 1  ! dense, double
              numco = 1
              tagname = trim(seq_flds_l2x_fields_to_glc)//C_NULL_CHAR
-             ierr = iMOAB_DefineTagStorage(mbgxid, tagname, tagtype, numco, tagindex )
+             ierr = mbDefineDoubleTags(mbgxid, tagname)
              if (ierr .ne. 0) then
                 call shr_sys_abort(subname//' ERROR defining lnd per-EC tags on the glc mesh')
              endif

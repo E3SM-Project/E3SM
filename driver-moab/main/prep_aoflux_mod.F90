@@ -1,6 +1,7 @@
 module prep_aoflux_mod
 
   use shr_kind_mod,     only: r8 => SHR_KIND_R8
+  use shr_moab_mod, only: mbDefineDoubleTags, mbSetTagsMember  ! nens-aware tag definitions / sets
   use shr_kind_mod,     only: cs => SHR_KIND_CS
   use shr_kind_mod,     only: cl => SHR_KIND_CL
   use shr_kind_mod,     only: CXX => SHR_KIND_CXX
@@ -146,7 +147,7 @@ contains
        tagname = trim(seq_flds_xao_fields)//":norm8wt"//C_NULL_CHAR
        tagtype = 1 ! dense, double
        numco = 1
-       ierr = iMOAB_DefineTagStorage(mbofxid, tagname, tagtype, numco, tagindex )
+       ierr = mbDefineDoubleTags(mbofxid, tagname)
        if (ierr .ne. 0) then
           write(logunit,*) subname,' error in defining tags on ocn phys mesh on cpl '
           call shr_sys_abort(subname//' ERROR in defining tags on ocn phys mesh on cpl')
@@ -164,7 +165,9 @@ contains
        allocate(tagValues(arrSize) )
        ent_type = mbGetEntityType(mbofxid)
        tagValues = 0._r8
-       ierr = iMOAB_SetDoubleTagStorage ( mbofxid, tagname, arrSize , ent_type, tagValues)
+       ! zero every ensemble member (nens = 1: one plain set, as before)
+       call mbSetTagsMember(mbofxid, tagname, arrSize/size_list, ent_type, 0, tagValues)
+       ierr = 0
        deallocate(tagValues)
        if (ierr .ne. 0) then
          write(logunit,*) subname,' error in zeroing out xao_fields  '
@@ -191,7 +194,7 @@ contains
        tagname = trim(seq_flds_xao_fields)//C_NULL_CHAR
        tagtype = 1 ! dense, double
        numco = 1
-       ierr = iMOAB_DefineTagStorage(mbaxid, tagname, tagtype, numco, tagindex )
+       ierr = mbDefineDoubleTags(mbaxid, tagname)
        if (ierr .ne. 0) then
           write(logunit,*) subname,' error in defining tags on atm phys mesh on cpl '
           call shr_sys_abort(subname//' ERROR in defining tags on atm phys mesh on cpl')
@@ -214,7 +217,8 @@ contains
        allocate(tagValues(arrSize) )
        
        tagValues = 0._r8
-       ierr = iMOAB_SetDoubleTagStorage ( mbaxid, tagname, arrSize , ent_type, tagValues)
+       call mbSetTagsMember(mbaxid, tagname, arrSize/size_list, ent_type, 0, tagValues)
+       ierr = 0
        deallocate(tagValues)
        if (ierr .ne. 0) then
          write(logunit,*) subname,' error in zeroing out xao_fields  '

@@ -1,6 +1,7 @@
 module prep_ice_mod
 
   use shr_kind_mod    , only: r8 => SHR_KIND_R8
+  use shr_moab_mod, only: mbDefineDoubleTags  ! dense double tags, nens components for data fields
   use shr_kind_mod    , only: cs => SHR_KIND_CS
   use shr_kind_mod    , only: cl => SHR_KIND_CL
   use shr_sys_mod     , only: shr_sys_abort, shr_sys_flush
@@ -251,7 +252,7 @@ contains
             tagtype = 1  ! dense, double
             numco = 1 !  one value per cell / entity
             tagname = trim(seq_flds_o2x_fields)//C_NULL_CHAR
-            ierr = iMOAB_DefineTagStorage(mbixid, tagname, tagtype, numco,  tagindex )
+            ierr = mbDefineDoubleTags(mbixid, tagname)
             if ( ierr == 1 ) then
                call shr_sys_abort( subname//' ERROR: cannot define tags for ice proj to ocn' )
             end if

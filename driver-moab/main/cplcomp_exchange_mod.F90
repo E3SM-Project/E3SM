@@ -35,6 +35,8 @@ module cplcomp_exchange_mod
   use seq_comm_mct, only : mrofid, mbrxid  ! iMOAB id of moab rof app on comp pes and on coupler too
   use seq_comm_mct, only : mbglid, mbgxid  ! iMOAB id of moab glc app on comp pes and on coupler too
   use shr_mpi_mod,  only: shr_mpi_max
+  use seq_comm_mct, only : nens   ! ensemble width: components per coupler data tag
+  use shr_moab_mod, only : mbSetTagsMember  ! write one / every ensemble member of coupler tags
   ! use dimensions_mod, only : np     ! for atmosphere
   use iso_c_binding
 
@@ -50,6 +52,7 @@ module cplcomp_exchange_mod
   public :: cplcomp_moab_Init       ! called to migrate MOAB mesh from
                                     !   component pes to coupler pes
   public :: component_exch_moab
+  public :: component_exch_moab_all  ! component_exch_moab over all instances of a component
   public :: seq_mctext_avCreate
   !--------------------------------------------------------------------------
   ! Private interfaces
@@ -789,7 +792,9 @@ if (single_column .and. .not. scm_multcols) then
               endif
               allocate(tagValues(arrsize))
               tagValues = 0.0_r8
-              ierr = iMOAB_SetDoubleTagStorage ( mblxid, trim(newlist)//C_NULL_CHAR, arrsize, ent_type, tagValues)
+              ! every ensemble member (nens = 1: one plain set, as before)
+              call mbSetTagsMember(mblxid, trim(newlist), arrsize/nfields, ent_type, 0, tagValues)
+              ierr = 0
               if (ierr .ne. 0) then
                  write(logunit,*) subname,' error in zeroing Flrr tags on land', ierr
                  call shr_sys_abort(subname//' ERROR in zeroing Flrr tags land')
@@ -1233,7 +1238,111 @@ if (single_column .and. .not. scm_multcols) then
 
   end subroutine cplcomp_moab_init_rof
 
-   subroutine cplcomp_moab_Init(infodata,comp)
+   subroutine cplcomp_moab_set_member_ids(comp, member, subname)
+      ! On this instance's component tasks, mark its MOAB applications as ensemble member
+      ! `member` (0-based). Must run before the comm graphs to the coupler are built.
+      use iMOAB, only: iMOAB_SetEnsembleMemberId
+      type(component_type), intent(in) :: comp
+      integer,              intent(in) :: member
+      character(len=*),     intent(in) :: subname
+      integer :: ierr, m, apps(2), k
+
+      apps = -1
+      select case (comp%oneletterid)
+      case ('a')
+         apps(1) = mphaid
+         apps(2) = mhpgid   ! the pg mesh is what migrates to the coupler
+      case ('o')
+         apps(1) = mpoid
+      case ('l')
+         apps(1) = mlnid
+      case ('i')
+         apps(1) = MPSIID
+      case ('r')
+         apps(1) = mrofid
+      case ('g')
+         apps(1) = mbglid
+      end select
+      if (.not. comp%iamin_compid) return
+      m = member
+      do k = 1, 2
+         if (apps(k) < 0) cycle
+         ierr = iMOAB_SetEnsembleMemberId(apps(k), m)
+         if (ierr /= 0) call shr_sys_abort(subname//' ERROR setting ensemble member id for '//comp%ntype)
+      enddo
+   end subroutine cplcomp_moab_set_member_ids
+
+   subroutine cplcomp_moab_attach_instance(comp, id_old, id_join, mpicom_join, subname)
+      ! Instance 2..N of a component: the coupler mesh, its tags and the domain fields come from
+      ! instance 1. Build the communication graph between this instance's component application
+      ! and the existing coupler application by GLOBAL_ID, and record the component-side ids.
+      use iMOAB,        only: iMOAB_GetMeshInfo
+      use shr_moab_mod, only: mbGetEntityType
+      type(component_type), intent(inout) :: comp
+      integer,              intent(in)    :: id_old, id_join, mpicom_join
+      character(len=*),     intent(in)    :: subname
+      integer :: comp_app, cpl_app, src_ctx, mpigrp_cplid, mpigrp_old, ierr
+      integer :: nvert(3), nvise(3), nbl(3), nsurf(3), nvisBC(3)
+      integer :: loc(2), glob(2)
+
+      src_ctx = id_old
+      select case (comp%oneletterid)
+      case ('a')
+         comp_app = mphaid
+         cpl_app  = mbaxid
+         src_ctx  = cplcomp_moab_atm_phys_cid(id_old)  ! data moves on the physics grid
+      case ('o')
+         comp_app = mpoid
+         cpl_app  = mboxid
+      case ('l')
+         comp_app = mlnid
+         cpl_app  = mblxid
+      case ('i')
+         comp_app = MPSIID
+         cpl_app  = mbixid
+      case ('r')
+         comp_app = mrofid
+         cpl_app  = mbrxid
+      case ('g')
+         comp_app = mbglid
+         cpl_app  = mbgxid
+      case default
+         return
+      end select
+      if (mb_scm_atm .or. mb_scm_ocn .or. mb_scm_ice .or. mb_scm_land) &
+         call shr_sys_abort(subname//' ERROR: single-column / DP cases are not supported with NINST>1')
+
+      ! Does each side carry cells or a point cloud? Each side knows its own; share over the
+      ! joint communicator (0: not on these tasks, 1: points, 2: cells).
+      loc = 0
+      if (comp_app >= 0) then
+         ierr = iMOAB_GetMeshInfo(comp_app, nvert, nvise, nbl, nsurf, nvisBC)
+         if (ierr /= 0) call shr_sys_abort(subname//' ERROR getting mesh info for '//comp%ntype)
+         comp%mbApCCid = comp_app
+         if (nvise(1) > 0) then
+            comp%mbGridType = 1
+            comp%mblsize    = nvise(1)
+         else
+            comp%mbGridType = 0
+            comp%mblsize    = nvert(1)
+         endif
+         loc(1) = comp%mbGridType + 1
+      endif
+      if (cpl_app >= 0) loc(2) = mbGetEntityType(cpl_app) + 1
+      call MPI_Allreduce(loc, glob, 2, MPI_INTEGER, MPI_MAX, mpicom_join, ierr)
+      if (ierr /= 0) call shr_sys_abort(subname//' ERROR in MPI_Allreduce')
+      ! no MOAB application on one side (e.g. a stub component): nothing to attach
+      if (glob(1) == 0 .or. glob(2) == 0) return
+
+      call seq_comm_getinfo(cplid,  mpigrp=mpigrp_cplid)
+      call seq_comm_getinfo(id_old, mpigrp=mpigrp_old)
+      call cplcomp_moab_compute_comm_graph(comp_app, cpl_app, mpicom_join, mpigrp_old, mpigrp_cplid, &
+           glob(1) == 2, glob(2) == 2, src_ctx, id_join, subname, 'attach instance of '//comp%ntype)
+      if (seq_comm_iamroot(CPLID)) &
+         write(logunit,*) trim(subname), ' attached ', comp%ntype, ' instance (comp id ', id_old, ') to the coupler mesh'
+   end subroutine cplcomp_moab_attach_instance
+
+   subroutine cplcomp_moab_Init(infodata,comp,eci)
 
       ! This routine initializes iMOAB applications for each component,
       !  dispatching to component-specific helpers for mesh migration,
@@ -1246,6 +1355,7 @@ if (single_column .and. .not. scm_multcols) then
       !
       type(seq_infodata_type) ,  intent(in) :: infodata
       type(component_type), intent(inout) :: comp
+      integer, intent(in), optional :: eci   ! instance (ensemble member) index, 1-based; default 1
 
       !
       ! Local Variables
@@ -1260,6 +1370,7 @@ if (single_column .and. .not. scm_multcols) then
       character(len=*),parameter :: subname = "(cplcomp_moab_Init) "
 
       integer                  :: maxMH, maxMPO, maxMLID, maxMSID, maxMRID, maxMGID
+      integer                  :: inst
       integer                  :: partMethod
       logical                  :: dead_comps
 
@@ -1288,6 +1399,19 @@ if (single_column .and. .not. scm_multcols) then
 
       call seq_infodata_GetData(infodata,dead_comps=dead_comps)
       mb_dead_comps = dead_comps
+
+      inst = 1
+      if (present(eci)) inst = eci
+      ! With an ensemble, this instance's component applications are member inst-1; the coupler
+      ! applications (moab_register_app) hold all members. Set before any graph is built, so the
+      ! graphs record which member is at their other end and plain tag transfers move it.
+      if (nens > 1) call cplcomp_moab_set_member_ids(comp, inst - 1, subname)
+
+      ! Instances 2..N share the coupler mesh of instance 1: only attach to it.
+      if (inst > 1) then
+         call cplcomp_moab_attach_instance(comp, id_old, id_join, mpicom_join, subname)
+         return
+      endif
 
 !!!!!!!!!!!!!!!! ATMOSPHERE
       if ( comp%oneletterid == 'a' .and. maxMH /= -1) then
@@ -1373,6 +1497,59 @@ if (single_column .and. .not. scm_multcols) then
   !   - Debug output writes mesh files when MOABDEBUG is defined
   !
   !===============================================================================
+  subroutine component_exch_moab_all(comp, mbAPPid1, mbAppid2, direction, fields, context_exch, &
+       infodata, infodata_string, mpicom_barrier, run_barriers, &
+       timer_barrier, timer_comp_exch, timer_map_exch, timer_infodata_exch)
+    ! component_exch_moab for every instance of a component. Each instance moves over its own
+    ! comm graph; with an ensemble the coupler side picks that instance's member (slot) of its
+    ! multi-component tags from the member ids. Infodata goes through instance 1 only, as in
+    ! driver-mct's component_exch.
+    use seq_infodata_mod, only: seq_infodata_type
+    use shr_moab_mod,     only: mbGetnCells, mbGetEntityType, mbGetTagsMember, mbSetTagsMember, mb_count_tags
+    type(component_type)     , intent(in)              :: comp(:)
+    integer                  , intent(in)              :: mbAPPid1, mbAppid2
+    character(len=*)         , intent(in)              :: direction
+    character(len=*)         , intent(in)              :: fields
+    character(len=*)         , intent(in), optional    :: context_exch
+    type(seq_infodata_type)  , intent(inout), optional :: infodata
+    character(len=*)         , intent(in), optional    :: infodata_string
+    integer                  , intent(in), optional    :: mpicom_barrier
+    logical                  , intent(in), optional    :: run_barriers
+    character(len=*)         , intent(in), optional    :: timer_barrier
+    character(len=*)         , intent(in), optional    :: timer_comp_exch
+    character(len=*)         , intent(in), optional    :: timer_map_exch
+    character(len=*)         , intent(in), optional    :: timer_infodata_exch
+    integer :: eci, n, ent, nf
+    real(R8), allocatable :: vals(:)
+
+    do eci = 1, size(comp)
+       if (eci == 1) then
+          call component_exch_moab(comp(eci), mbAPPid1, mbAppid2, direction, fields, context_exch, &
+               infodata, infodata_string, mpicom_barrier, run_barriers, &
+               timer_barrier, timer_comp_exch, timer_map_exch, timer_infodata_exch)
+       else
+          call component_exch_moab(comp(eci), mbAPPid1, mbAppid2, direction, fields, context_exch, &
+               mpicom_barrier=mpicom_barrier, run_barriers=run_barriers, &
+               timer_barrier=timer_barrier, timer_comp_exch=timer_comp_exch, timer_map_exch=timer_map_exch)
+       endif
+    enddo
+
+    ! A component with a single instance in an ensemble fills member 1 only: copy it to every
+    ! member, so all members downstream see this component's fields (driver-mct's mod(...)
+    ! instance pairing). Scalar (domain) tags are written once.
+    if (direction == 'c2x' .and. size(comp) == 1 .and. nens > 1 .and. mbAppid2 >= 0) then
+       n   = mbGetnCells(mbAppid2)
+       ent = mbGetEntityType(mbAppid2)
+       nf  = mb_count_tags(fields)
+       if (n > 0) then
+          allocate(vals(n*nf))
+          call mbGetTagsMember(mbAppid2, fields, n, ent, 1, vals)
+          call mbSetTagsMember(mbAppid2, fields, n, ent, 0, vals)
+          deallocate(vals)
+       endif
+    endif
+  end subroutine component_exch_moab_all
+
   subroutine component_exch_moab(comp, mbAPPid1, mbAppid2, direction, fields, context_exch, &
        infodata, infodata_string, mpicom_barrier, run_barriers, &
        timer_barrier, timer_comp_exch, timer_map_exch, timer_infodata_exch)

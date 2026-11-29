@@ -2,6 +2,7 @@ module prep_rof_mod
 
 #include "shr_assert.h"
   use shr_kind_mod,     only: R8 => SHR_KIND_R8
+  use shr_moab_mod, only: mbDefineDoubleTags  ! dense double tags, nens components for data fields
   use shr_kind_mod,     only: cs => SHR_KIND_CS
   use shr_kind_mod,     only: cl => SHR_KIND_CL
   use shr_kind_mod,     only: cxx => SHR_KIND_CXX
@@ -336,7 +337,7 @@ contains
             tagname = trim(seq_flds_l2x_fluxes_to_rof)//C_NULL_CHAR
             tagtype = 1 ! dense
             numco = 1 !
-            ierr = iMOAB_DefineTagStorage(mbrxid, tagname, tagtype, numco,  tagindex )
+            ierr = mbDefineDoubleTags(mbrxid, tagname)
             if (ierr .ne. 0) then
                write(logunit,*) subname,' error in defining tags for seq_flds_a2x_fields on rof cpl'
                call shr_sys_abort(subname//' ERROR in  defining tags for seq_flds_a2x_fields on rof cpl')
@@ -571,7 +572,7 @@ contains
             tagname = trim(seq_flds_a2x_fields_to_rof)//':norm8wt'//C_NULL_CHAR
             tagtype = 1 ! dense
             numco = 1 !
-            ierr = iMOAB_DefineTagStorage(mbrxid, tagname, tagtype, numco,  tagindex )
+            ierr = mbDefineDoubleTags(mbrxid, tagname)
             if (ierr .ne. 0) then
                write(logunit,*) subname,' error in defining tags for seq_flds_a2x_fields_to_rof on ROF cpl'
                call shr_sys_abort(subname//' ERROR in  defining tags for seq_flds_a2x_fields_to_rof on ROF cpl')
@@ -836,7 +837,7 @@ contains
             tagname = trim(seq_flds_o2x_fields_to_rof)//C_NULL_CHAR
             tagtype = 1 ! dense
             numco = 1 !
-            ierr = iMOAB_DefineTagStorage(mbrxid, tagname, tagtype, numco, tagindex )
+            ierr = mbDefineDoubleTags(mbrxid, tagname)
             if (ierr .ne. 0) then
                write(logunit,*) subname,' error in defining tags for seq_flds_o2x_fields_to_rof on rof cpl'
                call shr_sys_abort(subname//' ERROR in  defining tags for seq_flds_o2x_fields_to_rof on rof cpl')

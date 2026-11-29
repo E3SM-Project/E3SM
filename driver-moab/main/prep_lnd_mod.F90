@@ -1,6 +1,7 @@
 module prep_lnd_mod
 
   use shr_kind_mod    , only: R8 => SHR_KIND_R8
+  use shr_moab_mod, only: mbDefineDoubleTags, mbSetTagsMember  ! nens-aware tag definitions / sets
   use shr_kind_mod    , only: cs => SHR_KIND_CS
   use shr_kind_mod    , only: cl => SHR_KIND_CL
   use shr_kind_mod    , only: cxx => SHR_KIND_CXX
@@ -417,7 +418,7 @@ contains
             tagname = trim(seq_flds_r2x_fields)//C_NULL_CHAR
             tagtype = 1 ! dense
             numco = 1 !
-            ierr = iMOAB_DefineTagStorage(mblxid, tagname, tagtype, numco,  tagindex )
+            ierr = mbDefineDoubleTags(mblxid, tagname)
             if (ierr .ne. 0) then
                write(logunit,*) subname,' error in defining tags for seq_flds_r2x_fields on lnd cpl'
                call shr_sys_abort(subname//' ERROR in  defining tags for seq_flds_r2x_fields on lnd cpl')
@@ -444,7 +445,8 @@ contains
             allocate (tmparray(arrsize)) ! mlsize is the size of local land
             ! do we need to zero out others or just river ?
             tmparray = 0._R8
-            ierr = iMOAB_SetDoubleTagStorage(mblxid, tagname, arrsize , ent_type, tmparray)
+            call mbSetTagsMember(mblxid, tagname, mlsize, ent_type, 0, tmparray)  ! every member
+            ierr = 0
             if (ierr .ne. 0) then
                write(logunit,*) subname,' cant zero out r2x tags on land'
                call shr_sys_abort(subname//' cant zero out r2x tags on land')
@@ -680,7 +682,7 @@ contains
             tagtype = 1  ! dense, double
             numco = 1 !  one value per vertex / entity
             tagname = trim(seq_flds_a2x_fields)//C_NULL_CHAR
-            ierr = iMOAB_DefineTagStorage(mblxid, tagname, tagtype, numco,  tagindex )
+            ierr = mbDefineDoubleTags(mblxid, tagname)
             if ( ierr > 0) then
                 call shr_sys_abort(subname//' fail to define seq_flds_a2x_fields for lnd x moab mesh ')
             endif

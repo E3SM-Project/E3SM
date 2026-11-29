@@ -18,7 +18,10 @@ module cplcomp_moab_helpers_mod
 contains
 
   subroutine moab_register_app(appname, mpicom, id_join, appid, subctx)
-    use iMOAB, only: iMOAB_RegisterApplication
+    ! Registers a coupler-side application. With an ensemble (nens > 1) it holds every member
+    ! as multi-component tags: mark it iMOAB_ENSEMBLE_ALL before any comm graph is built.
+    use iMOAB, only: iMOAB_RegisterApplication, iMOAB_SetEnsembleMemberId, iMOAB_ENSEMBLE_ALL
+    use seq_comm_mct, only: nens
 
     character(len=*), intent(in) :: appname
     integer, intent(in) :: mpicom
@@ -28,9 +31,16 @@ contains
 
     integer :: ierr
 
+    integer :: all_members
+
     ierr = iMOAB_RegisterApplication(trim(appname)//C_NULL_CHAR, mpicom, id_join, appid)
     if (ierr /= 0) then
       call shr_sys_abort(trim(subctx)//' ERROR cannot register app '//trim(appname))
+    end if
+    if (nens > 1) then
+      all_members = iMOAB_ENSEMBLE_ALL
+      ierr = iMOAB_SetEnsembleMemberId(appid, all_members)
+      if (ierr /= 0) call shr_sys_abort(trim(subctx)//' ERROR marking '//trim(appname)//' as all-members')
     end if
   end subroutine moab_register_app
 
@@ -57,23 +67,17 @@ contains
   end subroutine moab_define_global_id_tag
 
   subroutine moab_define_double_tag(appid, tagname_in, subctx)
-    use iMOAB, only: iMOAB_DefineTagStorage
+    ! Dense double tags; data fields get one component per ensemble member (nens),
+    ! domain fields stay scalar (see shr_moab_mod::mbDefineDoubleTags).
+    use shr_moab_mod, only: mbDefineDoubleTags
 
     integer, intent(in) :: appid
     character(len=*), intent(in) :: tagname_in
     character(len=*), intent(in) :: subctx
 
     integer :: ierr
-    integer :: tagindex
-    integer :: tagtype
-    integer :: numco
-    character(CXX) :: tagname
 
-    tagtype = 1
-    numco = 1
-    tagname = trim(tagname_in)//C_NULL_CHAR
-
-    ierr = iMOAB_DefineTagStorage(appid, tagname, tagtype, numco, tagindex)
+    ierr = mbDefineDoubleTags(appid, trim(tagname_in))
     if (ierr /= 0) then
       call shr_sys_abort(trim(subctx)//' ERROR defining tag '//trim(tagname_in))
     end if

@@ -94,6 +94,10 @@ module seq_comm_mct
        num_inst_esp + 1
 
   integer, public :: num_inst_min, num_inst_max
+  ! Ensemble width on the coupler: every MOAB data tag on a coupler application holds this
+  ! many components, one per member (instance). 1 for single-instance runs, which keeps all
+  ! coupler tags scalar exactly as before.
+  integer, public :: nens = 1
   integer, public :: num_inst_xao    ! for xao flux
   integer, public :: num_inst_frc    ! for fractions
   integer, public :: num_inst_driver = 1
@@ -523,6 +527,8 @@ contains
     if (num_inst_iac /= num_inst_min .and. num_inst_iac /= num_inst_max) error_state = .true.
     if (num_inst_esp /= num_inst_min .and. num_inst_esp /= num_inst_max) error_state = .true.
 
+    nens = num_inst_max
+
     if (error_state) then
        write(logunit,*) trim(subname),' ERROR: num_inst inconsistent'
        write(logunit,*) num_inst_atm, num_inst_lnd, num_inst_ocn,&
@@ -821,6 +827,10 @@ contains
           comp_inst_tasks = comp_ntasks / num_inst_comp
           droot = (comp_inst_tasks * comp_pestride)
        elseif (trim(comp_layout) == trim(layout_sequential)) then
+          ! All instances on the same tasks would register the same MOAB application name
+          ! on one process and share the component-side MOAB ids; not supported here.
+          if (num_inst_comp > 1) call shr_sys_abort(subname//' ERROR: driver-moab does not support '// &
+               'NINST_LAYOUT=sequential with NINST>1 for component '//trim(name))
           comp_inst_tasks = comp_ntasks
           droot = 0
        else

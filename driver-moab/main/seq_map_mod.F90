@@ -12,6 +12,7 @@ module seq_map_mod
   !---------------------------------------------------------------------
 
   use shr_kind_mod      ,only: R8 => SHR_KIND_R8, IN=>SHR_KIND_IN
+  use shr_moab_mod, only: mbDefineDoubleTags  ! dense double tags, nens components for data fields
   use shr_kind_mod      ,only: CL => SHR_KIND_CL, CX => SHR_KIND_CX, CXX => SHR_KIND_CXX
   use shr_sys_mod
   use shr_const_mod
@@ -414,6 +415,7 @@ contains
       iMOAB_SendElementTag, iMOAB_ReceiveElementTag, iMOAB_FreeSenderBuffers
     use seq_comm_mct, only : num_moab_exports
     use seq_comm_mct, only : mbaxid, mboxid, mbixid, mb_scm_atm, mb_scm_ocn, mb_scm_ice
+    use seq_comm_mct, only : nens
     use shr_moab_mod, only : mbGetnCells, mbGetEntityType
 
     implicit none
@@ -455,6 +457,7 @@ contains
     logical :: use_nonlinear_map
     logical :: mbpresent ! moab logical for presence of norm weight string
     integer(IN),save :: ltag    ! message tag for rearrange
+    real(r8), allocatable :: ens_saved(:,:)  ! ensemble: source values before weighting, per member
     character(len=*),parameter :: subname = "(seq_map_map) "
     !-----------------------------------------------------
 
@@ -666,6 +669,10 @@ contains
           !*** MOAB: Pre-normalization setup
           !*** When normalization is requested (mbnorm=.true.) or a weight field
           !*** is provided (mbpresent=.true.), we prepare source data for mapping.
+          if (nens > 1) then
+             ! ensemble: each member is weighted by its own fractions (multi-component tags)
+             if (mbnorm .or. mbpresent) call seq_map_ens_prenorm(mapper, fldlist_moab, mbpresent, avwtsfld_s, ens_saved)
+          else
           if (mbnorm .or. mbpresent) then
              !*** MOAB: iMOAB_GetMeshInfo - Get source mesh dimensions
              !*** nvise(1) returns the number of visible (owned) elements
@@ -748,6 +755,7 @@ contains
              endif ! end multiplication by norm factor
              deallocate(wghts)
           endif  ! end NORMALIZATION
+          endif
 
           !*** MOAB: Send source data to intersection/coverage mesh
           !*** For full mapping, data goes to the intersection app (intx_context)
@@ -867,6 +875,10 @@ contains
           !*** After mapping, we need to divide by the mapped normalization weight.
           !*** This completes the conservative mapping: mapped_field / mapped_weight
           !*** gives the properly normalized field value on the target grid.
+          if (nens > 1) then
+             ! ensemble: normalize every member with its own weights
+             call seq_map_ens_postnorm(mapper, fldlist_moab, mbnorm, mbpresent, ens_saved)
+          else
           if (mbnorm) then
              !*** MOAB: Get target mesh dimensions
              ierr  = iMOAB_GetMeshInfo ( mapper%tgt_mbid, nvert, nvise, nbl, nsurf, nvisBC );
@@ -938,6 +950,7 @@ contains
              endif
 
           endif ! end normalization
+          endif
 
           ! Defensive: targtags_ini is allocated under `if (mbpresent)` at line 596 but the
           ! matching deallocate at line 820 sits inside `if (mbnorm)`. If a future caller ever
@@ -949,6 +962,192 @@ contains
     endif ! end of mapping type if else
 
   end subroutine seq_map_map
+
+  !=======================================================================
+  ! Ensemble (nens > 1) normalization for seq_map_map.
+  !
+  ! Coupler data tags hold one component per ensemble member. Each member is
+  ! weighted and normalized on its own, with the same arithmetic as the scalar
+  ! path, so member k gives the bits a single-instance run would. Scalar tags in a
+  ! list (domain fields such as aream) are handled once, with member 1's weights.
+  ! The send / receive / apply steps of seq_map_map move whole tags and need no
+  ! change.
+  !=======================================================================
+
+  ! Number of names in a ':'-separated list.
+  integer function seq_map_ens_count(list)
+    character(len=*), intent(in) :: list
+    integer :: i, n
+    logical :: in_name
+    n = 0
+    in_name = .false.
+    do i = 1, len_trim(list)
+       if (list(i:i) == ':') then
+          in_name = .false.
+       else if (.not. in_name) then
+          in_name = .true.
+          n = n + 1
+       endif
+    enddo
+    seq_map_ens_count = n
+  end function seq_map_ens_count
+
+  ! The multi-component (per-member) tags of a list, in order.
+  subroutine seq_map_ens_vector_list(list, vlist)
+    use shr_moab_mod, only : mbTagNcomp
+    character(len=*), intent(in)  :: list
+    character(len=*), intent(out) :: vlist
+    integer :: pos, k, last
+    character(len=CXX) :: name
+    vlist = ''
+    pos   = 1
+    last  = len_trim(list)
+    do while (pos <= last)
+       k = index(list(pos:last), ':')
+       if (k == 0) then
+          name = list(pos:last)
+          pos  = last + 1
+       else
+          name = list(pos:pos+k-2)
+          pos  = pos + k
+       endif
+       if (len_trim(name) == 0) cycle
+       if (mbTagNcomp(name) > 1) then
+          if (len_trim(vlist) > 0) vlist = trim(vlist)//':'
+          vlist = trim(vlist)//trim(name)
+       endif
+    enddo
+  end subroutine seq_map_ens_vector_list
+
+  ! Entities a mapper reads or writes on an application (same count as the scalar path).
+  integer function seq_map_ens_size(appid, ent_type)
+    use iMOAB, only : iMOAB_GetMeshInfo
+    integer, intent(in) :: appid, ent_type
+    integer :: nvert(3), nvise(3), nbl(3), nsurf(3), nvisBC(3), ierr
+    ierr = iMOAB_GetMeshInfo(appid, nvert, nvise, nbl, nsurf, nvisBC)
+    if (ierr /= 0) call shr_sys_abort('(seq_map_ens_size) ERROR getting mesh info')
+    if (ent_type == 0) then
+       seq_map_ens_size = nvert(1)
+    else
+       seq_map_ens_size = nvise(1)
+    endif
+  end function seq_map_ens_size
+
+  subroutine seq_map_ens_prenorm(mapper, fldlist, mbpresent, avwtsfld_s, saved)
+    use shr_moab_mod, only : mbGetTagsMember, mbSetTagsMember
+    use seq_comm_mct, only : nens
+    type(seq_map),          intent(in)    :: mapper
+    character(len=*),       intent(in)    :: fldlist    ! fields (with :norm8wt when normalizing)
+    logical,                intent(in)    :: mbpresent  ! weight by avwtsfld_s
+    character(len=*),       intent(in), optional :: avwtsfld_s
+    real(r8), allocatable,  intent(inout) :: saved(:,:) ! source values before weighting, per member
+    character(len=CXX) :: vlist
+    integer :: n, k, nf, nf1, nfv, j, f, ent
+    real(r8), allocatable :: w(:), vals(:)
+
+    ent = mapper%tag_entity_type
+    n   = seq_map_ens_size(mapper%src_mbid, ent)
+
+    ! norm8wt starts at 1 for every member (as in the scalar path)
+    allocate(w(max(n,1)))
+    w = 1.0_r8
+    call mbSetTagsMember(mapper%src_mbid, 'norm8wt', n, ent, 0, w)
+
+    if (mbpresent) then
+       call seq_map_ens_vector_list(fldlist, vlist)
+       nf1 = seq_map_ens_count(fldlist)
+       nfv = seq_map_ens_count(vlist)
+       allocate(saved(max(n*nf1,1), nens), vals(max(n*nf1,1)))
+       do k = 1, nens
+          if (k == 1) then
+             nf = nf1   ! whole list once (scalar tags with member 1's weights)
+          else
+             nf = nfv   ! then only the per-member tags
+          endif
+          if (nf == 0 .or. n == 0) cycle
+          call mbGetTagsMember(mapper%src_mbid, avwtsfld_s, n, ent, k, w)
+          if (k == 1) then
+             call mbGetTagsMember(mapper%src_mbid, fldlist, n, ent, k, vals)
+          else
+             call mbGetTagsMember(mapper%src_mbid, vlist, n, ent, k, vals)
+          endif
+          saved(1:n*nf, k) = vals(1:n*nf)
+          do f = 0, nf - 1
+             do j = 1, n
+                vals(f*n+j) = vals(f*n+j)*w(j)
+             enddo
+          enddo
+          if (k == 1) then
+             call mbSetTagsMember(mapper%src_mbid, fldlist, n, ent, k, vals)
+          else
+             call mbSetTagsMember(mapper%src_mbid, vlist, n, ent, k, vals)
+          endif
+       enddo
+       deallocate(vals)
+    endif
+    deallocate(w)
+  end subroutine seq_map_ens_prenorm
+
+  subroutine seq_map_ens_postnorm(mapper, fldlist, mbnorm, mbpresent, saved)
+    use shr_moab_mod, only : mbGetTagsMember, mbSetTagsMember
+    use seq_comm_mct, only : nens
+    type(seq_map),          intent(in)    :: mapper
+    character(len=*),       intent(in)    :: fldlist
+    logical,                intent(in)    :: mbnorm, mbpresent
+    real(r8), allocatable,  intent(inout) :: saved(:,:)
+    character(len=CXX) :: vlist
+    integer :: nt, ns, k, nf, nf1, nfv, j, f, ent
+    real(r8) :: factor
+    real(r8), allocatable :: wn(:), vals(:)
+
+    if (mbnorm) then
+       ent = mapper%tag_entity_type
+       nt  = seq_map_ens_size(mapper%tgt_mbid, ent)
+       ns  = seq_map_ens_size(mapper%src_mbid, ent)
+       call seq_map_ens_vector_list(fldlist, vlist)
+       nf1 = seq_map_ens_count(fldlist)
+       nfv = seq_map_ens_count(vlist)
+       allocate(wn(max(nt,1)), vals(max(nt*nf1,1)))
+       do k = 1, nens
+          if (k == 1) then
+             nf = nf1
+          else
+             nf = nfv
+          endif
+          if (nf == 0) cycle
+          if (nt > 0) then
+             call mbGetTagsMember(mapper%tgt_mbid, 'norm8wt', nt, ent, k, wn)
+             if (k == 1) then
+                call mbGetTagsMember(mapper%tgt_mbid, fldlist, nt, ent, k, vals)
+             else
+                call mbGetTagsMember(mapper%tgt_mbid, vlist, nt, ent, k, vals)
+             endif
+             do j = 1, nt
+                factor = wn(j)
+                if (wn(j) .ne. 0) factor = 1.0_r8/wn(j)
+                do f = 0, nf - 1
+                   vals(f*nt+j) = vals(f*nt+j)*factor
+                enddo
+             enddo
+             if (k == 1) then
+                call mbSetTagsMember(mapper%tgt_mbid, fldlist, nt, ent, k, vals)
+             else
+                call mbSetTagsMember(mapper%tgt_mbid, vlist, nt, ent, k, vals)
+             endif
+          endif
+          ! restore the source values weighted in seq_map_ens_prenorm (as the scalar path)
+          if (mbpresent .and. allocated(saved) .and. ns > 0) then
+             if (k == 1) then
+                call mbSetTagsMember(mapper%src_mbid, fldlist, ns, ent, k, saved(:, k))
+             else
+                call mbSetTagsMember(mapper%src_mbid, vlist, ns, ent, k, saved(:, k))
+             endif
+          endif
+       enddo
+       deallocate(wn, vals)
+    endif
+    if (allocated(saved)) deallocate(saved)
+  end subroutine seq_map_ens_postnorm
 
   !=======================================================================
 
@@ -1062,13 +1261,13 @@ contains
 
        ! Define ux, uy, uz tags in source and destination MOAB apps
        tagname = 'ux:uy:uz'//C_NULL_CHAR
-       ierr = iMOAB_DefineTagStorage(src_mbid, tagname, 1, 1, tagindex)
+       ierr = mbDefineDoubleTags(src_mbid, tagname)
        if (ierr /= 0) then
           write(logunit,*) subname,' ERROR: Failed to define ux:uy:uz tags in source'
           call shr_sys_abort(trim(subname)//' ERROR defining source tags')
        endif
 
-       ierr = iMOAB_DefineTagStorage(tgt_mbid, tagname, 1, 1, tagindex)
+       ierr = mbDefineDoubleTags(tgt_mbid, tagname)
        if (ierr /= 0) then
           write(logunit,*) subname,' ERROR: Failed to define ux:uy:uz tags in target'
           call shr_sys_abort(trim(subname)//' ERROR defining target tags')

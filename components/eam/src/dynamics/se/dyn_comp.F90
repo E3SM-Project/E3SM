@@ -104,7 +104,7 @@ CONTAINS
 
 #ifdef HAVE_MOAB
     use seq_comm_mct,      only: MHID, MHFID  ! id of homme moab coarse and fine applications
-    use seq_comm_mct,      only: ATMID
+    use cam_instance,      only: atm_id   ! this instance's component id (ATMID(inst))
     use seq_comm_mct,      only: mhpgid       ! id of pgx moab application
     use semoab_mod,        only: create_moab_meshes
     use iMOAB, only : iMOAB_RegisterApplication
@@ -174,7 +174,7 @@ CONTAINS
        if (fv_nphys > 0 ) then ! in this case HM_COARSE will not be used for transfers ...
         ATM_ID1 = 120 ! 
        else
-        ATM_ID1 = ATMID(1) ! first atmosphere instance; it should be 5
+        ATM_ID1 = atm_id ! this atmosphere instance's id (ATMID(inst)); multi-instance safe
        endif
        ierr = iMOAB_RegisterApplication(trim(appname)//C_NULL_CHAR, par%comm, ATM_ID1, MHID)
        if (ierr > 0 )  &
@@ -196,7 +196,7 @@ CONTAINS
        endif
        if ( fv_nphys > 0 ) then
           appname="HM_PGX"
-          ATM_ID1 =  ATMID(1) ! this number should not conflict with other components IDs; how do we know?
+          ATM_ID1 =  atm_id ! this instance's id (ATMID(inst)); must match the driver's comm-graph id
           !  
           ! in this case, we reuse the main atm id, mhid will not be used for intersection anymore
           ! still, need to be careful

@@ -247,7 +247,7 @@ contains
 
   subroutine seq_flux_init(comp, fractions, mbid)
 
-    use shr_moab_mod,     only: mbGetnCells, mbGetEntityType
+    use shr_moab_mod,     only: mbGetnCells, mbGetEntityType, mbGetCellTagVals
 
     !-----------------------------------------------------------------------
     !
@@ -545,10 +545,9 @@ contains
 
     allocate(ifrac(nloc),stat=ier)
     if(ier/=0) call mct_die(subName,'allocate ifrac',ier)
-    tagname = "ofrac"//C_NULL_CHAR
-    ier = iMOAB_GetDoubleTagStorage (mbid, tagname, nloc , ent_type, ofrac)
-    tagname = "ifrac"//C_NULL_CHAR
-    ier = iMOAB_GetDoubleTagStorage (mbid, tagname, nloc , ent_type, ifrac)
+    ! fractions are per ensemble member; the initial mask uses member 1 (as for one instance)
+    call mbGetCellTagVals(mbid, 'ofrac', ofrac, nloc, member=1)
+    call mbGetCellTagVals(mbid, 'ifrac', ifrac, nloc, member=1)
 
     ! then check ofrac + ifrac
     where (ofrac(:)+ifrac(:) <= 0.0_r8) mask(:) = 0

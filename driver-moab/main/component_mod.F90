@@ -368,14 +368,12 @@ contains
 
           if (comp(eci)%iamin_cplcompid) then
 
-             ! This will only be valid on the coupler pes
-             if (eci == 1) then
-                if (iamroot_CPLID) then
-                   write(logunit,F0I) 'Init moab for '//comp(eci)%ntype(1:3)
-                   call shr_sys_flush(logunit)
-                end if
-                call cplcomp_moab_Init(infodata,comp(1))
-             endif
+             ! Instance 1 builds the coupler mesh; instances 2..N attach to it (ensembles)
+             if (iamroot_CPLID) then
+                write(logunit,F0I) 'Init moab for '//comp(eci)%ntype(1:3), eci
+                call shr_sys_flush(logunit)
+             end if
+             call cplcomp_moab_Init(infodata, comp(eci), eci)
 
              ! Create x2c_cx and c2x_cx
              ! Using x2c_cc and c2x_cc
@@ -603,19 +601,21 @@ subroutine component_init_areacor_moab (comp, samegrid, mbccid, mbcxid, seq_flds
    character(len=*),parameter :: F0R = "(2A,2g25.17,A )"
    !---------------------------------------------------------------
 
-   if (comp(1)%iamin_cplcompid) then
+   ! every instance: its own area factors, its corrected c2x into its member of the coupler tags
+   do eci = 1, size(comp)
+   if (comp(eci)%iamin_cplcompid) then
       tagname='aream'//C_NULL_CHAR
       ! bring on the comp side the aream from maps
       ! (it is either computed by mapping routine or read from mapping files)
-      call component_exch_moab(comp(1), mbcxid, mbccid, 'x2c', tagname, context_exch='aream')
+      call component_exch_moab(comp(eci), mbcxid, mbccid, 'x2c', tagname, context_exch='aream')
 
       ! For only component pes
-      if (comp(1)%iamin_compid) then
+      if (comp(eci)%iamin_compid) then
          ! Allocate and initialize area correction factors on component processes
          ! get areas, first allocate memory
          ! Side Note:: !!! TODO mblsize on component side is always the size of comp domain for mct, too
          ! that is the whole point, we are using the same order, and the same grid size as mct driver
-         lsize = comp(1)%mblsize
+         lsize = comp(eci)%mblsize
          allocate(areas (lsize, 3)) ! lsize is along grid; read mask too
          allocate(factors (lsize, 2))
 
@@ -623,7 +623,7 @@ subroutine component_init_areacor_moab (comp, samegrid, mbccid, mbcxid, seq_flds
          ! get areas
          tagname='area:aream:mask'//C_NULL_CHAR
          arrsize = 3 * lsize
-         ierr = iMOAB_GetDoubleTagStorage ( mbccid, tagname, arrsize , comp(1)%mbGridType, areas(1,1) )
+         ierr = iMOAB_GetDoubleTagStorage ( mbccid, tagname, arrsize , comp(eci)%mbGridType, areas(1,1) )
          if (ierr .ne. 0) then
            call shr_sys_abort(subname//' cannot get areas  ')
          endif
@@ -662,7 +662,7 @@ subroutine component_init_areacor_moab (comp, samegrid, mbccid, mbcxid, seq_flds
            call shr_sys_abort(subname//' cannot define correction tags')
          endif
          arrsize = 2 * lsize
-         ierr = iMOAB_SetDoubleTagStorage( mbccid, tagname, arrsize , comp(1)%mbGridType, factors(1,1))
+         ierr = iMOAB_SetDoubleTagStorage( mbccid, tagname, arrsize , comp(eci)%mbGridType, factors(1,1))
          if (ierr .ne. 0) then
            call shr_sys_abort(subname//' cannot set correction area factors  ')
          endif
@@ -670,11 +670,11 @@ subroutine component_init_areacor_moab (comp, samegrid, mbccid, mbcxid, seq_flds
 ! print the computed values for area factors
          rmin1 = minval(factors(:,1))
          rmax1 = maxval(factors(:,1))
-         mpicom = comp(1)%mpicom_compid
-         iamroot= comp(1)%iamroot_compid
+         mpicom = comp(eci)%mpicom_compid
+         iamroot= comp(eci)%iamroot_compid
          call shr_mpi_min(rmin1,rmin,mpicom)
          call shr_mpi_max(rmax1,rmax,mpicom)
-         comment = 'areafact_'//trim(comp(1)%name)
+         comment = 'areafact_'//trim(comp(eci)%name)
          if (iamroot) write(logunit,F0R) trim(subname),' : min/max mdl2drv ',rmin,rmax,trim(comment)
 
          rmin1 = minval(factors(:,2))
@@ -692,11 +692,11 @@ subroutine component_init_areacor_moab (comp, samegrid, mbccid, mbcxid, seq_flds
          nfields=mct_list_nitem (temp_list)
          call mct_list_clean(temp_list)
 
-         lsize = comp(1)%mblsize
+         lsize = comp(eci)%mblsize
          allocate(vals(lsize, nfields))
          tagname = trim(seq_flds_c2x_fluxes)//C_NULL_CHAR
          arrsize = lsize * nfields
-         ierr = iMOAB_GetDoubleTagStorage( mbccid, tagname, arrsize, comp(1)%mbGridType, vals(1,1) )
+         ierr = iMOAB_GetDoubleTagStorage( mbccid, tagname, arrsize, comp(eci)%mbGridType, vals(1,1) )
          if (ierr .ne. 0) then
            call shr_sys_abort(subname//' cannot get flux values:  '//tagname)
          endif
@@ -712,7 +712,7 @@ subroutine component_init_areacor_moab (comp, samegrid, mbccid, mbcxid, seq_flds
                endif
             enddo
          enddo
-         ierr = iMOAB_SetDoubleTagStorage( mbccid, tagname, arrsize, comp(1)%mbGridType, vals(1,1))
+         ierr = iMOAB_SetDoubleTagStorage( mbccid, tagname, arrsize, comp(eci)%mbGridType, vals(1,1))
          if (ierr .ne. 0) then
             call shr_sys_abort(subname//' cannot set new flux values  ')
          endif
@@ -723,8 +723,9 @@ subroutine component_init_areacor_moab (comp, samegrid, mbccid, mbcxid, seq_flds
 
       endif
       ! send area corrected data to coupler.
-      call component_exch_moab(comp(1), mbccid, mbcxid, 'c2x', seq_flds_c2x_fields, context_exch='aftareacor')
+      call component_exch_moab(comp(eci), mbccid, mbcxid, 'c2x', seq_flds_c2x_fields, context_exch='aftareacor')
    endif
+   enddo
 
   end subroutine component_init_areacor_moab
   !===============================================================================

@@ -141,6 +141,7 @@ module seq_frac_mct
   ! !USES:
 
   use shr_kind_mod     , only: R8 => SHR_KIND_R8, IN=>SHR_KIND_IN
+  use shr_moab_mod, only: mbDefineDoubleTags  ! dense double tags, nens components for data fields
   use shr_sys_mod
   use shr_const_mod
 
@@ -259,7 +260,7 @@ contains
        atm, ice, lnd, ocn, glc, rof, wav, iac,&
        fractions_a, fractions_i, fractions_l, &
        fractions_o, fractions_g, fractions_r, &
-       fractions_w, fractions_z)
+       fractions_w, fractions_z, member)
 
     ! !INPUT/OUTPUT PARAMETERS:
     type(seq_infodata_type) , intent(in)    :: infodata
@@ -271,6 +272,7 @@ contains
     type(component_type)    , intent(in)    :: rof
     type(component_type)    , intent(in)    :: wav
     type(component_type)    , intent(in)    :: iac
+    integer                 , intent(in), optional :: member  ! fraction instance (efi); see frac_member
     type(mct_aVect)         , intent(inout) :: fractions_a   ! Fractions on atm grid/decomp
     type(mct_aVect)         , intent(inout) :: fractions_i   ! Fractions on ice grid/decomp
     type(mct_aVect)         , intent(inout) :: fractions_l   ! Fractions on lnd grid/decomp
@@ -378,7 +380,7 @@ contains
          tagname = trim(fraclist_a)//C_NULL_CHAR ! 'afrac:ifrac:ofrac:lfrac:lfrin'
          tagtype = 1  ! dense, double
          numco = 1 !
-         ierr = iMOAB_DefineTagStorage(mbaxid, tagname, tagtype, numco,  tagindex )
+         ierr = mbDefineDoubleTags(mbaxid, tagname)
          if (ierr .ne. 0) then
             write(logunit,*) subname,' error in defining tags on atm phys mesh on cpl '
             call shr_sys_abort(subname//' ERROR in defining tags on atm phys mesh on cpl')
@@ -392,7 +394,7 @@ contains
 
          tagValues = 0.0_r8
 
-         call mbSetCellTagVals(mbaxid, fraclist_a, tagValues, arrSize*5)
+         call mbSetCellTagVals(mbaxid, fraclist_a, tagValues, arrSize*5, member=frac_member(member))
 
          deallocate(tagValues)
 
@@ -400,7 +402,7 @@ contains
          ! set afrac to 1.0
          allocate(tagValues(arrSize))
          tagValues = 1.0_r8
-         call mbSetCellTagVals(mbaxid, 'afrac',tagValues,arrSize)
+         call mbSetCellTagVals(mbaxid, 'afrac',tagValues,arrSize, member=frac_member(member))
 
 
          deallocate(tagValues)
@@ -417,7 +419,7 @@ contains
          tagname = trim(fraclist_g)//C_NULL_CHAR ! 'gfrac:lfrac'
          tagtype = 1  ! dense, double
          numco = 1 !
-         ierr = iMOAB_DefineTagStorage(mbgxid, tagname, tagtype, numco,  tagindex )
+         ierr = mbDefineDoubleTags(mbgxid, tagname)
          if (ierr .ne. 0) then
             write(logunit,*) subname,' error in defining fraction tags on glc mesh on cpl '
             call shr_sys_abort(subname//' ERROR in defining fraction tags on glc mesh on cpl')
@@ -426,13 +428,13 @@ contains
          ! zero the fractions on glc
          allocate(tagValues(arrSize*2) )
          tagValues = 0.0_r8
-         call mbSetCellTagVals(mbgxid, fraclist_g,tagValues,arrSize*2)
+         call mbSetCellTagVals(mbgxid, fraclist_g,tagValues,arrSize*2, member=frac_member(member))
          deallocate(tagValues)
 
          ! set gfrac to the domain frac
          allocate(tagValues(arrSize))
-         call mbGetCellTagVals(mbgxid, 'frac',tagValues,arrSize)
-         call mbSetCellTagVals(mbgxid, 'gfrac',tagValues,arrSize)
+         call mbGetCellTagVals(mbgxid, 'frac',tagValues,arrSize, member=max(frac_member(member),1))
+         call mbSetCellTagVals(mbgxid, 'gfrac',tagValues,arrSize, member=frac_member(member))
          deallocate(tagValues)
        endif
     end if
@@ -447,7 +449,7 @@ contains
          tagname = trim(fraclist_l)//C_NULL_CHAR ! 'afrac:lfrac:lfrin'
          tagtype = 1  ! dense, double
          numco = 1 !
-         ierr = iMOAB_DefineTagStorage(mblxid, tagname, tagtype, numco,  tagindex )
+         ierr = mbDefineDoubleTags(mblxid, tagname)
          if (ierr .ne. 0) then
             write(logunit,*) subname,' error in defining tags on lnd phys mesh on cpl '
             call shr_sys_abort(subname//' ERROR in defining tags on lnd phys mesh on cpl')
@@ -456,7 +458,7 @@ contains
          ! zero the fractions on land
          allocate(tagValues(arrSize*3) )
          tagValues = 0.0_r8
-         call mbSetCellTagVals(mblxid, fraclist_l,tagValues,arrSize*3)
+         call mbSetCellTagVals(mblxid, fraclist_l,tagValues,arrSize*3, member=frac_member(member))
 
          deallocate(tagValues)
        endif
@@ -464,8 +466,8 @@ contains
       ! set lfrin to the domain frac
        if (mblxid .ge. 0  ) then
          allocate(tagValues(arrSize))
-         call mbGetCellTagVals(mblxid, 'frac',tagValues,arrSize)
-         call mbSetCellTagVals(mblxid, 'lfrin',tagValues,arrSize)
+         call mbGetCellTagVals(mblxid, 'frac',tagValues,arrSize, member=max(frac_member(member),1))
+         call mbSetCellTagVals(mblxid, 'lfrin',tagValues,arrSize, member=frac_member(member))
          deallocate(tagValues)
 
        endif
@@ -492,7 +494,7 @@ contains
          tagname = trim(fraclist_r)//C_NULL_CHAR ! 'lfrac:lfrin:rfrac'
          tagtype = 1  ! dense, double
          numco = 1 !
-         ierr = iMOAB_DefineTagStorage(mbrxid, tagname, tagtype, numco,  tagindex )
+         ierr = mbDefineDoubleTags(mbrxid, tagname)
          if (ierr .ne. 0) then
             write(logunit,*) subname,' error in defining tags on rof phys mesh on cpl '
             call shr_sys_abort(subname//' ERROR in defining tags on rof phys mesh on cpl')
@@ -502,14 +504,14 @@ contains
 
          allocate(tagValues(arrSize*3) )
          TagValues = 0.0_r8
-         call mbSetCellTagVals(mbrxid, fraclist_r,tagValues,arrSize*3)
+         call mbSetCellTagVals(mbrxid, fraclist_r,tagValues,arrSize*3, member=frac_member(member))
 
          deallocate(tagValues)
 
          ! set rfrac to frac
          allocate(tagValues(arrSize) )
-         call mbGetCellTagVals(mbrxid, 'frac',tagValues,arrSize)
-         call mbSetCellTagVals(mbrxid, 'rfrac',tagValues,arrSize)
+         call mbGetCellTagVals(mbrxid, 'frac',tagValues,arrSize, member=max(frac_member(member),1))
+         call mbSetCellTagVals(mbrxid, 'rfrac',tagValues,arrSize, member=frac_member(member))
          deallocate(tagValues)
 
        endif
@@ -542,7 +544,7 @@ contains
          tagname = trim(fraclist_i)//C_NULL_CHAR ! 'afrac:ifrac:ofrac'
          tagtype = 1  ! dense, double
          numco = 1 !
-         ierr = iMOAB_DefineTagStorage(mbixid, tagname, tagtype, numco,  tagindex )
+         ierr = mbDefineDoubleTags(mbixid, tagname)
          if (ierr .ne. 0) then
             write(logunit,*) subname,' error in defining tags on ice phys mesh on cpl '
             call shr_sys_abort(subname//' ERROR in defining tags on ice phys mesh on cpl')
@@ -552,14 +554,14 @@ contains
 
          allocate(tagValues(arrSize*3) )
          tagValues = 0._r8
-         call mbSetCellTagVals(mbixid, fraclist_i,tagValues,arrSize*3)
+         call mbSetCellTagVals(mbixid, fraclist_i,tagValues,arrSize*3, member=frac_member(member))
 
          deallocate(tagValues)
 
          ! set ofrac from the ocean frac
          allocate(tagValues(arrSize) )
-         call mbGetCellTagVals(mbixid, 'frac',tagValues,arrSize)
-         call mbSetCellTagVals(mbixid, 'ofrac',tagValues,arrSize)
+         call mbGetCellTagVals(mbixid, 'frac',tagValues,arrSize, member=max(frac_member(member),1))
+         call mbSetCellTagVals(mbixid, 'ofrac',tagValues,arrSize, member=frac_member(member))
          deallocate(tagValues)
 #ifdef MOABDEBUG
          wopts   = ';PARALLEL=WRITE_PART'//C_NULL_CHAR
@@ -603,12 +605,12 @@ contains
          tagname = trim(fraclist_o)//C_NULL_CHAR ! 'afrac:ifrac:ofrac:ifrad:ofrad'
          tagtype = 1  ! dense, double
          numco = 1 !
-         ierr = iMOAB_DefineTagStorage(mboxid, tagname, tagtype, numco,  tagindex )
+         ierr = mbDefineDoubleTags(mboxid, tagname)
          if (ierr .ne. 0) then
             write(logunit,*) subname,' error in defining tags on ocn phys mesh on cpl '
             call shr_sys_abort(subname//' ERROR in defining tags on ocn phys mesh on cpl')
          endif
-         ierr = iMOAB_DefineTagStorage(mbofxid, tagname, tagtype, numco,  tagindex )
+         ierr = mbDefineDoubleTags(mbofxid, tagname)
          if (ierr .ne. 0) then
             write(logunit,*) subname,' error in defining tags on ocn phys mesh on cpl '
             call shr_sys_abort(subname//' ERROR in defining tags on ocn phys mesh on cpl')
@@ -619,8 +621,8 @@ contains
          ! zero the fraclist_o tags
          allocate(tagValues(arrSize*5) )
          tagValues = 0._r8
-         call mbSetCellTagVals(mboxid, fraclist_o,tagValues,arrSize*5)
-         call mbSetCellTagVals(mbofxid, fraclist_o,tagValues,arrSize*5)
+         call mbSetCellTagVals(mboxid, fraclist_o,tagValues,arrSize*5, member=frac_member(member))
+         call mbSetCellTagVals(mbofxid, fraclist_o,tagValues,arrSize*5, member=frac_member(member))
          deallocate(tagValues)
 
        endif
@@ -633,8 +635,8 @@ contains
 
           ! copy the computed ofrac to mbofxid
           allocate(tagValues(arrSize) )
-          call mbGetCellTagVals(mboxid, 'ofrac',tagValues,arrSize)
-          call mbSetCellTagVals(mbofxid, 'ofrac',tagValues,arrSize)
+          call mbGetCellTagVals(mboxid, 'ofrac',tagValues,arrSize, member=max(frac_member(member),1))
+          call mbSetCellTagVals(mbofxid, 'ofrac',tagValues,arrSize, member=frac_member(member))
           deallocate(tagValues)
 
        else ! ocn_present but stub sea ice
@@ -643,9 +645,9 @@ contains
 
           ! ofrac is copied from frac on ocean
           allocate(tagValues(arrSize) )
-          call mbGetCellTagVals(mboxid, 'frac',tagValues,arrSize)
-          call mbSetCellTagVals(mboxid, 'ofrac',tagValues,arrSize)
-          call mbSetCellTagVals(mbofxid, 'ofrac',tagValues,arrSize)
+          call mbGetCellTagVals(mboxid, 'frac',tagValues,arrSize, member=max(frac_member(member),1))
+          call mbSetCellTagVals(mboxid, 'ofrac',tagValues,arrSize, member=frac_member(member))
+          call mbSetCellTagVals(mbofxid, 'ofrac',tagValues,arrSize, member=frac_member(member))
           deallocate(tagValues)
           ! map ofrac to atm
           mapper_o2a => prep_atm_get_mapper_Fo2a()
@@ -707,7 +709,7 @@ contains
           enddo
        ! MOAB
         if (mbaxid .ge. 0  ) then ! //
-          call mbGetCellTagVals(mbaxid, 'ofrac',tagValues,arrSize)
+          call mbGetCellTagVals(mbaxid, 'ofrac',tagValues,arrSize, member=max(frac_member(member),1))
 
           do n = 1 ,arrSize
              TagValues2(n) = 1.0_r8 - TagValues(n)
@@ -717,8 +719,8 @@ contains
              endif
           enddo
 
-          call mbSetCellTagVals(mbaxid, 'lfrac',tagValues2,arrSize)
-          if(atm_frac_correct) call mbSetCellTagVals(mbaxid, 'ofrac',tagValues,arrSize)
+          call mbSetCellTagVals(mbaxid, 'lfrac',tagValues2,arrSize, member=frac_member(member))
+          if(atm_frac_correct) call mbSetCellTagVals(mbaxid, 'ofrac',tagValues,arrSize, member=frac_member(member))
 
         endif
 
@@ -734,8 +736,8 @@ contains
           enddo
        !MOAB
           ! copy lfrin to lfrac
-          call mbGetCellTagVals(mbaxid, 'lfrin',tagValues,arrSize)
-          call mbSetCellTagVals(mbaxid, 'lfrac',tagValues,arrSize)
+          call mbGetCellTagVals(mbaxid, 'lfrin',tagValues,arrSize, member=max(frac_member(member),1))
+          call mbSetCellTagVals(mbaxid, 'lfrac',tagValues,arrSize, member=frac_member(member))
 
           ! compute ocean fraction
           do n = 1,arrSize
@@ -745,8 +747,8 @@ contains
                 if (atm_frac_correct) tagValues(n) = 1.0_r8
              endif
           enddo
-          call mbSetCellTagVals(mbaxid,'ofrac',tagValues2,arrSize)
-          if(atm_frac_correct) call mbSetCellTagVals(mbaxid, 'lfrac',tagValues,arrSize)
+          call mbSetCellTagVals(mbaxid,'ofrac',tagValues2,arrSize, member=frac_member(member))
+          if(atm_frac_correct) call mbSetCellTagVals(mbaxid, 'lfrac',tagValues,arrSize, member=frac_member(member))
        endif  ! if mbaxid
        deallocate(tagValues, tagValues2)
     endif ! if atm_present
@@ -770,8 +772,8 @@ contains
           kl = mct_aVect_indexRA(fractions_l,"lfrac",perrWith=subName)
           fractions_l%rAttr(kl,:) = fractions_l%rAttr(kk,:)
           ! MOAB
-          call mbGetCellTagVals(mblxid, 'lfrin',tagValues,arrSize)
-          call mbSetCellTagVals(mblxid, 'lfrac',tagValues,arrSize)
+          call mbGetCellTagVals(mblxid, 'lfrin',tagValues,arrSize, member=max(frac_member(member),1))
+          call mbSetCellTagVals(mblxid, 'lfrac',tagValues,arrSize, member=frac_member(member))
        end if
     end if
     if (lnd_present .and. rof_present) then
@@ -863,7 +865,19 @@ contains
   !
   ! !INTERFACE: ------------------------------------------------------------------
 
-  subroutine seq_frac_set(infodata, ice, ocn, fractions_a, fractions_i, fractions_o)
+  integer function frac_member(member)
+    ! Ensemble member of the fraction tags written by seq_frac_init / seq_frac_set: the
+    ! fraction instance (efi) when there are several, else 0 (= every member, which carries
+    ! the single instance's fractions to all members). Ignored for scalar tags (nens = 1).
+    use seq_comm_mct, only : num_inst_frc
+    integer, intent(in), optional :: member
+    frac_member = 0
+    if (present(member)) then
+       if (num_inst_frc > 1) frac_member = member
+    endif
+  end function frac_member
+
+  subroutine seq_frac_set(infodata, ice, ocn, fractions_a, fractions_i, fractions_o, member)
 
     use seq_comm_mct, only : mboxid !            iMOAB app id for ocn on cpl pes
 
@@ -874,6 +888,7 @@ contains
     type(mct_aVect)         , intent(inout) :: fractions_a   ! Fractions on atm
     type(mct_aVect)         , intent(inout) :: fractions_i   ! Fractions on ice
     type(mct_aVect)         , intent(inout) :: fractions_o   ! Fractions on ocn
+    integer                 , intent(in), optional :: member  ! fraction instance (efi); see frac_member
     !EOP
 
     !----- local -----
@@ -941,17 +956,17 @@ contains
        endif
 
        ! copy Si_ifrac to ifrac
-       call mbGetCellTagVals(mbixid, 'Si_ifrac',tagValues,arrSize_i)
-       call mbSetCellTagVals(mbixid, 'ifrac',tagValues,arrSize_i)
+       call mbGetCellTagVals(mbixid, 'Si_ifrac',tagValues,arrSize_i, member=max(frac_member(member),1))
+       call mbSetCellTagVals(mbixid, 'ifrac',tagValues,arrSize_i, member=frac_member(member))
 
        ! update ifrac and ofrac
-       call mbGetCellTagVals(mbixid, 'frac',tagValues2,arrSize_i)
+       call mbGetCellTagVals(mbixid, 'frac',tagValues2,arrSize_i, member=max(frac_member(member),1))
 
        tagValues(:) = tagValues(:)*tagValues2(:)
-       call mbSetCellTagVals(mbixid, 'ifrac',tagValues,arrSize_i)
+       call mbSetCellTagVals(mbixid, 'ifrac',tagValues,arrSize_i, member=frac_member(member))
 
        tagValues3(:) = tagValues2(:) - tagValues(:)
-       call mbSetCellTagVals(mbixid, 'ofrac',tagValues3,arrSize_i)
+       call mbSetCellTagVals(mbixid, 'ofrac',tagValues3,arrSize_i, member=frac_member(member))
 
        call seq_frac_check(fractions_i,mbixid,'ice set')
 
@@ -972,8 +987,8 @@ contains
           call seq_frac_check(fractions_o,mboxid,'ocn set')
 
           ! set the ofrac on mbofxid instance, because it is needed for prep_aoxflux
-          call mbGetCellTagVals(mboxid, 'ofrac',tagValues4,arrSize_o)
-          call mbSetCellTagVals(mbofxid, 'ofrac',tagValues4,arrSize_o)
+          call mbGetCellTagVals(mboxid, 'ofrac',tagValues4,arrSize_o, member=max(frac_member(member),1))
+          call mbSetCellTagVals(mbofxid, 'ofrac',tagValues4,arrSize_o, member=frac_member(member))
        endif
 
        first_time=.false.
