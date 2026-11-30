@@ -63,6 +63,9 @@ module li_velocity
    ! block's masks: external dycores support one block per task, which
    ! li_velocity_external_init enforces by requiring config_number_of_blocks = 0.
    integer, dimension(:), allocatable :: femVertexDynamicMask, femCellDynamicMask
+   ! Albany-active bit of the vertex mask the FEM grid was built from.  The interface builds the grid from
+   ! this bit, and it is the bit config_fem_prune_unanchored_ice clears on unanchored triangles.
+   integer, dimension(:), allocatable :: femVertexAlbanyActiveMask
    integer, dimension(:,:), allocatable :: femDirichletMask
 
 !***********************************************************************
@@ -446,6 +449,13 @@ contains
                 else
                     blockDynamicVertexMaskChanged = 0
                 endif
+                ! Pruning clears the Albany-active bit, not the dynamic bit, so a change in what is pruned
+                ! shows up only there.  (Compared only when pruning, so that results without it are unchanged.)
+                if (config_fem_prune_unanchored_ice) then
+                    if ( any(iand(femMask, li_mask_ValueAlbanyActive) /= femVertexAlbanyActiveMask) ) then
+                        blockDynamicVertexMaskChanged = 1
+                    endif
+                endif
                 if ( any(dirichletVelocityMask /= femDirichletMask) ) then
                     blockDirichletMaskChanged = 1
                 else
@@ -799,7 +809,7 @@ contains
       end select
 
       if (allocated(femVertexDynamicMask)) then
-         deallocate(femVertexDynamicMask, femCellDynamicMask, femDirichletMask)
+         deallocate(femVertexDynamicMask, femCellDynamicMask, femDirichletMask, femVertexAlbanyActiveMask)
       endif
 
       ! === error check
@@ -1218,13 +1228,15 @@ contains
       integer, dimension(:,:), intent(in) :: dirichletVelocityMask
 
       if (allocated(femVertexDynamicMask)) then
-         deallocate(femVertexDynamicMask, femCellDynamicMask, femDirichletMask)
+         deallocate(femVertexDynamicMask, femCellDynamicMask, femDirichletMask, femVertexAlbanyActiveMask)
       endif
       allocate(femVertexDynamicMask(size(vertexMask)))
+      allocate(femVertexAlbanyActiveMask(size(vertexMask)))
       allocate(femCellDynamicMask(size(cellMask)))
       allocate(femDirichletMask(size(dirichletVelocityMask, 1), size(dirichletVelocityMask, 2)))
 
       femVertexDynamicMask(:) = li_mask_is_dynamic_ice_int(vertexMask)
+      femVertexAlbanyActiveMask(:) = iand(vertexMask, li_mask_ValueAlbanyActive)
       femCellDynamicMask(:) = li_mask_is_dynamic_ice_int(cellMask)
       femDirichletMask(:,:) = dirichletVelocityMask(:,:)
 
