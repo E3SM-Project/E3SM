@@ -628,11 +628,11 @@
 	<nml_record name="physical_parameters" in_defaults="true">
 		<nml_option name="config_ice_density" type="real" default_value="-1.0" units="kg m^-3"
 		            description="ice density to use (assumed constant and uniform)"
-		            possible_values="Any positive real value, or a negative value to use the shared ice density"
+		            possible_values="Any positive real value, or zero or a negative value to use the ice density from E3SM's Physical Constants Dictionary (PCD), sea_ice_density_reference"
 		/>
 		<nml_option name="config_ocean_density" type="real" default_value="-1.0" units="kg m^-3"
 		            description="ocean density to use for calculating floatation (assumed constant and uniform)"
-		            possible_values="Any positive real value, or a negative value to use the shared ice-shelf seawater density"
+		            possible_values="Any positive real value, or zero or a negative value to use the ice-shelf seawater density from E3SM's Physical Constants Dictionary (PCD), ice_shelf_seawater_density_reference"
 		/>
 		<nml_option name="config_sea_level" type="real" default_value="0.0" units="m above datum"
 		            description="sea level to use for calculating floatation (assumed constant and uniform)"
