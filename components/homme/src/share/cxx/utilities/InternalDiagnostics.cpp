@@ -46,11 +46,15 @@ void print_global_state_hash (const std::string& label) {
   const auto& tl = c.get<TimeLevel>();
   const auto& comm = c.get<Comm>();
   HashType accum[NUM_TIME_LEVELS + Q_NUM_TIME_LEVELS] = {0};
+#if !(defined(DBG_HASH_MODE) && DBG_HASH_MODE==9)
   hash(es.hash(tl.nm1), accum[0]);
   hash(es.hash(tl.n0 ), accum[1]);
   hash(es.hash(tl.np1), accum[2]);
+#endif
+#if !(defined(DBG_HASH_MODE) && DBG_HASH_MODE==8)
   hash(tr.hash(tl.n0_qdp ), accum[3]);
   hash(tr.hash(tl.np1_qdp), accum[4]);
+#endif
 #if defined(DBG_HASH_MODE) && DBG_HASH_MODE==5
   return; // TEMP debug: local hashes only, no MPI reduce / print
 #endif

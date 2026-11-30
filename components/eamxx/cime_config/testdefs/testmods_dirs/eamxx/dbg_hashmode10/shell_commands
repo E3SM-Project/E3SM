@@ -1,0 +1,1 @@
+./xmlchange --append SCREAM_CMAKE_OPTIONS='SCREAM_DBG_HASH_MODE 10'
