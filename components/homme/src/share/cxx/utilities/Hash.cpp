@@ -207,6 +207,28 @@ void hash (const int tl, const ExecViewManaged<Real****>& v,
         Homme::hash(v(i0,i1,i2,i3), accum);
       }, accum);
   }
+  // TEMP debug (do not merge): reduce a dummy rank-4 view with N elements (same trailing shape as ps_v)
+  // with the ORIGINAL rank-4 MDRangePolicy, to test whether the crash is specific to ps_v or to
+  // the rank-4 reduction, and whether the workload size matters (env DBG_BIG_N).
+  {
+    static const int big_n = []{ const char* e = std::getenv("DBG_BIG_N"); return e ? std::atoi(e) : 0; }();
+    if (big_n > 0) {
+      static ExecViewManaged<Real****>* dummy_p = nullptr;  // never destroyed (avoid finalize-order issues)
+      if (dummy_p == nullptr) {
+        dummy_p = new ExecViewManaged<Real****>("dbg_dummy", big_n, v.extent_int(1), n2, n3);
+        Kokkos::deep_copy(*dummy_p, 1.5);
+        Kokkos::fence();
+      }
+      auto dv = *dummy_p;
+      HashType dacc = 0;
+      dbg_parallel_reduce(
+        MDRangePolicy<ExecSpace, 4>({0, tl, 0, 0}, {big_n, tl+1, n2, n3}),
+        KOKKOS_LAMBDA(int i0, int i1, int i2, int i3, HashType& accum) {
+          Homme::hash(dv(i0,i1,i2,i3), accum);
+        }, dacc);
+      hash(dacc, accum);
+    }
+  }
   hash(accum, accum_out);
 }
 

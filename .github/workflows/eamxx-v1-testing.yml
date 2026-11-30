@@ -110,18 +110,16 @@ jobs:
             if [ -n "$log" ]; then zcat -f "$log" | grep -a "dbgtile>" | sort -u | sed 's/^/   TILE: /'; fi
             if [ -n "$log" ]; then zcat -f "$log" | grep -a "dbgcuda>" | sort | uniq -c | sed 's/^/   CUDA: /' | head -12; fi
           }
-          run_variant base_all                 DBG_X=1
-          run_variant fence_start_all          DBG_FENCE_START=1
-          run_variant devsync_start_all        DBG_DEVSYNC_START=1
-          run_variant fence_end_all            DBG_FENCE_END=1
-          run_variant fence_start_end_all      DBG_FENCE_START=1 DBG_FENCE_END=1
-          run_variant base_ps_only             DBG_HASH_TR=0 DBG_HASH_VIEWS=0x20
-          run_variant fence_start_ps_only      DBG_FENCE_START=1 DBG_HASH_TR=0 DBG_HASH_VIEWS=0x20
-          run_variant devsync_start_ps_only    DBG_DEVSYNC_START=1 DBG_HASH_TR=0 DBG_HASH_VIEWS=0x20
-          run_variant cudaerr_ps_only          DBG_CUDA_ERR=1 DBG_HASH_TR=0 DBG_HASH_VIEWS=0x20
-          run_variant cudaerr_all              DBG_CUDA_ERR=1
-          run_variant flat_all                 DBG_PS_IMPL=1
-          run_variant no_hash                  DBG_HASH_VIEWS=0 DBG_HASH_TLS=0 DBG_HASH_TR=0
+          run_variant orig_ps_only                 DBG_HASH_TR=0 DBG_HASH_VIEWS=0x20 DBG_PS_IMPL=0
+          run_variant flat_ps_only                 DBG_HASH_TR=0 DBG_HASH_VIEWS=0x20 DBG_PS_IMPL=1
+          run_variant dummy_N1                     DBG_HASH_TR=0 DBG_HASH_VIEWS=0x20 DBG_PS_IMPL=1 DBG_BIG_N=1
+          run_variant dummy_N8                     DBG_HASH_TR=0 DBG_HASH_VIEWS=0x20 DBG_PS_IMPL=1 DBG_BIG_N=8
+          run_variant dummy_N48_same_as_ps_v       DBG_HASH_TR=0 DBG_HASH_VIEWS=0x20 DBG_PS_IMPL=1 DBG_BIG_N=48
+          run_variant dummy_N480                   DBG_HASH_TR=0 DBG_HASH_VIEWS=0x20 DBG_PS_IMPL=1 DBG_BIG_N=480
+          run_variant dummy_N2700_ne30_per_rank    DBG_HASH_TR=0 DBG_HASH_VIEWS=0x20 DBG_PS_IMPL=1 DBG_BIG_N=2700
+          run_variant dummy_N10800                 DBG_HASH_TR=0 DBG_HASH_VIEWS=0x20 DBG_PS_IMPL=1 DBG_BIG_N=10800
+          run_variant dummy_N43200                 DBG_HASH_TR=0 DBG_HASH_VIEWS=0x20 DBG_PS_IMPL=1 DBG_BIG_N=43200
+          run_variant no_hash                      DBG_HASH_VIEWS=0 DBG_HASH_TLS=0 DBG_HASH_TR=0
           exit 0
       - name: Print TestStatus.log
         if: ${{ always() && steps.run-tests.outcome == 'failure' }}
