@@ -71,9 +71,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {runner: cuda, name: ERS_Ln5.ne4pg2_oQU480.F2010-EAMxx-MAM4xx.ghci_gnu-cuda.eamxx-L72--eamxx-small_kernels}
-          - {runner: cuda, name: ERS_Ln5.ne4pg2_oQU480.F2010-EAMxx-MAM4xx.ghci_gnu-cuda.eamxx-L72}
-          - {runner: cuda, name: ERS_Ln5.ne4pg2_ne4pg2.F2010-SCREAMv1.ghci_gnu-cuda.eamxx-output-prod--eamxx-small_kernels}
+          - {runner: cuda, name: ERS_Ln5.ne4pg2_ne4pg2.F2010-SCREAMv1.ghci_gnu-cuda.eamxx-internal_diagnostics_level}
+          - {runner: cuda, name: ERS_Ln5.ne4pg2_ne4pg2.F2010-SCREAMv1.ghci_gnu-cuda.eamxx-dbg_sk_only}
+          - {runner: cuda, name: ERS_Ln5.ne4pg2_ne4pg2.F2010-SCREAMv1.ghci_gnu-cuda.eamxx-small_kernels--eamxx-dbg_warp8}
     name: ${{ matrix.name }}
     steps:
       - name: Check out the repository
