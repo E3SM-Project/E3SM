@@ -369,20 +369,21 @@ void velocity_solver_finalize() {
 // stages, a floating region that is now joined to the rest only through cells the stage geometry has thinned to
 // (almost) nothing, while the masks are held at their start-of-step values.
 //
-// A triangle is anchored if at least two of its nodes are fixed, i.e. solid grounded ice or a Dirichlet node (so one of
-// its edges is held), or if a node lies outside the local mesh (conservatively kept).  One fixed node is not enough: a
-// floating patch joined to grounded ice at a single node (a "hinge"), or held by a single Dirichlet column, can still
-// rotate about it with no strain and no velocity at that node.  Anchoring then spreads through edges shared by two
-// dynamic triangles, but only edges with at least one solid node and no "stale" node: a dynamic (Albany-active) cell
-// that is no longer solid, e.g. a cell the RK stage geometry has (nearly) melted out while the masks are held at their
-// start-of-step values, so that a path through such a neck does not count.  A non-dynamic node (a margin extension node,
-// whose FE thickness comes from the extension) is allowed, so a one-cell-wide tongue edge-connected to grounded ice
-// through its extension nodes stays anchored, while an isolated cell that touches the rest only through shared
-// extension nodes (i.e. at single nodes) does not.  "Solid" uses the current geometry, not the masks: thickness greater
-// than the dynamic thickness; "grounded" is the flotation test on the current thickness and bed.  Finally, a triangle
-// all of whose nodes belong to a reached triangle is kept too (a backstop for margin triangles).  Triangles still not
-// reached are not anchored.  This is evaluated before the FE grid is built, so the caller can rebuild the grid whenever
-// the result changes; cells left with no FE triangle get zero velocity (see mapVerticesToCells).
+// A triangle is anchored if at least two of its nodes are fixed, i.e. solid grounded ice or a Dirichlet node (so one
+// of its edges is held), or if a node has no cell, i.e. it is on the boundary of the domain (conservatively kept).
+// One fixed node is not enough: a floating patch joined to grounded ice at a single node (a "hinge"), or held by a
+// single Dirichlet column, can still rotate about it with no strain and no velocity at that node.  Anchoring then
+// spreads through edges shared by two dynamic triangles, but only edges with at least one solid node and no "stale"
+// node: a dynamic (Albany-active) cell that is no longer solid, e.g. a cell the RK stage geometry has (nearly) melted
+// out while the masks are held at their start-of-step values, so that a path through such a neck does not count.  A
+// non-dynamic node (a margin extension node, whose FE thickness comes from the extension) is allowed, so a
+// one-cell-wide tongue edge-connected to grounded ice through its extension nodes stays anchored, while an isolated
+// cell that touches the rest only through shared extension nodes (i.e. at single nodes) does not.  "Solid" uses the
+// current geometry, not the masks: thickness greater than the dynamic thickness; "grounded" is the flotation test on
+// the current thickness and bed.  Finally, a triangle all of whose nodes belong to a reached triangle is kept too (a
+// backstop for margin triangles).  Triangles still not reached are not anchored.  This is evaluated before the FE grid
+// is built, so the caller can rebuild the grid whenever the result changes; cells left with no FE triangle get zero
+// velocity (see mapVerticesToCells).
 void velocity_solver_prune_unanchored(int const* verticesMask_in_F, int const* cellsMask_in_F,
     int const* dirichletCellsMask_in_F, double const* thickness_F, double const* bedTopography_F,
     double const* dynamicThickness_F, double const* seaLevel_F, int* prunedVerticesMask_F,
@@ -401,9 +402,12 @@ void velocity_solver_prune_unanchored(int const* verticesMask_in_F, int const* c
     solidGrounded[iCell] = solid[iCell] && ((rho_ice / rho_ocean * H) > (seaLevel - bedTopography_F[iCell]));
   }
 
-  // seed: anchored triangles
+  // seed: anchored triangles.  Only owned triangles are seeded; halo triangles get their owners' values in the exchange
+  // below.  All three cells of an owned triangle are local (at least one is owned and the others are its edge
+  // neighbors, in the first halo layer), so a missing cell here can only be the domain boundary, and the result does
+  // not depend on the partition.
   std::vector<int> reached(nVertices_F, 0);
-  for (int i = 0; i < nVertices_F; i++) {
+  for (int i = 0; i < nVerticesSolve_F; i++) {
     if (!(verticesMask_in_F[i] & dynamic_ice_bit_value))
       continue;
     bool anchored = false;
@@ -411,7 +415,7 @@ void velocity_solver_prune_unanchored(int const* verticesMask_in_F, int const* c
     for (int k = 0; k < 3; k++) {
       int iCell = cellsOnVertex_F[3 * i + k] - 1;
       if ((iCell < 0) || (iCell >= nCells_F)) {
-        anchored = true;
+        anchored = true;  // domain boundary: conservatively kept
         break;
       }
       // velocity_solver_compute_2d_grid sets a Dirichlet node at every level where the mask is set
