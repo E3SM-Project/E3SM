@@ -359,6 +359,135 @@ void velocity_solver_finalize() {
  *
  */
 
+// Find the FE triangles (dynamic MPAS vertices) that are not anchored, and return a copy of the vertex mask with the
+// dynamic bit cleared on them, so that the FE grid is built without them (config_fem_prune_unanchored_ice).
+//
+// Floating ice that is not held by grounded ice or a Dirichlet condition has no resistance to rigid-body motion (only
+// the ocean pressure acts on it), so the FE problem is singular and the velocity solve fails, typically with the
+// Newton update blowing up on its first step.  The MPAS masks and cleanup (iceberg removal etc.) normally prevent this,
+// but not always: e.g. a single floating dynamic cell left surrounded by non-dynamic ice, or, in the intermediate RK
+// stages, a floating region that is now joined to the rest only through cells the stage geometry has thinned to
+// (almost) nothing, while the masks are held at their start-of-step values.
+//
+// A triangle is anchored if at least two of its nodes are solid grounded ice (so one of its edges is on grounded ice),
+// or if a node has a Dirichlet condition or lies outside the local mesh (conservatively kept).  One grounded node is not
+// enough: a floating patch joined to grounded ice at a single node (a "hinge") can still rotate about it.  Anchoring
+// then spreads through edges shared by two dynamic triangles, but only edges whose two nodes are solid, so that a path
+// through (nearly) melted-out cells does not count.  "Solid" uses the current geometry, not the masks: thickness
+// greater than the dynamic thickness; "grounded" is the flotation test on the current thickness and bed.  Triangles
+// never reached are not anchored.  This is evaluated before the FE grid is built, so the caller can rebuild the grid
+// whenever the result changes; cells left with no FE triangle get zero velocity (see mapVerticesToCells).
+void velocity_solver_prune_unanchored(int const* verticesMask_in_F, int const* cellsMask_in_F,
+    int const* dirichletCellsMask_in_F, double const* thickness_F, double const* bedTopography_F,
+    double const* dynamicThickness_F, double const* seaLevel_F, int* prunedVerticesMask_F,
+    int* numPrunedGlobal_F, double* xPruned_F, double* yPruned_F) {
+  const double dynamicThickness = *dynamicThickness_F;
+  const double seaLevel = *seaLevel_F;
+
+  // solid ice and solid grounded ice on cells, from the current geometry (halo cells included)
+  std::vector<char> solid(nCells_F, 0), solidGrounded(nCells_F, 0);
+  for (int iCell = 0; iCell < nCells_F; iCell++) {
+    const double H = thickness_F[iCell];
+    solid[iCell] = (cellsMask_in_F[iCell] & ice_present_bit_value) && (H > dynamicThickness);
+    solidGrounded[iCell] = solid[iCell] && (rho_ice * H >= rho_ocean * (seaLevel - bedTopography_F[iCell]));
+  }
+
+  // seed: anchored triangles
+  std::vector<int> reached(nVertices_F, 0);
+  for (int i = 0; i < nVertices_F; i++) {
+    if (!(verticesMask_in_F[i] & dynamic_ice_bit_value))
+      continue;
+    bool anchored = false;
+    int numGrounded = 0;
+    for (int k = 0; k < 3; k++) {
+      int iCell = cellsOnVertex_F[3 * i + k] - 1;
+      if ((iCell < 0) || (iCell >= nCells_F)) {
+        anchored = true;
+        break;
+      }
+      if (dirichletCellsMask_in_F[(nLayers + 1) * iCell] != 0) {
+        anchored = true;
+        break;
+      }
+      if (solidGrounded[iCell])
+        numGrounded++;
+    }
+    reached[i] = (anchored || (numGrounded >= 2)) ? 1 : 0;
+  }
+  allToAll(reached, sendVerticesList_F, recvVerticesList_F);
+
+  // spread anchoring through solid edges shared by two dynamic triangles.  Only owned triangles are updated, and the
+  // halo is refreshed after each sweep, so that all procs agree.
+  while (true) {
+    int changed = 0;
+    for (int iEdge = 0; iEdge < nEdges_F; iEdge++) {
+      int v1 = verticesOnEdge_F[2 * iEdge] - 1;
+      int v2 = verticesOnEdge_F[2 * iEdge + 1] - 1;
+      int c1 = cellsOnEdge_F[2 * iEdge] - 1;
+      int c2 = cellsOnEdge_F[2 * iEdge + 1] - 1;
+      if ((v1 < 0) || (v2 < 0) || (v1 >= nVertices_F) || (v2 >= nVertices_F))
+        continue;
+      if ((c1 < 0) || (c2 < 0) || (c1 >= nCells_F) || (c2 >= nCells_F))
+        continue;
+      if (!(verticesMask_in_F[v1] & dynamic_ice_bit_value) || !(verticesMask_in_F[v2] & dynamic_ice_bit_value))
+        continue;
+      if (!solid[c1] || !solid[c2])
+        continue;
+      if (reached[v1] && !reached[v2] && (v2 < nVerticesSolve_F)) {
+        reached[v2] = 1;
+        changed = 1;
+      } else if (reached[v2] && !reached[v1] && (v1 < nVerticesSolve_F)) {
+        reached[v1] = 1;
+        changed = 1;
+      }
+    }
+    int globalChanged;
+    MPI_Allreduce(&changed, &globalChanged, 1, MPI_INT, MPI_MAX, comm);
+    if (!globalChanged)
+      break;
+    allToAll(reached, sendVerticesList_F, recvVerticesList_F);
+  }
+
+  // pruned mask, count, and the location of the pruned triangle with the lowest global ID (for the log)
+  int numPruned = 0;
+  struct { int id; int rank; } localMin, globalMin;
+  int me;
+  MPI_Comm_rank(comm, &me);
+  localMin.id = std::numeric_limits<int>::max();
+  localMin.rank = me;
+  int minIndex = -1;
+  for (int i = 0; i < nVertices_F; i++) {
+    prunedVerticesMask_F[i] = verticesMask_in_F[i];
+    if ((verticesMask_in_F[i] & dynamic_ice_bit_value) && !reached[i]) {
+      prunedVerticesMask_F[i] &= ~dynamic_ice_bit_value;
+      if (i < nVerticesSolve_F) {
+        numPruned++;
+        if (indexToVertexID_F[i] < localMin.id) {
+          localMin.id = indexToVertexID_F[i];
+          minIndex = i;
+        }
+      }
+    }
+  }
+  MPI_Allreduce(&numPruned, numPrunedGlobal_F, 1, MPI_INT, MPI_SUM, comm);
+  *xPruned_F = 0.0;
+  *yPruned_F = 0.0;
+  if (*numPrunedGlobal_F > 0) {
+    MPI_Allreduce(&localMin, &globalMin, 1, MPI_2INT, MPI_MINLOC, comm);
+    double xy[2] = {0.0, 0.0};
+    if ((globalMin.rank == me) && (minIndex >= 0)) {
+      int iCell = cellsOnVertex_F[3 * minIndex] - 1;
+      if ((iCell >= 0) && (iCell < nCells_F)) {
+        xy[0] = xCell_F[iCell];
+        xy[1] = yCell_F[iCell];
+      }
+    }
+    MPI_Bcast(xy, 2, MPI_DOUBLE, globalMin.rank, comm);
+    *xPruned_F = xy[0];
+    *yPruned_F = xy[1];
+  }
+}
+
 void velocity_solver_compute_2d_grid(int const* _verticesMask_F, int const* _cellsMask_F, int const* _dirichletCellsMask_F) {
   int numProcs, me;
   verticesMask_F = _verticesMask_F;
