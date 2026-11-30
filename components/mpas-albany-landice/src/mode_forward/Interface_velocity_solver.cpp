@@ -44,9 +44,11 @@ int nLayers;
 double const *xCell_F, *yCell_F, *zCell_F, *xVertex_F,  *yVertex_F, *zVertex_F, *areaTriangle_F;
 std::vector<double> xCellProjected, yCellProjected, zCellProjected;
 const double unit_length = 1000;
-// Set from MPAS li_constants via velocity_solver_set_parameters(); defaults match those values.
-double T0 = 273.15;                // melting temperature of ice at atmospheric pressure [K]
-double secondsInAYear = 31536000.0; // seconds in a 365-day year [s]
+// T0 and secondsInAYear are MALI's li_constants values (kelvin_to_celsius and scyr,
+// from shr_const_mod), passed in by velocity_solver_set_parameters() during
+// initialization, before any other use. They have no values of their own here.
+double T0;             // melting temperature of ice at atmospheric pressure [K]
+double secondsInAYear; // seconds in a 365-day year [s]
 double minThickness = 1e-3; //[km]
 double thermal_thickness_limit; //[km]
 const double minBeta = 1e-5;

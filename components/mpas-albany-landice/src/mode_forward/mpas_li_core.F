@@ -136,7 +136,9 @@ module li_core
       call li_config_init(domain % configs)
       call mpas_pool_get_config(domain % configs, 'config_do_restart', config_do_restart)
 
-      ! A negative density in the namelist means: use the shared (E3SM) value
+      ! A zero or negative config_ice_density or config_ocean_density in the
+      ! namelist means: use the value from E3SM's Physical Constants Dictionary
+      ! (PCD), which li_constants takes from shr_const_mod
       call resolve_shared_density(domain, 'config_ice_density', rho_ice)
       call resolve_shared_density(domain, 'config_ocean_density', rho_iceshelf_seawater)
 
@@ -1360,13 +1362,13 @@ module li_core
 !
 !  routine resolve_shared_density
 !
-!> \brief   Replace a negative density namelist option with a shared value
+!> \brief   Replace a non-positive density namelist option with a shared value
 !> \details
-!>  A negative value of the namelist option configName means "use
+!>  A zero or negative value of the namelist option configName means "use
 !>  sharedValue"; a positive value is kept. The option is updated in the
 !>  configs pool and in the stream attributes: add_stream_attributes
 !>  copied the namelist values into them before core init, so output
-!>  files would otherwise record the negative value.
+!>  files would otherwise record the zero or negative value.
 !
 !-----------------------------------------------------------------------
    subroutine resolve_shared_density(domain, configName, sharedValue)
@@ -1383,10 +1385,10 @@ module li_core
       integer :: attErr
 
       call mpas_pool_get_config(domain % configs, configName, configValue)
-      if (configValue >= 0.0_RKIND) return
+      if (configValue > 0.0_RKIND) return
 
       configValue = sharedValue
-      call mpas_log_write(trim(configName) // ' < 0: using the shared value, $r kg m^-3', &
+      call mpas_log_write(trim(configName) // ' <= 0: using the PCD value, $r kg m^-3', &
            realArgs=(/ configValue /))
 
       ! Default attributes (for streams created later), then every existing stream
