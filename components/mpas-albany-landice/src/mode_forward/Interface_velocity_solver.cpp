@@ -134,6 +134,14 @@ exchange::exchange(int _procID, int const* vec_first, int const* vec_last,
 }
 
 
+// Is FE vertex `index` a pinned land wall?  False before the wall set has been computed.
+static bool isPinnedWallVertex(int index) {
+  if (isPinnedWallCell.empty())
+    return false;
+  return isPinnedWallCell[vertexToFCell[index]];
+}
+
+
 // Mark the land FE extension cells that sit on a steep wall (fjord wall, nunatak) and so get a
 // zero-velocity Dirichlet condition when config_fem_land_wall_velocity='zero'.  A wall cell is
 // non-dynamic, has no dirichletVelocityMask condition, has bed at or above sea level (0, as in
@@ -2372,7 +2380,11 @@ bool belongToTria(double const* x, double const* t, double bcoords[3], double ep
 
     //here we save the surface velocity as an extruded field,
     //having two levels at sigma coords 0 and 1
-    //this enables Albany to prescribe surface velocity as Dirichlet BC
+    //this enables Albany to prescribe surface velocity as Dirichlet BC.
+    //Pinned land walls (config_fem_land_wall_velocity = 'zero') are Dirichlet
+    //vertices too (label 3), but their prescribed velocity is zero, as in the
+    //forward solve, not the observations, so write zero there.  The
+    //observations are kept in surface_velocity.ascii.
     std::cout << "Writing extruded_surface_velocity.ascii." << std::endl;
     outfile.open ("extruded_surface_velocity.ascii", std::ios::out | std::ios::trunc);
     if (outfile.is_open()) {
@@ -2381,9 +2393,9 @@ bool belongToTria(double const* x, double const* t, double bcoords[3], double ep
        outfile << 1.0 << "\n";  // sigma coordinates for velocity
        for(int il=0; il<2; ++il) {
          for(int i = 0; i<nVertices; ++i)
-           outfile << observedVeloXData[i] << "\n";
+           outfile << (isPinnedWallVertex(i) ? 0.0 : observedVeloXData[i]) << "\n";
          for(int i = 0; i<nVertices; ++i)
-           outfile << observedVeloYData[i] << "\n";
+           outfile << (isPinnedWallVertex(i) ? 0.0 : observedVeloYData[i]) << "\n";
        }
        outfile.close();
     }
