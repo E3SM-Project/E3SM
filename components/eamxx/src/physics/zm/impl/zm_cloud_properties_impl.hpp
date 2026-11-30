@@ -245,6 +245,14 @@ void Functions<S,D>::zm_cloud_properties(
       mflx_up(jb) = 1;
       entr_up(jb) = mflx_up(jb) / dz(jb);
 
+      // Turbulent entrainment/detrainment (frac_turb_entr/frac_turb_detr) is
+      // added on top of the dynamic (lambda) profile. When the two differ the
+      // net turbulent exchange changes the mass flux, which is tracked as a
+      // running factor turb_fac = mflx_up/mflx_dyn applied from cloud base up.
+      const bool turb_on = runtime_opt.frac_turb_entr > 0 || runtime_opt.frac_turb_detr > 0;
+      Real turb_fac  = 1;            // turb_fac at the interface below level k
+      Real mflx_dyn_below = mflx_up(jb); // dynamic mass flux at the interface below level k
+
       // Integrate upward using the fractional entrainment lambda profile
       for (Int k = pver - 1; k >= msg; --k) {
         if (k >= cldtop_klev && k < jb) {
@@ -254,34 +262,46 @@ void Functions<S,D>::zm_cloud_properties(
           const Real rmue  = (1/lambda_max) * (std::exp(lambda(k+1)*zuef) - 1) / zuef;
           // Mass flux at bottom of layer
           mflx_up(k) = (1/lambda_max) * (std::exp(lambda(k)*zuef) - 1) / zuef;
-          entr_up(k) = (rmue - mflx_up(k+1)) / dz(k);
-          detr_up(k) = (rmue - mflx_up(k))   / dz(k);
-          // Add an equal "turbulent" fractional mixing offset [1/m]
-          // to both the entrainment and detrainment rates.
-          // Adding the same amount to both leaves the net mass flux
-          // unchanged, while enhancing the detrained condensate/
-          // moisture tendency. This effectively separates the mixing into
-          // a dynamic part tied to the mass flux gradient from the lines above,
-          // and an always-present turbulent part, similar to this paper:
-          // De Rooy, W. C., & Siebesma, A. P. (2010). Analytic expressions for entrainment
-          //   and detrainment in cumulus convection. Quart. J. Roy. Meteor. Soc., 136 , 1216-1227.
-          // Cap the added exchange so the total detrainment over the layer
-          // cannot exceed the mass flux entering from below (mflx_up(k+1)).
-          // Without this bound the explicit liquid-water detrainment term in
-          // the condensate budget (step 6j: dz*detr_up*ql) could remove more
-          // liquid than the layer receives and drive condensate and rain
-          // production negative. The same capped amount is added to both rates
-          // so the net mass flux (entr_up-detr_up) is still preserved exactly.
-          const Real frac_turb_add = Kokkos::max(Real(0), runtime_opt.frac_turb_mix * mflx_up(k));
-          const Real frac_turb_lim = Kokkos::max(Real(0), mflx_up(k+1)/dz(k) - detr_up(k));
-          const Real frac_turb = Kokkos::min(frac_turb_add, frac_turb_lim);
-          entr_up(k) += frac_turb;
-          detr_up(k) += frac_turb;
-          // Keep the turbulent part separately. Unlike the dynamic detrainment
-          // (plumes ending at neutral buoyancy, which leave with saturated
-          // environmental properties), turbulent exchange removes bulk updraft
-          // air, so the updraft budgets below export updraft properties for it.
-          detr_turb(k) = frac_turb;
+          if (!turb_on) {
+            entr_up(k) = (rmue - mflx_up(k+1)) / dz(k);
+            detr_up(k) = (rmue - mflx_up(k))   / dz(k);
+          } else {
+            // Separate the mixing into a dynamic part tied to the mass flux
+            // gradient (the lambda profile above) and an always-present
+            // turbulent part, similar to:
+            // De Rooy, W. C., & Siebesma, A. P. (2010). Analytic expressions for entrainment
+            //   and detrainment in cumulus convection. Quart. J. Roy. Meteor. Soc., 136 , 1216-1227.
+            // The dynamic rates are scaled by turb_fac so they act on the
+            // actual (turbulence-modified) mass flux.
+            const Real mflx_dyn = mflx_up(k);
+            const Real entr_dyn = turb_fac * (rmue - mflx_dyn_below) / dz(k);
+            const Real detr_dyn = turb_fac * (rmue - mflx_dyn)       / dz(k);
+            const Real mflx_ref = turb_fac * mflx_dyn;
+            const Real entr_add = Kokkos::max(Real(0), runtime_opt.frac_turb_entr * mflx_ref);
+            // Cap the turbulent detrainment so the total detrainment over the
+            // layer cannot exceed the mass flux entering from below
+            // (mflx_up(k+1)). Without this bound the explicit liquid-water
+            // detrainment term in the condensate budget (step 6j:
+            // dz*detr_up*ql) could remove more liquid than the layer receives
+            // and drive condensate and rain production negative. It also keeps
+            // the mass flux nonnegative.
+            const Real detr_add = Kokkos::min(
+              Kokkos::max(Real(0), runtime_opt.frac_turb_detr * mflx_ref),
+              Kokkos::max(Real(0), mflx_up(k+1)/dz(k) - detr_dyn));
+            entr_up(k) = entr_dyn + entr_add;
+            detr_up(k) = detr_dyn + detr_add;
+            // Mass flux consistent with (entr_up-detr_up)*dz = mflx_up(k)-mflx_up(k+1)
+            mflx_up(k) = mflx_up(k+1) + dz(k)*(entr_up(k) - detr_up(k));
+            // Keep the turbulent detrainment separately. Unlike the dynamic
+            // detrainment (plumes ending at neutral buoyancy, which leave with
+            // saturated environmental properties), turbulent exchange removes
+            // bulk updraft air, so the updraft budgets below export updraft
+            // properties for it.
+            detr_turb(k) = detr_add;
+            // Update running factors for the next level up
+            if (mflx_dyn > 0) turb_fac = mflx_up(k) / mflx_dyn;
+            mflx_dyn_below = mflx_dyn;
+          }
         }
       }
     }
@@ -460,7 +480,7 @@ void Functions<S,D>::zm_cloud_properties(
       // term), while turbulent detrainment exports s_upd, so the difference
       // detr_turb*(s_upd-s_mid) must also be supplied by condensation. This is
       // kept as a separate guarded update (rather than folded into the
-      // expression above) so that frac_turb_mix=0 stays BFB with compilers
+      // expression above) so that zero turbulent mixing stays BFB with compilers
       // that contract the original expression into FMAs.
       if (detr_turb(k) > 0) {
         cu(k) += detr_turb(k)*(s_upd(k) - s_mid(k)) / (latvap/cpair);

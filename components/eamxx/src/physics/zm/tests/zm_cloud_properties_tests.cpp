@@ -122,19 +122,26 @@ struct UnitWrap::UnitTest<D>::TestZmCloudProperties : public UnitWrap::UnitTest<
     }
   } // run_bfb
 
-  // Property test for the turbulent entrainment/detrainment offset
-  // (frac_turb_mix). This is deliberately NOT a "bfb" test: it compares a
-  // baseline run (frac_turb_mix=0) against a run with a positive offset on
-  // identical inputs and checks the invariants the offset must satisfy,
-  // rather than comparing against a stored Fortran baseline.
+  // Property test for the turbulent entrainment/detrainment offsets
+  // (frac_turb_entr, frac_turb_detr). This is deliberately NOT a "bfb" test:
+  // it compares a baseline run (both 0) against runs with positive offsets on
+  // identical inputs and checks the invariants the offsets must satisfy,
+  // rather than comparing against a stored Fortran baseline. Equal offsets,
+  // detrainment only and entrainment only are all exercised.
   void run_property()
   {
-    auto engine = Base::get_engine();
+    // Positive turbulent rates [1/m], comparable in magnitude to the dynamic
+    // entrainment parameter dmpdz and large enough to exercise the positivity
+    // cap that bounds the added detrainment.
+    const Real frac = 1e-3;
+    run_property_case(frac, frac);
+    run_property_case(0,    frac);
+    run_property_case(frac, 0);
+  }
 
-    // Positive turbulent mixing rate [1/m], comparable in magnitude to the
-    // dynamic entrainment parameter dmpdz and large enough to exercise the
-    // positivity cap that bounds the added detrainment.
-    const Real frac_turb_mix = 1e-3;
+  void run_property_case(const Real frac_turb_entr, const Real frac_turb_detr)
+  {
+    auto engine = Base::get_engine();
 
     ZmCloudPropertiesData base_data[] = {
       //                    pcols, ncol, pver, pverp, msg, limcnv
@@ -150,8 +157,8 @@ struct UnitWrap::UnitTest<D>::TestZmCloudProperties : public UnitWrap::UnitTest<
     }
 
     // Copies run with the turbulent mixing enabled. The copy constructor does
-    // not carry frac_turb_mix (it is not a PTD_STD_DEF scalar), so it must be
-    // set explicitly here after the copy.
+    // not carry the turbulent knobs (they are not PTD_STD_DEF scalars), so they
+    // must be set explicitly here after the copy.
     ZmCloudPropertiesData mix_data[] = {
       ZmCloudPropertiesData(base_data[0]),
       ZmCloudPropertiesData(base_data[1]),
@@ -159,7 +166,8 @@ struct UnitWrap::UnitTest<D>::TestZmCloudProperties : public UnitWrap::UnitTest<
       ZmCloudPropertiesData(base_data[3]),
     };
     for (auto& d : mix_data) {
-      d.frac_turb_mix = frac_turb_mix;
+      d.frac_turb_entr = frac_turb_entr;
+      d.frac_turb_detr = frac_turb_detr;
     }
 
     for (auto& d : base_data) { zm_cloud_properties(d); }
@@ -190,10 +198,13 @@ struct UnitWrap::UnitTest<D>::TestZmCloudProperties : public UnitWrap::UnitTest<
           REQUIRE(std::isfinite(m.cu[idx]));
           REQUIRE(m.cu[idx] >= 0);
 
-          // (2) Equal increments / net mass flux preserved: adding the same
-          //     offset to entrainment and detrainment must leave the mass-flux
-          //     divergence identity (E-D)*dz == dMflx intact. An unequal
-          //     offset would break this.
+          // (1c) The updraft mass flux stays nonnegative, also when the
+          //      turbulent detrainment exceeds the turbulent entrainment.
+          REQUIRE(m.mflx_up[idx] >= -margin);
+
+          // (2) Mass-flux divergence identity (E-D)*dz == dMflx: with unequal
+          //     offsets the mass flux is rebuilt from the total rates, so the
+          //     identity must still hold exactly.
           if (k < pver - 1) {
             const Int zidx = c*pverp + k;
             const Real dz  = m.z_int[zidx] - m.z_int[zidx+1];
@@ -211,8 +222,8 @@ struct UnitWrap::UnitTest<D>::TestZmCloudProperties : public UnitWrap::UnitTest<
     //     received turbulent mixing. Use a deterministic, conditionally
     //     unstable tropical sounding instead, where the plume is guaranteed to
     //     survive well above cloud base.
-    run_sounding_effect(frac_turb_mix, margin);
-  } // run_property
+    run_sounding_effect(frac_turb_entr, frac_turb_detr, margin);
+  } // run_property_case
 
   // Fill every column of d with the same idealized tropical sounding:
   // uniform layers up to 20 km, a 6.5 K/km lapse rate to a 15 km tropopause,
@@ -270,13 +281,15 @@ struct UnitWrap::UnitTest<D>::TestZmCloudProperties : public UnitWrap::UnitTest<
     }
   }
 
-  void run_sounding_effect(const Real frac_turb_mix, const Real margin)
+  void run_sounding_effect(const Real frac_turb_entr, const Real frac_turb_detr,
+                           const Real margin)
   {
     //                         pcols, ncol, pver, pverp, msg, limcnv
     ZmCloudPropertiesData base(    1,    1,   72,    73,   0,    5);
     fill_sounding(base);
     ZmCloudPropertiesData mix(base);
-    mix.frac_turb_mix = frac_turb_mix;
+    mix.frac_turb_entr = frac_turb_entr;
+    mix.frac_turb_detr = frac_turb_detr;
 
     zm_cloud_properties(base);
     zm_cloud_properties(mix);
@@ -288,13 +301,23 @@ struct UnitWrap::UnitTest<D>::TestZmCloudProperties : public UnitWrap::UnitTest<
     // otherwise this check would be vacuous.
     REQUIRE(jt < jb - 2);
 
-    Real max_entr_diff = 0;
+    const Real tol = 1e3*margin;
+    Real max_diff = 0;
     for (Int k = jt + 1; k < jb; ++k) {
       REQUIRE(mix.mflx_up[k] > 0);
       REQUIRE(mix.ql[k] >= -margin);
-      max_entr_diff = std::max(max_entr_diff, std::abs(mix.entr_up[k] - base.entr_up[k]));
+      max_diff = std::max(max_diff, std::abs(mix.entr_up[k] - base.entr_up[k]));
+      max_diff = std::max(max_diff, std::abs(mix.detr_up[k] - base.detr_up[k]));
+
+      // Net turbulent detrainment can only reduce the mass flux relative to
+      // the dynamic profile, and net turbulent entrainment can only increase
+      // it. Compare where both plumes are still active.
+      if (base.mflx_up[k] > 0) {
+        if (frac_turb_detr > frac_turb_entr) REQUIRE(mix.mflx_up[k] <= base.mflx_up[k]*(1 + tol));
+        if (frac_turb_entr > frac_turb_detr) REQUIRE(mix.mflx_up[k] >= base.mflx_up[k]*(1 - tol));
+      }
     }
-    REQUIRE(max_entr_diff > 0);
+    REQUIRE(max_diff > 0);
   }
 
 };
