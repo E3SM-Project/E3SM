@@ -862,13 +862,16 @@ register_variables(const std::string& filename,
 
   // Cycle through all fields and register variables
   for (const auto& field_name : m_fields_names) {
-    const auto& f = m_field_mgrs[Scorpio]->get_field(field_name);
+    auto f = m_field_mgrs[Scorpio]->get_field(field_name);
     const auto& fid  = f.get_header().get_identifier();
     const auto& dimnames = m_vars_dims.at(field_name);
     std::string units = fid.get_units().to_string();
 
     // Auxiliary coordinates (lat, lon) should not list themselves in coordinates attribute
     const bool is_aux_coord = field_name=="lat" or field_name=="lon";
+
+    // ps is used to compute the pressure coordinate, so it is always written in model precision
+    const auto field_precision = field_name=="ps" ? "real" : fp_precision;
 
     // TODO  Need to change dtype to allow for other variables.
     // Currently the field_manager only stores Real variables so it is not an issue,
@@ -901,14 +904,14 @@ register_variables(const std::string& filename,
           "  - var time dep from file: " + (var.time_dep ? "yes" : "no") + "\n");
     } else {
       scorpio::define_var (filename, field_name, units, dimnames,
-                            "real",fp_precision, m_add_time_dim);
+                            "real",field_precision, m_add_time_dim);
 
       // CF compliance: Only add _FillValue for fields that may actually contain fill values
       // (e.g., pressure-interpolated fields). Coordinate variables and regular fields
       // without missing values should not have _FillValue (has_valid_mask() should return false).
       if (f.has_valid_mask()) {
-        if (fp_precision=="double" or
-            (fp_precision=="real" and std::is_same<Real,double>::value)) {
+        if (field_precision=="double" or
+            (field_precision=="real" and std::is_same<Real,double>::value)) {
           scorpio::set_attribute(filename, field_name, "_FillValue",constants::fill_value<double>);
         } else {
           scorpio::set_attribute(filename, field_name, "_FillValue",constants::fill_value<float>);
@@ -942,25 +945,23 @@ register_variables(const std::string& filename,
         scorpio::set_attribute(filename,field_name,"averaging_count_tracker",count.name());
       }
 
-      // Atm procs may have set some request for metadata.
+      // Add default metadata (if available) to what atm procs requested. If unavailable, skip the att.
       using stratts_t = std::map<std::string,std::string>;
-      const auto& str_atts = f.get_header().get_extra_data<stratts_t>("io: string attributes");
+      auto& str_atts = f.get_header().get_extra_data<stratts_t>("io: string attributes");
+
+      if (auto longname = m_default_metadata.get_longname(field_name)) {
+        str_atts.emplace("long_name",*longname);
+      }
+      if (auto standardname = m_default_metadata.get_standardname(field_name)) {
+        str_atts.emplace("standard_name",*standardname);
+      }
+
+      if (is_aux_coord) {
+        str_atts.emplace("axis",field_name=="lon" ? "X" : "Y");
+      }
+
       for (const auto& [att_name,att_val] : str_atts) {
         scorpio::set_attribute(filename,field_name,att_name,att_val);
-      }
-
-      // Gather longname (if not already in the io: string attributes)
-      if (str_atts.count("long_name")==0) {
-        auto longname = m_default_metadata.get_longname(field_name);
-        scorpio::set_attribute(filename, field_name, "long_name", longname);
-      }
-
-      // Gather standard name, CF-Compliant (if not already in the io: string attributes)
-      if (str_atts.count("standard_name")==0) {
-        // Get standard name from metadata registry
-        auto standardname = m_default_metadata.get_standardname(field_name);
-
-        scorpio::set_attribute(filename, field_name, "standard_name", standardname);
       }
 
       // CF compliance: Only add cell_methods to variables with time dimension.

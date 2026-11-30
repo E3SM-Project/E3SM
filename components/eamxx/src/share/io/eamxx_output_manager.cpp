@@ -798,6 +798,7 @@ setup_file (      IOFileSpecs& filespecs,
     scorpio::define_time(filename,time_units,"time");
 
     scorpio::define_var(filename,"time",time_units,{}, "double", "double",true);
+    scorpio::set_attribute<std::string> (filename,"time","axis","T");
     if (use_leap_year()) {
       scorpio::set_attribute (filename,"time","calendar","gregorian");
     } else {
@@ -919,8 +920,9 @@ setup_file (      IOFileSpecs& filespecs,
     // Ensure that the above block runs only once (the 1st time we run this function)
     m_grid_name_to_geo_data.clear();
 
+    // Grid data is always written in the model precision, regardless of the fp_precision of the other fields
     for (auto& it : m_geo_data_streams) {
-      it->setup_output_file(filename,fp_precision,mode);
+      it->setup_output_file(filename,"real",mode);
     }
   }
 

@@ -721,7 +721,9 @@ void AtmosphereDriver::create_fields()
 
       pl.set("units",fid.get_units().to_string());
       pl.set("layout",fid.get_layout().names());
-      pl.set("standard_name",std_names.get_standardname(fid.name()));
+      if (auto std_name = std_names.get_standardname(fid.name())) {
+        pl.set("standard_name",*std_name);
+      }
       const auto& track = it.second->get_header().get_tracking();
       const auto& p = track.get_providers();
       const auto& c = track.get_customers();
