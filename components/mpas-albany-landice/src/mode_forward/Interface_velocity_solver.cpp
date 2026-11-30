@@ -372,13 +372,17 @@ void velocity_solver_finalize() {
 // A triangle is anchored if at least two of its nodes are fixed, i.e. solid grounded ice or a Dirichlet node (so one of
 // its edges is held), or if a node lies outside the local mesh (conservatively kept).  One fixed node is not enough: a
 // floating patch joined to grounded ice at a single node (a "hinge"), or held by a single Dirichlet column, can still
-// rotate about it with no strain and no velocity at that node.  Anchoring
-// then spreads through edges shared by two dynamic triangles, but only edges whose two nodes are solid, so that a path
-// through (nearly) melted-out cells does not count.  "Solid" uses the current geometry, not the masks: thickness
-// greater than the dynamic thickness; "grounded" is the flotation test on the current thickness and bed.  Finally, a
-// triangle all of whose nodes belong to a reached triangle is kept too (e.g. a margin triangle with two ice-free
-// extension nodes, which no solid edge reaches).  Triangles still not reached are not anchored.  This is evaluated before the FE grid is built, so the caller can rebuild the grid
-// whenever the result changes; cells left with no FE triangle get zero velocity (see mapVerticesToCells).
+// rotate about it with no strain and no velocity at that node.  Anchoring then spreads through edges shared by two
+// dynamic triangles, but only edges with at least one solid node and no "stale" node: a dynamic (Albany-active) cell
+// that is no longer solid, e.g. a cell the RK stage geometry has (nearly) melted out while the masks are held at their
+// start-of-step values, so that a path through such a neck does not count.  A non-dynamic node (a margin extension node,
+// whose FE thickness comes from the extension) is allowed, so a one-cell-wide tongue edge-connected to grounded ice
+// through its extension nodes stays anchored, while an isolated cell that touches the rest only through shared
+// extension nodes (i.e. at single nodes) does not.  "Solid" uses the current geometry, not the masks: thickness greater
+// than the dynamic thickness; "grounded" is the flotation test on the current thickness and bed.  Finally, a triangle
+// all of whose nodes belong to a reached triangle is kept too (a backstop for margin triangles).  Triangles still not
+// reached are not anchored.  This is evaluated before the FE grid is built, so the caller can rebuild the grid whenever
+// the result changes; cells left with no FE triangle get zero velocity (see mapVerticesToCells).
 void velocity_solver_prune_unanchored(int const* verticesMask_in_F, int const* cellsMask_in_F,
     int const* dirichletCellsMask_in_F, double const* thickness_F, double const* bedTopography_F,
     double const* dynamicThickness_F, double const* seaLevel_F, int* prunedVerticesMask_F,
@@ -387,10 +391,12 @@ void velocity_solver_prune_unanchored(int const* verticesMask_in_F, int const* c
   const double seaLevel = *seaLevel_F;
 
   // solid ice and solid grounded ice on cells, from the current geometry (halo cells included)
-  std::vector<char> solid(nCells_F, 0), solidGrounded(nCells_F, 0);
+  std::vector<char> solid(nCells_F, 0), solidGrounded(nCells_F, 0), stale(nCells_F, 0);
   for (int iCell = 0; iCell < nCells_F; iCell++) {
     const double H = thickness_F[iCell];
     solid[iCell] = (cellsMask_in_F[iCell] & ice_present_bit_value) && (H > dynamicThickness);
+    // dynamic in the mask but no longer solid in the current geometry
+    stale[iCell] = (cellsMask_in_F[iCell] & dynamic_ice_bit_value) && !solid[iCell];
     // grounded exactly as in li_calculate_mask, where ice at flotation counts as floating
     solidGrounded[iCell] = solid[iCell] && ((rho_ice / rho_ocean * H) > (seaLevel - bedTopography_F[iCell]));
   }
@@ -419,7 +425,7 @@ void velocity_solver_prune_unanchored(int const* verticesMask_in_F, int const* c
   }
   allToAll(reached, sendVerticesList_F, recvVerticesList_F);
 
-  // spread anchoring through solid edges shared by two dynamic triangles.  Only owned triangles are updated, and the
+  // spread anchoring through edges (with a solid node and no stale node) shared by two dynamic triangles.  Only owned triangles are updated, and the
   // halo is refreshed after each sweep, so that all procs agree.
   while (true) {
     int changed = 0;
@@ -434,7 +440,7 @@ void velocity_solver_prune_unanchored(int const* verticesMask_in_F, int const* c
         continue;
       if (!(verticesMask_in_F[v1] & dynamic_ice_bit_value) || !(verticesMask_in_F[v2] & dynamic_ice_bit_value))
         continue;
-      if (!solid[c1] || !solid[c2])
+      if (!(solid[c1] || solid[c2]) || stale[c1] || stale[c2])
         continue;
       if (reached[v1] && !reached[v2] && (v2 < nVerticesSolve_F)) {
         reached[v2] = 1;
@@ -452,11 +458,11 @@ void velocity_solver_prune_unanchored(int const* verticesMask_in_F, int const* c
   }
 
   // Closure: also keep any triangle all of whose nodes already belong to a reached triangle.  The edge rule above
-  // cannot reach a triangle whose edges all touch a non-solid node, such as the outermost triangle at a margin with one
-  // ice node and two ice-free extension nodes (e.g. G1-E0-E1 between G0-G1-E0 and G1-G2-E1).  Those triangles are part
-  // of the normal FE boundary, where the extension geometry and the calving-front condition apply.  This adds no new
-  // node to the retained mesh, so it cannot bring back detached ice, a hinge, or a region beyond a thin neck, and one
-  // pass is enough.
+  // normally reaches the outermost triangles at margins (e.g. G1-E0-E1 between G0-G1-E0 and G1-G2-E1, through the
+  // edges G1-E0 and G1-E1), but not, e.g., one next to a stale node; this keeps any such triangle among nodes that are
+  // already retained, as part of the normal FE boundary where the extension geometry and the calving-front condition
+  // apply.  It adds no new node to the retained mesh, so it cannot bring back detached ice, a hinge, or a region beyond
+  // a thin neck, and one pass is enough.
   std::vector<int> inMesh(nCells_F, 0);
   for (int i = 0; i < nVertices_F; i++) {
     if (!reached[i] || !(verticesMask_in_F[i] & dynamic_ice_bit_value))
