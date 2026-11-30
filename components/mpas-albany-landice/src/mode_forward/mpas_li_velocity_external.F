@@ -924,6 +924,8 @@ contains
 
       err = 0
 
+      if (associated(femVertexMask)) deallocate(femVertexMask)
+
 #if defined(USE_EXTERNAL_L1L2) || defined(USE_EXTERNAL_FIRSTORDER) || defined(USE_EXTERNAL_STOKES)
       ! This call is needed for using any of the external velocity solvers
       call velocity_solver_finalize()
