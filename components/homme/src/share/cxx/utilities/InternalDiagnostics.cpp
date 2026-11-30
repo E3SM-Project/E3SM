@@ -37,6 +37,9 @@ int all_reduce_HashType (MPI_Comm comm, const HashType* sendbuf, HashType* rcvbu
 } // anon
 
 void print_global_state_hash (const std::string& label) {
+#if defined(DBG_HASH_MODE) && (DBG_HASH_MODE==1 || DBG_HASH_MODE==3)
+  return; // TEMP debug
+#endif
   const auto& c = Context::singleton();
   const auto& es = c.get<ElementsState>();
   const auto& tr = c.get<Tracers>();

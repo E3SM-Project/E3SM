@@ -202,6 +202,9 @@ option(SCREAM_ENABLE_MAM "Whether to enable MAM aerosol support" ON)
 set(SCREAM_SMALL_KERNELS ${DEFAULT_SMALL_KERNELS} CACHE STRING "Use small, non-monolithic kokkos kernels for ALL components that support them")
 set(SCREAM_P3_SMALL_KERNELS ${SCREAM_SMALL_KERNELS} CACHE STRING "Use small, non-monolithic kokkos kernels for P3 only")
 set(SCREAM_SHOC_SMALL_KERNELS ${SCREAM_SMALL_KERNELS} CACHE STRING "Use small, non-monolithic kokkos kernels for SHOC only")
+# TEMP (debug only, do not merge): bisect cuda crash in internal diagnostics hashing
+set(SCREAM_DBG_HASH_MODE 0 CACHE STRING "TEMP: 1=no homme hash, 2=no eamxx hash, 3=neither, 4=init homme accum")
+add_compile_definitions(DBG_HASH_MODE=${SCREAM_DBG_HASH_MODE})
 
 # Add RRTMGP settings. Note, we might consider also adding RRTMGP_EXPENSIVE_CHECKS
 # to turn on the RRTMGP internal checks here as well, via

@@ -163,6 +163,9 @@ void AtmosphereProcess
                            const bool pre_run,
                            const Real* mem, const int nmem) const
 {
+#if defined(DBG_HASH_MODE) && (DBG_HASH_MODE==2 || DBG_HASH_MODE==3)
+  return; // TEMP debug
+#endif
   std::vector<std::string> hash_names;
   std::vector<HashType> laccum;
 

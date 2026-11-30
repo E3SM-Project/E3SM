@@ -6,11 +6,17 @@
 
 #include "Hash.hpp"
 
+#if defined(DBG_HASH_MODE) && DBG_HASH_MODE==4
+#define DBG_ACCUM_INIT = 0
+#else
+#define DBG_ACCUM_INIT
+#endif
+
 namespace Homme {
 
 void hash (const int tl, const ExecViewManaged<Scalar******>& v, int n5,
            HashType& accum_out) {
-  HashType accum;
+  HashType accum DBG_ACCUM_INIT;
   Kokkos::parallel_reduce(
     MDRangePolicy<ExecSpace, 6>(
       {0, tl, 0, 0, 0, 0},
@@ -24,7 +30,7 @@ void hash (const int tl, const ExecViewManaged<Scalar******>& v, int n5,
 
 void hash (const int tl, const ExecViewManaged<Scalar*****>& v, int n4,
            HashType& accum_out) {
-  HashType accum;
+  HashType accum DBG_ACCUM_INIT;
   Kokkos::parallel_reduce(
     MDRangePolicy<ExecSpace, 5>(
       {0, tl, 0, 0, 0},
@@ -38,7 +44,7 @@ void hash (const int tl, const ExecViewManaged<Scalar*****>& v, int n4,
 
 void hash (const ExecViewManaged<Scalar*****>& v, int n4,
            HashType& accum_out) {
-  HashType accum;
+  HashType accum DBG_ACCUM_INIT;
   Kokkos::parallel_reduce(
     MDRangePolicy<ExecSpace, 5>(
       {0, 0, 0, 0, 0},
@@ -52,7 +58,7 @@ void hash (const ExecViewManaged<Scalar*****>& v, int n4,
 
 void hash (const int tl, const ExecViewManaged<Real****>& v,
            HashType& accum_out) {
-  HashType accum;
+  HashType accum DBG_ACCUM_INIT;
   Kokkos::parallel_reduce(
     MDRangePolicy<ExecSpace, 4>(
       {0, tl, 0, 0},
