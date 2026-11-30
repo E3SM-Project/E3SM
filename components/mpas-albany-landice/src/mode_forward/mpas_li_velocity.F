@@ -63,6 +63,9 @@ module li_velocity
    ! block's masks: external dycores support one block per task, which
    ! li_velocity_external_init enforces by requiring config_number_of_blocks = 0.
    integer, dimension(:), allocatable :: femVertexDynamicMask, femCellDynamicMask
+   ! Albany-active bit of the vertex mask the FEM grid was built from.  The interface builds the grid from
+   ! this bit, and it is the bit config_fem_prune_unanchored_ice clears on unanchored triangles.
+   integer, dimension(:), allocatable :: femVertexAlbanyActiveMask
    integer, dimension(:,:), allocatable :: femDirichletMask
 
 !***********************************************************************
@@ -272,12 +275,14 @@ contains
       logical, pointer :: config_print_velocity_cleanup_details
       real (kind=RKIND), pointer :: config_dynamic_thickness
       logical, pointer :: config_always_compute_fem_grid
+      logical, pointer :: config_fem_prune_unanchored_ice
       logical, pointer :: config_adaptive_timestep_include_DCFL
       integer, pointer :: nEdgesSolve
       integer, pointer :: nEdges
       integer, pointer :: nVertInterfaces
       integer, pointer :: nCells
       integer, dimension(:), pointer :: edgeMask, cellMask, vertexMask
+      integer, dimension(:), pointer :: femMask  ! vertex mask the FEM grid is built from
       integer, dimension(:,:), pointer :: dirichletVelocityMask
       real (kind=RKIND), dimension(:,:), pointer :: normalVelocity, normalVelocityInitial
       real (kind=RKIND), dimension(:,:), pointer :: uReconstructX, uReconstructY, uReconstructZ, &
@@ -322,6 +327,7 @@ contains
       call mpas_pool_get_config(liConfigs, 'config_print_velocity_cleanup_details', config_print_velocity_cleanup_details)
       call mpas_pool_get_config(liConfigs, 'config_dynamic_thickness', config_dynamic_thickness)
       call mpas_pool_get_config(liConfigs, 'config_always_compute_fem_grid', config_always_compute_fem_grid)
+      call mpas_pool_get_config(liConfigs, 'config_fem_prune_unanchored_ice', config_fem_prune_unanchored_ice)
       call mpas_pool_get_config(liConfigs, 'config_adaptive_timestep_include_DCFL', config_adaptive_timestep_include_DCFL)
 
       uphillMarginEdgesFixed = 0
@@ -416,6 +422,19 @@ contains
             ! (FEM triangles) and cells (ice-margin edges), so both count as a vertex mask change.
             call mpas_pool_get_array(geometryPool, 'cellMask', cellMask)
             call mpas_pool_get_array(velocityPool, 'dirichletVelocityMask', dirichletVelocityMask, timeLevel=1)
+
+            ! The FEM grid is built from vertexMask, or, with config_fem_prune_unanchored_ice, from a copy without
+            ! the triangles of unanchored floating ice.  That copy depends on the current thickness, which can change
+            ! while the masks do not (e.g. between RK stages), so it is recomputed before every solve and it is what
+            ! is compared with the mask the current grid was built from: the grid is rebuilt whenever it changes.
+            if (config_fem_prune_unanchored_ice) then
+               call li_velocity_external_prune_unanchored(domain, meshPool, geometryPool, velocityPool, err_tmp)
+               err = ior(err, err_tmp)
+               femMask => femVertexMask
+            else
+               femMask => vertexMask
+            endif
+
             if (config_always_compute_fem_grid) then
                 ! The FEM grid is generated for every solve, so no masks are kept to compare with
                 blockDynamicVertexMaskChanged = 1
@@ -424,11 +443,18 @@ contains
                 blockDynamicVertexMaskChanged = 1
                 blockDirichletMaskChanged = 1
             else
-                if ( any(li_mask_is_dynamic_ice_int(vertexMask) /= femVertexDynamicMask) .or. &
+                if ( any(li_mask_is_dynamic_ice_int(femMask) /= femVertexDynamicMask) .or. &
                      any(li_mask_is_dynamic_ice_int(cellMask) /= femCellDynamicMask) ) then
                     blockDynamicVertexMaskChanged = 1
                 else
                     blockDynamicVertexMaskChanged = 0
+                endif
+                ! Pruning clears the Albany-active bit, not the dynamic bit, so a change in what is pruned
+                ! shows up only there.  (Compared only when pruning, so that results without it are unchanged.)
+                if (config_fem_prune_unanchored_ice) then
+                    if ( any(iand(femMask, li_mask_ValueAlbanyActive) /= femVertexAlbanyActiveMask) ) then
+                        blockDynamicVertexMaskChanged = 1
+                    endif
                 endif
                 if ( any(dirichletVelocityMask /= femDirichletMask) ) then
                     blockDirichletMaskChanged = 1
@@ -469,7 +495,7 @@ contains
          if ((.not. config_always_compute_fem_grid) .and. &
              (maxThicknessAllProcs >= config_dynamic_thickness) .and. &
              ((anyDynamicVertexMaskChanged == 1) .or. (dirichletMaskChanged == 1))) then
-            call save_fem_grid_masks(vertexMask, cellMask, dirichletVelocityMask)
+            call save_fem_grid_masks(femMask, cellMask, dirichletVelocityMask)
          endif
 
       endif
@@ -783,7 +809,7 @@ contains
       end select
 
       if (allocated(femVertexDynamicMask)) then
-         deallocate(femVertexDynamicMask, femCellDynamicMask, femDirichletMask)
+         deallocate(femVertexDynamicMask, femCellDynamicMask, femDirichletMask, femVertexAlbanyActiveMask)
       endif
 
       ! === error check
@@ -1202,13 +1228,15 @@ contains
       integer, dimension(:,:), intent(in) :: dirichletVelocityMask
 
       if (allocated(femVertexDynamicMask)) then
-         deallocate(femVertexDynamicMask, femCellDynamicMask, femDirichletMask)
+         deallocate(femVertexDynamicMask, femCellDynamicMask, femDirichletMask, femVertexAlbanyActiveMask)
       endif
       allocate(femVertexDynamicMask(size(vertexMask)))
+      allocate(femVertexAlbanyActiveMask(size(vertexMask)))
       allocate(femCellDynamicMask(size(cellMask)))
       allocate(femDirichletMask(size(dirichletVelocityMask, 1), size(dirichletVelocityMask, 2)))
 
       femVertexDynamicMask(:) = li_mask_is_dynamic_ice_int(vertexMask)
+      femVertexAlbanyActiveMask(:) = iand(vertexMask, li_mask_ValueAlbanyActive)
       femCellDynamicMask(:) = li_mask_is_dynamic_ice_int(cellMask)
       femDirichletMask(:,:) = dirichletVelocityMask(:,:)
 

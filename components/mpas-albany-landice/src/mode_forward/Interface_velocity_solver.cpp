@@ -51,6 +51,10 @@ double thermal_thickness_limit; //[km]
 const double minBeta = 1e-5;
 double rho_ice;
 double rho_ocean;
+// pruneStaleCell[iCell]: cell iCell is Albany-active in the mask but no longer solid in the current geometry, as found
+// by the last call of velocity_solver_prune_unanchored (empty if it has not been called).  A boundary edge of the FE
+// grid touching such a cell is a calving-front (ice-margin) edge; see velocity_solver_compute_2d_grid.
+std::vector<char> pruneStaleCell;
 //unsigned char dynamic_ice_bit_value;
 //unsigned char ice_present_bit_value;
 int dynamic_ice_bit_value;
@@ -359,6 +363,214 @@ void velocity_solver_finalize() {
  *
  */
 
+// Find the FE triangles (dynamic MPAS vertices) that are not anchored, and return a copy of the vertex mask with the
+// dynamic bit cleared on them, so that the FE grid is built without them (config_fem_prune_unanchored_ice).
+//
+// Floating ice that is not held by grounded ice or a Dirichlet condition has no resistance to rigid-body motion (only
+// the ocean pressure acts on it), so the FE problem is singular and the velocity solve fails, typically with the
+// Newton update blowing up on its first step.  The MPAS masks and cleanup (iceberg removal etc.) normally prevent this,
+// but not always: e.g. a single floating dynamic cell left surrounded by non-dynamic ice, or, in the intermediate RK
+// stages, a floating region that is now joined to the rest only through cells the stage geometry has thinned to
+// (almost) nothing, while the masks are held at their start-of-step values.
+//
+// A triangle is anchored if at least two of its nodes are fixed, i.e. solid grounded ice or a Dirichlet node (so one of
+// its edges is held).  One fixed node is not enough: a floating patch joined to grounded ice at a single node (a
+// "hinge"), or held by a single Dirichlet column, can still rotate about it with no strain and no velocity at that
+// node.  (With interpolated basal friction, one grounded node holds the patch only very weakly rather than not at all,
+// which still makes the solve badly conditioned; requiring two is a deliberately conservative choice.)  Anchoring then
+// spreads through edges shared by two dynamic triangles, but only edges with at least one solid node and no "stale"
+// node: a dynamic (Albany-active) cell that is no longer solid, e.g. a cell the RK stage geometry has (nearly) melted
+// out while the masks are held at their start-of-step values, so that a path through such a neck does not count.  A
+// non-dynamic node (a margin extension node, whose FE thickness comes from the extension) is allowed, so a
+// one-cell-wide tongue edge-connected to grounded ice through its extension nodes stays anchored, while an isolated
+// cell that touches the rest only through shared extension nodes (i.e. at single nodes) does not.  "Solid" uses the
+// current geometry, not the masks: thickness greater than the dynamic thickness; "grounded" is the flotation test on
+// the current thickness and bed.  Finally, a triangle all of whose nodes belong to a reached triangle is kept too (a
+// backstop for margin triangles).  Triangles still not reached are not anchored.  This is evaluated before the FE grid
+// is built, so the caller can rebuild the grid whenever the result changes; cells left with no FE triangle get zero
+// velocity (see mapVerticesToCells).
+void velocity_solver_prune_unanchored(int const* verticesMask_in_F, int const* cellsMask_in_F,
+    int const* dirichletCellsMask_in_F, double const* thickness_F, double const* bedTopography_F,
+    double const* dynamicThickness_F, double const* seaLevel_F, int* prunedVerticesMask_F,
+    int* numPrunedGlobal_F, double* xPruned_F, double* yPruned_F) {
+  const double dynamicThickness = *dynamicThickness_F;
+  const double seaLevel = *seaLevel_F;
+
+  // solid ice and solid grounded ice on cells, from the current geometry (halo cells included)
+  std::vector<char> solid(nCells_F, 0), solidGrounded(nCells_F, 0), stale(nCells_F, 0);
+  for (int iCell = 0; iCell < nCells_F; iCell++) {
+    const double H = thickness_F[iCell];
+    solid[iCell] = (cellsMask_in_F[iCell] & ice_present_bit_value) && (H > dynamicThickness);
+    // dynamic in the mask but no longer solid in the current geometry
+    stale[iCell] = (cellsMask_in_F[iCell] & dynamic_ice_bit_value) && !solid[iCell];
+    // grounded exactly as in li_calculate_mask, where ice at flotation counts as floating
+    solidGrounded[iCell] = solid[iCell] && ((rho_ice / rho_ocean * H) > (seaLevel - bedTopography_F[iCell]));
+  }
+  pruneStaleCell.assign(stale.begin(), stale.end());
+
+  // seed: anchored triangles.  Only owned triangles are seeded; halo triangles get their owners' values in the exchange
+  // below, so the result does not depend on the partition.  All three cells of an owned triangle are local (at least
+  // one is owned and the others are its edge neighbors, in the first halo layer), and an Albany-active triangle has
+  // all three cells (li_calculate_mask sets that bit only on valid vertices), so the missing-cell check below is only
+  // a guard.
+  std::vector<int> reached(nVertices_F, 0);
+  for (int i = 0; i < nVerticesSolve_F; i++) {
+    if (!(verticesMask_in_F[i] & dynamic_ice_bit_value))
+      continue;
+    bool anchored = false;
+    int numFixed = 0;  // nodes that are solid grounded ice or Dirichlet
+    for (int k = 0; k < 3; k++) {
+      int iCell = cellsOnVertex_F[3 * i + k] - 1;
+      if ((iCell < 0) || (iCell >= nCells_F)) {
+        anchored = true;  // guard only: not reached for Albany-active triangles (see above)
+        break;
+      }
+      // velocity_solver_compute_2d_grid sets a Dirichlet node at every level where the mask is set
+      bool isDirichlet = false;
+      for (int il = 0; il < nLayers + 1; il++)
+        isDirichlet = isDirichlet || (dirichletCellsMask_in_F[(nLayers + 1) * iCell + il] != 0);
+      if (isDirichlet || solidGrounded[iCell])
+        numFixed++;
+    }
+    reached[i] = (anchored || (numFixed >= 2)) ? 1 : 0;
+  }
+  allToAll(reached, sendVerticesList_F, recvVerticesList_F);
+
+  // Spread anchoring through edges (with a solid node and no stale node) shared by two dynamic triangles.  The local
+  // triangle adjacency through such edges is built once; each round exhausts local reachability with a work queue
+  // (also passing through halo triangles, which only shortens the paths), then refreshes the halo from the owners.  The
+  // number of rounds is set by how many partition boundaries the paths cross, not by their length.  A triangle found
+  // reachable through local edges is reachable globally, so marking it is always right; the halo exchange may reset a
+  // halo triangle until its owner reaches it too.  The rounds stop when no proc reaches a new owned triangle.
+  std::vector<int> adjOffset(nVertices_F + 1, 0), adjList;
+  {
+    std::vector<std::pair<int, int> > links;
+    links.reserve(nEdges_F);
+    for (int iEdge = 0; iEdge < nEdges_F; iEdge++) {
+      int v1 = verticesOnEdge_F[2 * iEdge] - 1;
+      int v2 = verticesOnEdge_F[2 * iEdge + 1] - 1;
+      int c1 = cellsOnEdge_F[2 * iEdge] - 1;
+      int c2 = cellsOnEdge_F[2 * iEdge + 1] - 1;
+      if ((v1 < 0) || (v2 < 0) || (v1 >= nVertices_F) || (v2 >= nVertices_F))
+        continue;
+      if ((c1 < 0) || (c2 < 0) || (c1 >= nCells_F) || (c2 >= nCells_F))
+        continue;
+      if (!(verticesMask_in_F[v1] & dynamic_ice_bit_value) || !(verticesMask_in_F[v2] & dynamic_ice_bit_value))
+        continue;
+      if (!(solid[c1] || solid[c2]) || stale[c1] || stale[c2])
+        continue;
+      links.push_back(std::make_pair(v1, v2));
+      adjOffset[v1 + 1]++;
+      adjOffset[v2 + 1]++;
+    }
+    for (int i = 0; i < nVertices_F; i++)
+      adjOffset[i + 1] += adjOffset[i];
+    adjList.resize(adjOffset[nVertices_F]);
+    std::vector<int> fill(adjOffset.begin(), adjOffset.end() - 1);
+    for (size_t l = 0; l < links.size(); l++) {
+      adjList[fill[links[l].first]++] = links[l].second;
+      adjList[fill[links[l].second]++] = links[l].first;
+    }
+  }
+  std::vector<int> queue;
+  queue.reserve(nVertices_F);
+  while (true) {
+    int changed = 0;
+    queue.clear();
+    for (int i = 0; i < nVertices_F; i++)
+      if (reached[i])
+        queue.push_back(i);
+    for (size_t q = 0; q < queue.size(); q++) {
+      int v = queue[q];
+      for (int a = adjOffset[v]; a < adjOffset[v + 1]; a++) {
+        int w = adjList[a];
+        if (!reached[w]) {
+          reached[w] = 1;
+          queue.push_back(w);
+          if (w < nVerticesSolve_F)
+            changed = 1;
+        }
+      }
+    }
+    allToAll(reached, sendVerticesList_F, recvVerticesList_F);
+    int globalChanged;
+    MPI_Allreduce(&changed, &globalChanged, 1, MPI_INT, MPI_MAX, comm);
+    if (!globalChanged)
+      break;
+  }
+
+  // Closure: also keep any triangle all of whose nodes already belong to a reached triangle.  The edge rule above
+  // normally reaches the outermost triangles at margins (e.g. G1-E0-E1 between G0-G1-E0 and G1-G2-E1, through the
+  // edges G1-E0 and G1-E1), but not, e.g., one next to a stale node; this keeps any such triangle among nodes that are
+  // already retained, as part of the normal FE boundary where the extension geometry and the calving-front condition
+  // apply.  It adds no new node to the retained mesh, so it cannot bring back detached ice, a hinge, or a region beyond
+  // a thin neck, and one pass is enough.
+  std::vector<int> inMesh(nCells_F, 0);
+  for (int i = 0; i < nVertices_F; i++) {
+    if (!reached[i] || !(verticesMask_in_F[i] & dynamic_ice_bit_value))
+      continue;
+    for (int k = 0; k < 3; k++) {
+      int iCell = cellsOnVertex_F[3 * i + k] - 1;
+      if ((iCell >= 0) && (iCell < nCells_F))
+        inMesh[iCell] = 1;
+    }
+  }
+  // owned cells see all their triangles locally; refresh the halo cells from their owners
+  allToAll(inMesh, sendCellsList_F, recvCellsList_F);
+  for (int i = 0; i < nVerticesSolve_F; i++) {
+    if (reached[i] || !(verticesMask_in_F[i] & dynamic_ice_bit_value))
+      continue;
+    bool allNodesInMesh = true;
+    for (int k = 0; k < 3; k++) {
+      int iCell = cellsOnVertex_F[3 * i + k] - 1;
+      if ((iCell < 0) || (iCell >= nCells_F) || !inMesh[iCell]) {
+        allNodesInMesh = false;
+        break;
+      }
+    }
+    if (allNodesInMesh)
+      reached[i] = 1;
+  }
+  allToAll(reached, sendVerticesList_F, recvVerticesList_F);
+
+  // pruned mask, count, and the location of the pruned triangle with the lowest global ID (for the log)
+  int numPruned = 0;
+  struct { int id; int rank; } localMin, globalMin;
+  int me;
+  MPI_Comm_rank(comm, &me);
+  localMin.id = std::numeric_limits<int>::max();
+  localMin.rank = me;
+  int minIndex = -1;
+  for (int i = 0; i < nVertices_F; i++) {
+    prunedVerticesMask_F[i] = verticesMask_in_F[i];
+    if ((verticesMask_in_F[i] & dynamic_ice_bit_value) && !reached[i]) {
+      prunedVerticesMask_F[i] &= ~dynamic_ice_bit_value;
+      if (i < nVerticesSolve_F) {
+        numPruned++;
+        if (indexToVertexID_F[i] < localMin.id) {
+          localMin.id = indexToVertexID_F[i];
+          minIndex = i;
+        }
+      }
+    }
+  }
+  MPI_Allreduce(&numPruned, numPrunedGlobal_F, 1, MPI_INT, MPI_SUM, comm);
+  *xPruned_F = 0.0;
+  *yPruned_F = 0.0;
+  if (*numPrunedGlobal_F > 0) {
+    MPI_Allreduce(&localMin, &globalMin, 1, MPI_2INT, MPI_MINLOC, comm);
+    double xy[2] = {0.0, 0.0};
+    if ((globalMin.rank == me) && (minIndex >= 0)) {
+      // the triangle itself: the MPAS vertex
+      xy[0] = xVertex_F[minIndex];
+      xy[1] = yVertex_F[minIndex];
+    }
+    MPI_Bcast(xy, 2, MPI_DOUBLE, globalMin.rank, comm);
+    *xPruned_F = xy[0];
+    *yPruned_F = xy[1];
+  }
+}
+
 void velocity_solver_compute_2d_grid(int const* _verticesMask_F, int const* _cellsMask_F, int const* _dirichletCellsMask_F) {
   int numProcs, me;
   verticesMask_F = _verticesMask_F;
@@ -586,9 +798,14 @@ void velocity_solver_compute_2d_grid(int const* _verticesMask_F, int const* _cel
       int fCell0 = cellsOnEdge_F[2 * fEdge] - 1;
       int fCell1 = cellsOnEdge_F[2 * fEdge + 1] - 1;
       assert((fCell0<nCells_F) && (fCell1<nCells_F));
-      bool isCell0OnMargin = !(cellsMask_F[fCell0] & dynamic_ice_bit_value) &&
+      // A cell that is still Albany-active but has (nearly) melted out (stale, see velocity_solver_prune_unanchored)
+      // also puts a boundary edge on the margin: such edges appear when pruning removes the triangles beyond them,
+      // e.g. in RK intermediate stages, where the masks are held at their start-of-step values.
+      bool isCell0Stale = !pruneStaleCell.empty() && pruneStaleCell[fCell0];
+      bool isCell1Stale = !pruneStaleCell.empty() && pruneStaleCell[fCell1];
+      bool isCell0OnMargin = (!(cellsMask_F[fCell0] & dynamic_ice_bit_value) || isCell0Stale) &&
           (dirichletCellsMask_F[(nLayers+1)*fCell0] == 0);
-      bool isCell1OnMargin = !(cellsMask_F[fCell1] & dynamic_ice_bit_value) &&
+      bool isCell1OnMargin = (!(cellsMask_F[fCell1] & dynamic_ice_bit_value) || isCell1Stale) &&
           (dirichletCellsMask_F[(nLayers+1)*fCell1] == 0);
       if(isCell0OnMargin || isCell1OnMargin)
         iceMarginEdgesLIds.push_back(index);

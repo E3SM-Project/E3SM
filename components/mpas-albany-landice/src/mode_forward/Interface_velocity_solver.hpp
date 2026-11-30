@@ -99,6 +99,12 @@ void velocity_solver_solve_fo(double const* bedTopography_F, double const* lower
 
 void velocity_solver_compute_2d_grid(int const* verticesMask_F, int const* _cellsMask_F, int const* dirichletNodesMask_F);
 
+// Called through a bind(C) interface (no name mangling), like velocity_solver_set_parameters.
+void velocity_solver_prune_unanchored(int const* verticesMask_in_F, int const* cellsMask_in_F,
+    int const* dirichletCellsMask_in_F, double const* thickness_F, double const* bedTopography_F,
+    double const* dynamicThickness_F, double const* seaLevel_F, int* prunedVerticesMask_F,
+    int* numPrunedGlobal_F, double* xPruned_F, double* yPruned_F);
+
 void velocity_solver_set_grid_data(int const* _nCells_F, int const* _nEdges_F,
     int const* _nVertices_F, int const* _nLayers, int const* _nCellsSolve_F,
     int const* _nEdgesSolve_F, int const* _nVerticesSolve_F,
