@@ -56,7 +56,13 @@ module li_velocity_external
              li_velocity_external_block_init, &
              li_velocity_external_solve, &
              li_velocity_external_finalize, &
-             li_velocity_external_write_albany_mesh
+             li_velocity_external_write_albany_mesh, &
+             li_velocity_external_prune_unanchored
+
+   ! Copy of vertexMask without the FE triangles of unanchored floating ice (config_fem_prune_unanchored_ice), set by
+   ! li_velocity_external_prune_unanchored.  When that option is on, the FE grid is built from this mask, and
+   ! li_velocity_solve compares it, rather than vertexMask, with the mask the current grid was built from.
+   integer, dimension(:), pointer, public :: femVertexMask => null()
 
    interface
       ! Note: Could add all interface routines to this interface...
@@ -80,6 +86,21 @@ module li_velocity_external
                            iceMeltingPointPressureDependence, &
                            config_thermal_thickness
       end subroutine velocity_solver_set_parameters
+
+      subroutine velocity_solver_prune_unanchored(vertexMask, cellMask, dirichletVelocityMask, thickness, &
+         bedTopography, config_dynamic_thickness, config_sea_level, prunedVertexMask, &
+         numPruned, xPruned, yPruned) &
+         bind(C, name="velocity_solver_prune_unanchored")
+
+         use iso_c_binding, only: C_INT, C_DOUBLE
+
+         INTEGER(C_INT), dimension(*), intent(in) :: vertexMask, cellMask, dirichletVelocityMask
+         REAL(C_DOUBLE), dimension(*), intent(in) :: thickness, bedTopography
+         REAL(C_DOUBLE), intent(in) :: config_dynamic_thickness, config_sea_level
+         INTEGER(C_INT), dimension(*), intent(out) :: prunedVertexMask
+         INTEGER(C_INT), intent(out) :: numPruned
+         REAL(C_DOUBLE), intent(out) :: xPruned, yPruned
+      end subroutine velocity_solver_prune_unanchored
 
    end interface
 
@@ -480,6 +501,7 @@ contains
       integer, dimension(:,:), pointer :: dirichletVelocityMask
       character (len=StrKIND), pointer :: config_velocity_solver
       logical, pointer :: config_always_compute_fem_grid
+      logical, pointer :: config_fem_prune_unanchored_ice
       logical, pointer :: config_output_external_velocity_solver_data
       logical, pointer :: config_nonconvergence_error
       real (kind=RKIND), pointer :: config_ice_density
@@ -505,6 +527,7 @@ contains
       ! configs
       call mpas_pool_get_config(liConfigs, 'config_velocity_solver', config_velocity_solver)
       call mpas_pool_get_config(liConfigs, 'config_always_compute_fem_grid', config_always_compute_fem_grid)
+      call mpas_pool_get_config(liConfigs, 'config_fem_prune_unanchored_ice', config_fem_prune_unanchored_ice)
       call mpas_pool_get_config(liConfigs, 'config_output_external_velocity_solver_data', &
          config_output_external_velocity_solver_data)
       call mpas_pool_get_config(liConfigs, 'config_nonconvergence_error', config_nonconvergence_error)
@@ -575,8 +598,15 @@ contains
       if ((anyDynamicVertexMaskChanged == 1) .or. (config_always_compute_fem_grid) .or. &
           (dirichletMaskChanged == 1) ) then
          call mpas_log_write("Generating new external velocity solver FEM grid.", flushNow=.true.)
-         call generate_fem_grid(config_velocity_solver, vertexMask, cellMask, dirichletVelocityMask, &
-              layerThicknessFractions, lowerSurface, thickness, err)
+         if (config_fem_prune_unanchored_ice) then
+            ! femVertexMask is normally set by li_velocity_external_prune_unanchored, called from li_velocity_solve
+            if (.not. associated(femVertexMask)) call li_velocity_external_prune_unanchored(geometryPool, velocityPool, err)
+            call generate_fem_grid(config_velocity_solver, femVertexMask, cellMask, dirichletVelocityMask, &
+                 layerThicknessFractions, lowerSurface, thickness, err)
+         else
+            call generate_fem_grid(config_velocity_solver, vertexMask, cellMask, dirichletVelocityMask, &
+                 layerThicknessFractions, lowerSurface, thickness, err)
+         endif
       endif
 
 
@@ -723,6 +753,89 @@ contains
 
 !***********************************************************************
 !
+!  routine li_velocity_external_prune_unanchored
+!
+!> \brief   Removes unanchored floating ice from the mask the FE grid is built from
+!> \details
+!>  For config_fem_prune_unanchored_ice: sets femVertexMask to a copy of vertexMask in which the
+!>  FE triangles of floating ice not anchored to grounded ice or a Dirichlet node have the
+!>  dynamic bit cleared (see velocity_solver_prune_unanchored in Interface_velocity_solver.cpp).
+!>  It uses the current thickness and bed, so it must be called before every solve, after the
+!>  masks and their halos are up to date.  It does halo exchanges and reductions, so all
+!>  processors must call it.
+!
+!-----------------------------------------------------------------------
+
+   subroutine li_velocity_external_prune_unanchored(geometryPool, velocityPool, err)
+
+      !-----------------------------------------------------------------
+      ! input variables
+      !-----------------------------------------------------------------
+
+      type (mpas_pool_type), intent(in) :: &
+          geometryPool !< Input: geometry information
+
+      type (mpas_pool_type), intent(in) :: &
+          velocityPool !< Input: velocity information
+
+      !-----------------------------------------------------------------
+      ! output variables
+      !-----------------------------------------------------------------
+
+      integer, intent(out) :: err !< Output: error flag
+
+      !-----------------------------------------------------------------
+      ! local variables
+      !-----------------------------------------------------------------
+
+      integer, dimension(:), pointer :: vertexMask, cellMask
+      integer, dimension(:,:), pointer :: dirichletVelocityMask
+      real (kind=RKIND), dimension(:), pointer :: thickness, bedTopography
+      real (kind=RKIND), pointer :: config_dynamic_thickness, config_sea_level
+      integer :: numPruned
+      real (kind=RKIND) :: xPruned, yPruned
+
+      err = 0
+
+      call mpas_pool_get_config(liConfigs, 'config_dynamic_thickness', config_dynamic_thickness)
+      call mpas_pool_get_config(liConfigs, 'config_sea_level', config_sea_level)
+
+      call mpas_pool_get_array(geometryPool, 'vertexMask', vertexMask, timeLevel = 1)
+      call mpas_pool_get_array(geometryPool, 'cellMask', cellMask)
+      call mpas_pool_get_array(geometryPool, 'thickness', thickness)
+      call mpas_pool_get_array(geometryPool, 'bedTopography', bedTopography)
+      call mpas_pool_get_array(velocityPool, 'dirichletVelocityMask', dirichletVelocityMask, timeLevel = 1)
+
+      if (associated(femVertexMask)) then
+         if (size(femVertexMask) /= size(vertexMask)) deallocate(femVertexMask)
+      endif
+      if (.not. associated(femVertexMask)) allocate(femVertexMask(size(vertexMask)))
+
+      ! Start from vertexMask: this also sets the extra (garbage) entry beyond nVertices,
+      ! which the interface does not touch.
+      femVertexMask(:) = vertexMask(:)
+
+#if defined(USE_EXTERNAL_L1L2) || defined(USE_EXTERNAL_FIRSTORDER) || defined(USE_EXTERNAL_STOKES)
+      call mpas_timer_start("velocity_solver_prune_unanchored")
+      call velocity_solver_prune_unanchored(vertexMask, cellMask, dirichletVelocityMask, thickness, &
+           bedTopography, config_dynamic_thickness, config_sea_level, femVertexMask, &
+           numPruned, xPruned, yPruned)
+      call mpas_timer_stop("velocity_solver_prune_unanchored")
+
+      if (numPruned > 0) then
+         call mpas_log_write("Left $i FE triangles of unanchored floating ice out of the FE grid " // &
+              "(config_fem_prune_unanchored_ice); the one with the lowest ID is at x=$r, y=$r.", &
+              intArgs=(/numPruned/), realArgs=(/xPruned, yPruned/))
+      endif
+#endif
+
+   !--------------------------------------------------------------------
+   end subroutine li_velocity_external_prune_unanchored
+
+
+
+!***********************************************************************
+!
 !  routine li_velocity_external_finalize
 !
 !> \brief   Finalizes external velocity solvers
@@ -809,6 +922,7 @@ subroutine li_velocity_external_write_albany_mesh(domain)
       ! local variables
       !-----------------------------------------------------------------
       logical, pointer :: config_write_albany_ascii_mesh
+      logical, pointer :: config_fem_prune_unanchored_ice
       character (len=StrKIND), pointer :: config_velocity_solver
       real (kind=RKIND), dimension(:), pointer :: &
          bedTopography, lowerSurface, upperSurface, layerThicknessFractions, beta
@@ -848,6 +962,7 @@ subroutine li_velocity_external_write_albany_mesh(domain)
       ! ---
 
       call mpas_pool_get_config(liConfigs, 'config_velocity_solver', config_velocity_solver)
+      call mpas_pool_get_config(liConfigs, 'config_fem_prune_unanchored_ice', config_fem_prune_unanchored_ice)
       call mpas_pool_get_config(liConfigs, 'config_sea_level', config_sea_level)
       call mpas_pool_get_config(liConfigs, 'config_ice_density', config_ice_density)
       call mpas_pool_get_config(liConfigs, 'config_ocean_density', config_ocean_density)
@@ -933,10 +1048,16 @@ subroutine li_velocity_external_write_albany_mesh(domain)
          floatingBasalMassBalUncertainty = 0.0_RKIND
       end where
 
-      ! Create FEM mesh
+      ! Create FEM mesh (without unanchored floating ice, as for a solve, if config_fem_prune_unanchored_ice)
       call mpas_log_write("Generating new external velocity solver FEM grid.", flushNow=.true.)
-      call generate_fem_grid(config_velocity_solver, vertexMask, cellMask, dirichletVelocityMask, &
-              layerThicknessFractions, lowerSurface, thickness, err)
+      if (config_fem_prune_unanchored_ice) then
+         call li_velocity_external_prune_unanchored(geometryPool, velocityPool, err)
+         call generate_fem_grid(config_velocity_solver, femVertexMask, cellMask, dirichletVelocityMask, &
+                 layerThicknessFractions, lowerSurface, thickness, err)
+      else
+         call generate_fem_grid(config_velocity_solver, vertexMask, cellMask, dirichletVelocityMask, &
+                 layerThicknessFractions, lowerSurface, thickness, err)
+      endif
 
       ! call the C++ routine to write the mesh
       call mpas_log_write("Writing Albany ASCII mesh.", flushNow=.true.)
