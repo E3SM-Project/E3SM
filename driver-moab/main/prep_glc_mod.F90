@@ -7,6 +7,8 @@ module prep_glc_mod
   use shr_kind_mod    , only: CXX => SHR_KIND_CXX
   use shr_sys_mod     , only: shr_sys_abort, shr_sys_flush
   use shr_moab_mod, only: mbInstLoop  ! ensemble: one mapping pass covers all members
+  use shr_moab_mod, only: mbGetTagsM, mbSetTagsM   ! one ensemble member of coupler tags
+  use seq_comm_mct, only: nens                      ! ensemble width of the coupler tags
   use seq_comm_mct    , only: num_inst_glc, num_inst_lnd, num_inst_frc, &
                               num_inst_ocn
   use seq_comm_mct    , only: CPLID, GLCID, logunit
@@ -242,8 +244,9 @@ contains
              call shr_sys_abort(subname//' ERROR getting land coupler mesh info')
           endif
           lsize_lm = nvise(1)
-          allocate(l2gacc_lm(lsize_lm, nflds_lg))
-          allocate(l2x_lm2(lsize_lm, nflds_lg))
+          ! ensemble: one block of nflds_lg columns per member (block k: member k)
+          allocate(l2gacc_lm(lsize_lm, nflds_lg*max(nens,1)))
+          allocate(l2x_lm2(lsize_lm, nflds_lg*max(nens,1)))
           l2gacc_lm = 0._r8
           l2x_lm2 = 0._r8
           l2gacc_lm_cnt = 0
@@ -620,6 +623,7 @@ contains
     integer :: ierr, ent_type, arrsize
     character(CXX) :: tagname
     character(*), parameter :: subname = '(prep_glc_accum_lnd)'
+    integer :: lmem, j0, j1   ! ensemble member, its block of accumulator columns
     !---------------------------------------------------------------
 
     if (.not. allocated(l2gacc_lm)) return ! moab accumulator not set up
@@ -628,10 +632,15 @@ contains
     tagname = trim(sharedFieldsLndGlc)//C_NULL_CHAR
     arrsize = nflds_lg * lsize_lm
     ent_type = 1 ! cells
-    ierr = iMOAB_GetDoubleTagStorage ( mblxid, tagname, arrsize, ent_type, l2x_lm2 )
-    if (ierr .ne. 0) then
-       call shr_sys_abort(subname//' error in getting per-EC lnd fields for glc accumulation')
-    endif
+    ! every ensemble member into its block (nens = 1: one block, the plain call)
+    do lmem = 1, max(nens, 1)
+       j0 = (lmem-1)*nflds_lg + 1
+       j1 = lmem*nflds_lg
+       ierr = mbGetTagsM ( mblxid, tagname, arrsize, ent_type, l2x_lm2(:, j0:j1), lmem )
+       if (ierr .ne. 0) then
+          call shr_sys_abort(subname//' error in getting per-EC lnd fields for glc accumulation')
+       endif
+    enddo
     if (l2gacc_lm_cnt == 0) then
        l2gacc_lm = l2x_lm2
     else
@@ -1013,7 +1022,7 @@ contains
     allocate (tmparray(arrsize))
     tmparray = 0._r8
     tagname = trim(seq_flds_x2g_fields)//C_NULL_CHAR
-    ierr = iMOAB_SetDoubleTagStorage(mbgxid, tagname, arrsize, ent_type, tmparray)
+    ierr = mbSetTagsM(mbgxid, tagname, arrsize, ent_type, tmparray, 0)   ! every ensemble member
     if (ierr .ne. 0) then
        write(logunit,*) subname,' cant zero out x2g tags on glc coupler mesh'
        call shr_sys_abort(subname//' cant zero out x2g tags on glc coupler mesh')
@@ -1065,6 +1074,7 @@ contains
     integer , allocatable :: glc_elevclass(:)
     character(CXX) :: tagname
     character(*), parameter :: subname = '(prep_glc_calc_l2x_gx)'
+    integer :: lmem, j0, j1   ! ensemble member, its block of accumulator columns
     !---------------------------------------------------------------
 
     if ((mblxid < 0) .or. (mbgxid < 0)) return
@@ -1079,43 +1089,56 @@ contains
     ! restored right after, so the coupler history still shows instantaneous l2x
     ! fields exactly like the mct driver. The attribute vector arguments are
     ! metadata only.
+    ! Ensemble: every member is saved and staged from its own block (block k: member k).
     arrsize = nflds_lg * lsize_lm
     tagname = trim(sharedFieldsLndGlc)//C_NULL_CHAR
-    ierr = iMOAB_GetDoubleTagStorage(mblxid, tagname, arrsize, ent_type, l2x_lm2)
-    if (ierr .ne. 0) then
-       call shr_sys_abort(subname//' ERROR saving instantaneous per-EC lnd fields')
-    endif
-    ierr = iMOAB_SetDoubleTagStorage(mblxid, tagname, arrsize, ent_type, l2gacc_lm)
-    if (ierr .ne. 0) then
-       call shr_sys_abort(subname//' ERROR staging averaged per-EC lnd fields')
-    endif
+    do lmem = 1, max(nens, 1)
+       j0 = (lmem-1)*nflds_lg + 1
+       j1 = lmem*nflds_lg
+       ierr = mbGetTagsM(mblxid, tagname, arrsize, ent_type, l2x_lm2(:, j0:j1), lmem)
+       if (ierr .ne. 0) then
+          call shr_sys_abort(subname//' ERROR saving instantaneous per-EC lnd fields')
+       endif
+       ierr = mbSetTagsM(mblxid, tagname, arrsize, ent_type, l2gacc_lm(:, j0:j1), lmem)
+       if (ierr .ne. 0) then
+          call shr_sys_abort(subname//' ERROR staging averaged per-EC lnd fields')
+       endif
+    enddo
 
     call seq_map_map(mapper_Sl2g, l2gacc_lx(1), l2x_gx(1), &
          fldlist=trim(sharedFieldsLndGlc), norm=.true., &
          avwts_s=fractions_lx(1), avwtsfld_s='lfrac')
 
-    ! restore the instantaneous l2x values on the land mesh
-    ierr = iMOAB_SetDoubleTagStorage(mblxid, tagname, arrsize, ent_type, l2x_lm2)
-    if (ierr .ne. 0) then
-       call shr_sys_abort(subname//' ERROR restoring instantaneous per-EC lnd fields')
-    endif
+    ! restore the instantaneous l2x values on the land mesh (every member)
+    do lmem = 1, max(nens, 1)
+       j0 = (lmem-1)*nflds_lg + 1
+       j1 = lmem*nflds_lg
+       ierr = mbSetTagsM(mblxid, tagname, arrsize, ent_type, l2x_lm2(:, j0:j1), lmem)
+       if (ierr .ne. 0) then
+          call shr_sys_abort(subname//' ERROR restoring instantaneous per-EC lnd fields')
+       endif
+    enddo
+
+    ! Ensemble: downscaling, conservation and renormalization of member k from member k of the
+    ! mapped land fields and of the glc state. nens = 1: one pass, the plain tag calls.
+    do lmem = 1, max(nens, 1)
 
     ! fetch the mapped per-EC fields and the glc state needed for the vertical interpolation
     allocate(data_lg(lsize_gm, nflds_lg))
     data_lg = 0._r8
     tagname = trim(sharedFieldsLndGlc)//C_NULL_CHAR
     arrsize = nflds_lg * lsize_gm
-    ierr = iMOAB_GetDoubleTagStorage(mbgxid, tagname, arrsize, ent_type, data_lg)
+    ierr = mbGetTagsM(mbgxid, tagname, arrsize, ent_type, data_lg, lmem)
     if (ierr .ne. 0) then
        call shr_sys_abort(subname//' ERROR getting mapped per-EC fields on the glc mesh')
     endif
 
     allocate(glc_ice_covered(lsize_gm), glc_topo(lsize_gm), glc_elevclass(lsize_gm))
     tagname = trim(Sg_frac_field)//C_NULL_CHAR
-    ierr = iMOAB_GetDoubleTagStorage(mbgxid, tagname, lsize_gm, ent_type, glc_ice_covered)
+    ierr = mbGetTagsM(mbgxid, tagname, lsize_gm, ent_type, glc_ice_covered, lmem)
     if (ierr .ne. 0) call shr_sys_abort(subname//' ERROR getting '//Sg_frac_field)
     tagname = trim(Sg_topo_field)//C_NULL_CHAR
-    ierr = iMOAB_GetDoubleTagStorage(mbgxid, tagname, lsize_gm, ent_type, glc_topo)
+    ierr = mbGetTagsM(mbgxid, tagname, lsize_gm, ent_type, glc_topo, lmem)
     if (ierr .ne. 0) call shr_sys_abort(subname//' ERROR getting '//Sg_topo_field)
 
     call get_glc_elevation_classes(glc_ice_covered, glc_topo, glc_elevclass)
@@ -1133,10 +1156,10 @@ contains
     ! area arrays needed for the qice conservation correction
     allocate(area_g(lsize_gm), aream_g(lsize_gm))
     tagname = 'area'//C_NULL_CHAR
-    ierr = iMOAB_GetDoubleTagStorage(mbgxid, tagname, lsize_gm, ent_type, area_g)
+    ierr = mbGetTagsM(mbgxid, tagname, lsize_gm, ent_type, area_g, lmem)
     if (ierr .ne. 0) call shr_sys_abort(subname//' ERROR getting area on the glc mesh')
     tagname = 'aream'//C_NULL_CHAR
-    ierr = iMOAB_GetDoubleTagStorage(mbgxid, tagname, lsize_gm, ent_type, aream_g)
+    ierr = mbGetTagsM(mbgxid, tagname, lsize_gm, ent_type, aream_g, lmem)
     if (ierr .ne. 0) call shr_sys_abort(subname//' ERROR getting aream on the glc mesh')
 
     num_flux_fields = shr_string_listGetNum(trim(seq_flds_x2g_fluxes_from_lnd))
@@ -1170,11 +1193,11 @@ contains
           enddo
 
           if (smb_renormalize) then
-             call prep_glc_renormalize_smb(fractions_lx(1), aream_g, data_g)
+             call prep_glc_renormalize_smb(fractions_lx(1), aream_g, data_g, member=lmem)
           end if
 
           tagname = trim(qice_fieldname)//C_NULL_CHAR
-          ierr = iMOAB_SetDoubleTagStorage(mbgxid, tagname, lsize_gm, ent_type, data_g)
+          ierr = mbSetTagsM(mbgxid, tagname, lsize_gm, ent_type, data_g, lmem)
           if (ierr .ne. 0) call shr_sys_abort(subname//' ERROR setting '//qice_fieldname)
 
        else
@@ -1199,13 +1222,14 @@ contains
             glc_elevclass, data_g)
 
        tagname = trim(fieldname)//C_NULL_CHAR
-       ierr = iMOAB_SetDoubleTagStorage(mbgxid, tagname, lsize_gm, ent_type, data_g)
+       ierr = mbSetTagsM(mbgxid, tagname, lsize_gm, ent_type, data_g, lmem)
        if (ierr .ne. 0) call shr_sys_abort(subname//' ERROR setting '//trim(fieldname))
     end do
 
     deallocate(data_lg, glc_ice_covered, glc_topo, glc_elevclass)
     deallocate(topo_g_EC, data_g_EC, data_g_bare, data_g)
     deallocate(area_g, aream_g)
+    enddo  ! ensemble members
 
     call t_drvstopf  (trim(timer))
 
@@ -1213,7 +1237,7 @@ contains
 
   !================================================================================================
 
-  subroutine prep_glc_renormalize_smb(fractions_lx, aream_g, qice_g)
+  subroutine prep_glc_renormalize_smb(fractions_lx, aream_g, qice_g, member)
 
     ! Renormalizes the surface mass balance so that the global integral on the glc
     ! grid equals the one on the land grid. Same algorithm as the driver-mct version,
@@ -1229,6 +1253,7 @@ contains
     type(mct_aVect) , intent(in)    :: fractions_lx ! fractions on the land grid (metadata only)
     real(r8)        , intent(in)    :: aream_g(:)   ! cell areas on glc grid, for mapping
     real(r8)        , intent(inout) :: qice_g(:)    ! qice data on glc grid
+    integer, optional, intent(in)   :: member       ! ensemble member (default 1)
     !
     ! Local Variables
     logical :: iamroot
@@ -1260,20 +1285,23 @@ contains
 
     character(CXX) :: tagname
     character(*), parameter :: subname = '(prep_glc_renormalize_smb)'
+    integer :: lmem   ! ensemble member
     !---------------------------------------------------------------
 
     call seq_comm_getdata(CPLID, iamroot=iamroot)
     ent_type = 1 ! cells
     nEC = glc_get_num_elevation_classes()
+    lmem = 1
+    if (present(member)) lmem = member
 
     ! land areas for the mapping and the land fraction basis; note that for E3SM we
     ! are using lfrin instead of lfrac (see the driver-mct version)
     allocate(aream_l(lsize_lm), lfrac(lsize_lm))
     tagname = 'aream'//C_NULL_CHAR
-    ierr = iMOAB_GetDoubleTagStorage(mblxid, tagname, lsize_lm, ent_type, aream_l)
+    ierr = mbGetTagsM(mblxid, tagname, lsize_lm, ent_type, aream_l, lmem)
     if (ierr .ne. 0) call shr_sys_abort(subname//' ERROR getting aream on the land mesh')
     tagname = 'lfrin'//C_NULL_CHAR
-    ierr = iMOAB_GetDoubleTagStorage(mblxid, tagname, lsize_lm, ent_type, lfrac)
+    ierr = mbGetTagsM(mblxid, tagname, lsize_lm, ent_type, lfrac, lmem)
     if (ierr .ne. 0) call shr_sys_abort(subname//' ERROR getting lfrin on the land mesh')
 
     ! Map Sg_icemask from the glc mesh to the land mesh tag of the same name (see
@@ -1284,7 +1312,7 @@ contains
     call mct_aVect_clean(av_dum)
     allocate(Sg_icemask_l(lsize_lm))
     tagname = trim(Sg_icemask_field)//C_NULL_CHAR
-    ierr = iMOAB_GetDoubleTagStorage(mblxid, tagname, lsize_lm, ent_type, Sg_icemask_l)
+    ierr = mbGetTagsM(mblxid, tagname, lsize_lm, ent_type, Sg_icemask_l, lmem)
     if (ierr .ne. 0) call shr_sys_abort(subname//' ERROR getting Sg_icemask on the land mesh')
 
     ! Map Sg_ice_covered (per elevation class) from glc to land, and return the
@@ -1295,13 +1323,13 @@ contains
          topo_field = Sg_topo_field, &
          icemask_field = Sg_icemask_field, &
          extra_fields = ' ', &   ! no extra fields
-         frac_l_out = frac_l)
+         frac_l_out = frac_l, frac_member = lmem)
 
     ! qice per elevation class on the land grid, from the averaged accumulator
     allocate(qice_l(lsize_lm, 0:nEC))
     do ec = 0, nEC
        kf = mct_aVect_indexRA(l2gacc_lx(1), qice_fieldname//glc_elevclass_as_string(ec))
-       qice_l(:,ec) = l2gacc_lm(:,kf)
+       qice_l(:,ec) = l2gacc_lm(:,(lmem-1)*nflds_lg + kf)   ! block of this member
     end do
 
     ! Sum qice over local land grid cells
@@ -1343,7 +1371,7 @@ contains
 
     allocate(Sg_icemask_g(size(qice_g)))
     tagname = trim(Sg_icemask_field)//C_NULL_CHAR
-    ierr = iMOAB_GetDoubleTagStorage(mbgxid, tagname, size(qice_g), ent_type, Sg_icemask_g)
+    ierr = mbGetTagsM(mbgxid, tagname, size(qice_g), ent_type, Sg_icemask_g, lmem)
     if (ierr .ne. 0) call shr_sys_abort(subname//' ERROR getting Sg_icemask on the glc mesh')
 
     local_accum_on_glc_grid = 0.0_r8

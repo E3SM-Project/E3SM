@@ -13,6 +13,8 @@ module map_glc2lnd_mod
 #include "shr_assert.h"
   use seq_comm_mct, only : logunit
   use shr_moab_mod, only: mbDefineDoubleTags  ! dense double tags, nens components for data fields
+  use shr_moab_mod, only: mbGetTagsM, mbSetTagsM   ! one ensemble member of coupler tags
+  use seq_comm_mct, only : nens                      ! ensemble width of the coupler tags
   use shr_kind_mod, only : r8 => shr_kind_r8
   use shr_kind_mod, only : cxx => SHR_KIND_CXX
   use glc_elevclass_mod, only : glc_get_num_elevation_classes, glc_get_elevation_class, &
@@ -52,7 +54,7 @@ contains
 
   !-----------------------------------------------------------------------
   subroutine map_glc2lnd_ec(mapper, &
-       frac_field, topo_field, icemask_field, extra_fields, frac_l_out)
+       frac_field, topo_field, icemask_field, extra_fields, frac_l_out, frac_member)
     !
     ! !DESCRIPTION:
     ! Maps fields from the GLC mesh (mapper%src_mbid)
@@ -87,6 +89,7 @@ contains
     character(len=*), intent(in) :: icemask_field ! name of glc field containing ice mask
     character(len=*), intent(in) :: extra_fields  ! colon-delimited additional fields ('' or ' ' for none)
     real(r8), optional, intent(out) :: frac_l_out(:,0:) ! normalized per-EC fractions on the land mesh
+    integer , optional, intent(in)  :: frac_member      ! ensemble member returned in frac_l_out (default 1)
     !
     ! !LOCAL VARIABLES:
     integer :: lsize_g, lsize_l
@@ -117,6 +120,7 @@ contains
     type(mct_aVect) :: av_dum_s, av_dum_d
 
     character(len=*), parameter :: subname = 'map_glc2lnd_ec'
+    integer :: lmem, fmem   ! ensemble member, member returned in frac_l_out
     !-----------------------------------------------------------------------
 
     if (mapper%src_mbid < 0 .or. mapper%tgt_mbid < 0) return
@@ -152,20 +156,30 @@ contains
 
     allocate(glc_frac(lsize_g), glc_topo(lsize_g), glc_icemask(lsize_g))
     allocate(frac_this_ec(lsize_g), glc_elevclass(lsize_g))
+    if (nextra > 0) allocate(glc_extra(lsize_g, nextra))
+    nnum = (nEC+1)*(2+nextra) + 1
+    allocate(num_g(lsize_g, nnum))
+    allocate(ec_strings(0:nEC))
+    ec_strings = glc_all_elevclass_strings(include_zero = .true.)
+    fmem = 1
+    if (present(frac_member)) fmem = frac_member
+
+    ! Ensemble: the numerators of member k come from member k of the glc fields (its own
+    ! elevation classes); one map below covers every member. nens = 1: one pass, plain calls.
+    do lmem = 1, max(nens, 1)
     tagname = trim(frac_field)//C_NULL_CHAR
-    ierr = iMOAB_GetDoubleTagStorage(mapper%src_mbid, tagname, lsize_g, ent_type, glc_frac)
+    ierr = mbGetTagsM(mapper%src_mbid, tagname, lsize_g, ent_type, glc_frac, lmem)
     if (ierr .ne. 0) call shr_sys_abort(subname//' ERROR getting '//trim(frac_field))
     tagname = trim(topo_field)//C_NULL_CHAR
-    ierr = iMOAB_GetDoubleTagStorage(mapper%src_mbid, tagname, lsize_g, ent_type, glc_topo)
+    ierr = mbGetTagsM(mapper%src_mbid, tagname, lsize_g, ent_type, glc_topo, lmem)
     if (ierr .ne. 0) call shr_sys_abort(subname//' ERROR getting '//trim(topo_field))
     tagname = trim(icemask_field)//C_NULL_CHAR
-    ierr = iMOAB_GetDoubleTagStorage(mapper%src_mbid, tagname, lsize_g, ent_type, glc_icemask)
+    ierr = mbGetTagsM(mapper%src_mbid, tagname, lsize_g, ent_type, glc_icemask, lmem)
     if (ierr .ne. 0) call shr_sys_abort(subname//' ERROR getting '//trim(icemask_field))
     if (nextra > 0) then
-       allocate(glc_extra(lsize_g, nextra))
        do i = 1, nextra
           tagname = trim(extra_names(i))//C_NULL_CHAR
-          ierr = iMOAB_GetDoubleTagStorage(mapper%src_mbid, tagname, lsize_g, ent_type, glc_extra(:,i))
+          ierr = mbGetTagsM(mapper%src_mbid, tagname, lsize_g, ent_type, glc_extra(:,i), lmem)
           if (ierr .ne. 0) call shr_sys_abort(subname//' ERROR getting '//trim(extra_names(i)))
        end do
     end if
@@ -180,11 +194,6 @@ contains
     !   <extra>NN       = extra * w_n
     ! plus one extra column: Sg_icemsk_num = icemask
     ! ------------------------------------------------------------------------
-
-    nnum = (nEC+1)*(2+nextra) + 1
-    allocate(num_g(lsize_g, nnum))
-    allocate(ec_strings(0:nEC))
-    ec_strings = glc_all_elevclass_strings(include_zero = .true.)
 
     numlist = ''
     k = 0
@@ -215,8 +224,9 @@ contains
     ! set the numerators on the glc mesh tags
     arrsize = nnum * lsize_g
     tagname = trim(numlist)//C_NULL_CHAR
-    ierr = iMOAB_SetDoubleTagStorage(mapper%src_mbid, tagname, arrsize, ent_type, num_g)
+    ierr = mbSetTagsM(mapper%src_mbid, tagname, arrsize, ent_type, num_g, lmem)
     if (ierr .ne. 0) call shr_sys_abort(subname//' ERROR setting numerator tags on glc mesh')
+    enddo  ! ensemble members
 
     ! ------------------------------------------------------------------------
     ! One raw map of all numerators glc -> lnd
@@ -234,9 +244,10 @@ contains
 
     allocate(num_l(lsize_l, nnum))
     allocate(out_l(lsize_l, nnum-1))
+    do lmem = 1, max(nens, 1)   ! ensemble: normalize every member with its own numerators
     num_l = 0.0_r8
     arrsize = nnum * lsize_l
-    ierr = iMOAB_GetDoubleTagStorage(mapper%tgt_mbid, tagname, arrsize, ent_type, num_l)
+    ierr = mbGetTagsM(mapper%tgt_mbid, tagname, arrsize, ent_type, num_l, lmem)
     if (ierr .ne. 0) call shr_sys_abort(subname//' ERROR getting numerator tags on lnd mesh')
 
     do n = 0, nEC
@@ -267,7 +278,7 @@ contains
              out_l(i, ktopo0) = topo_virtual
           end if
        end do
-       if (present(frac_l_out)) then
+       if (present(frac_l_out) .and. lmem == fmem) then
           frac_l_out(:, n) = out_l(:, kfrac0)
        end if
     end do
@@ -280,8 +291,10 @@ contains
     i = len_trim(numlist) - len(scratch_icemask_num) - 1 ! strip ':Sg_icemsk_num'
     tagname = numlist(1:i)//C_NULL_CHAR
     arrsize = (nnum-1) * lsize_l
-    ierr = iMOAB_SetDoubleTagStorage(mapper%tgt_mbid, tagname, arrsize, ent_type, out_l)
+    ierr = mbSetTagsM(mapper%tgt_mbid, tagname, arrsize, ent_type, out_l, lmem)
     if (ierr .ne. 0) call shr_sys_abort(subname//' ERROR setting per-EC tags on lnd mesh')
+    tagname = trim(numlist)//C_NULL_CHAR   ! full list again for the next member's get
+    enddo  ! ensemble members
 
     deallocate(glc_frac, glc_topo, glc_icemask, frac_this_ec, glc_elevclass)
     if (allocated(glc_extra)) deallocate(glc_extra)

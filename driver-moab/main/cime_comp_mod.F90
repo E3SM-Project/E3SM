@@ -2421,9 +2421,8 @@ contains
 
     !----------------------------------------------------------
     !| MOAB ensembles (nens > 1): init, exchanges, maps, fractions, ocean albedos,
-    !  atm/ocn fluxes, merges and accumulators work per member (phase 2). Not yet:
-    !  glc coupling (elevation classes, lnd->glc accumulation) and coupler
-    !  history / restart (guarded in seq_hist_mod / seq_rest_mod).
+    !  atm/ocn fluxes, merges, accumulators, coupler history / restart and lnd<->glc
+    !  coupling work per member. Not yet: ocn<->glc ice-shelf coupling.
     !----------------------------------------------------------
 
     if (nens > 1) then
@@ -2432,8 +2431,10 @@ contains
           write(logunit,'(a,i0)') trim(subname)//' MOAB driver ensemble: nens = ', nens
           call shr_sys_flush(logunit)
        endif
-       if (glc_present) call shr_sys_abort(subname//' MOAB driver ensembles (NINST>1) with GLC '// &
-            'are not supported yet (phase 3)')
+       ! ice-shelf (ocn<->glc sub-shelf flux) coupling still runs on MCT data in this driver
+       if (glc_present .and. ocn_c2_glcshelf .and. glcshelf_c2_ocn) &
+            call shr_sys_abort(subname//' MOAB driver ensembles (NINST>1) with ocn-glc '// &
+            'ice-shelf coupling are not supported yet')
     endif
 
     !----------------------------------------------------------
