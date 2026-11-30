@@ -33,6 +33,8 @@ MAMWetscav::MAMWetscav(const ekat::Comm &comm, const ekat::ParameterList &params
   convproc_do_gas_ = m_params.get<bool>("convproc_do_gas", false);
   do_convproc_ = convproc_do_aer_ || convproc_do_gas_;
   zm_tracer_transport_ = m_params.get<bool>("zm_tracer_transport", false);
+  zm_tracer_transport_is_dry_ =
+      m_params.get<bool>("zm_tracer_transport_is_dry", true);
 #ifndef EAMXX_HAS_ZM
   EKAT_REQUIRE_MSG(!zm_tracer_transport_,
                    "Error! mam4_wetscav: zm_tracer_transport=true requires the ZM "
@@ -844,7 +846,8 @@ void MAMWetscav::run_impl(const double dt) {
         if(zm_tr.enabled && Kokkos::round(zm_tr.activity(icol)) > 0) {
           team.team_barrier();
           MAMWetscav::zm_tracer_transport_column(team, zm_tr, icol, nlev, dt,
-                                                 atm, progs, dry_atm.p_del);
+                                                 atm, progs, dry_atm.p_del,
+                                                 pseudo_density_dry);
         }
 #endif
       });    // icol parallel_for loop
