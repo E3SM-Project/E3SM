@@ -451,6 +451,16 @@ if ($MALI_PROGNOSTIC_MODE eq 'PROGNOSTIC') {
 } else {
     add_default($nl, 'config_velocity_solver', 'val'=>"none");
 }
+add_default($nl, 'config_fem_extension_method');
+add_default($nl, 'config_fem_flat_cliff_slope_limit');
+add_default($nl, 'config_fem_flat_cliff_mixed_ramp');
+add_default($nl, 'config_fem_flat_cliff_freeboard_ramp_start');
+add_default($nl, 'config_fem_flat_cliff_freeboard_ramp_end');
+add_default($nl, 'config_fem_flat_cliff_surface_slope_max_floating');
+add_default($nl, 'config_fem_flat_cliff_surface_slope_max_grounded');
+add_default($nl, 'config_fem_land_wall_velocity');
+add_default($nl, 'config_fem_land_wall_slope');
+add_default($nl, 'config_fem_land_downhill_slope_max');
 add_default($nl, 'config_sia_tangent_slope_calculation');
 add_default($nl, 'config_flowParamA_calculation');
 add_default($nl, 'config_do_velocity_reconstruction_for_external_dycore');
