@@ -105,12 +105,14 @@ jobs:
             local rs=$(grep -a " RUN$" TestStatus | head -1)
             echo "RESULT | $label | env: $* | submit_rc=$rc | signature=$sig | $rs"
           }
+          run_variant full_impl0     DBG_PS_IMPL=0
+          run_variant no_ps          DBG_HASH_TR=0 DBG_HASH_VIEWS=0x1f
+          run_variant ps_first       DBG_HASH_TR=0 DBG_PS_FIRST=1
           run_variant ps_only_impl0  DBG_HASH_TR=0 DBG_HASH_VIEWS=0x20 DBG_PS_IMPL=0
           run_variant ps_only_impl1  DBG_HASH_TR=0 DBG_HASH_VIEWS=0x20 DBG_PS_IMPL=1
           run_variant ps_only_impl2  DBG_HASH_TR=0 DBG_HASH_VIEWS=0x20 DBG_PS_IMPL=2
           run_variant ps_only_impl3  DBG_HASH_TR=0 DBG_HASH_VIEWS=0x20 DBG_PS_IMPL=3
           run_variant ps_only_impl4  DBG_HASH_TR=0 DBG_HASH_VIEWS=0x20 DBG_PS_IMPL=4
-          run_variant full_impl0     DBG_PS_IMPL=0
           run_variant full_impl1     DBG_PS_IMPL=1
           run_variant full_impl2     DBG_PS_IMPL=2
           run_variant full_impl3     DBG_PS_IMPL=3
