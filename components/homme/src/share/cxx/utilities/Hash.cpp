@@ -9,6 +9,10 @@
 #include <cstdlib>
 #include <cstdio>
 #include <set>
+#include <typeinfo>
+#ifdef KOKKOS_ENABLE_CUDA
+#include <cuda_runtime.h>
+#endif
 #include <string>
 #include <type_traits>
 #include <utility>
@@ -65,6 +69,17 @@ template <class P> static void dbg_print_policy (const P&) {}
 template <typename Policy, typename Functor>
 static void dbg_parallel_reduce (const Policy& p, const Functor& f, HashType& accum) {
   dbg_print_policy(p);
+#ifdef KOKKOS_ENABLE_CUDA
+  // TEMP debug: report CUDA launch/runtime errors around each hash reduction (env DBG_CUDA_ERR)
+  static const bool chk = std::getenv("DBG_CUDA_ERR") != nullptr;
+  static int nrep = 0;
+  if (chk) {
+    Kokkos::fence();
+    const cudaError_t e0 = cudaGetLastError();  // clear anything pending, report it
+    if (e0 != cudaSuccess && nrep++ < 40)
+      std::fprintf(stderr, "dbgcuda> pending error BEFORE reduce: %s\n", cudaGetErrorString(e0));
+  }
+#endif
 #if defined(DBG_HASH_MODE) && DBG_HASH_MODE==10
   // built-in reducer (host result), bitwise identical to hash() accumulation (modular sum)
   Kokkos::parallel_reduce(p, f, Kokkos::Sum<HashType>(accum));
@@ -77,6 +92,15 @@ static void dbg_parallel_reduce (const Policy& p, const Functor& f, HashType& ac
   accum = hv();
 #else
   Kokkos::parallel_reduce(p, f, HashReducer<>(accum));
+#endif
+#ifdef KOKKOS_ENABLE_CUDA
+  if (chk) {
+    Kokkos::fence();
+    const cudaError_t e1 = cudaGetLastError();
+    if (e1 != cudaSuccess && nrep++ < 40)
+      std::fprintf(stderr, "dbgcuda> error AFTER reduce (policy type: %s): %s\n",
+                   typeid(Policy).name(), cudaGetErrorString(e1));
+  }
 #endif
 }
 

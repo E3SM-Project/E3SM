@@ -92,7 +92,7 @@ jobs:
           CASE=$(ls -d /tmp/${{ matrix.name }}.C.* | head -1)
           echo "CASE=$CASE"
           cd "$CASE"
-          run_variant () {
+          run_variant () DBG_CUDA_ERR=1 {
             local label="$1"; shift
             ./xmlchange CONTINUE_RUN=FALSE,RESUBMIT=0 >/dev/null 2>&1
             rm -f run/e3sm.log.* run/cpl.log.* run/atm.log.* run/rpointer.*
@@ -108,14 +108,15 @@ jobs:
             local ok=$(zcat -f run/cpl.log.* 2>/dev/null | grep -ac "SUCCESSFUL TERMINATION")
             echo "RESULT | $label | env: $* | submit_rc=$rc | signature=$sig | aborts=$ab | cpl_ok=$ok"
             if [ -n "$log" ]; then zcat -f "$log" | grep -a "dbgtile>" | sort -u | sed 's/^/   TILE: /'; fi
+            if [ -n "$log" ]; then zcat -f "$log" | grep -a "dbgcuda>" | sort | uniq -c | sed 's/^/   CUDA: /' | head -12; fi
           }
-          run_variant tiles_all_default      DBG_PRINT_TILES=1
-          run_variant tiles_rank3_impl2      DBG_HASH_TR=0 DBG_HASH_VIEWS=0x20 DBG_PS_IMPL=2 DBG_PRINT_TILES=1
-          run_variant tiles_auto_0000        DBG_HASH_TR=0 DBG_HASH_VIEWS=0x20 DBG_PS_IMPL=5 DBG_PS_TILE=0,0,0,0 DBG_PRINT_TILES=1
-          run_variant tiles_1x1x4x4          DBG_HASH_TR=0 DBG_HASH_VIEWS=0x20 DBG_PS_IMPL=5 DBG_PS_TILE=1,1,4,4 DBG_PRINT_TILES=1
-          run_variant tiles_1x1x8x8          DBG_HASH_TR=0 DBG_HASH_VIEWS=0x20 DBG_PS_IMPL=5 DBG_PS_TILE=1,1,8,8 DBG_PRINT_TILES=1
-          run_variant tiles_4x1x4x4          DBG_HASH_TR=0 DBG_HASH_VIEWS=0x20 DBG_PS_IMPL=5 DBG_PS_TILE=4,1,4,4 DBG_PRINT_TILES=1
-          run_variant tiles_16x1x4x4         DBG_HASH_TR=0 DBG_HASH_VIEWS=0x20 DBG_PS_IMPL=5 DBG_PS_TILE=16,1,4,4 DBG_PRINT_TILES=1
+          run_variant tiles_all_default      DBG_CUDA_ERR=1 DBG_PRINT_TILES=1
+          run_variant tiles_rank3_impl2      DBG_CUDA_ERR=1 DBG_HASH_TR=0 DBG_HASH_VIEWS=0x20 DBG_PS_IMPL=2 DBG_PRINT_TILES=1
+          run_variant tiles_auto_0000        DBG_CUDA_ERR=1 DBG_HASH_TR=0 DBG_HASH_VIEWS=0x20 DBG_PS_IMPL=5 DBG_PS_TILE=0,0,0,0 DBG_PRINT_TILES=1
+          run_variant tiles_1x1x4x4          DBG_CUDA_ERR=1 DBG_HASH_TR=0 DBG_HASH_VIEWS=0x20 DBG_PS_IMPL=5 DBG_PS_TILE=1,1,4,4 DBG_PRINT_TILES=1
+          run_variant tiles_1x1x8x8          DBG_CUDA_ERR=1 DBG_HASH_TR=0 DBG_HASH_VIEWS=0x20 DBG_PS_IMPL=5 DBG_PS_TILE=1,1,8,8 DBG_PRINT_TILES=1
+          run_variant tiles_4x1x4x4          DBG_CUDA_ERR=1 DBG_HASH_TR=0 DBG_HASH_VIEWS=0x20 DBG_PS_IMPL=5 DBG_PS_TILE=4,1,4,4 DBG_PRINT_TILES=1
+          run_variant tiles_16x1x4x4         DBG_CUDA_ERR=1 DBG_HASH_TR=0 DBG_HASH_VIEWS=0x20 DBG_PS_IMPL=5 DBG_PS_TILE=16,1,4,4 DBG_PRINT_TILES=1
           exit 0
       - name: Print TestStatus.log
         if: ${{ always() && steps.run-tests.outcome == 'failure' }}
