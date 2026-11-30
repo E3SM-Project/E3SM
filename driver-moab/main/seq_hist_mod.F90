@@ -27,7 +27,8 @@ module seq_hist_mod
   use seq_io_mod        ! lower level io routines
 
   use seq_comm_mct     , only: seq_comm_getdata=>seq_comm_setptrs
-  use seq_comm_mct, only: nens   ! ensemble width (guard)
+  use seq_comm_mct, only: nens   ! ensemble width of the coupler tags
+  use seq_comm_mct, only: seq_comm_inst   ! instance number of a component id
   use seq_comm_mct,      only: seq_comm_setnthreads, seq_comm_iamin
   use seq_comm_mct,      only: CPLID, GLOID, logunit, loglevel
   use seq_comm_mct,      only: num_inst_atm, num_inst_lnd, num_inst_ocn
@@ -198,9 +199,6 @@ contains
     !----------------------------------------------------------------------------
     ! get required infodata
     !----------------------------------------------------------------------------
-    ! ensemble guard: coupler history / restart are not ensemble aware yet (phase 3)
-    if (nens > 1) call shr_sys_abort('(seq_hist_write) MOAB driver ensembles (NINST>1): coupler '// &
-         'history/restart not supported yet; use HIST_OPTION=never, REST_OPTION=never, startup runs')
     iamin_CPLID  = seq_comm_iamin(CPLID)
 
     call seq_comm_getdata(GLOID,mpicom=mpicom_GLOID,nthreads=nthreads_GLOID)
@@ -516,9 +514,6 @@ contains
     !----------------------------------------------------------------------------
     ! get required infodata
     !----------------------------------------------------------------------------
-    ! ensemble guard: coupler history / restart are not ensemble aware yet (phase 3)
-    if (nens > 1) call shr_sys_abort('(seq_hist_writeavg) MOAB driver ensembles (NINST>1): coupler '// &
-         'history/restart not supported yet; use HIST_OPTION=never, REST_OPTION=never, startup runs')
     iamin_CPLID  = seq_comm_iamin(CPLID)
     call seq_comm_getdata(GLOID, &
          mpicom=mpicom_GLOID, nthreads=nthreads_GLOID)
@@ -697,7 +692,7 @@ contains
           do iidx = 1, num_inst_atm
              do ii = 1, nflds
                 call mct_list_get(mctOStr, ii, temp_list)
-                call mbGetCellTagVals(mbaxid, mct_string_toChar(mctOStr), tag_data, numpts)
+                call mbGetCellTagVals(mbaxid, mct_string_toChar(mctOStr), tag_data, numpts, member=iidx)
                 call mct_string_clean(mctOStr)
                 a2x_ax_avg(iidx)%data(:,ii) = a2x_ax_avg(iidx)%data(:,ii) + tag_data(1:numpts)
              enddo
@@ -708,7 +703,7 @@ contains
           do iidx = 1, num_inst_atm
              do ii = 1, nflds
                 call mct_list_get(mctOStr, ii, temp_list)
-                call mbGetCellTagVals(mbaxid, mct_string_toChar(mctOStr), tag_data, numpts)
+                call mbGetCellTagVals(mbaxid, mct_string_toChar(mctOStr), tag_data, numpts, member=iidx)
                 call mct_string_clean(mctOStr)
                 x2a_ax_avg(iidx)%data(:,ii) = x2a_ax_avg(iidx)%data(:,ii) + tag_data(1:numpts)
              enddo
@@ -722,7 +717,7 @@ contains
           do iidx = 1, num_inst_lnd
              do ii = 1, nflds
                 call mct_list_get(mctOStr, ii, temp_list)
-                call mbGetCellTagVals(mblxid, mct_string_toChar(mctOStr), tag_data, numpts)
+                call mbGetCellTagVals(mblxid, mct_string_toChar(mctOStr), tag_data, numpts, member=iidx)
                 call mct_string_clean(mctOStr)
                 l2x_lx_avg(iidx)%data(:,ii) = l2x_lx_avg(iidx)%data(:,ii) + tag_data(1:numpts)
              enddo
@@ -737,7 +732,9 @@ contains
           if (lnd_prognostic) then
              do iidx = 1, num_inst_lnd
                 p_x2l_lm => prep_lnd_get_x2l_lm()
-                x2l_lx_avg(iidx)%data(:,:) = x2l_lx_avg(iidx)%data(:,:) + p_x2l_lm(:,:)
+                ! block iidx of the snapshot: member iidx (the only block without an ensemble)
+                x2l_lx_avg(iidx)%data(:,:) = x2l_lx_avg(iidx)%data(:,:) + &
+                     p_x2l_lm(:, (iidx-1)*size(x2l_lx_avg(iidx)%data,2)+1:iidx*size(x2l_lx_avg(iidx)%data,2))
              enddo
           endif
        endif
@@ -748,7 +745,7 @@ contains
           do iidx = 1, num_inst_rof
              do ii = 1, nflds
                 call mct_list_get(mctOStr, ii, temp_list)
-                call mbGetCellTagVals(mbrxid, mct_string_toChar(mctOStr), tag_data, numpts)
+                call mbGetCellTagVals(mbrxid, mct_string_toChar(mctOStr), tag_data, numpts, member=iidx)
                 call mct_string_clean(mctOStr)
                 r2x_rx_avg(iidx)%data(:,ii) = r2x_rx_avg(iidx)%data(:,ii) + tag_data(1:numpts)
              enddo
@@ -761,7 +758,7 @@ contains
              do iidx = 1, num_inst_rof
                 do ii = 1, nflds
                    call mct_list_get(mctOStr, ii, temp_list)
-                   call mbGetCellTagVals(mbrxid, mct_string_toChar(mctOStr), tag_data, numpts)
+                   call mbGetCellTagVals(mbrxid, mct_string_toChar(mctOStr), tag_data, numpts, member=iidx)
                    call mct_string_clean(mctOStr)
                    x2r_rx_avg(iidx)%data(:,ii) = x2r_rx_avg(iidx)%data(:,ii) + tag_data(1:numpts)
                 enddo
@@ -776,7 +773,7 @@ contains
           do iidx = 1, num_inst_ocn
              do ii = 1, nflds
                 call mct_list_get(mctOStr, ii, temp_list)
-                call mbGetCellTagVals(mboxid, mct_string_toChar(mctOStr), tag_data, numpts)
+                call mbGetCellTagVals(mboxid, mct_string_toChar(mctOStr), tag_data, numpts, member=iidx)
                 call mct_string_clean(mctOStr)
                 o2x_ox_avg(iidx)%data(:,ii) = o2x_ox_avg(iidx)%data(:,ii) + tag_data(1:numpts)
              enddo
@@ -787,7 +784,7 @@ contains
           do iidx = 1, num_inst_ocn
              do ii = 1, nflds
                 call mct_list_get(mctOStr, ii, temp_list)
-                call mbGetCellTagVals(mboxid, mct_string_toChar(mctOStr), tag_data, numpts)
+                call mbGetCellTagVals(mboxid, mct_string_toChar(mctOStr), tag_data, numpts, member=iidx)
                 call mct_string_clean(mctOStr)
                 x2o_ox_avg(iidx)%data(:,ii) = x2o_ox_avg(iidx)%data(:,ii) + tag_data(1:numpts)
              enddo
@@ -801,7 +798,7 @@ contains
           do iidx = 1, num_inst_ice
              do ii = 1, nflds
                 call mct_list_get(mctOStr, ii, temp_list)
-                call mbGetCellTagVals(mbixid, mct_string_toChar(mctOStr), tag_data, numpts)
+                call mbGetCellTagVals(mbixid, mct_string_toChar(mctOStr), tag_data, numpts, member=iidx)
                 call mct_string_clean(mctOStr)
                 i2x_ix_avg(iidx)%data(:,ii) = i2x_ix_avg(iidx)%data(:,ii) + tag_data(1:numpts)
              enddo
@@ -812,7 +809,7 @@ contains
           do iidx = 1, num_inst_ice
              do ii = 1, nflds
                 call mct_list_get(mctOStr, ii, temp_list)
-                call mbGetCellTagVals(mbixid, mct_string_toChar(mctOStr), tag_data, numpts)
+                call mbGetCellTagVals(mbixid, mct_string_toChar(mctOStr), tag_data, numpts, member=iidx)
                 call mct_string_clean(mctOStr)
                 x2i_ix_avg(iidx)%data(:,ii) = x2i_ix_avg(iidx)%data(:,ii) + tag_data(1:numpts)
              enddo
@@ -826,7 +823,7 @@ contains
           do iidx = 1, num_inst_xao
              do ii = 1, nflds
                 call mct_list_get(mctOStr, ii, temp_list)
-                call mbGetCellTagVals(mbofxid, mct_string_toChar(mctOStr), tag_data, numpts)
+                call mbGetCellTagVals(mbofxid, mct_string_toChar(mctOStr), tag_data, numpts, member=iidx)
                 call mct_string_clean(mctOStr)
                 xao_ox_avg(iidx)%data(:,ii) = xao_ox_avg(iidx)%data(:,ii) + tag_data(1:numpts)
              enddo
@@ -840,7 +837,7 @@ contains
           do iidx = 1, num_inst_xao
              do ii = 1, nflds
                 call mct_list_get(mctOStr, ii, temp_list)
-                call mbGetCellTagVals(mbaxid, mct_string_toChar(mctOStr), tag_data, numpts)
+                call mbGetCellTagVals(mbaxid, mct_string_toChar(mctOStr), tag_data, numpts, member=iidx)
                 call mct_string_clean(mctOStr)
                 xao_ax_avg(iidx)%data(:,ii) = xao_ax_avg(iidx)%data(:,ii) + tag_data(1:numpts)
              enddo
@@ -863,7 +860,7 @@ contains
           do iidx = 1, num_inst_atm
              do ii = 1, nflds
                 call mct_list_get(mctOStr, ii, temp_list)
-                call mbGetCellTagVals(mbaxid, mct_string_toChar(mctOStr), tag_data, numpts)
+                call mbGetCellTagVals(mbaxid, mct_string_toChar(mctOStr), tag_data, numpts, member=iidx)
                 call mct_string_clean(mctOStr)
                 a2x_ax_avg(iidx)%data(:,ii) = (a2x_ax_avg(iidx)%data(:,ii) + tag_data(1:numpts)) / (cnt * 1.0_r8)
              enddo
@@ -874,7 +871,7 @@ contains
           do iidx = 1, num_inst_atm
              do ii = 1, nflds
                 call mct_list_get(mctOStr, ii, temp_list)
-                call mbGetCellTagVals(mbaxid, mct_string_toChar(mctOStr), tag_data, numpts)
+                call mbGetCellTagVals(mbaxid, mct_string_toChar(mctOStr), tag_data, numpts, member=iidx)
                 call mct_string_clean(mctOStr)
                 x2a_ax_avg(iidx)%data(:,ii) = (x2a_ax_avg(iidx)%data(:,ii) + tag_data(1:numpts)) / (cnt * 1.0_r8)
              enddo
@@ -888,7 +885,7 @@ contains
           do iidx = 1, num_inst_lnd
              do ii = 1, nflds
                 call mct_list_get(mctOStr, ii, temp_list)
-                call mbGetCellTagVals(mblxid, mct_string_toChar(mctOStr), tag_data, numpts)
+                call mbGetCellTagVals(mblxid, mct_string_toChar(mctOStr), tag_data, numpts, member=iidx)
                 call mct_string_clean(mctOStr)
                 l2x_lx_avg(iidx)%data(:,ii) = (l2x_lx_avg(iidx)%data(:,ii) + tag_data(1:numpts)) / (cnt * 1.0_r8)
              enddo
@@ -899,7 +896,8 @@ contains
           do iidx = 1, num_inst_lnd
              if (lnd_prognostic) then
                 p_x2l_lm => prep_lnd_get_x2l_lm()
-                x2l_lx_avg(iidx)%data(:,:) = (x2l_lx_avg(iidx)%data(:,:) + p_x2l_lm(:,:)) / (cnt * 1.0_r8)
+                x2l_lx_avg(iidx)%data(:,:) = (x2l_lx_avg(iidx)%data(:,:) + &
+                     p_x2l_lm(:, (iidx-1)*size(x2l_lx_avg(iidx)%data,2)+1:iidx*size(x2l_lx_avg(iidx)%data,2))) / (cnt * 1.0_r8)
              else
                 x2l_lx_avg(iidx)%data(:,:) = x2l_lx_avg(iidx)%data(:,:) / (cnt * 1.0_r8)
              endif
@@ -912,7 +910,7 @@ contains
           do iidx = 1, num_inst_rof
              do ii = 1, nflds
                 call mct_list_get(mctOStr, ii, temp_list)
-                call mbGetCellTagVals(mbrxid, mct_string_toChar(mctOStr), tag_data, numpts)
+                call mbGetCellTagVals(mbrxid, mct_string_toChar(mctOStr), tag_data, numpts, member=iidx)
                 call mct_string_clean(mctOStr)
                 r2x_rx_avg(iidx)%data(:,ii) = (r2x_rx_avg(iidx)%data(:,ii) + tag_data(1:numpts)) / (cnt * 1.0_r8)
              enddo
@@ -925,7 +923,7 @@ contains
                 if (rof_coupled) then
                    ! rof has coupled: fold in this step's x2r sample, then average
                    call mct_list_get(mctOStr, ii, temp_list)
-                   call mbGetCellTagVals(mbrxid, mct_string_toChar(mctOStr), tag_data, numpts)
+                   call mbGetCellTagVals(mbrxid, mct_string_toChar(mctOStr), tag_data, numpts, member=iidx)
                    call mct_string_clean(mctOStr)
                    x2r_rx_avg(iidx)%data(:,ii) = (x2r_rx_avg(iidx)%data(:,ii) + tag_data(1:numpts)) / (cnt * 1.0_r8)
                 else
@@ -943,7 +941,7 @@ contains
           do iidx = 1, num_inst_ocn
              do ii = 1, nflds
                 call mct_list_get(mctOStr, ii, temp_list)
-                call mbGetCellTagVals(mboxid, mct_string_toChar(mctOStr), tag_data, numpts)
+                call mbGetCellTagVals(mboxid, mct_string_toChar(mctOStr), tag_data, numpts, member=iidx)
                 call mct_string_clean(mctOStr)
                 o2x_ox_avg(iidx)%data(:,ii) = (o2x_ox_avg(iidx)%data(:,ii) + tag_data(1:numpts)) / (cnt * 1.0_r8)
              enddo
@@ -954,7 +952,7 @@ contains
           do iidx = 1, num_inst_ocn
              do ii = 1, nflds
                 call mct_list_get(mctOStr, ii, temp_list)
-                call mbGetCellTagVals(mboxid, mct_string_toChar(mctOStr), tag_data, numpts)
+                call mbGetCellTagVals(mboxid, mct_string_toChar(mctOStr), tag_data, numpts, member=iidx)
                 call mct_string_clean(mctOStr)
                 x2o_ox_avg(iidx)%data(:,ii) = (x2o_ox_avg(iidx)%data(:,ii) + tag_data(1:numpts)) / (cnt * 1.0_r8)
              enddo
@@ -968,7 +966,7 @@ contains
           do iidx = 1, num_inst_ice
              do ii = 1, nflds
                 call mct_list_get(mctOStr, ii, temp_list)
-                call mbGetCellTagVals(mbixid, mct_string_toChar(mctOStr), tag_data, numpts)
+                call mbGetCellTagVals(mbixid, mct_string_toChar(mctOStr), tag_data, numpts, member=iidx)
                 call mct_string_clean(mctOStr)
                 i2x_ix_avg(iidx)%data(:,ii) = (i2x_ix_avg(iidx)%data(:,ii) + tag_data(1:numpts)) / (cnt * 1.0_r8)
              enddo
@@ -979,7 +977,7 @@ contains
           do iidx = 1, num_inst_ice
              do ii = 1, nflds
                 call mct_list_get(mctOStr, ii, temp_list)
-                call mbGetCellTagVals(mbixid, mct_string_toChar(mctOStr), tag_data, numpts)
+                call mbGetCellTagVals(mbixid, mct_string_toChar(mctOStr), tag_data, numpts, member=iidx)
                 call mct_string_clean(mctOStr)
                 x2i_ix_avg(iidx)%data(:,ii) = (x2i_ix_avg(iidx)%data(:,ii) + tag_data(1:numpts)) / (cnt * 1.0_r8)
              enddo
@@ -993,7 +991,7 @@ contains
           do iidx = 1, num_inst_xao
              do ii = 1, nflds
                 call mct_list_get(mctOStr, ii, temp_list)
-                call mbGetCellTagVals(mbofxid, mct_string_toChar(mctOStr), tag_data, numpts)
+                call mbGetCellTagVals(mbofxid, mct_string_toChar(mctOStr), tag_data, numpts, member=iidx)
                 call mct_string_clean(mctOStr)
                 xao_ox_avg(iidx)%data(:,ii) = (xao_ox_avg(iidx)%data(:,ii) + tag_data(1:numpts)) / (cnt * 1.0_r8)
              enddo
@@ -1007,7 +1005,7 @@ contains
           do iidx = 1, num_inst_xao
              do ii = 1, nflds
                 call mct_list_get(mctOStr, ii, temp_list)
-                call mbGetCellTagVals(mbaxid, mct_string_toChar(mctOStr), tag_data, numpts)
+                call mbGetCellTagVals(mbaxid, mct_string_toChar(mctOStr), tag_data, numpts, member=iidx)
                 call mct_string_clean(mctOStr)
                 xao_ax_avg(iidx)%data(:,ii) = (xao_ax_avg(iidx)%data(:,ii) + tag_data(1:numpts)) / (cnt * 1.0_r8)
              enddo
@@ -1071,12 +1069,12 @@ contains
                 call seq_io_write(hist_file, mbaxid, 'doma', &
                      trim(seq_flds_dom_fields), nx=atm_nx, ny=atm_ny, nt=1, &
                      whead=whead, wdata=wdata)
-                matrix_data = x2a_ax_avg(1)%data
+                call avg_blocks(x2a_ax_avg, matrix_data)
                 p_matrix => matrix_data
                 call seq_io_write(hist_file, mbaxid, 'x2aavg', &
                      trim(seq_flds_x2a_fields), nx=atm_nx, ny=atm_ny, nt=1, &
                      whead=whead, wdata=wdata, matrix=p_matrix)
-                matrix_data = a2x_ax_avg(1)%data
+                call avg_blocks(a2x_ax_avg, matrix_data)
                 p_matrix => matrix_data
                 call seq_io_write(hist_file, mbaxid, 'a2xavg', &
                      trim(seq_flds_a2x_fields), nx=atm_nx, ny=atm_ny, nt=1, &
@@ -1086,12 +1084,12 @@ contains
                 call seq_io_write(hist_file, mblxid, 'doml', &
                      trim(seq_flds_dom_fields), nx=lnd_nx, ny=lnd_ny, nt=1, &
                      whead=whead, wdata=wdata)
-                matrix_data = l2x_lx_avg(1)%data
+                call avg_blocks(l2x_lx_avg, matrix_data)
                 p_matrix => matrix_data
                 call seq_io_write(hist_file, mblxid, 'l2xavg', &
                      trim(seq_flds_l2x_fields), nx=lnd_nx, ny=lnd_ny, nt=1, &
                      whead=whead, wdata=wdata, matrix=p_matrix)
-                matrix_data = x2l_lx_avg(1)%data
+                call avg_blocks(x2l_lx_avg, matrix_data)
                 p_matrix => matrix_data
                 call seq_io_write(hist_file, mblxid, 'x2lavg', &
                      trim(seq_flds_x2l_fields), nx=lnd_nx, ny=lnd_ny, nt=1, &
@@ -1101,12 +1099,12 @@ contains
                 call seq_io_write(hist_file, mbrxid, 'domr', &
                      trim(seq_flds_dom_fields), nx=rof_nx, ny=rof_ny, nt=1, &
                      whead=whead, wdata=wdata)
-                matrix_data = r2x_rx_avg(1)%data
+                call avg_blocks(r2x_rx_avg, matrix_data)
                 p_matrix => matrix_data
                 call seq_io_write(hist_file, mbrxid, 'r2xavg', &
                      trim(seq_flds_r2x_fields), nx=rof_nx, ny=rof_ny, nt=1, &
                      whead=whead, wdata=wdata, matrix=p_matrix)
-                matrix_data = x2r_rx_avg(1)%data
+                call avg_blocks(x2r_rx_avg, matrix_data)
                 p_matrix => matrix_data
                 call seq_io_write(hist_file, mbrxid, 'x2ravg', &
                      trim(seq_flds_x2r_fields), nx=rof_nx, ny=rof_ny, nt=1, &
@@ -1116,12 +1114,12 @@ contains
                 call seq_io_write(hist_file, mboxid, 'domo', &
                      trim(seq_flds_dom_fields), nx=ocn_nx, ny=ocn_ny, nt=1, &
                      whead=whead, wdata=wdata)
-                matrix_data = o2x_ox_avg(1)%data
+                call avg_blocks(o2x_ox_avg, matrix_data)
                 p_matrix => matrix_data
                 call seq_io_write(hist_file, mboxid, 'o2xavg', &
                      trim(seq_flds_o2x_fields), nx=ocn_nx, ny=ocn_ny, nt=1, &
                      whead=whead, wdata=wdata, matrix=p_matrix)
-                matrix_data = x2o_ox_avg(1)%data
+                call avg_blocks(x2o_ox_avg, matrix_data)
                 p_matrix => matrix_data
                 call seq_io_write(hist_file, mboxid, 'x2oavg', &
                      trim(seq_flds_x2o_fields), nx=ocn_nx, ny=ocn_ny, nt=1, &
@@ -1131,26 +1129,26 @@ contains
                 call seq_io_write(hist_file, mbixid, 'domi', &
                      trim(seq_flds_dom_fields), nx=ice_nx, ny=ice_ny, nt=1, &
                      whead=whead, wdata=wdata)
-                matrix_data = i2x_ix_avg(1)%data
+                call avg_blocks(i2x_ix_avg, matrix_data)
                 p_matrix => matrix_data
                 call seq_io_write(hist_file, mbixid, 'i2xavg', &
                      trim(seq_flds_i2x_fields), nx=ice_nx, ny=ice_ny, nt=1, &
                      whead=whead, wdata=wdata, matrix=p_matrix)
-                matrix_data = x2i_ix_avg(1)%data
+                call avg_blocks(x2i_ix_avg, matrix_data)
                 p_matrix => matrix_data
                 call seq_io_write(hist_file, mbixid, 'x2iavg', &
                      trim(seq_flds_x2i_fields), nx=ice_nx, ny=ice_ny, nt=1, &
                      whead=whead, wdata=wdata, matrix=p_matrix)
              endif
              if (ocn_present .and. histavg_xao) then
-                matrix_data = xao_ox_avg(1)%data
+                call avg_blocks(xao_ox_avg, matrix_data)
                 p_matrix => matrix_data
                 call seq_io_write(hist_file, mbofxid, 'xaooavg', &
                      trim(seq_flds_xao_fields), nx=ocn_nx, ny=ocn_ny, nt=1, &
                      whead=whead, wdata=wdata, matrix=p_matrix)
              endif
              if (atm_present .and. histavg_xao) then
-                matrix_data = xao_ax_avg(1)%data
+                call avg_blocks(xao_ax_avg, matrix_data)
                 p_matrix => matrix_data
                 call seq_io_write(hist_file, mbaxid, 'xaoaavg', &
                      trim(seq_flds_xao_fields), nx=atm_nx, ny=atm_ny, nt=1, &
@@ -1280,6 +1278,7 @@ contains
     integer(IN)              :: numpts     ! local size from MOAB mesh
     integer(IN)              :: nflds      ! number of fields
     logical                  :: first_call
+    integer                  :: lmem   ! ensemble member of this instance (1 without an ensemble)
     integer(IN)              :: found = -10
     logical                  :: useavg
     logical                  :: use_double ! if true, use double-precision
@@ -1320,9 +1319,6 @@ contains
     !----------------------------------------------------------------------------
     ! get required infodata
     !----------------------------------------------------------------------------
-    ! ensemble guard: coupler history / restart are not ensemble aware yet (phase 3)
-    if (nens > 1) call shr_sys_abort('(seq_hist_writeaux) MOAB driver ensembles (NINST>1): coupler '// &
-         'history/restart not supported yet; use HIST_OPTION=never, REST_OPTION=never, startup runs')
     iamin_CPLID  = seq_comm_iamin(CPLID)
 
     call seq_comm_getdata(GLOID, &
@@ -1346,9 +1342,12 @@ contains
          prev_time=prev_time,                 &
          calendar=calendar)
 
+    ! this instance's member of the coupler tags (instance k = member k)
+    lmem = 1
+    if (nens > 1) lmem = seq_comm_inst(comp%compid)
     first_call = .true.
     do n = 1, ntout
-       if (trim(tname(n)) == trim(aname)) then
+       if (trim(tname(n)) == trim(aname)//trim(inst_suffix)) then
           first_call = .false.
           found = n
        endif
@@ -1393,7 +1392,7 @@ contains
           write(logunit, *) 'write_history_writeaux maxout exceeded', ntout, maxout
           call shr_sys_abort()
        endif
-       tname(ntout) = trim(aname)
+       tname(ntout) = trim(aname)//trim(inst_suffix)   ! one slot per instance
        ncnt(ntout) = -10
        if (iamin_CPLID .and. useavg) then
           nflds_saved(ntout) = nflds
@@ -1417,7 +1416,7 @@ contains
              avcnt(found) = avcnt(found) + 1
              do ii = 1, nflds
                 call mct_list_get(mctOStr, ii, temp_list)
-                call mbGetCellTagVals(mbxid, mct_string_toChar(mctOStr), tag_data, numpts)
+                call mbGetCellTagVals(mbxid, mct_string_toChar(mctOStr), tag_data, numpts, member=lmem)
                 call mct_string_clean(mctOStr)
                 call mct_string_clean(mctOStr)
                 avavg(found)%data(:,ii) = (avavg(found)%data(:,ii) + tag_data(:)) / (avcnt(found) * 1.0_r8)
@@ -1426,7 +1425,7 @@ contains
              avcnt(found) = avcnt(found) + 1
              do ii = 1, nflds
                 call mct_list_get(mctOStr, ii, temp_list)
-                call mbGetCellTagVals(mbxid, mct_string_toChar(mctOStr), tag_data, numpts)
+                call mbGetCellTagVals(mbxid, mct_string_toChar(mctOStr), tag_data, numpts, member=lmem)
                 call mct_string_clean(mctOStr)
                 call mct_string_clean(mctOStr)
                 avavg(found)%data(:,ii) = avavg(found)%data(:,ii) + tag_data(:)
@@ -1539,7 +1538,7 @@ contains
                         trim(flds), whead=whead, wdata=wdata, &
                         nx=nx, ny=ny, nt=ncnt(found), &
                         matrix=p_matrix, file_ind=found, &
-                        use_float=(.not. use_double))
+                        use_float=(.not. use_double), member=lmem)
                    deallocate(matrix_data)
                    call mct_list_clean(flds_list)
                 else
@@ -1551,7 +1550,7 @@ contains
                         trim(tag_list), whead=whead, wdata=wdata, &
                         nx=nx, ny=ny, nt=ncnt(found), &
                         matrix=p_matrix, file_ind=found, &
-                        use_float=(.not. use_double))
+                        use_float=(.not. use_double), member=lmem)
                    deallocate(matrix_data)
                 end if
              else if (present(flds)) then
@@ -1560,21 +1559,21 @@ contains
                      trim(flds), whead=whead, wdata=wdata, &
                      nx=nx, ny=ny, nt=ncnt(found), &
                      file_ind=found, &
-                     use_float=(.not. use_double))
+                     use_float=(.not. use_double), member=lmem)
              else if (present(matrix)) then
                 ! Non-averaged, all fields, data supplied by the caller
                 call seq_io_write(hist_file(found), mbxid, trim(aname), &
                      trim(tag_list), whead=whead, wdata=wdata, &
                      nx=nx, ny=ny, nt=ncnt(found), &
                      matrix=matrix, file_ind=found, &
-                     use_float=(.not. use_double))
+                     use_float=(.not. use_double), member=lmem)
              else
                 ! Non-averaged, all fields: write from MOAB tags
                 call seq_io_write(hist_file(found), mbxid, trim(aname), &
                      trim(tag_list), whead=whead, wdata=wdata, &
                      nx=nx, ny=ny, nt=ncnt(found), &
                      file_ind=found, &
-                     use_float=(.not. use_double))
+                     use_float=(.not. use_double), member=lmem)
              endif
 
              if (fk == 1) then
@@ -1817,5 +1816,25 @@ contains
   end subroutine seq_hist_spewav
 
   !===============================================================================
+
+  !===============================================================================
+  ! Instance averages of seq_hist_writeavg as one matrix: instance k in columns
+  ! (k-1)*nflds+1:k*nflds, so seq_io_write writes a <dname>_ni dimension when there are
+  ! several instances (as driver-mct). One instance: a copy, as before.
+  subroutine avg_blocks(avg, matrix_data)
+    type(avg_buf_type), intent(in)         :: avg(:)
+    real(r8), allocatable, intent(inout)   :: matrix_data(:,:)
+    integer :: k, nf
+    if (size(avg) == 1) then
+       matrix_data = avg(1)%data
+       return
+    endif
+    nf = size(avg(1)%data, 2)
+    if (allocated(matrix_data)) deallocate(matrix_data)
+    allocate(matrix_data(size(avg(1)%data, 1), nf*size(avg)))
+    do k = 1, size(avg)
+       matrix_data(:, (k-1)*nf+1:k*nf) = avg(k)%data
+    enddo
+  end subroutine avg_blocks
 
 end module seq_hist_mod

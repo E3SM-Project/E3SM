@@ -34,6 +34,8 @@ module seq_io_mod
   use seq_comm_mct, only: logunit, CPLID, seq_comm_setptrs
   use seq_comm_mct, only: seq_comm_namelen, seq_comm_name
   use seq_comm_mct, only: mbaxid, atm_pg_active,mblxid,mb_scm_land,mb_dead_comps
+  use seq_comm_mct, only: nens   ! ensemble width of the coupler tags
+  use shr_moab_mod, only: mbTagNcomp, mbGetTagsMember, mbSetTagsMember
   use seq_flds_mod, only : seq_flds_lookup
   use mct_mod           ! mct wrappers
   use pio
@@ -913,7 +915,8 @@ contains
   !    2025-09-24   allow vertex type for entity, for spectral case for atmosphere
   !
   ! !INTERFACE: ------------------------------------------------------------------
-  subroutine seq_io_write_moab_tags(filename, mbxid, dname, tag_list, whead,wdata, matrix, nx, ny, nt, file_ind, dims2din, dims2do, mask, use_float )
+  subroutine seq_io_write_moab_tags(filename, mbxid, dname, tag_list, whead,wdata, matrix, nx, ny, nt, file_ind, &
+       dims2din, dims2do, mask, use_float, member )
 
     use shr_kind_mod,     only: CX => shr_kind_CX, CXX => shr_kind_CXX
     use shr_kind_mod,     only: r4 => shr_kind_r4
@@ -938,6 +941,7 @@ contains
     integer,optional,intent(out):: dims2do(2)    ! dim ids for output
     real(r8)         ,optional,intent(in) :: mask(:)
     logical          ,optional,intent(in) :: use_float  ! if true, write single precision
+    integer          ,optional,intent(in) :: member     ! ensemble: write only this member (no _ni dimension)
 
     logical :: lwhead, lwdata, luse_float
     character(*),parameter :: subName = '(seq_io_write_moab_tags) '
@@ -959,12 +963,15 @@ contains
     character(CXX) ::tagname, field
     integer(in),target  :: dimid2(2)
     integer(in),target  :: dimid3(3)
+    integer(in),target  :: dimid4(4)
+    integer(in)         :: lni, k, kmem, nblk   ! members written (ni), loop index, member, matrix blocks
     integer(in),pointer :: dimid(:)
     integer(in)              :: ngv, ent_type, ierr
     real(r8)                 :: lfillvalue
     integer, allocatable         :: indx(:) !  this will be ordered
     integer, allocatable         :: Dof(:)  ! will be filled with global ids from cells
     integer, allocatable         :: Dof_reorder(:)  !
+    integer, allocatable         :: Dofn(:)         ! decomposition over (nx, ny, ni)
     real(r8), allocatable        :: data1(:), data_reorder(:)
     real(r4), allocatable        :: data_reorder_r4(:)
     logical                    :: dead_comps = .false.
@@ -1000,6 +1007,29 @@ contains
     endif
 
     lpre = trim(dname)
+
+    ! Ensemble (nens > 1): the multi-component coupler tags are written with an extra
+    ! dimension <dname>_ni over the members, as driver-mct writes instance arrays. A matrix
+    ! (accumulator) holds one block of size_list columns per member. Lists of scalar (domain)
+    ! tags and single-block matrices are written as before.
+    lni = 1
+    nblk = 1
+    if (present(matrix)) nblk = max(1, size(matrix, 2) / size_list)
+    if (nens > 1 .and. present(member)) then
+       lni = 1          ! one member (e.g. a per-instance auxiliary history file)
+    else if (nens > 1) then
+       if (present(matrix)) then
+          lni = max(1, size(matrix, 2) / size_list)
+       else
+          do index_list = 1, size_list
+             call mct_list_get(mctOStr,index_list,temp_list)
+             field = mct_string_toChar(mctOStr)
+             call mct_string_clean(mctOStr)
+             if (mbTagNcomp(field) > 1) lni = nens
+          enddo
+       endif
+    endif
+
     ! find out the number of global cells, needed for defining the variables length
     ierr = iMOAB_GetGlobalInfo( mbxid, ngv, ng)
     lny = 1
@@ -1044,7 +1074,18 @@ contains
           dims2do(2)=dimid2(2)
        endif
 
-       if (present(nt)) then
+       if (lni > 1) then
+          rcode = pio_def_dim(cpl_io_file(lfile_ind),trim(lpre)//'_ni',lni,dimid3(3))
+          if (present(nt)) then
+             dimid4(1:2) = dimid2
+             dimid4(3) = dimid3(3)
+             rcode = pio_inq_dimid(cpl_io_file(lfile_ind),'time',dimid4(4))
+             dimid => dimid4
+          else
+             dimid3(1:2) = dimid2
+             dimid => dimid3
+          endif
+       else if (present(nt)) then
           dimid3(1:2) = dimid2
           rcode = pio_inq_dimid(cpl_io_file(lfile_ind),'time',dimid3(3))
           dimid => dimid3
@@ -1081,7 +1122,7 @@ contains
 
     if (lwdata) then
        allocate(data1(ns))
-       allocate(data_reorder(ns))
+       allocate(data_reorder(ns*lni))
        allocate(dof(ns))
        allocate(dof_reorder(ns))
        allocate(indx(ns))
@@ -1102,7 +1143,21 @@ contains
           enddo
           ! so we know that dof_reorder(ix) < dof_reorder(ix+1)
        endif
-       if (luse_float) then
+       if (lni > 1) then
+          ! member k at offset (k-1)*lnx*lny, as driver-mct's instance dimension
+          allocate(dofn(ns*lni))
+          do k = 1, lni
+             do ix = 1, ns
+                dofn((k-1)*ns+ix) = (k-1)*lnx*lny + dof_reorder(ix)
+             enddo
+          enddo
+          if (luse_float) then
+             call pio_initdecomp(cpl_io_subsystem, pio_real, (/lnx,lny,lni/), dofn, iodesc)
+          else
+             call pio_initdecomp(cpl_io_subsystem, pio_double, (/lnx,lny,lni/), dofn, iodesc)
+          endif
+          deallocate(dofn)
+       else if (luse_float) then
           call pio_initdecomp(cpl_io_subsystem, pio_real, (/lnx,lny/), dof_reorder, iodesc)
        else
           call pio_initdecomp(cpl_io_subsystem, pio_double, (/lnx,lny/), dof_reorder, iodesc)
@@ -1119,13 +1174,19 @@ contains
              name1 = trim(lpre)//'_'//trim(field)
              rcode = pio_inq_varid(cpl_io_file(lfile_ind),trim(name1),varid)
              call pio_setframe(cpl_io_file(lfile_ind),varid,frame)
+             do k = 1, lni
+             kmem = k
+             if (present(member) .and. nens > 1) kmem = member
              if (present(matrix)) then
                do ix = 1, ns
-                 data1(ix) = matrix(ix, index_list) !
+                 data1(ix) = matrix(ix, (min(kmem,nblk)-1)*size_list + index_list) ! block of member kmem
                enddo
              else
                tagname = trim(field)
-               if (ns > 0 ) then
+               if (ns > 0 .and. nens > 1) then
+                  ! member k (member 1 when lni = 1); scalar tags give their single value
+                  call mbGetTagsMember(mbxid, trim(tagname), ns, ent_type, kmem, data1)
+               else if (ns > 0 ) then
                   ierr = iMOAB_GetDoubleTagStorage (mbxid, trim(tagname)//C_NULL_CHAR, ns, ent_type, data1)
                   if (ierr .ne. 0) then
                      write(logunit,*) subname,' ERROR: cannot get tag data ', trim(tagname)
@@ -1149,19 +1210,20 @@ contains
              if(present(mask)) then
                do ix=1,ns
                  if(mask(indx(ix)) /= 0) then
-                   data_reorder(ix) = data1(indx(ix))
+                   data_reorder((k-1)*ns+ix) = data1(indx(ix))
                  else
-                   data_reorder(ix) = lfillvalue
+                   data_reorder((k-1)*ns+ix) = lfillvalue
                  endif
                enddo
              else
                do ix=1,ns
-                  data_reorder(ix) = data1(indx(ix))
+                  data_reorder((k-1)*ns+ix) = data1(indx(ix))
                enddo
              endif
+             enddo  ! members
 
              if (luse_float) then
-                allocate(data_reorder_r4(ns))
+                allocate(data_reorder_r4(ns*lni))
                 data_reorder_r4 = real(data_reorder, r4)
                 call pio_write_darray(cpl_io_file(lfile_ind), varid, iodesc, data_reorder_r4, rcode, fillval=real(lfillvalue,r4))
                 deallocate(data_reorder_r4)
@@ -1513,12 +1575,15 @@ contains
     character(CL)    :: itemc       ! string converted to char
     logical :: exists
     type(io_desc_t) :: iodesc
-    logical :: have_iodesc   ! iodesc is built at the first field found on the file
 
     integer, allocatable         :: indx(:) !  this will be ordered
     integer, allocatable         :: Dof(:)  ! will be filled with global ids from cells
     integer, allocatable         :: Dof_reorder(:)  !
     real(r8), allocatable        :: data1(:), data_reorder(:)
+    integer, allocatable         :: Dofn(:)          ! decomposition over (nx, ny, ni)
+    integer(in) :: nblk, kmem, lni_file              ! matrix blocks, member, members in the file
+    logical     :: have_iodesc                       ! decomposition built (first variable found)
+    character(CL) :: dimname3                        ! name of a third dimension
 
     character(CL)  :: lversion
     character(CL)  :: name1
@@ -1534,7 +1599,6 @@ contains
 
 
     lpre = trim(dname)
-    have_iodesc = .false.
 
     call seq_comm_setptrs(CPLID,iam=iam,mpicom=mpicom)
 
@@ -1604,6 +1668,15 @@ contains
    enddo
    deallocate(dof)
 
+   ! Ensemble (nens > 1): variables may carry a <dname>_ni member dimension (written by
+   ! seq_io_write_moab_tags). Member k goes to member k of the tag, or to block k of a matrix
+   ! (accumulator). A file without that dimension (nens = 1 restart) gives every member the
+   ! same values, so an ensemble can start from a single-member restart.
+   nblk = 1
+   if (present(matrix)) nblk = max(1, size(matrix, 2) / size_list)
+   have_iodesc = .false.
+   lni_file = 1
+
    do index_list = 1, size_list
        call mct_list_get(mctOStr,index_list,temp_list)
        field = mct_string_toChar(mctOStr)
@@ -1622,68 +1695,50 @@ contains
              else
                 lny = 1
              end if
-!             if (lnx*lny /= ng) then
-!                write(logunit,*) subname,' ERROR: dimensions do not match',&
-!                     lnx,lny, ng
-!                call shr_sys_abort(subname//'ERROR: dimensions do not match')
-!             end if
+             lni_file = 1
+             if (ndims>=3) then
+                ! member dimension <dname>_ni (seq_io_write_moab_tags)
+                rcode = pio_inq_dimname(pioid, dimid(3), dimname3)
+                if (len_trim(dimname3) > 3) then
+                   if (dimname3(len_trim(dimname3)-2:len_trim(dimname3)) == '_ni') &
+                        rcode = pio_inq_dimlen(pioid, dimid(3), lni_file)
+                endif
+             end if
+             if (lni_file > 1 .and. lni_file /= max(nens,1)) then
+                write(logunit,*) subname,' ERROR: ',trim(dname),' has ',lni_file, &
+                     ' ensemble members in the file, the run has ',nens
+                call shr_sys_abort(subname//'ERROR: ensemble size of restart does not match')
+             end if
 
-             call pio_initdecomp(cpl_io_subsystem, pio_double, (/lnx,lny/), dof_reorder, iodesc)
-
+             if (lni_file > 1) then
+                allocate(dofn(ns*lni_file))
+                do kmem = 1, lni_file
+                   do ix = 1, ns
+                      dofn((kmem-1)*ns+ix) = (kmem-1)*lnx*lny + dof_reorder(ix)
+                   enddo
+                enddo
+                call pio_initdecomp(cpl_io_subsystem, pio_double, (/lnx,lny,lni_file/), dofn, iodesc)
+                deallocate(dofn)
+             else
+                call pio_initdecomp(cpl_io_subsystem, pio_double, (/lnx,lny/), dof_reorder, iodesc)
+             endif
+             deallocate(data1)
+             allocate(data1(ns*lni_file))
              have_iodesc = .true.
-
-             deallocate(dof_reorder)
           end if
 
           call pio_read_darray(pioid,varid,iodesc, data1, rcode)
-          do ix=1,ns
-             data_reorder(indx(ix)) = data1(ix) ! or is it data_reorder(ix) = data1(indx(ix)) ?
+          do kmem = 1, lni_file
+             do ix=1,ns
+                data_reorder(indx(ix)) = data1((kmem-1)*ns+ix)
+             enddo
+             call set_member(kmem, lni_file)
           enddo
-          if (present(matrix)) then
-            !matrix(:, index_list)  = data_reorder(:) !
-            do ix = 1,ns
-               matrix(ix, index_list)  = data_reorder(ix) !
-            enddo
-          else
-             tagname = trim(field)
-             if (ns > 0) then
-                ierr = iMOAB_SetDoubleTagStorage (mbxid, trim(tagname)//C_NULL_CHAR, ns , ent_type, data_reorder)
-               if (ierr .ne. 0) then
-                  write(logunit,*) subname,' ERROR: cannot set tag data ', trim(tagname)
-                  call shr_sys_abort(subname//'cannot set tag data ')
-               endif
-            endif
-          endif
-         !  n = 0
-         !  do n1 = 1,ni
-         !     do n2 = 1,ns
-         !        n = n + 1
-         !        avs(:n1)%rAttr(k,n2) = data(n)
-         !     enddo
-         !  enddo
        else
           write(logunit,*)subname, ' warning: field ',trim(field), ' name1:', trim(name1),  ' is not on restart file'
           write(logunit,*)'for backwards compatibility will set it to 0'
-         !  do n1 = 1,ni
-         !     avs(n1)%rattr(k,:) = 0.0_r8
-         !  enddo
-         data_reorder = 0.
-         if (present(matrix)) then
-            ! matrix(:, index_list)  = data_reorder(:) !
-            do ix = 1,ns
-               matrix(ix, index_list)  = data_reorder(ix) !
-            enddo
-          else
-             tagname = trim(field)
-             if ( ns > 0 ) then
-                ierr = iMOAB_SetDoubleTagStorage (mbxid, trim(tagname)//C_NULL_CHAR, ns , ent_type, data_reorder)
-               if (ierr .ne. 0) then
-                  write(logunit,*) subname,' ERROR: cannot set tag data ', trim(tagname)
-                  call shr_sys_abort(subname//'cannot set tag data ')
-               endif
-            endif
-         endif
-
+          data_reorder = 0.
+          call set_member(1, 1)   ! every member
        end if
        call pio_seterrorhandling(pioid,PIO_INTERNAL_ERROR)
     enddo
@@ -1708,6 +1763,40 @@ contains
     call mct_list_clean(temp_list)
     if (allocated(indx)) deallocate(indx)
     if (allocated(dof_reorder)) deallocate(dof_reorder)
+
+  contains
+
+    ! data_reorder (one member, mesh order) -> member kmem of field index_list. With a single
+    ! member in the file (nfile = 1), every member / matrix block gets it.
+    subroutine set_member(kmem, nfile)
+      integer(in), intent(in) :: kmem    ! member read from the file
+      integer(in), intent(in) :: nfile   ! members in the file (1: give it to every member)
+      integer(in) :: kb, member, jx
+      if (present(matrix)) then
+         do kb = 1, nblk
+            if (nfile == 1 .or. kb == kmem) then
+               do jx = 1, ns
+                  matrix(jx, (kb-1)*size_list + index_list) = data_reorder(jx)
+               enddo
+            endif
+         enddo
+      else
+         tagname = trim(field)
+         if (ns > 0) then
+            if (nens > 1) then
+               member = kmem
+               if (nfile == 1) member = 0   ! every member
+               call mbSetTagsMember(mbxid, trim(tagname), ns, ent_type, member, data_reorder)
+            else
+               ierr = iMOAB_SetDoubleTagStorage (mbxid, trim(tagname)//C_NULL_CHAR, ns , ent_type, data_reorder)
+               if (ierr .ne. 0) then
+                  write(logunit,*) subname,' ERROR: cannot set tag data ', trim(tagname)
+                  call shr_sys_abort(subname//'cannot set tag data ')
+               endif
+            endif
+         endif
+      endif
+    end subroutine set_member
 
   end subroutine seq_io_read_moab_tags
 

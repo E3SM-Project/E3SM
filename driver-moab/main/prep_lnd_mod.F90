@@ -9,6 +9,7 @@ module prep_lnd_mod
   use shr_moab_mod, only: mbInstLoop  ! ensemble: one mapping pass covers all members
   use seq_comm_mct    , only: num_inst_atm, num_inst_rof, num_inst_glc
   use seq_comm_mct    , only: num_inst_lnd, num_inst_frc
+  use seq_comm_mct    , only: nens   ! ensemble width of the coupler tags
   use seq_comm_mct    , only: CPLID, LNDID, logunit
   use seq_comm_mct    , only: seq_comm_getData=>seq_comm_setptrs
   use seq_infodata_mod, only: seq_infodata_type, seq_infodata_getdata
@@ -225,7 +226,7 @@ contains
        if (mblxid .ge. 0) then
           mlsize = mbGetnCells(mblxid)
           nflds = mct_aVect_nRattr(x2l_lx)
-          allocate(x2l_lm(mlsize, nflds))
+          allocate(x2l_lm(mlsize, nflds*max(nens,1)))   ! ensemble: one block per member
           x2l_lm = 0.0_r8
        endif
 
@@ -822,6 +823,7 @@ contains
     !--------------------------------------------------
 
     character(*), parameter  :: subname = '(prep_lnd_mrg_moab)'
+    integer :: lmem   ! ensemble member
 
     ! this routine does mostly nothing for moab, no fields are actually combined
     ! keep it here for documentation mostly
@@ -891,7 +893,15 @@ contains
     ! call mct_aVect_copy(aVin=r2x_l, aVout=x2l_l, vector=mct_usevector, sharedIndices=r2x_SharedIndices)
     ! call mct_aVect_copy(aVin=g2x_l, aVout=x2l_l, vector=mct_usevector, sharedIndices=g2x_SharedIndices)
 
-    call mbGetCellTagVals(mblxid, trim(seq_flds_x2l_fields),x2l_lm,mbsize*nflds)
+    if (nens > 1) then
+       ! snapshot of every member for the history file (block k: member k)
+       do lmem = 1, nens
+          call mbGetCellTagVals(mblxid, trim(seq_flds_x2l_fields), &
+               x2l_lm(:, (lmem-1)*nflds+1:lmem*nflds), mbsize*nflds, member=lmem)
+       enddo
+    else
+       call mbGetCellTagVals(mblxid, trim(seq_flds_x2l_fields),x2l_lm,mbsize*nflds)
+    endif
 
     if (first_time) then
        if (iamroot) then

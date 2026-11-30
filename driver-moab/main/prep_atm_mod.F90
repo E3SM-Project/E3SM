@@ -8,6 +8,7 @@ module prep_atm_mod
   use shr_sys_mod,      only: shr_sys_abort, shr_sys_flush
   use shr_moab_mod, only: mbInstLoop  ! ensemble: one mapping pass covers all members
   use seq_comm_mct,     only: num_inst_atm, num_inst_ocn, num_inst_ice, num_inst_lnd, num_inst_xao, &
+  use seq_comm_mct, only: nens   ! ensemble width of the coupler tags
        num_inst_frc, num_inst_max, CPLID, logunit
   use seq_comm_mct,     only: seq_comm_getData=>seq_comm_setptrs
   use seq_infodata_mod, only: seq_infodata_type, seq_infodata_getdata
@@ -110,6 +111,7 @@ module prep_atm_mod
   real (kind=r8) , allocatable, private :: l2x_am (:,:)
   real (kind=r8) , allocatable, private :: i2x_am (:,:)
   real (kind=r8) , allocatable, private,target :: o2x_am (:,:)
+  real (kind=r8) , allocatable, private,target :: o2x_am_ens (:,:)  ! ensemble: o2x_am of every member (history)
   !real (kind=r8) , allocatable, private :: z2x_am (:,:)
   real (kind=r8) , allocatable, private :: xao_am (:,:)  ! ?
   logical :: compute_maps_online_o2a, compute_maps_online_i2a, compute_maps_online_l2a
@@ -1140,6 +1142,10 @@ contains
                                ! iMOAB_GetDoubleTagStorage at line 1344 may leave inactive cells untouched.
        allocate(x2a_am (lsize, naflds))
        allocate(o2x_am (lsize, noflds))
+       if (nens > 1) then
+          allocate(o2x_am_ens(lsize, noflds*nens))   ! block k: member k
+          o2x_am_ens = 0.0_r8
+       endif
        allocate(i2x_am (lsize, niflds))
        allocate(l2x_am (lsize, nlflds))
        !allocate(r2x_om (lsize, nrflds))
@@ -1381,6 +1387,7 @@ contains
     else ! o2x_am will still be used in merge so make sure its 0 when no ocean
        o2x_am(:,:)=0.0_r8
     endif
+    if (nens > 1) o2x_am_ens(:, (lmem-1)*noflds+1:lmem*noflds) = o2x_am
 
     if (mbixid > 0) then
        tagname = trim(seq_flds_i2x_fields)//C_NULL_CHAR
@@ -1808,7 +1815,11 @@ contains
 
   function prep_atm_get_o2x_am()
     real(R8), DIMENSION(:, :), pointer :: prep_atm_get_o2x_am
-    prep_atm_get_o2x_am => o2x_am
+    if (allocated(o2x_am_ens)) then
+       prep_atm_get_o2x_am => o2x_am_ens   ! ensemble: one block per member
+    else
+       prep_atm_get_o2x_am => o2x_am
+    endif
   end function prep_atm_get_o2x_am
 
   !================================================================================================
