@@ -38,6 +38,7 @@ module seq_rest_mod
   use seq_comm_mct,     only: nens   ! ensemble width
   use seq_io_mod,       only: seq_io_var_exists
   use seq_diagBGC_moab, only: budg_dataGBGC, budg_nsBGC
+  use seq_diagBGC_moab, only: seq_diagBGC_ens_size_moab, seq_diagBGC_ens_pack_moab, seq_diagBGC_ens_unpack_moab
 
   ! Sets mpi communicators, logunit and loglevel
   use seq_comm_mct, only: seq_comm_getdata=>seq_comm_setptrs, seq_comm_setnthreads, &
@@ -462,6 +463,17 @@ subroutine seq_rest_mb_read(rest_file, infodata, samegrid_al, samegrid_lr)
              enddo
           enddo
           deallocate(ds,ns)
+          ! ensemble: every member's BGC budgets (a single-member restart seeds all members)
+          if (nens > 1) then
+             if (seq_io_var_exists(moab_rest_file, 'budg_dataGBGC_ens')) then
+                n = seq_diagBGC_ens_size_moab()
+                allocate(ds(n),ns(n))
+                call seq_io_read(moab_rest_file, ds, 'budg_dataGBGC_ens')
+                call seq_io_read(moab_rest_file, ns, 'budg_nsBGC_ens')
+                call seq_diagBGC_ens_unpack_moab(ds, ns)
+                deallocate(ds,ns)
+             endif
+          endif
        endif
 
        if (drv_threading) call seq_comm_setnthreads(nthreads_GLOID)
@@ -518,6 +530,7 @@ subroutine seq_rest_mb_read(rest_file, infodata, samegrid_al, samegrid_lr)
 
     real(r8),allocatable :: ds(:)     ! for reshaping diag data for restart file
     real(r8),allocatable :: dsE(:), nsE(:)   ! every ensemble member's budgets (packed)
+    real(r8),allocatable :: dsBGCE(:), nsBGCE(:)   ! every ensemble member's BGC budgets (packed)
     real(r8),allocatable :: ns(:)     ! for reshaping diag data for restart file
     real(r8),allocatable :: dsBGC(:)  ! for reshaping diag data for restart file
     real(r8),allocatable :: nsBGC(:)  ! for reshaping diag data for restart file
@@ -623,6 +636,12 @@ subroutine seq_rest_mb_read(rest_file, infodata, samegrid_al, samegrid_lr)
        endif
 
        ! copy budg_dataGBGC into 1d array if BGC budgets are on
+       if (do_bgc_budgets .and. nens > 1) then   ! every ensemble member's BGC budgets, packed
+          allocate(dsBGCE(seq_diagBGC_ens_size_moab()), nsBGCE(seq_diagBGC_ens_size_moab()))
+          call seq_diagBGC_ens_pack_moab(dsBGCE, nsBGCE)
+          call shr_mpi_bcast(dsBGCE,mpicom_CPLID)
+          call shr_mpi_bcast(nsBGCE,mpicom_CPLID)
+       endif
        if (do_bgc_budgets) then
           n = size(budg_dataGBGC)
           allocate(dsBGC(n),nsBGC(n))
@@ -700,6 +719,10 @@ subroutine seq_rest_mb_read(rest_file, infodata, samegrid_al, samegrid_lr)
           if (do_bgc_budgets) then
              call seq_io_write(rest_file,dsBGC,'budg_dataGBGC',whead=whead,wdata=wdata)
              call seq_io_write(rest_file,nsBGC,'budg_nsBGC',whead=whead,wdata=wdata)
+             if (nens > 1) then   ! every ensemble member's BGC budgets
+                call seq_io_write(rest_file,dsBGCE,'budg_dataGBGC_ens',whead=whead,wdata=wdata)
+                call seq_io_write(rest_file,nsBGCE,'budg_nsBGC_ens',whead=whead,wdata=wdata)
+             endif
           endif
 
           if (atm_present) then
@@ -903,6 +926,7 @@ subroutine seq_rest_mb_read(rest_file, infodata, samegrid_al, samegrid_lr)
        deallocate(ds,ns)
        if (do_bgc_budgets) deallocate(dsBGC,nsBGC)
        if (allocated(dsE)) deallocate(dsE,nsE)
+       if (allocated(dsBGCE)) deallocate(dsBGCE,nsBGCE)
 
        if (drv_threading) call seq_comm_setnthreads(nthreads_GLOID)
     endif

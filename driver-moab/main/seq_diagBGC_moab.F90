@@ -33,6 +33,7 @@ module seq_diagBGC_moab
   use mct_mod, only: mct_avect, mct_aVect_indexRA
   use seq_comm_mct, only: logunit, cplid, seq_comm_setptrs, &
        mbaxid, mblxid, mboxid, mbixid, mbrxid
+  use seq_comm_mct, only: nens   ! ensemble width of the coupler tags
   use shr_moab_mod, only: mbGetnCells, mbGetCellTagVals
   use esmf, only : esmf_clock
   use seq_timemgr_mod, only : seq_timemgr_EClockGetData
@@ -61,6 +62,10 @@ module seq_diagBGC_moab
   public seq_diagBGC_sum0_moab
   public seq_diagBGC_preprint_moab
   public seq_diagBGC_print_moab
+  public seq_diagBGC_set_member_moab   ! ensemble: switch the BGC budgets to one member
+  public seq_diagBGC_ens_size_moab     ! ensemble: size of the packed BGC budgets of all members
+  public seq_diagBGC_ens_pack_moab     ! ensemble: all members' global BGC budgets (restart)
+  public seq_diagBGC_ens_unpack_moab   ! ensemble: set all members' global BGC budgets (restart)
 
   !EOP
 
@@ -145,6 +150,13 @@ module seq_diagBGC_moab
   real(r8),public :: budg_dataGBGC(f_size,c_size,p_size) ! global sum, valid only on root pe
   real(r8),public :: budg_nsBGC   (f_size,c_size,p_size) ! counter, valid only on root pe
   real(r8),public :: dataGpr      (f_size,c_size,p_size) ! values to print, scaled and such
+
+  ! Ensemble (nens > 1): every member keeps its own BGC budgets. The arrays above hold the
+  ! current member (diagBGC_member); the others are kept here (see seq_diag_moab).
+  integer ,public :: diagBGC_member = 1
+  real(r8), allocatable :: ens_dataL(:,:,:,:)   ! (f_size,c_size,p_size,nens)
+  real(r8), allocatable :: ens_dataG(:,:,:,:)
+  real(r8), allocatable :: ens_ns   (:,:,:,:)
 
   character(len=*),parameter :: afldname  = 'aream'
   character(len=*),parameter :: latname   = 'lat'
@@ -434,11 +446,11 @@ contains
     allocate(area_data(lSize), lat_data(lSize))
     allocate(afrac_data(lSize), lfrac_data(lSize), ofrac_data(lSize), ifrac_data(lSize))
 
-    call mbGetCellTagVals(mbaxid, afldname,  area_data, lSize)
-    call mbGetCellTagVals(mbaxid, latname,   lat_data,  lSize)
-    call mbGetCellTagVals(mbaxid, afracname, afrac_data, lSize)
-    call mbGetCellTagVals(mbaxid, ofracname, ofrac_data, lSize)
-    call mbGetCellTagVals(mbaxid, ifracname, ifrac_data, lSize)
+    call mbGetCellTagVals(mbaxid, afldname,  area_data, lSize, member=diagBGC_member)
+    call mbGetCellTagVals(mbaxid, latname,   lat_data, lSize, member=diagBGC_member)
+    call mbGetCellTagVals(mbaxid, afracname, afrac_data, lSize, member=diagBGC_member)
+    call mbGetCellTagVals(mbaxid, ofracname, ofrac_data, lSize, member=diagBGC_member)
+    call mbGetCellTagVals(mbaxid, ifracname, ifrac_data, lSize, member=diagBGC_member)
 
     if (first_time) then
        call seq_infodata_getData(infodata , &
@@ -449,9 +461,9 @@ contains
     end if
 
     if (samegrid_al) then
-       call mbGetCellTagVals(mbaxid, lfracname, lfrac_data, lSize)
+       call mbGetCellTagVals(mbaxid, lfracname, lfrac_data, lSize, member=diagBGC_member)
     else
-       call mbGetCellTagVals(mbaxid, lfrinname, lfrac_data, lSize)
+       call mbGetCellTagVals(mbaxid, lfrinname, lfrac_data, lSize, member=diagBGC_member)
     endif
 
     !---------------------------------------------------------------------------
@@ -464,12 +476,12 @@ contains
        allocate(fld_bcphidry(lSize), fld_bcphodry(lSize), fld_bcphiwet(lSize))
        allocate(fld_ocphidry(lSize), fld_ocphodry(lSize), fld_ocphiwet(lSize))
 
-       call mbGetCellTagVals(mbaxid, 'Faxa_bcphidry', fld_bcphidry, lSize)
-       call mbGetCellTagVals(mbaxid, 'Faxa_bcphodry', fld_bcphodry, lSize)
-       call mbGetCellTagVals(mbaxid, 'Faxa_bcphiwet', fld_bcphiwet, lSize)
-       call mbGetCellTagVals(mbaxid, 'Faxa_ocphidry', fld_ocphidry, lSize)
-       call mbGetCellTagVals(mbaxid, 'Faxa_ocphodry', fld_ocphodry, lSize)
-       call mbGetCellTagVals(mbaxid, 'Faxa_ocphiwet', fld_ocphiwet, lSize)
+       call mbGetCellTagVals(mbaxid, 'Faxa_bcphidry', fld_bcphidry, lSize, member=diagBGC_member)
+       call mbGetCellTagVals(mbaxid, 'Faxa_bcphodry', fld_bcphodry, lSize, member=diagBGC_member)
+       call mbGetCellTagVals(mbaxid, 'Faxa_bcphiwet', fld_bcphiwet, lSize, member=diagBGC_member)
+       call mbGetCellTagVals(mbaxid, 'Faxa_ocphidry', fld_ocphidry, lSize, member=diagBGC_member)
+       call mbGetCellTagVals(mbaxid, 'Faxa_ocphodry', fld_ocphodry, lSize, member=diagBGC_member)
+       call mbGetCellTagVals(mbaxid, 'Faxa_ocphiwet', fld_ocphiwet, lSize, member=diagBGC_member)
 
        do n=1,lSize
           do k=1,4
@@ -514,11 +526,11 @@ contains
 
        if (index_x2a_Fall_fco2_lnd /= 0) then
           allocate(fld_fco2_lnd(lSize))
-          call mbGetCellTagVals(mbaxid, 'Fall_fco2_lnd', fld_fco2_lnd, lSize)
+          call mbGetCellTagVals(mbaxid, 'Fall_fco2_lnd', fld_fco2_lnd, lSize, member=diagBGC_member)
        endif
        if (index_x2a_Faoo_fco2_ocn /= 0) then
           allocate(fld_fco2_ocn(lSize))
-          call mbGetCellTagVals(mbaxid, 'Faoo_fco2_ocn', fld_fco2_ocn, lSize)
+          call mbGetCellTagVals(mbaxid, 'Faoo_fco2_ocn', fld_fco2_ocn, lSize, member=diagBGC_member)
        endif
        ! area and fco2 accumulation loop
        do n=1,lSize
@@ -618,8 +630,8 @@ contains
     lSize = mbGetnCells(mblxid)
     allocate(area_data(lSize), lfrac_data(lSize))
 
-    call mbGetCellTagVals(mblxid, afldname,  area_data,  lSize)
-    call mbGetCellTagVals(mblxid, lfrinname, lfrac_data, lSize)
+    call mbGetCellTagVals(mblxid, afldname,  area_data, lSize, member=diagBGC_member)
+    call mbGetCellTagVals(mblxid, lfrinname, lfrac_data, lSize, member=diagBGC_member)
 
     ip = p_inst
 
@@ -631,7 +643,7 @@ contains
 
        if (index_l2x_Fall_fco2_lnd /= 0) then
           allocate(fld_fco2_lnd(lSize))
-          call mbGetCellTagVals(mblxid, 'Fall_fco2_lnd', fld_fco2_lnd, lSize)
+          call mbGetCellTagVals(mblxid, 'Fall_fco2_lnd', fld_fco2_lnd, lSize, member=diagBGC_member)
        endif
 
        ic = c_lnd_lr
@@ -653,12 +665,12 @@ contains
        allocate(fld_bcphidry(lSize), fld_bcphodry(lSize), fld_bcphiwet(lSize))
        allocate(fld_ocphidry(lSize), fld_ocphodry(lSize), fld_ocphiwet(lSize))
 
-       call mbGetCellTagVals(mblxid, 'Faxa_bcphidry', fld_bcphidry, lSize)
-       call mbGetCellTagVals(mblxid, 'Faxa_bcphodry', fld_bcphodry, lSize)
-       call mbGetCellTagVals(mblxid, 'Faxa_bcphiwet', fld_bcphiwet, lSize)
-       call mbGetCellTagVals(mblxid, 'Faxa_ocphidry', fld_ocphidry, lSize)
-       call mbGetCellTagVals(mblxid, 'Faxa_ocphodry', fld_ocphodry, lSize)
-       call mbGetCellTagVals(mblxid, 'Faxa_ocphiwet', fld_ocphiwet, lSize)
+       call mbGetCellTagVals(mblxid, 'Faxa_bcphidry', fld_bcphidry, lSize, member=diagBGC_member)
+       call mbGetCellTagVals(mblxid, 'Faxa_bcphodry', fld_bcphodry, lSize, member=diagBGC_member)
+       call mbGetCellTagVals(mblxid, 'Faxa_bcphiwet', fld_bcphiwet, lSize, member=diagBGC_member)
+       call mbGetCellTagVals(mblxid, 'Faxa_ocphidry', fld_ocphidry, lSize, member=diagBGC_member)
+       call mbGetCellTagVals(mblxid, 'Faxa_ocphodry', fld_ocphodry, lSize, member=diagBGC_member)
+       call mbGetCellTagVals(mblxid, 'Faxa_ocphiwet', fld_ocphiwet, lSize, member=diagBGC_member)
 
        ic = c_lnd_ls
        do n=1,lSize
@@ -716,7 +728,7 @@ contains
 
     lSize = mbGetnCells(mbrxid)
     allocate(area_data(lSize))
-    call mbGetCellTagVals(mbrxid, afldname, area_data, lSize)
+    call mbGetCellTagVals(mbrxid, afldname, area_data, lSize, member=diagBGC_member)
 
     ip = p_inst
     ic = c_rof_rr
@@ -825,9 +837,9 @@ contains
     lSize = mbGetnCells(mboxid)
     allocate(area_data(lSize), ofrac_data(lSize), ifrac_data(lSize))
 
-    call mbGetCellTagVals(mboxid, afldname,  area_data,  lSize)
-    call mbGetCellTagVals(mboxid, ofracname, ofrac_data, lSize)
-    call mbGetCellTagVals(mboxid, ifracname, ifrac_data, lSize)
+    call mbGetCellTagVals(mboxid, afldname,  area_data, lSize, member=diagBGC_member)
+    call mbGetCellTagVals(mboxid, ofracname, ofrac_data, lSize, member=diagBGC_member)
+    call mbGetCellTagVals(mboxid, ifracname, ifrac_data, lSize, member=diagBGC_member)
 
     ip = p_inst
 
@@ -839,7 +851,7 @@ contains
 
        if (index_o2x_Faoo_fco2_ocn /= 0) then
           allocate(fld_fco2_ocn(lSize))
-          call mbGetCellTagVals(mboxid, 'Faoo_fco2_ocn', fld_fco2_ocn, lSize)
+          call mbGetCellTagVals(mboxid, 'Faoo_fco2_ocn', fld_fco2_ocn, lSize, member=diagBGC_member)
        endif
 
        ic = c_ocn_or
@@ -877,12 +889,12 @@ contains
        allocate(fld_bcphidry(lSize), fld_bcphodry(lSize), fld_bcphiwet(lSize))
        allocate(fld_ocphidry(lSize), fld_ocphodry(lSize), fld_ocphiwet(lSize))
 
-       call mbGetCellTagVals(mboxid, 'Faxa_bcphidry', fld_bcphidry, lSize)
-       call mbGetCellTagVals(mboxid, 'Faxa_bcphodry', fld_bcphodry, lSize)
-       call mbGetCellTagVals(mboxid, 'Faxa_bcphiwet', fld_bcphiwet, lSize)
-       call mbGetCellTagVals(mboxid, 'Faxa_ocphidry', fld_ocphidry, lSize)
-       call mbGetCellTagVals(mboxid, 'Faxa_ocphodry', fld_ocphodry, lSize)
-       call mbGetCellTagVals(mboxid, 'Faxa_ocphiwet', fld_ocphiwet, lSize)
+       call mbGetCellTagVals(mboxid, 'Faxa_bcphidry', fld_bcphidry, lSize, member=diagBGC_member)
+       call mbGetCellTagVals(mboxid, 'Faxa_bcphodry', fld_bcphodry, lSize, member=diagBGC_member)
+       call mbGetCellTagVals(mboxid, 'Faxa_bcphiwet', fld_bcphiwet, lSize, member=diagBGC_member)
+       call mbGetCellTagVals(mboxid, 'Faxa_ocphidry', fld_ocphidry, lSize, member=diagBGC_member)
+       call mbGetCellTagVals(mboxid, 'Faxa_ocphodry', fld_ocphodry, lSize, member=diagBGC_member)
+       call mbGetCellTagVals(mboxid, 'Faxa_ocphiwet', fld_ocphiwet, lSize, member=diagBGC_member)
 
        ic = c_ocn_os
        do n=1,lSize
@@ -908,14 +920,14 @@ contains
           allocate(fld_algae1(lSize), fld_algae2(lSize), fld_algae3(lSize))
           allocate(fld_docr(lSize), fld_doc1(lSize), fld_doc2(lSize), fld_doc3(lSize))
 
-          call mbGetCellTagVals(mboxid, 'Fioi_dic1',   fld_dic1,   lSize)
-          call mbGetCellTagVals(mboxid, 'Fioi_algae1', fld_algae1, lSize)
-          call mbGetCellTagVals(mboxid, 'Fioi_algae2', fld_algae2, lSize)
-          call mbGetCellTagVals(mboxid, 'Fioi_algae3', fld_algae3, lSize)
-          call mbGetCellTagVals(mboxid, 'Fioi_docr',   fld_docr,   lSize)
-          call mbGetCellTagVals(mboxid, 'Fioi_doc1',   fld_doc1,   lSize)
-          call mbGetCellTagVals(mboxid, 'Fioi_doc2',   fld_doc2,   lSize)
-          call mbGetCellTagVals(mboxid, 'Fioi_doc3',   fld_doc3,   lSize)
+          call mbGetCellTagVals(mboxid, 'Fioi_dic1',   fld_dic1, lSize, member=diagBGC_member)
+          call mbGetCellTagVals(mboxid, 'Fioi_algae1', fld_algae1, lSize, member=diagBGC_member)
+          call mbGetCellTagVals(mboxid, 'Fioi_algae2', fld_algae2, lSize, member=diagBGC_member)
+          call mbGetCellTagVals(mboxid, 'Fioi_algae3', fld_algae3, lSize, member=diagBGC_member)
+          call mbGetCellTagVals(mboxid, 'Fioi_docr',   fld_docr, lSize, member=diagBGC_member)
+          call mbGetCellTagVals(mboxid, 'Fioi_doc1',   fld_doc1, lSize, member=diagBGC_member)
+          call mbGetCellTagVals(mboxid, 'Fioi_doc2',   fld_doc2, lSize, member=diagBGC_member)
+          call mbGetCellTagVals(mboxid, 'Fioi_doc3',   fld_doc3, lSize, member=diagBGC_member)
 
           do n=1,lSize
              ca_o = area_data(n) * ofrac_data(n)
@@ -1003,10 +1015,10 @@ contains
     allocate(area_data(lSize), lat_data(lSize))
     allocate(ofrac_data(lSize), ifrac_data(lSize))
 
-    call mbGetCellTagVals(mbixid, afldname,  area_data,  lSize)
-    call mbGetCellTagVals(mbixid, latname,   lat_data,   lSize)
-    call mbGetCellTagVals(mbixid, ofracname, ofrac_data, lSize)
-    call mbGetCellTagVals(mbixid, ifracname, ifrac_data, lSize)
+    call mbGetCellTagVals(mbixid, afldname,  area_data, lSize, member=diagBGC_member)
+    call mbGetCellTagVals(mbixid, latname,   lat_data, lSize, member=diagBGC_member)
+    call mbGetCellTagVals(mbixid, ofracname, ofrac_data, lSize, member=diagBGC_member)
+    call mbGetCellTagVals(mbixid, ifracname, ifrac_data, lSize, member=diagBGC_member)
 
     ip = p_inst
 
@@ -1022,14 +1034,14 @@ contains
           allocate(fld_algae1(lSize), fld_algae2(lSize), fld_algae3(lSize))
           allocate(fld_docr(lSize), fld_doc1(lSize), fld_doc2(lSize), fld_doc3(lSize))
 
-          call mbGetCellTagVals(mbixid, 'Fioi_dic1',   fld_dic1,   lSize)
-          call mbGetCellTagVals(mbixid, 'Fioi_algae1', fld_algae1, lSize)
-          call mbGetCellTagVals(mbixid, 'Fioi_algae2', fld_algae2, lSize)
-          call mbGetCellTagVals(mbixid, 'Fioi_algae3', fld_algae3, lSize)
-          call mbGetCellTagVals(mbixid, 'Fioi_docr',   fld_docr,   lSize)
-          call mbGetCellTagVals(mbixid, 'Fioi_doc1',   fld_doc1,   lSize)
-          call mbGetCellTagVals(mbixid, 'Fioi_doc2',   fld_doc2,   lSize)
-          call mbGetCellTagVals(mbixid, 'Fioi_doc3',   fld_doc3,   lSize)
+          call mbGetCellTagVals(mbixid, 'Fioi_dic1',   fld_dic1, lSize, member=diagBGC_member)
+          call mbGetCellTagVals(mbixid, 'Fioi_algae1', fld_algae1, lSize, member=diagBGC_member)
+          call mbGetCellTagVals(mbixid, 'Fioi_algae2', fld_algae2, lSize, member=diagBGC_member)
+          call mbGetCellTagVals(mbixid, 'Fioi_algae3', fld_algae3, lSize, member=diagBGC_member)
+          call mbGetCellTagVals(mbixid, 'Fioi_docr',   fld_docr, lSize, member=diagBGC_member)
+          call mbGetCellTagVals(mbixid, 'Fioi_doc1',   fld_doc1, lSize, member=diagBGC_member)
+          call mbGetCellTagVals(mbixid, 'Fioi_doc2',   fld_doc2, lSize, member=diagBGC_member)
+          call mbGetCellTagVals(mbixid, 'Fioi_doc3',   fld_doc3, lSize, member=diagBGC_member)
        endif
 
        ! accumulation loop
@@ -1078,12 +1090,12 @@ contains
        allocate(fld_bcphidry(lSize), fld_bcphodry(lSize), fld_bcphiwet(lSize))
        allocate(fld_ocphidry(lSize), fld_ocphodry(lSize), fld_ocphiwet(lSize))
 
-       call mbGetCellTagVals(mbixid, 'Faxa_bcphidry', fld_bcphidry, lSize)
-       call mbGetCellTagVals(mbixid, 'Faxa_bcphodry', fld_bcphodry, lSize)
-       call mbGetCellTagVals(mbixid, 'Faxa_bcphiwet', fld_bcphiwet, lSize)
-       call mbGetCellTagVals(mbixid, 'Faxa_ocphidry', fld_ocphidry, lSize)
-       call mbGetCellTagVals(mbixid, 'Faxa_ocphodry', fld_ocphodry, lSize)
-       call mbGetCellTagVals(mbixid, 'Faxa_ocphiwet', fld_ocphiwet, lSize)
+       call mbGetCellTagVals(mbixid, 'Faxa_bcphidry', fld_bcphidry, lSize, member=diagBGC_member)
+       call mbGetCellTagVals(mbixid, 'Faxa_bcphodry', fld_bcphodry, lSize, member=diagBGC_member)
+       call mbGetCellTagVals(mbixid, 'Faxa_bcphiwet', fld_bcphiwet, lSize, member=diagBGC_member)
+       call mbGetCellTagVals(mbixid, 'Faxa_ocphidry', fld_ocphidry, lSize, member=diagBGC_member)
+       call mbGetCellTagVals(mbixid, 'Faxa_ocphodry', fld_ocphodry, lSize, member=diagBGC_member)
+       call mbGetCellTagVals(mbixid, 'Faxa_ocphiwet', fld_ocphiwet, lSize, member=diagBGC_member)
 
        do n=1,lSize
           if (lat_data(n) > 0.0_r8) then
@@ -1124,6 +1136,85 @@ contains
   !    2022-apr-12 - J. Wolfe - initial budget implementation
   !
   ! !INTERFACE: ------------------------------------------------------------------
+
+  !===============================================================================
+  ! Ensemble BGC budgets: one set per member, the current one in budg_dataL/GBGC/nsBGC.
+
+  subroutine seq_diagBGC_ens_alloc()
+    integer :: k
+    if (nens <= 1 .or. allocated(ens_dataL)) return
+    allocate(ens_dataL(f_size,c_size,p_size,nens))
+    allocate(ens_dataG(f_size,c_size,p_size,nens))
+    allocate(ens_ns   (f_size,c_size,p_size,nens))
+    do k = 1, nens   ! every member starts from the current state
+       ens_dataL(:,:,:,k) = budg_dataL
+       ens_dataG(:,:,:,k) = budg_dataGBGC
+       ens_ns   (:,:,:,k) = budg_nsBGC
+    enddo
+  end subroutine seq_diagBGC_ens_alloc
+
+  subroutine seq_diagBGC_set_member_moab(member)
+    ! Make member the current one (no-op without an ensemble)
+    integer, intent(in) :: member
+    if (nens <= 1) return
+    call seq_diagBGC_ens_alloc()
+    if (member == diagBGC_member) return
+    ens_dataL(:,:,:,diagBGC_member) = budg_dataL
+    ens_dataG(:,:,:,diagBGC_member) = budg_dataGBGC
+    ens_ns   (:,:,:,diagBGC_member) = budg_nsBGC
+    budg_dataL    = ens_dataL(:,:,:,member)
+    budg_dataGBGC = ens_dataG(:,:,:,member)
+    budg_nsBGC    = ens_ns   (:,:,:,member)
+    diagBGC_member = member
+  end subroutine seq_diagBGC_set_member_moab
+
+  integer function seq_diagBGC_ens_size_moab()
+    seq_diagBGC_ens_size_moab = f_size*c_size*p_size*max(nens,1)
+  end function seq_diagBGC_ens_size_moab
+
+  subroutine seq_diagBGC_ens_pack_moab(ds, ns)
+    ! all members' budg_dataGBGC and budg_nsBGC, member outermost (restart)
+    real(r8), intent(out) :: ds(:), ns(:)
+    integer :: k, n1, n2, n3, n
+    call seq_diagBGC_ens_alloc()
+    ens_dataG(:,:,:,diagBGC_member) = budg_dataGBGC
+    ens_ns   (:,:,:,diagBGC_member) = budg_nsBGC
+    n = 0
+    do k = 1, nens
+       do n1 = 1, f_size
+          do n2 = 1, c_size
+             do n3 = 1, p_size
+                n = n + 1
+                ds(n) = ens_dataG(n1,n2,n3,k)
+                ns(n) = ens_ns   (n1,n2,n3,k)
+             enddo
+          enddo
+       enddo
+    enddo
+  end subroutine seq_diagBGC_ens_pack_moab
+
+  subroutine seq_diagBGC_ens_unpack_moab(ds, ns)
+    ! inverse of seq_diagBGC_ens_pack_moab; reloads the current member
+    real(r8), intent(in) :: ds(:), ns(:)
+    integer :: k, n1, n2, n3, n
+    call seq_diagBGC_ens_alloc()
+    n = 0
+    do k = 1, nens
+       do n1 = 1, f_size
+          do n2 = 1, c_size
+             do n3 = 1, p_size
+                n = n + 1
+                ens_dataG(n1,n2,n3,k) = ds(n)
+                ens_ns   (n1,n2,n3,k) = ns(n)
+             enddo
+          enddo
+       enddo
+    enddo
+    budg_dataGBGC = ens_dataG(:,:,:,diagBGC_member)
+    budg_nsBGC    = ens_ns   (:,:,:,diagBGC_member)
+  end subroutine seq_diagBGC_ens_unpack_moab
+
+  !===============================================================================
 
   SUBROUTINE seq_diagBGC_preprint_moab
 

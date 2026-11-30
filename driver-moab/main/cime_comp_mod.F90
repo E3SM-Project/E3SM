@@ -5054,7 +5054,7 @@ contains
        call cime_comp_barriers(mpicom=mpicom_CPLID, timer='CPL:BUDGET1_BARRIER')
        call t_drvstartf ('CPL:BUDGET1',cplrun=lcplrun,budget=.true.,barrier=mpicom_CPLID)
        ! ensemble: budgets of every member (seq_diag_set_member_moab switches the budget
-       ! arrays and the member the diagnostics read); BGC budgets for member 1 only
+       ! arrays, BGC included, and the member the diagnostics read)
        do lmem = 1, max(nens, 1)
        call seq_diag_set_member_moab(lmem)
        if (lnd_present) then
@@ -5069,7 +5069,7 @@ contains
        if (glc_present) then
           call seq_diag_glc_moab(glc(ens1), infodata, do_x2g=.true.)
        endif
-       if (do_bgc_budgets .and. lmem == 1) then
+       if (do_bgc_budgets) then
           if (rof_present) then
              call seq_diagBGC_rof_moab(rof(ens1), infodata)
           endif
@@ -5116,9 +5116,7 @@ contains
        if (glc_present) then
           call seq_diag_glc_moab(glc(ens1), infodata, do_g2x=.true.)
        endif
-       enddo
-       call seq_diag_set_member_moab(1)
-       if (do_bgc_budgets) then   ! BGC budgets: member 1
+       if (do_bgc_budgets) then
           if (atm_present) then
              call seq_diagBGC_atm_moab(atm(ens1), infodata, do_a2x=.true., do_x2a=.true.)
           endif
@@ -5132,34 +5130,36 @@ contains
              call seq_diagBGC_ocn_moab(ocn(ens1), infodata, do_o2x=.true., do_x2o=.true.)
           endif
        endif
+       enddo
+       call seq_diag_set_member_moab(1)
        call t_drvstopf  ('CPL:BUDGET2',cplrun=lcplrun,budget=.true.)
 
        call t_drvstartf ('CPL:BUDGET3',cplrun=lcplrun,budget=.true.,barrier=mpicom_CPLID)
        do lmem = 1, max(nens, 1)
           call seq_diag_set_member_moab(lmem)
           call seq_diag_accum_moab()
+          if (do_bgc_budgets) then
+             call seq_diagBGC_accum_moab()
+          endif
        enddo
        call seq_diag_set_member_moab(1)
-       if (do_bgc_budgets) then
-          call seq_diagBGC_accum_moab()
-       endif
        call t_drvstopf  ('CPL:BUDGET3',cplrun=lcplrun,budget=.true.)
 
        call t_drvstartf ('CPL:BUDGETF',cplrun=lcplrun,budget=.true.,barrier=mpicom_CPLID)
-       ! ensemble: print and reset every member's budgets (BGC with member 1)
+       ! ensemble: print and reset every member's budgets, BGC included
        do lmem = 1, max(nens, 1)
           call seq_diag_set_member_moab(lmem)
           if (.not. dead_comps) then
-             call seq_diag_print_moab(EClock_d,stop_alarm,do_bgc_budgets .and. lmem == 1, budget_inst, &
+             call seq_diag_print_moab(EClock_d,stop_alarm,do_bgc_budgets, budget_inst, &
                   budget_daily, budget_month, budget_ann, budget_ltann, &
                   budget_ltend, infodata)
           endif
           call seq_diag_zero_moab(EClock=EClock_d)
+          if (do_bgc_budgets) then
+             call seq_diagBGC_zero_moab(EClock=EClock_d)
+          endif
        enddo
        call seq_diag_set_member_moab(1)
-       if (do_bgc_budgets) then
-          call seq_diagBGC_zero_moab(EClock=EClock_d)
-       endif
 
        call t_drvstopf  ('CPL:BUDGETF',cplrun=lcplrun,budget=.true.)
     end if

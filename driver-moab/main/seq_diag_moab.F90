@@ -51,6 +51,7 @@ module seq_diag_moab
   use seq_infodata_mod, only : seq_infodata_type, seq_infodata_getdata
   use shr_reprosum_mod, only : shr_reprosum_calc
   use seq_diagBGC_moab,  only : seq_diagBGC_preprint_moab, seq_diagBGC_print_moab
+  use seq_diagBGC_moab,  only : seq_diagBGC_set_member_moab
 
   implicit none
   save
@@ -1995,6 +1996,7 @@ contains
     ! No-op without an ensemble.
     integer, intent(in) :: member
     if (nens <= 1) return
+    call seq_diagBGC_set_member_moab(member)   ! the BGC budgets follow the same member
     call seq_diag_ens_alloc()
     if (member == diag_member) return
     ens_dataL(:,:,:,diag_member) = budg_dataL
