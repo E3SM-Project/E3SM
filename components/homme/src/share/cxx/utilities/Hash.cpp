@@ -52,13 +52,23 @@ void hash (const ExecViewManaged<Scalar*****>& v, int n4,
 
 void hash (const int tl, const ExecViewManaged<Real****>& v,
            HashType& accum_out) {
-  HashType accum;
+  // NOTE: do not use a rank-4 MDRangePolicy here. In cuda builds, a parallel_reduce over a rank-4
+  //       MDRangePolicy (also with an explicit tile) corrupts host memory, and crashes the model
+  //       when internal diagnostics are on. Flatten the index space and use a 1d RangePolicy instead
+  //       (like EAMxx does when hashing its fields). The hash is a modular sum, so it does not depend
+  //       on the order of the reduction: hash values are unchanged.
+  const int n0 = v.extent_int(0);
+  const int n2 = v.extent_int(2);
+  const int n3 = v.extent_int(3);
+  HashType accum = 0;
   Kokkos::parallel_reduce(
-    MDRangePolicy<ExecSpace, 4>(
-      {0, tl, 0, 0},
-      {v.extent_int(0), tl+1, v.extent_int(2), v.extent_int(3)}),
-    KOKKOS_LAMBDA(int i0, int i1, int i2, int i3, HashType& accum) {
-      Homme::hash(v(i0,i1,i2,i3), accum);
+    Kokkos::RangePolicy<ExecSpace>(0, n0*n2*n3),
+    KOKKOS_LAMBDA(const int idx, HashType& accum) {
+      const int i3 = idx % n3;
+      const int r  = idx / n3;
+      const int i2 = r % n2;
+      const int i0 = r / n2;
+      Homme::hash(v(i0,tl,i2,i3), accum);
     }, HashReducer<>(accum));
   hash(accum, accum_out);
 }
