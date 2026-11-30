@@ -1108,8 +1108,8 @@ module li_calving
       integer, dimension(:), pointer :: cellMask
       integer, dimension(:,:), pointer :: cellsOnCell ! list of cells that neighbor each cell
       integer, dimension(:), pointer :: nEdgesOnCell ! number of cells that border each cell
-      integer, pointer :: nCells, maxEdges
-      logical :: removeIsland
+      integer, pointer :: nCells, nCellsSolve, maxEdges
+      logical :: removeIsland, removeCell
       integer :: iCell, jCell, kCell, m, n, count
       integer :: nIslandCellsLocal, nIslandCellsGlobal
       integer :: nGroundedNeighbors, nGroundedNeighborsJCell
@@ -1130,6 +1130,7 @@ module li_calving
       call mpas_pool_get_subpool(domain % blocklist % structs, 'velocity', velocityPool)
 
       call mpas_pool_get_dimension(meshPool, 'nCells', nCells)
+      call mpas_pool_get_dimension(meshPool, 'nCellsSolve', nCellsSolve)
       call mpas_pool_get_dimension(meshPool, 'maxEdges', maxEdges)
       call mpas_pool_get_array(meshPool, 'cellsOnCell', cellsOnCell)
       call mpas_pool_get_array(meshPool, 'nEdgesOnCell', nEdgesOnCell)
@@ -1138,6 +1139,12 @@ module li_calving
       call mpas_pool_get_array(geometryPool, 'calvingThicknessFromThreshold', calvingThicknessFromThreshold)
       call mpas_pool_get_array(geometryPool, 'thickness', thickness)
       call mpas_pool_get_array(geometryPool, 'cellMask', cellMask)
+
+      ! Make halo copies of the mask match their owners, so that the decisions
+      ! below see the same mask on every rank.
+      call mpas_timer_start("halo updates")
+      call mpas_dmpar_field_halo_exch(domain, 'cellMask')
+      call mpas_timer_stop("halo updates")
 
       allocate(connectedCellsList((maxEdges+1)**2), &
                islandMask(nCells+1))
@@ -1164,7 +1171,11 @@ module li_calving
       ! connected to more extensive floating ice, which will disqualify
       ! them for removal to avoid removing pinning points from ice
       ! shelves, for example.
-      do iCell = 1, nCells
+      ! Only owned cells are evaluated, in both phases. Everything an owned cell's
+      ! decision looks at lies within three cells of it, inside the halo, so every
+      ! rank decides as a serial run would. Halo cells near the edge of the halo
+      ! are missing neighbors, and decisions made there need not match their owners'.
+      do iCell = 1, nCellsSolve
          if (li_mask_is_grounded_ice(cellMask(iCell))) then
             islandMask(iCell) = 1 ! Potentially an island. Further evaluated below.
             nGroundedNeighbors = 0
@@ -1212,7 +1223,10 @@ module li_calving
       ! in the list are also in the list. If so, then this is considered an
       ! isolated island and is removed. If not, then it is dynamically connected
       ! to other regions, so we leave it alone.
-      do iCell = 1, nCells
+      ! Islands to remove are only marked here, in seedMask. The cells to remove
+      ! are found after a halo update of the marks, so that ranks on both sides of
+      ! a processor boundary remove the same cells.
+      do iCell = 1, nCellsSolve
          connectedCellsList(:) = -1
          if (islandMask(iCell) == 1) then
             removeIsland = .true.  ! evalulated and updated below
@@ -1253,26 +1267,50 @@ module li_calving
                   endif
                enddo
             enddo
-            ! Actually remove island
+            ! Mark the island for removal
             if ( removeIsland ) then
-               nIslandCellsLocal = nIslandCellsLocal + count
-               ! Note: nIslandCellsLocal may be inaccurate as neighbors or neighbors of neighbors to iCell
-               ! may get tallied multiple times from different members of islandMask.  However, we only need
-               ! to know if nIslandCells>0, so this is ok.  If we ever need an accurate value of nIslandCells,
-               ! some additional steps must be taken to avoid potential double counting.
-               do n = 1, count
-                  calvingThickness(connectedCellsList(n)) = calvingThickness(connectedCellsList(n)) + &
-                                                            thickness(connectedCellsList(n))
-                  call li_update_calving_thickness_grounded(cellMask(connectedCellsList(n)), &
-                                                             thickness(connectedCellsList(n)), &
-                                                             calvingThicknessGrounded(connectedCellsList(n)), do_augment=.true.)
-                  calvingThicknessFromThreshold(connectedCellsList(n)) = &
-                     calvingThicknessFromThreshold(connectedCellsList(n)) + thickness(connectedCellsList(n))
-                  thickness(connectedCellsList(n)) = 0.0_RKIND
-                  ! No need to evaluate any cells in this list again.
-                  if (islandMask(connectedCellsList(n)) == 1) islandMask(connectedCellsList(n)) = 0
-               enddo
+               seedMask(iCell) = 1
             endif
+         endif
+      enddo
+
+      call mpas_timer_start("halo updates")
+      call mpas_dmpar_field_halo_exch(domain, 'seedMask')
+      call mpas_timer_stop("halo updates")
+
+      ! Remove the owned cells in the list of a marked island: the island cell
+      ! itself, its dynamic neighbors, and the dynamic neighbors of its grounded
+      ! neighbors. Each cell is removed once, however many lists it is in.
+      do iCell = 1, nCellsSolve
+         removeCell = (seedMask(iCell) == 1)
+         if ( (.not. removeCell) .and. li_mask_is_dynamic_ice(cellMask(iCell)) ) then
+            do n = 1, nEdgesOnCell(iCell)
+               jCell = cellsOnCell(n, iCell)
+               if (jCell > nCells) cycle
+               if (seedMask(jCell) == 1) then
+                  removeCell = .true.
+                  exit
+               endif
+               if (li_mask_is_grounded_ice(cellMask(jCell))) then
+                  do m = 1, nEdgesOnCell(jCell)
+                     kCell = cellsOnCell(m, jCell)
+                     if (kCell > nCells) cycle
+                     if (seedMask(kCell) == 1) then
+                        removeCell = .true.
+                        exit
+                     endif
+                  enddo
+                  if (removeCell) exit
+               endif
+            enddo
+         endif
+         if ( removeCell ) then
+            nIslandCellsLocal = nIslandCellsLocal + 1
+            calvingThickness(iCell) = calvingThickness(iCell) + thickness(iCell)
+            call li_update_calving_thickness_grounded(cellMask(iCell), thickness(iCell), &
+                                                       calvingThicknessGrounded(iCell), do_augment=.true.)
+            calvingThicknessFromThreshold(iCell) = calvingThicknessFromThreshold(iCell) + thickness(iCell)
+            thickness(iCell) = 0.0_RKIND
          endif
       enddo
 
@@ -1287,6 +1325,7 @@ module li_calving
       if ( nIslandCellsGlobal > 0 ) then
          ! Clean up by removing non-dynamic ice that may have been left behind
          ! after islands where removed.
+         seedMask(:) = 0  ! clear the island marks
          where (li_mask_is_grounded_ice(cellMask))
             seedMask = 1
          end where
@@ -1297,7 +1336,9 @@ module li_calving
 
          call mpas_log_write("***Cleaning up stranded cells after removing small islands***")
          call li_flood_fill(domain)
-         do iCell = 1, nCells
+         ! Only owned cells: if there is no grounded ice anywhere, li_flood_fill
+         ! does no halo update, and halo seeds would be left as set above.
+         do iCell = 1, nCellsSolve
             if (li_mask_is_floating_ice(cellMask(iCell)) .and. seedMask(iCell) == 0) then
                   calvingThickness(iCell) = calvingThickness(iCell) + thickness(iCell)
                   call li_update_calving_thickness_grounded(cellMask(iCell), thickness(iCell), &
@@ -1306,6 +1347,10 @@ module li_calving
                   thickness(iCell) = 0.0_RKIND
             endif
          enddo
+         call mpas_timer_start("halo updates")
+         call mpas_dmpar_field_halo_exch(domain, 'thickness')
+         call mpas_dmpar_field_halo_exch(domain, 'calvingThickness')
+         call mpas_timer_stop("halo updates")
          call mpas_log_write("***Finished cleaning up after removing small islands***")
       endif
       deallocate(connectedCellsList, &
@@ -4516,6 +4561,7 @@ module li_calving
       integer, dimension(:,:), pointer :: cellsOnCell ! list of cells that neighbor each cell
       integer, dimension(:), pointer :: cellMask
       integer, pointer :: nCells
+      integer, pointer :: nCellsSolve
       integer :: iCell, iNeighbor, jCell, iNeighbor2, kCell
       logical, dimension(:), allocatable :: marineDynMarginMask
       integer :: err_tmp
@@ -4528,6 +4574,7 @@ module li_calving
 
       ! get fields
       call mpas_pool_get_dimension(meshPool, 'nCells', nCells)
+      call mpas_pool_get_dimension(meshPool, 'nCellsSolve', nCellsSolve)
       call mpas_pool_get_array(geometryPool, 'cellMask', cellMask)
       call mpas_pool_get_array(geometryPool, 'thickness', thickness)
       call mpas_pool_get_array(geometryPool, 'bedTopography', bedTopography)
@@ -4612,6 +4659,12 @@ module li_calving
               (damage .ge. damageCalvingThreshold) )
               seedMask = 1
       end where
+      ! Only the owner of a cell decides whether it seeds threshold calving.
+      ! Halo copies of damage and of the margin masks are computed locally and can
+      ! disagree with the owner, and li_flood_fill does no halo update when there are
+      ! no owned seeds anywhere, so locally computed halo seeds would otherwise calve
+      ! this rank's cells next to processor boundaries.
+      seedMask(nCellsSolve+1:) = 0
       deallocate(marineDynMarginMask)
 
       where ( seedMask == 0 .and. &
@@ -4621,6 +4674,8 @@ module li_calving
       end where
 
       call li_flood_fill(domain)
+      ! Make halo copies of the seeds match their owners before calving neighbors.
+      call mpas_dmpar_field_halo_exch(domain, 'seedMask')
 
       ! Remove ice from flood-filled mask, and any neighboring non-dynamic ice
       do iCell = 1, nCells
