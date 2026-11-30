@@ -1648,7 +1648,8 @@ module li_thermal
      type (mpas_pool_type), pointer :: thermalPool
 
      logical, pointer :: &
-          config_print_thermal_info  ! if true, print debug info
+          config_print_thermal_info, & ! if true, print debug info
+          config_stale_velocity_friction_guard ! if true, zero heating where the velocity is stale
 
      integer, pointer :: &
           config_stats_cell_ID       ! global ID for diagnostic cell
@@ -1656,11 +1657,15 @@ module li_thermal
      integer, dimension(:), pointer :: &
           indexToCellID              ! list of global cell IDs
 
+     integer, pointer :: lastVelocitySolveFailed
+
      integer, pointer :: &
           nCellsSolve                ! number of cells
 
      integer, pointer :: &
           nCells                     ! number of cells
+
+     integer :: nStaleProc
 
      real(kind=RKIND), dimension(:), pointer :: &
           basalSpeed,              & ! basal ice speed, reconstructed at cell centers (m s^{-1})
@@ -1689,6 +1694,7 @@ module li_thermal
      !----------------------------------------------------------------
 
      err = 0
+     nStaleProc = 0
 
      ! block loop
      block => domain % blocklist
@@ -1714,6 +1720,7 @@ module li_thermal
         call mpas_pool_get_array(velocityPool, 'basalSpeed', basalSpeed)
 
         call mpas_pool_get_array(velocityPool, 'betaSolve', betaSolve)
+        call mpas_pool_get_array(velocityPool, 'lastVelocitySolveFailed', lastVelocitySolveFailed)
 
         ! get fields from the thermal pool
         call mpas_pool_get_array(thermalPool, 'basalFrictionFlux', basalFrictionFlux)
@@ -1721,18 +1728,31 @@ module li_thermal
         ! get config parameters
         call mpas_pool_get_config(liConfigs, 'config_stats_cell_ID', config_stats_cell_ID)
         call mpas_pool_get_config(liConfigs, 'config_print_thermal_info', config_print_thermal_info)
+        call mpas_pool_get_config(liConfigs, 'config_stale_velocity_friction_guard', config_stale_velocity_friction_guard)
 
         if (config_print_thermal_info) call mpas_log_write('Compute basal friction flux')
 
-        ! Compute basal frictional heating for each cell
-        do iCell = 1, nCells
-           if (li_mask_is_grounded_ice(cellMask(iCell))) then
-              basalFrictionFlux(iCell) = betaSolve(iCell) * basalSpeed(iCell)**2 * scyr
-           else
-              basalFrictionFlux(iCell) = 0.0_RKIND ! Ensure no friction flux under floating ice
-           endif
-        enddo
-        ! < TODO: If beta units are changed to be SI, remove scyr factor
+        ! If the most recent velocity solve did not converge, its velocity and beta are unreliable and can
+        ! be inconsistent with each other (e.g., floating-like speed with grounded-like beta), which gives
+        ! unphysically large heating.  In that case keep the previous heating where still grounded.
+        if (config_stale_velocity_friction_guard .and. lastVelocitySolveFailed /= 0) then
+           do iCell = 1, nCells
+              if (.not. li_mask_is_grounded_ice(cellMask(iCell))) then
+                 basalFrictionFlux(iCell) = 0.0_RKIND
+              endif
+           enddo
+           nStaleProc = nCellsSolve
+        else
+           ! Compute basal frictional heating for each cell
+           do iCell = 1, nCells
+              if (li_mask_is_grounded_ice(cellMask(iCell))) then
+                 basalFrictionFlux(iCell) = betaSolve(iCell) * basalSpeed(iCell)**2 * scyr
+              else
+                 basalFrictionFlux(iCell) = 0.0_RKIND ! Ensure no friction flux under floating ice
+              endif
+           enddo
+           ! < TODO: If beta units are changed to be SI, remove scyr factor
+        endif
 
         ! Optional debugging output
         if (config_print_thermal_info) then
@@ -1746,6 +1766,10 @@ module li_thermal
 
         block => block % next
      enddo  ! associated(block)
+
+     if (config_stale_velocity_friction_guard .and. nStaleProc > 0) then
+        call mpas_log_write('Velocity solve did not converge: basal friction heating not updated from its solution')
+     endif
 
   end subroutine li_basal_friction
 

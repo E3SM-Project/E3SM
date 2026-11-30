@@ -468,6 +468,7 @@ contains
       real (kind=RKIND), dimension(:), pointer :: effectivePressure
       real (kind=RKIND), dimension(:), pointer :: effectivePressureLimited
       real (kind=RKIND), dimension(:), pointer :: muFriction
+      integer, pointer :: lastVelocitySolveFailed
       real (kind=RKIND), dimension(:), pointer :: bedRoughnessRC
       real (kind=RKIND), dimension(:), pointer :: bulkFriction
       real (kind=RKIND), dimension(:), pointer :: basalDebrisFactor
@@ -536,6 +537,7 @@ contains
       call mpas_pool_get_array(velocityPool, 'drivingStressVert', drivingStressVert)
       call mpas_pool_get_array(velocityPool, 'drivingStress', drivingStress)
       call mpas_pool_get_array(velocityPool, 'muFriction', muFriction)
+      call mpas_pool_get_array(velocityPool, 'lastVelocitySolveFailed', lastVelocitySolveFailed)
       call mpas_pool_get_array(velocityPool, 'bedRoughnessRC', bedRoughnessRC)
       call mpas_pool_get_array(velocityPool, 'bulkFriction', bulkFriction)
       call mpas_pool_get_array(velocityPool, 'basalDebrisFactor', basalDebrisFactor)
@@ -642,6 +644,9 @@ contains
              endif
           endif
 
+
+          ! Flag whether the most recent solve failed (used to guard basal friction heating)
+          lastVelocitySolveFailed = min(albanyVelocityErrorTmp, 1)
 
           ! Now interpolate from vertices to cell centers
           if (albanyVelocityErrorTmp == 0) then
