@@ -95,7 +95,7 @@ jobs:
           run_variant () {
             local label="$1"; shift
             ./xmlchange CONTINUE_RUN=FALSE,RESUBMIT=0 >/dev/null 2>&1
-            rm -f run/e3sm.log.* run/rpointer.*
+            rm -f run/e3sm.log.* run/cpl.log.* run/atm.log.* run/rpointer.*
             env "$@" ./case.submit --skip-preview-namelist --no-batch > /tmp/dbg_variant.out 2>&1
             local rc=$?
             local log=$(ls -t run/e3sm.log.* 2>/dev/null | head -1)
@@ -103,20 +103,24 @@ jobs:
             if [ -n "$log" ] && zcat -f "$log" | grep -aq "illegal linear times"; then sig=CRASH_illegal_linear_times; fi
             if [ -z "$log" ]; then sig=no_e3sm_log; fi
             local rs=$(grep -a " RUN$" TestStatus | head -1)
-            echo "RESULT | $label | env: $* | submit_rc=$rc | signature=$sig | $rs"
+            local ab=0
+            if [ -n "$log" ]; then ab=$(zcat -f "$log" | grep -aEc "MPI_Abort|Program aborted|terminate called|CUDA error|cudaError"); fi
+            local ok=$(zcat -f run/cpl.log.* 2>/dev/null | grep -ac "SUCCESSFUL TERMINATION")
+            echo "RESULT | $label | env: $* | submit_rc=$rc | signature=$sig | aborts=$ab | cpl_ok=$ok"
           }
-          run_variant full_impl0     DBG_PS_IMPL=0
-          run_variant no_ps          DBG_HASH_TR=0 DBG_HASH_VIEWS=0x1f
-          run_variant ps_first       DBG_HASH_TR=0 DBG_PS_FIRST=1
-          run_variant ps_only_impl0  DBG_HASH_TR=0 DBG_HASH_VIEWS=0x20 DBG_PS_IMPL=0
-          run_variant ps_only_impl1  DBG_HASH_TR=0 DBG_HASH_VIEWS=0x20 DBG_PS_IMPL=1
-          run_variant ps_only_impl2  DBG_HASH_TR=0 DBG_HASH_VIEWS=0x20 DBG_PS_IMPL=2
-          run_variant ps_only_impl3  DBG_HASH_TR=0 DBG_HASH_VIEWS=0x20 DBG_PS_IMPL=3
-          run_variant ps_only_impl4  DBG_HASH_TR=0 DBG_HASH_VIEWS=0x20 DBG_PS_IMPL=4
-          run_variant full_impl1     DBG_PS_IMPL=1
-          run_variant full_impl2     DBG_PS_IMPL=2
-          run_variant full_impl3     DBG_PS_IMPL=3
-          run_variant full_impl4     DBG_PS_IMPL=4
+          run_variant no_hash                  DBG_HASH_VIEWS=0 DBG_HASH_TLS=0 DBG_HASH_TR=0
+          run_variant ps_flat_impl1            DBG_HASH_TR=0 DBG_HASH_VIEWS=0x20 DBG_PS_IMPL=1
+          run_variant ps_rank3_impl2           DBG_HASH_TR=0 DBG_HASH_VIEWS=0x20 DBG_PS_IMPL=2
+          run_variant tile_1x1x4x4_prod16       DBG_HASH_TR=0 DBG_HASH_VIEWS=0x20 DBG_PS_IMPL=5 DBG_PS_TILE=1,1,4,4
+          run_variant tile_1x1x2x2_prod4        DBG_HASH_TR=0 DBG_HASH_VIEWS=0x20 DBG_PS_IMPL=5 DBG_PS_TILE=1,1,2,2
+          run_variant tile_1x1x4x8_prod32       DBG_HASH_TR=0 DBG_HASH_VIEWS=0x20 DBG_PS_IMPL=5 DBG_PS_TILE=1,1,4,8
+          run_variant tile_1x1x8x8_prod64       DBG_HASH_TR=0 DBG_HASH_VIEWS=0x20 DBG_PS_IMPL=5 DBG_PS_TILE=1,1,8,8
+          run_variant tile_1x1x16x16_prod256    DBG_HASH_TR=0 DBG_HASH_VIEWS=0x20 DBG_PS_IMPL=5 DBG_PS_TILE=1,1,16,16
+          run_variant tile_2x1x4x4_prod32       DBG_HASH_TR=0 DBG_HASH_VIEWS=0x20 DBG_PS_IMPL=5 DBG_PS_TILE=2,1,4,4
+          run_variant tile_4x1x4x4_prod64       DBG_HASH_TR=0 DBG_HASH_VIEWS=0x20 DBG_PS_IMPL=5 DBG_PS_TILE=4,1,4,4
+          run_variant tile_16x1x4x4_prod256     DBG_HASH_TR=0 DBG_HASH_VIEWS=0x20 DBG_PS_IMPL=5 DBG_PS_TILE=16,1,4,4
+          run_variant tile_1x4x4x4_prod64       DBG_HASH_TR=0 DBG_HASH_VIEWS=0x20 DBG_PS_IMPL=5 DBG_PS_TILE=1,4,4,4
+          run_variant tile_8x2x8x8_prod1024     DBG_HASH_TR=0 DBG_HASH_VIEWS=0x20 DBG_PS_IMPL=5 DBG_PS_TILE=8,2,8,8
           exit 0
       - name: Print TestStatus.log
         if: ${{ always() && steps.run-tests.outcome == 'failure' }}

@@ -7,6 +7,7 @@
 #include "Hash.hpp"
 
 #include <cstdlib>
+#include <cstdio>
 
 #if defined(DBG_HASH_MODE) && DBG_HASH_MODE==4
 #define DBG_ACCUM_INIT = 0
@@ -114,6 +115,15 @@ void hash (const int tl, const ExecViewManaged<Real****>& v,
     // rank-4 md range with explicit tile
     dbg_parallel_reduce(
       MDRangePolicy<ExecSpace, 4>({0, tl, 0, 0}, {n0, tl+1, n2, n3}, {1, 1, 4, 4}),
+      KOKKOS_LAMBDA(int i0, int i1, int i2, int i3, HashType& accum) {
+        Homme::hash(v(i0,i1,i2,i3), accum);
+      }, accum);
+  } else if (impl == 5) {
+    // rank-4 md range with the tile read from env DBG_PS_TILE="t0,t1,t2,t3"
+    int t[4] = {1, 1, 4, 4};
+    if (const char* e = std::getenv("DBG_PS_TILE")) std::sscanf(e, "%d,%d,%d,%d", &t[0], &t[1], &t[2], &t[3]);
+    dbg_parallel_reduce(
+      MDRangePolicy<ExecSpace, 4>({0, tl, 0, 0}, {n0, tl+1, n2, n3}, {t[0], t[1], t[2], t[3]}),
       KOKKOS_LAMBDA(int i0, int i1, int i2, int i3, HashType& accum) {
         Homme::hash(v(i0,i1,i2,i3), accum);
       }, accum);
