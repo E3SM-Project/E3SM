@@ -122,7 +122,7 @@ jobs:
             run_san () {
               local label="$1"; local tool="$2"; shift; shift
               rm -f /tmp/san_${label}.*
-              ( cd run && env "$@" timeout 1500 mpirun --bind-to core -np 2 "$SAN" --tool "$tool" --print-limit 25 \
+              ( cd run && env "$@" timeout 1500 mpirun --bind-to core -np 2 "$SAN" --tool "$tool" $SAN_EXTRA --print-limit 25 \
                   --log-file "/tmp/san_${label}.%p.txt" "$EXE" > "/tmp/san_${label}.out" 2>&1 )
               local src=$?
               echo "SAN | $label | tool=$tool | env: $* | rc=$src"
@@ -131,15 +131,19 @@ jobs:
               ls -la /tmp/san_${label}.* 2>/dev/null | sed 's/^/   FILE: /' 
               for f in /tmp/san_${label}.*.txt; do
                 echo "   --- $f"
-                grep -aE "ERROR SUMMARY|Invalid|Race|Hazard|Barrier|Uninitialized|Illegal|out of bounds|Address|Saved host|Kokkos|Hash|hash|Error" "$f" | head -30 | sed 's/^/   /'
+                grep -aE "ERROR SUMMARY|LEAK SUMMARY|Leak|Invalid|Race|Hazard|Barrier|Uninitialized|Illegal|out of bounds|Address|Saved host|Program hit|Kokkos|Hash|hash|Error" "$f" | head -30 | sed 's/^/   /'
               done
               grep -ac "illegal linear times" "/tmp/san_${label}.out" | sed 's/^/   illegal-linear-times count in model output: /'
             }
-            run_san ctrl_memcheck  memcheck  DBG_HASH_VIEWS=0 DBG_HASH_TLS=0 DBG_HASH_TR=0
-            run_san ps_memcheck    memcheck  DBG_HASH_TR=0 DBG_HASH_VIEWS=0x20 DBG_PS_IMPL=0
-            run_san ps_synccheck   synccheck DBG_HASH_TR=0 DBG_HASH_VIEWS=0x20 DBG_PS_IMPL=0
-            run_san ps_racecheck   racecheck DBG_HASH_TR=0 DBG_HASH_VIEWS=0x20 DBG_PS_IMPL=0
+            PS="DBG_HASH_TR=0 DBG_HASH_VIEWS=0x20 DBG_PS_IMPL=0"
+            run_san ps_initcheck   initcheck $PS
+            SAN_EXTRA="--report-api-errors all" run_san ps_memcheck_api memcheck $PS
+            SAN_EXTRA="--leak-check full" run_san ps_memcheck_leak memcheck $PS
           fi
+          run_variant base_crash          DBG_HASH_TR=0 DBG_HASH_VIEWS=0x20 DBG_PS_IMPL=0
+          run_variant eager_module_load   DBG_HASH_TR=0 DBG_HASH_VIEWS=0x20 DBG_PS_IMPL=0 CUDA_MODULE_LOADING=EAGER
+          run_variant launch_blocking     DBG_HASH_TR=0 DBG_HASH_VIEWS=0x20 DBG_PS_IMPL=0 CUDA_LAUNCH_BLOCKING=1
+          run_variant ctrl_no_hash        DBG_HASH_VIEWS=0 DBG_HASH_TLS=0 DBG_HASH_TR=0
           exit 0
       - name: Print TestStatus.log
         if: ${{ always() && steps.run-tests.outcome == 'failure' }}
