@@ -108,7 +108,7 @@ void entropy(EntropyData& d)
   zm_finalize_cxx();
 }
 
-void zm_transport_tracer(ZmTransportTracerData& d)
+void zm_transport_tracer(ZmTransportTracerData& d, const bool is_dry)
 {
   zm_opts_init();
 
@@ -209,6 +209,7 @@ void zm_transport_tracer(ZmTransportTracerData& d)
       kbm,
       fracis_c,
       dpdry_c,
+      is_dry,
       dt,
       dqdt_c);
   });

@@ -1,16 +1,20 @@
 // Gas-mass conservation test for the ZM convective tracer transport applied
 // in mam4_wetscav (MAMWetscav::zm_tracer_transport_column).
 //
-// MAM gases are stored as dry-air mass mixing ratios, so the physical
-// column burden of gas g is
-//
-//     M_g = sum_k q_g(k) * pdel_dry(k) / gravit      [kg/m2]
-//
 // ZM transport is a pure vertical redistribution inside the convective
-// plume: it must leave M_g unchanged. The test builds one synthetic column
-// with an idealized plume and a humidity profile that varies with height
-// (so pdel_dry differs from pdel by a non-uniform factor), runs the
-// transport once, and checks that M_g is conserved for every gas.
+// plume, so it must leave the column burden of every transported gas
+// unchanged. Which burden is conserved depends on the formulation selected
+// by the namelist option zm_tracer_transport_is_dry (zm.is_dry):
+//
+//   is_dry = true  (dry formulation, default; MAM tracers are dry mmr)
+//       M_g = sum_k q_g(k) * pdel_dry(k) / gravit      [kg/m2]
+//   is_dry = false (moist formulation)
+//       M_g = sum_k q_g(k) * pdel(k) / gravit          [kg/m2]
+//
+// The test builds one synthetic column with an idealized plume and a
+// humidity profile that varies with height (so pdel_dry differs from pdel
+// by a non-uniform factor), runs the transport once for each option, and
+// checks that the corresponding M_g is conserved for every gas.
 
 #include <catch2/catch.hpp>
 
@@ -49,8 +53,9 @@ int num_interstitial_aero_fields() {
 
 }  // namespace
 
-TEST_CASE("mam_wetscav_zm_transport_gas_mass_conservation",
-          "[mam][wetscav][zm]") {
+// Run the transport on one synthetic column with the given formulation and
+// check conservation of the matching column burden.
+void run_zm_transport_conservation(const bool is_dry) {
   const int nlev   = 72;
   const int kk_top = 30;  // ZM cloud top level index (0 = model top)
   const int mx     = 60;  // ZM cloud base level index
@@ -118,9 +123,14 @@ TEST_CASE("mam_wetscav_zm_transport_gas_mass_conservation",
   Kokkos::deep_copy(detr_up, detr_up_h);
   Kokkos::deep_copy(entr_dn, entr_dn_h);
 
-  // Moist pseudo density as (ncol=1, nlev), as passed by run_impl
-  view_2d p_del("p_del", 1, nlev);
+  // Moist and dry pseudo density as (ncol=1, nlev), as passed by run_impl
+  view_2d p_del("p_del", 1, nlev), p_del_dry("p_del_dry", 1, nlev);
   Kokkos::deep_copy(Kokkos::subview(p_del, 0, Kokkos::ALL), pdel);
+  {
+    auto h = Kokkos::create_mirror_view(p_del_dry);
+    for(int k = 0; k < nlev; ++k) h(0, k) = pdel_dry_h(k);
+    Kokkos::deep_copy(p_del_dry, h);
+  }
 
   // ---------------------------------------------------------------------
   // mam4 column state
@@ -209,6 +219,8 @@ TEST_CASE("mam_wetscav_zm_transport_gas_mass_conservation",
   zm.wsm         = ZMF::WorkspaceManager(pcnst * nlev, 10, policy);
   zm.runtime_opt = ZMF::ZmRuntimeOpt();
   zm.runtime_opt.zm_microp = false;
+  // ZM formulation under test (namelist zm_tracer_transport_is_dry)
+  zm.is_dry      = is_dry;
   zm.ktm         = kk_top;
   zm.kbm         = mx;
 
@@ -216,11 +228,12 @@ TEST_CASE("mam_wetscav_zm_transport_gas_mass_conservation",
   // Run the transport for the single column
   // ---------------------------------------------------------------------
   const view_2d p_del_c = p_del;
+  const view_2d p_del_dry_c = p_del_dry;
   Kokkos::parallel_for(
       "zm_transport_conservation_test", policy,
       KOKKOS_LAMBDA(const mam4::ThreadTeam &team) {
         MAMWetscav::zm_tracer_transport_column(team, zm, 0, nlev, dt, atm,
-                                               progs, p_del_c);
+                                               progs, p_del_c, p_del_dry_c);
       });
   Kokkos::fence();
 
@@ -247,14 +260,30 @@ TEST_CASE("mam_wetscav_zm_transport_gas_mass_conservation",
     const Real rel_dry   = std::abs(M1_dry - M0_dry) / M0_dry;
     const Real rel_moist = std::abs(M1_moist - M0_moist) / M0_moist;
     std::cout << std::scientific << std::setprecision(6)
-              << "gas " << g << ": dry-mass rel. change = " << rel_dry
+              << "is_dry = " << std::boolalpha << is_dry
+              << ", gas " << g << ": dry-mass rel. change = " << rel_dry
               << ", moist-weighted rel. change = " << rel_moist
               << ", max |dq| = " << max_change << "\n";
 
     // Transport must actually move mass, otherwise the test is vacuous
     REQUIRE(max_change > 0);
-    // Dry-air column burden must be conserved
-    REQUIRE(rel_dry <= tol);
+    if(is_dry) {
+      // dry formulation: dry-air column burden must be conserved
+      REQUIRE(rel_dry <= tol);
+    } else {
+      // moist formulation: moist-air weighted burden must be conserved
+      REQUIRE(rel_moist <= tol);
+    }
+  }
+}
+
+TEST_CASE("mam_wetscav_zm_transport_gas_mass_conservation",
+          "[mam][wetscav][zm]") {
+  SECTION("is_dry = true (dry formulation)") {
+    run_zm_transport_conservation(true);
+  }
+  SECTION("is_dry = false (moist formulation)") {
+    run_zm_transport_conservation(false);
   }
 }
 
