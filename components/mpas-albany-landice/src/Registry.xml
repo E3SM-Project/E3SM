@@ -1820,6 +1820,9 @@ is the value of that variable from the *previous* time level!
                 <var name="muFriction" type="real" dimensions="nCells Time" units="(m yr^-1)^(1-1/n) for Weertman, unitless for Schoof" default_value="1.0"
                      description="input value of basal traction parameter for sliding law used with first-order momentum balance solver (NOTE non-SI units)"
                 />
+                <var name="lastVelocitySolveFailed" type="integer" dimensions="Time" default_value="0" packages="higherOrderVelocity"
+                     description="0/1 flag set by each Albany velocity solve: 1 if that most recent solve did not converge; cleared when velocities are zeroed for lack of dynamic ice.  Used to discard basal friction heating computed from an unconverged solve (see li_basal_friction)."
+                />
 		<var name="stiffnessFactor" type="real" dimensions="nCells Time" default_value="1.0"
 		     description="stiffness factor applied to effective viscosity in higher-order velocity solve"
 		/>

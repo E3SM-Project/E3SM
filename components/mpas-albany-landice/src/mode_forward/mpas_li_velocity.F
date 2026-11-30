@@ -296,6 +296,7 @@ contains
       integer, dimension(:), pointer :: indexToEdgeID
       integer, pointer :: anyDynamicVertexMaskChanged
       integer, pointer :: dirichletMaskChanged
+      integer, pointer :: lastVelocitySolveFailed
       ! truly local variables
       integer :: cell1, cell2
       integer :: cell3, cell4, thisCell
@@ -518,9 +519,12 @@ contains
                 uReconstructX = 0.0_RKIND
                 uReconstructY = 0.0_RKIND
                 uReconstructZ = 0.0_RKIND
+                call mpas_pool_get_array(velocityPool, 'lastVelocitySolveFailed', lastVelocitySolveFailed)
+                lastVelocitySolveFailed = 0
                 call mpas_log_write("Notice: Skipping velocity solve because there is no dynamic ice in domain.", MPAS_LOG_WARN)
              else
-                call li_velocity_external_solve(meshPool, geometryPool, thermalPool, hydroPool, scratchPool, velocityPool, err_tmp)
+                call li_velocity_external_solve(domain, meshPool, geometryPool, thermalPool, hydroPool, scratchPool, &
+                     velocityPool, err_tmp)
              endif
 
          case('simple')

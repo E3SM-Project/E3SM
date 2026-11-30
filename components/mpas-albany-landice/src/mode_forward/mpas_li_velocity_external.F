@@ -409,7 +409,8 @@ contains
 !
 !-----------------------------------------------------------------------
 
-   subroutine li_velocity_external_solve(meshPool, geometryPool, thermalPool, hydroPool, scratchPool, velocityPool, err)
+   subroutine li_velocity_external_solve(domain, meshPool, geometryPool, thermalPool, hydroPool, scratchPool, &
+         velocityPool, err)
 
        use li_mask
 
@@ -418,6 +419,8 @@ contains
       ! input variables
       !
       !-----------------------------------------------------------------
+
+      type (domain_type), intent(in) :: domain
 
       type (mpas_pool_type), intent(in) :: &
           meshPool !< Input: mesh information
@@ -468,6 +471,7 @@ contains
       real (kind=RKIND), dimension(:), pointer :: effectivePressure
       real (kind=RKIND), dimension(:), pointer :: effectivePressureLimited
       real (kind=RKIND), dimension(:), pointer :: muFriction
+      integer, pointer :: lastVelocitySolveFailed
       real (kind=RKIND), dimension(:), pointer :: bedRoughnessRC
       real (kind=RKIND), dimension(:), pointer :: bulkFriction
       real (kind=RKIND), dimension(:), pointer :: basalDebrisFactor
@@ -491,6 +495,7 @@ contains
       integer :: iEdge
       integer :: iCell
       integer :: albanyVelocityErrorTmp
+      integer :: globalAlbanyVelocityErrorTmp
       real(kind=RKIND), parameter :: secondsInYear = 365.0_RKIND * 24.0_RKIND * 3600.0_RKIND
          !< The value of seconds in a year assumed by external dycores
       integer, pointer :: albanyVelocityError
@@ -536,6 +541,7 @@ contains
       call mpas_pool_get_array(velocityPool, 'drivingStressVert', drivingStressVert)
       call mpas_pool_get_array(velocityPool, 'drivingStress', drivingStress)
       call mpas_pool_get_array(velocityPool, 'muFriction', muFriction)
+      call mpas_pool_get_array(velocityPool, 'lastVelocitySolveFailed', lastVelocitySolveFailed)
       call mpas_pool_get_array(velocityPool, 'bedRoughnessRC', bedRoughnessRC)
       call mpas_pool_get_array(velocityPool, 'bulkFriction', bulkFriction)
       call mpas_pool_get_array(velocityPool, 'basalDebrisFactor', basalDebrisFactor)
@@ -642,6 +648,10 @@ contains
              endif
           endif
 
+
+          ! Flag whether the most recent solve failed (used to guard basal friction heating)
+          call mpas_dmpar_max_int(domain % dminfo, albanyVelocityErrorTmp, globalAlbanyVelocityErrorTmp)
+          lastVelocitySolveFailed = min(globalAlbanyVelocityErrorTmp, 1)
 
           ! Now interpolate from vertices to cell centers
           if (albanyVelocityErrorTmp == 0) then
