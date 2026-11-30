@@ -110,40 +110,18 @@ jobs:
             if [ -n "$log" ]; then zcat -f "$log" | grep -a "dbgtile>" | sort -u | sed 's/^/   TILE: /'; fi
             if [ -n "$log" ]; then zcat -f "$log" | grep -a "dbgcuda>" | sort | uniq -c | sed 's/^/   CUDA: /' | head -12; fi
           }
-          # TEMP debug: run the crashing config under compute-sanitizer (if available) in the case run dir.
-          # The case rundir still holds the startup (first-run) setup, since create_test's first run crashed.
-          SAN=$(command -v compute-sanitizer || ls /usr/local/cuda*/bin/compute-sanitizer 2>/dev/null | head -1)
-          echo "SANITIZER binary: ${SAN:-NOT FOUND}"
-          if [ -n "$SAN" ]; then
-            "$SAN" --version 2>&1 | head -2
-            [ -f ./.env_mach_specific.sh ] && source ./.env_mach_specific.sh >/dev/null 2>&1
-            export OMP_NUM_THREADS=1
-            EXE="$CASE/bld/e3sm.exe"
-            run_san () {
-              local label="$1"; local tool="$2"; shift; shift
-              rm -f /tmp/san_${label}.*
-              ( cd run && env "$@" timeout 1500 mpirun --bind-to core -np 2 "$SAN" --tool "$tool" $SAN_EXTRA --print-limit 25 \
-                  --log-file "/tmp/san_${label}.%p.txt" "$EXE" > "/tmp/san_${label}.out" 2>&1 )
-              local src=$?
-              echo "SAN | $label | tool=$tool | env: $* | rc=$src"
-              echo "   --- model/launcher output (first 25 lines):"
-              head -25 "/tmp/san_${label}.out" | cut -c1-220 | sed 's/^/   OUT: /'
-              ls -la /tmp/san_${label}.* 2>/dev/null | sed 's/^/   FILE: /' 
-              for f in /tmp/san_${label}.*.txt; do
-                echo "   --- $f"
-                grep -aE "ERROR SUMMARY|LEAK SUMMARY|Leak|Invalid|Race|Hazard|Barrier|Uninitialized|Illegal|out of bounds|Address|Saved host|Program hit|Kokkos|Hash|hash|Error" "$f" | head -30 | sed 's/^/   /'
-              done
-              grep -ac "illegal linear times" "/tmp/san_${label}.out" | sed 's/^/   illegal-linear-times count in model output: /'
-            }
-            PS="DBG_HASH_TR=0 DBG_HASH_VIEWS=0x20 DBG_PS_IMPL=0"
-            run_san ps_initcheck   initcheck $PS
-            SAN_EXTRA="--report-api-errors all" run_san ps_memcheck_api memcheck $PS
-            SAN_EXTRA="--leak-check full" run_san ps_memcheck_leak memcheck $PS
-          fi
-          run_variant base_crash          DBG_HASH_TR=0 DBG_HASH_VIEWS=0x20 DBG_PS_IMPL=0
-          run_variant eager_module_load   DBG_HASH_TR=0 DBG_HASH_VIEWS=0x20 DBG_PS_IMPL=0 CUDA_MODULE_LOADING=EAGER
-          run_variant launch_blocking     DBG_HASH_TR=0 DBG_HASH_VIEWS=0x20 DBG_PS_IMPL=0 CUDA_LAUNCH_BLOCKING=1
-          run_variant ctrl_no_hash        DBG_HASH_VIEWS=0 DBG_HASH_TLS=0 DBG_HASH_TR=0
+          run_variant base_all                 DBG_X=1
+          run_variant fence_start_all          DBG_FENCE_START=1
+          run_variant devsync_start_all        DBG_DEVSYNC_START=1
+          run_variant fence_end_all            DBG_FENCE_END=1
+          run_variant fence_start_end_all      DBG_FENCE_START=1 DBG_FENCE_END=1
+          run_variant base_ps_only             DBG_HASH_TR=0 DBG_HASH_VIEWS=0x20
+          run_variant fence_start_ps_only      DBG_FENCE_START=1 DBG_HASH_TR=0 DBG_HASH_VIEWS=0x20
+          run_variant devsync_start_ps_only    DBG_DEVSYNC_START=1 DBG_HASH_TR=0 DBG_HASH_VIEWS=0x20
+          run_variant cudaerr_ps_only          DBG_CUDA_ERR=1 DBG_HASH_TR=0 DBG_HASH_VIEWS=0x20
+          run_variant cudaerr_all              DBG_CUDA_ERR=1
+          run_variant flat_all                 DBG_PS_IMPL=1
+          run_variant no_hash                  DBG_HASH_VIEWS=0 DBG_HASH_TLS=0 DBG_HASH_TR=0
           exit 0
       - name: Print TestStatus.log
         if: ${{ always() && steps.run-tests.outcome == 'failure' }}

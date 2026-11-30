@@ -15,6 +15,9 @@
 
 #include <cinttypes>
 #include <cstdlib>
+#ifdef KOKKOS_ENABLE_CUDA
+#include <cuda_runtime.h>
+#endif
 
 namespace Homme {
 
@@ -46,6 +49,15 @@ int all_reduce_HashType (MPI_Comm comm, const HashType* sendbuf, HashType* rcvbu
 void print_global_state_hash (const std::string& label) {
 #if defined(DBG_HASH_MODE) && (DBG_HASH_MODE==1 || DBG_HASH_MODE==3)
   return; // TEMP debug
+#endif
+  // TEMP debug (do not merge): optional fences at the start / end of this function
+  static const bool dbg_fstart = std::getenv("DBG_FENCE_START") != nullptr;
+  static const bool dbg_dstart = std::getenv("DBG_DEVSYNC_START") != nullptr;
+  static const bool dbg_fend   = std::getenv("DBG_FENCE_END") != nullptr;
+  struct DbgEndFence { bool on; ~DbgEndFence () { if (on) Kokkos::fence(); } } dbg_end_fence{dbg_fend};
+  if (dbg_fstart) Kokkos::fence();
+#ifdef KOKKOS_ENABLE_CUDA
+  if (dbg_dstart) cudaDeviceSynchronize();
 #endif
   const auto& c = Context::singleton();
   const auto& es = c.get<ElementsState>();
