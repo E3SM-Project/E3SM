@@ -1648,8 +1648,7 @@ module li_thermal
      type (mpas_pool_type), pointer :: thermalPool
 
      logical, pointer :: &
-          config_print_thermal_info, & ! if true, print debug info
-          config_stale_velocity_friction_guard ! if true, zero heating where the velocity is stale
+          config_print_thermal_info  ! if true, print debug info
 
      integer, pointer :: &
           config_stats_cell_ID       ! global ID for diagnostic cell
@@ -1728,14 +1727,13 @@ module li_thermal
         ! get config parameters
         call mpas_pool_get_config(liConfigs, 'config_stats_cell_ID', config_stats_cell_ID)
         call mpas_pool_get_config(liConfigs, 'config_print_thermal_info', config_print_thermal_info)
-        call mpas_pool_get_config(liConfigs, 'config_stale_velocity_friction_guard', config_stale_velocity_friction_guard)
 
         if (config_print_thermal_info) call mpas_log_write('Compute basal friction flux')
 
         ! If the most recent velocity solve did not converge, its velocity and beta are unreliable and can
         ! be inconsistent with each other (e.g., floating-like speed with grounded-like beta), which gives
         ! unphysically large heating.  In that case keep the previous heating where still grounded.
-        if (config_stale_velocity_friction_guard .and. lastVelocitySolveFailed /= 0) then
+        if (lastVelocitySolveFailed /= 0) then
            do iCell = 1, nCells
               if (.not. li_mask_is_grounded_ice(cellMask(iCell))) then
                  basalFrictionFlux(iCell) = 0.0_RKIND
@@ -1767,7 +1765,7 @@ module li_thermal
         block => block % next
      enddo  ! associated(block)
 
-     if (config_stale_velocity_friction_guard .and. nStaleProc > 0) then
+     if (nStaleProc > 0) then
         call mpas_log_write('Velocity solve did not converge: basal friction heating not updated from its solution')
      endif
 

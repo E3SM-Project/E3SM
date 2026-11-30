@@ -107,10 +107,6 @@
 		            description="If true, nonconvergence of the velocity solver results in a fatal error.  If false, it is a warning."
 		            possible_values=".true. or .false."
 		/>
-		<nml_option name="config_stale_velocity_friction_guard" type="logical" default_value=".true." units="unitless"
-		            description="If true and the most recent velocity solve did not converge, the basal frictional heating is not updated from the unconverged velocity and beta (which can be mutually inconsistent and give unphysically large heating).  The previous heating is retained in cells that are still grounded and set to zero elsewhere.  Only the most recent solve matters, so a failed intermediate RK-stage solve is ignored if a later solve converges.  Relevant when config_nonconvergence_error is false."
-		            possible_values=".true. or .false."
-		/>
                 <nml_option name="config_effective_pressure_max" type="real" default_value="1.0e36" units="Pa"
 		            description="An optional maximum limit on effective pressure passed to the velocity solver."
 		            possible_values="Any positive, real number."
@@ -1825,7 +1821,7 @@ is the value of that variable from the *previous* time level!
                      description="input value of basal traction parameter for sliding law used with first-order momentum balance solver (NOTE non-SI units)"
                 />
                 <var name="lastVelocitySolveFailed" type="integer" dimensions="Time" default_value="0" packages="higherOrderVelocity"
-                     description="0/1 flag set by each Albany velocity solve: 1 if that most recent solve did not converge.  Used to discard basal friction heating computed from an unconverged solve (see config_stale_velocity_friction_guard)."
+                     description="0/1 flag set by each Albany velocity solve: 1 if that most recent solve did not converge.  Used to discard basal friction heating computed from an unconverged solve (see li_basal_friction)."
                 />
 		<var name="stiffnessFactor" type="real" dimensions="nCells Time" default_value="1.0"
 		     description="stiffness factor applied to effective viscosity in higher-order velocity solve"
