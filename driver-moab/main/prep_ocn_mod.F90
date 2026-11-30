@@ -7,9 +7,12 @@ module prep_ocn_mod
   use shr_kind_mod,     only: CX => shr_kind_CX, CXX => shr_kind_CXX
   use shr_sys_mod,      only: shr_sys_abort, shr_sys_flush
   use shr_mct_mod,      only: shr_mct_queryConfigFile
+  use shr_moab_mod, only: mbInstLoop  ! ensemble: one mapping pass covers all members
   use seq_comm_mct,     only: num_inst_atm, num_inst_rof, num_inst_ice
   use seq_comm_mct,     only: num_inst_glc, num_inst_wav, num_inst_ocn
   use seq_comm_mct,     only: num_inst_xao, num_inst_frc
+  use seq_comm_mct,     only: nens   ! ensemble width of the coupler tags
+  use shr_moab_mod,     only: mbGetTagsM, mbSetTagsM
   use seq_comm_mct,     only: num_inst_max
   use seq_comm_mct,     only: CPLID, OCNID, logunit
   use seq_comm_mct,     only: seq_comm_getData=>seq_comm_setptrs
@@ -412,7 +415,8 @@ contains
           call shr_sys_abort(subname//' ERROR in getting size of ocn mesh')
        endif
        mlsize = mbGetnCells(mboxid)
-       allocate(x2oacc_om(mlsize, noflds))
+       ! ensemble: one block of noflds columns per member (member k: columns (k-1)*noflds+1:k*noflds)
+       allocate(x2oacc_om(mlsize, noflds*max(nens,1)))
        x2oacc_om_cnt = 0
        x2oacc_om(:,:)=0.
 
@@ -1136,6 +1140,7 @@ contains
     integer   :: ent_type, ierr
     character(CXX)  :: tagname
     character(*)    , parameter :: subname = '(prep_ocn_accum_moab)'
+    integer   :: lmem, nf   ! ensemble member, fields per member
     !---------------------------------------------------------------
 
     call t_drvstartf (trim(timer), barrier=mpicom_CPLID)
@@ -1143,17 +1148,20 @@ contains
     ! x2o_om should be saved between these calls
     tagname = trim(seq_flds_x2o_fields)//C_NULL_CHAR
     ent_type = mbGetEntityType(mboxid)
-    ierr = iMOAB_GetDoubleTagStorage ( mboxid, tagname, arrSize_x2o_om , ent_type, x2o_om)
-    if (ierr .ne. 0) then
-      call shr_sys_abort(subname//' error in getting x2o_om array  ')
-    endif
+    nf = size(x2o_om, 2)
+    ! every ensemble member into its own block of the accumulator (nens = 1: one block)
+    do lmem = 1, max(nens, 1)
+       ierr = mbGetTagsM ( mboxid, tagname, arrSize_x2o_om , ent_type, x2o_om, lmem)
+       if (ierr .ne. 0) then
+         call shr_sys_abort(subname//' error in getting x2o_om array  ')
+       endif
 
-
-    if (x2oacc_om_cnt == 0) then
-       x2oacc_om = x2o_om
-    else
-       x2oacc_om = x2oacc_om + x2o_om
-    endif
+       if (x2oacc_om_cnt == 0) then
+          x2oacc_om(:, (lmem-1)*nf+1:lmem*nf) = x2o_om
+       else
+          x2oacc_om(:, (lmem-1)*nf+1:lmem*nf) = x2oacc_om(:, (lmem-1)*nf+1:lmem*nf) + x2o_om
+       endif
+    enddo
 
     x2oacc_om_cnt = x2oacc_om_cnt + 1
     call t_drvstopf  (trim(timer))
@@ -1179,6 +1187,7 @@ subroutine prep_ocn_accum_avg_moab(timer_accum)
     real(r8) :: ravg
     character(CXX)  :: tagname
     character(*), parameter  :: subname = '(prep_ocn_accum_avg_moab)'
+    integer   :: lmem   ! ensemble member
 #ifdef MOABDEBUG
     character*32             :: outfile, wopts, lnum
 #endif
@@ -1196,22 +1205,25 @@ subroutine prep_ocn_accum_avg_moab(timer_accum)
           ! we could come here in the restart case; not sure why only for
           ! the case ERS_Vmoab_T62_oQU120.CMPASO-NYF
           lsize = size(x2oacc_om, 1)
-          noflds = size(x2oacc_om, 2)
+          noflds = size(x2oacc_om, 2)/max(nens, 1)   ! fields per ensemble member
           allocate (x2o_om(lsize, noflds))
           arrSize_x2o_om = noflds * lsize
        endif
 
        ! ***NOTE***THE FOLLOWING ACTUALLY MODIFIES x2o_om
 
-       x2o_om   = x2oacc_om
-       !call mct_avect_copy(x2oacc_ox(eoi), x2o_ox)
-       ! modify the tags
+       ! modify the tags: member k from its block of the accumulator (nens = 1: one block)
        tagname = trim(seq_flds_x2o_fields)//C_NULL_CHAR
        ent_type = mbGetEntityType(mboxid)
-       ierr = iMOAB_SetDoubleTagStorage ( mboxid, tagname, arrSize_x2o_om , ent_type, x2o_om)
-       if (ierr .ne. 0) then
-            call shr_sys_abort(subname//' error in setting x2o_om array  ')
-      endif
+       noflds = size(x2o_om, 2)
+       do lmem = 1, max(nens, 1)
+          x2o_om   = x2oacc_om(:, (lmem-1)*noflds+1:lmem*noflds)
+          !call mct_avect_copy(x2oacc_ox(eoi), x2o_ox)
+          ierr = mbSetTagsM ( mboxid, tagname, arrSize_x2o_om , ent_type, x2o_om, lmem)
+          if (ierr .ne. 0) then
+               call shr_sys_abort(subname//' error in setting x2o_om array  ')
+          endif
+       enddo
 #ifdef MOABDEBUG
       if (mboxid .ge. 0 ) then !  we are on coupler pes, for sure
          write(lnum,"(I0.2)")num_moab_exports
@@ -1229,6 +1241,8 @@ subroutine prep_ocn_accum_avg_moab(timer_accum)
   !================================================================================================
 
 subroutine prep_ocn_mrg_moab(infodata, xao_ox, timer_mrg)
+    use shr_moab_mod, only : mbGetTagsM, mbSetTagsM   ! one ensemble member of coupler tags
+    use seq_comm_mct, only : nens
 
     use iMOAB , only : iMOAB_GetDoubleTagStorage, &
      iMOAB_SetDoubleTagStorage, iMOAB_WriteMesh
@@ -1393,6 +1407,8 @@ subroutine prep_ocn_mrg_moab(infodata, xao_ox, timer_mrg)
 ! arrays will be allocated the first time, then filled with get tag values, merged, and set back to x2o ocean fields
 
     character(*),parameter :: subName = '(prep_ocn_merge_moab) '
+    integer :: lmem   ! ensemble member
+    real(r8), allocatable :: x2o_sum(:,:)   ! x2o_average: sum over members
     !-----------------------------------------------------------------------
     ! get the precipitation factor
     call seq_infodata_GetData(infodata, &
@@ -1833,18 +1849,21 @@ subroutine prep_ocn_mrg_moab(infodata, xao_ox, timer_mrg)
    !  kir = mct_aVect_indexRa(fractions_ox,"ifrad",perrWith=subName)
    !  kor = mct_aVect_indexRa(fractions_ox,"ofrad",perrWith=subName)
 
+    ! Ensemble: member k of the merged fields from member k of every source (members are
+    ! filled by mod pairing, as driver-mct pairs instances). nens = 1: one pass, plain calls.
+    do lmem = 1, max(nens, 1)
     ! fill with fractions from ocean instance
     ent_type = mbGetEntityType(mboxid)
     tagname = 'afrac:ifrac:ofrac:ifrad:ofrad'//C_NULL_CHAR
     arrsize = 5 * lsize
-    ierr = iMOAB_GetDoubleTagStorage ( mboxid, tagname, arrsize, ent_type, fractions_om)
+    ierr = mbGetTagsM( mboxid, tagname, arrsize, ent_type, fractions_om, lmem)
     if (ierr .ne. 0) then
          call shr_sys_abort(subname//' error in getting fractions_om from ocean instance ')
     endif
    ! fill the o2x_om, etc double array fields noflds
     tagname = trim(seq_flds_x2o_fields)//C_NULL_CHAR
     arrsize = noflds * lsize
-    ierr = iMOAB_GetDoubleTagStorage ( mboxid, tagname, arrsize , ent_type, x2o_om)
+    ierr = mbGetTagsM( mboxid, tagname, arrsize , ent_type, x2o_om, lmem)
     if (ierr .ne. 0) then
       call shr_sys_abort(subname//' error in getting x2o_om array ')
     endif
@@ -1881,14 +1900,14 @@ subroutine prep_ocn_mrg_moab(infodata, xao_ox, timer_mrg)
 
     tagname = trim(seq_flds_a2x_fields)//C_NULL_CHAR
     arrsize = naflds * lsize !        allocate (a2x_om (lsize, naflds))
-    ierr = iMOAB_GetDoubleTagStorage ( mboxid, tagname, arrsize , ent_type, a2x_om)
+    ierr = mbGetTagsM( mboxid, tagname, arrsize , ent_type, a2x_om, lmem)
     if (ierr .ne. 0) then
       call shr_sys_abort(subname//' error in getting a2x_om array ')
     endif
 
     tagname = trim(seq_flds_i2x_fields)//C_NULL_CHAR
     arrsize = niflds * lsize !        allocate (i2x_om (lsize, niflds))
-    ierr = iMOAB_GetDoubleTagStorage ( mboxid, tagname, arrsize , ent_type, i2x_om)
+    ierr = mbGetTagsM( mboxid, tagname, arrsize , ent_type, i2x_om, lmem)
     if (ierr .ne. 0) then
       call shr_sys_abort(subname//' error in getting i2x_om array ')
     endif
@@ -1896,7 +1915,7 @@ subroutine prep_ocn_mrg_moab(infodata, xao_ox, timer_mrg)
     if (rof_c2_ocn_saved) then
       tagname = trim(seq_flds_r2x_fields)//C_NULL_CHAR
       arrsize = nrflds * lsize !        allocate (r2x_om (lsize, nrflds))
-      ierr = iMOAB_GetDoubleTagStorage ( mboxid, tagname, arrsize , ent_type, r2x_om)
+      ierr = mbGetTagsM( mboxid, tagname, arrsize , ent_type, r2x_om, lmem)
       if (ierr .ne. 0) then
         call shr_sys_abort(subname//' error in getting r2x_om array ')
       endif
@@ -1912,7 +1931,7 @@ subroutine prep_ocn_mrg_moab(infodata, xao_ox, timer_mrg)
     endif
     tagname = trim(seq_flds_xao_fields)//C_NULL_CHAR
     arrsize = nxflds * lsize !        allocate (xao_om (lsize, nxflds))
-    ierr = iMOAB_GetDoubleTagStorage ( mbofxid, tagname, arrsize , ent_type, xao_om)
+    ierr = mbGetTagsM( mbofxid, tagname, arrsize , ent_type, xao_om, lmem)
     if (ierr .ne. 0) then
       call shr_sys_abort(subname//' error in getting xao_om array ')
     endif
@@ -2116,7 +2135,7 @@ subroutine prep_ocn_mrg_moab(infodata, xao_ox, timer_mrg)
 
     do ko = 1,noflds
        !--- document merge ---
-       if (first_time) then
+       if (first_time .and. lmem == 1) then
           if (iindx(ko) > 0) then
              if (imerge(ko)) then
                 mrgstr(ko) = trim(mrgstr(ko))//' + ifrac*i2x%'//trim(field_ice(iindx(ko)))
@@ -2175,20 +2194,38 @@ subroutine prep_ocn_mrg_moab(infodata, xao_ox, timer_mrg)
    ! after we are done, set x2o_om to the mboxid
     tagname = trim(seq_flds_x2o_fields)//C_NULL_CHAR
     arrsize = noflds * lsize
-    ierr = iMOAB_SetDoubleTagStorage ( mboxid, tagname, arrsize , ent_type, x2o_om)
+    ierr = mbSetTagsM( mboxid, tagname, arrsize , ent_type, x2o_om, lmem)
     if (ierr .ne. 0) then
       call shr_sys_abort(subname//' error in setting x2o_om array ')
     endif
 
     ! we still need to get/set the shared fields between xao and x2o:
     tagname = trim(shared_fields_xao_x2o)//C_NULL_CHAR
-    ierr = iMOAB_GetDoubleTagStorage ( mbofxid, tagname, size_of_shared_values , ent_type, shared_values)
+    ierr = mbGetTagsM( mbofxid, tagname, size_of_shared_values , ent_type, shared_values, lmem)
     if (ierr .ne. 0) then
       call shr_sys_abort(subname//' error in getting shared_values array ')
     endif
-    ierr = iMOAB_SetDoubleTagStorage ( mboxid, tagname, size_of_shared_values , ent_type, shared_values)
+    ierr = mbSetTagsM( mboxid, tagname, size_of_shared_values , ent_type, shared_values, lmem)
     if (ierr .ne. 0) then
       call shr_sys_abort(subname//' error in setting shared_values array on ocean instance')
+    endif
+    enddo  ! ensemble members
+
+    ! One ocean instance under a multi-instance ensemble (x2o_average, as driver-mct's
+    ! prep_ocn_mrg): the ocean gets the mean over the ensemble members of the merged x2o.
+    if (x2o_average .and. nens > 1) then
+       tagname = trim(seq_flds_x2o_fields)//C_NULL_CHAR
+       arrsize = noflds * lsize
+       allocate(x2o_sum(lsize, noflds))
+       x2o_sum = 0.0_r8
+       do lmem = 1, nens
+          ierr = mbGetTagsM ( mboxid, tagname, arrsize, ent_type, x2o_om, lmem)
+          x2o_sum = x2o_sum + x2o_om
+       enddo
+       x2o_om = x2o_sum / real(nens, r8)
+       deallocate(x2o_sum)
+       ! every member holds the mean; the ocean instance receives member 1
+       ierr = mbSetTagsM ( mboxid, tagname, arrsize, ent_type, x2o_om, 0)
     endif
 
     ! the glc fields that the ocean takes as is (ice-shelf fields), from their latest mapped
@@ -2252,7 +2289,7 @@ subroutine prep_ocn_mrg_moab(infodata, xao_ox, timer_mrg)
     !---------------------------------------------------------------
 
     call t_drvstartf (trim(timer),barrier=mpicom_CPLID)
-    do eai = 1,num_inst_atm
+    do eai = 1,mbInstLoop(num_inst_atm)  ! MOAB maps every member at once
        a2x_ax => component_get_c2x_cx(atm(eai))
 
        call seq_map_map(mapper_Sa2o, a2x_ax, a2x_ox(eai), fldlist=seq_flds_a2x_states, norm=.true.)
@@ -2283,7 +2320,7 @@ subroutine prep_ocn_mrg_moab(infodata, xao_ox, timer_mrg)
     !---------------------------------------------------------------
 
     call t_drvstartf (trim(timer),barrier=mpicom_CPLID)
-    do eii = 1,num_inst_ice
+    do eii = 1,mbInstLoop(num_inst_ice)  ! MOAB maps every member at once
        i2x_ix => component_get_c2x_cx(ice(eii))
        call seq_map_map(mapper_SFi2o, i2x_ix, i2x_ox(eii), norm=.true.)
     enddo
@@ -2325,7 +2362,7 @@ subroutine prep_ocn_mrg_moab(infodata, xao_ox, timer_mrg)
    endif
 #endif
     call t_drvstartf (trim(timer),barrier=mpicom_CPLID)
-    do eri = 1,num_inst_rof
+    do eri = 1,mbInstLoop(num_inst_rof)  ! MOAB maps every member at once
        r2x_rx => component_get_c2x_cx(rof(eri))
        call seq_map_map(mapper_Rr2o_liq, r2x_rx, r2x_ox(eri), &
             fldlist=seq_flds_r2o_liq_fluxes, norm=.false.)
@@ -2365,7 +2402,7 @@ subroutine prep_ocn_mrg_moab(infodata, xao_ox, timer_mrg)
     !---------------------------------------------------------------
 
     call t_drvstartf (trim(timer),barrier=mpicom_CPLID)
-    do egi = 1,num_inst_glc
+    do egi = 1,mbInstLoop(num_inst_glc)  ! MOAB maps every member at once
        g2x_gx => component_get_c2x_cx(glc(egi))
        call seq_map_map(mapper_Rg2o_liq, g2x_gx, g2x_ox(egi), &
             fldlist=seq_flds_g2o_liq_fluxes, norm=.false.)
@@ -2403,7 +2440,7 @@ subroutine prep_ocn_mrg_moab(infodata, xao_ox, timer_mrg)
     !---------------------------------------------------------------
 
     call t_drvstartf (trim(timer),barrier=mpicom_CPLID)
-    do egi = 1,num_inst_glc
+    do egi = 1,mbInstLoop(num_inst_glc)  ! MOAB maps every member at once
        g2x_gx => component_get_c2x_cx(glc(egi))
 
        call seq_map_map(mapper_Fg2o, g2x_gx, g2x_ox(egi), &
@@ -2453,7 +2490,7 @@ subroutine prep_ocn_mrg_moab(infodata, xao_ox, timer_mrg)
     !---------------------------------------------------------------
 
     call t_drvstartf (trim(timer),barrier=mpicom_CPLID)
-    do ewi = 1,num_inst_wav
+    do ewi = 1,mbInstLoop(num_inst_wav)  ! MOAB maps every member at once
        w2x_wx => component_get_c2x_cx(wav(ewi))
        call seq_map_map(mapper_Sw2o, w2x_wx, w2x_ox(ewi), norm=.true.)
     enddo

@@ -26,6 +26,10 @@ module shr_moab_mod
  public :: mbSetTagsMember
  public :: mbDefineDoubleTags
  public :: mb_count_tags
+ public :: mbGetTagsM
+ public :: mbSetTagsM
+ public :: mbInstLoop
+ public :: mbFillMembers
  public :: moab_set_tag_from_av
  public :: moab_set_av_from_tag
 
@@ -334,6 +338,13 @@ contains
    character(*), parameter :: subname = '(mbGetTagsMember) '
 
    if (n <= 0) return
+   if (nens <= 1) then
+      ! one plain call for the whole list, as the driver made before
+      arrsize = n*mb_count_tags(taglist)
+      ierr = iMOAB_GetDoubleTagStorage(appid, mb_list_cstr(taglist), arrsize, ent_type, vals)
+      if (ierr /= 0) call shr_sys_abort(subname//'cannot get tags '//trim(mb_list_cstr(taglist)))
+      return
+   endif
    pos = 1
    t   = 0
    do
@@ -374,6 +385,12 @@ contains
    character(*), parameter :: subname = '(mbSetTagsMember) '
 
    if (n <= 0) return
+   if (nens <= 1) then
+      arrsize = n*mb_count_tags(taglist)
+      ierr = iMOAB_SetDoubleTagStorage(appid, mb_list_cstr(taglist), arrsize, ent_type, vals)
+      if (ierr /= 0) call shr_sys_abort(subname//'cannot set tags '//trim(mb_list_cstr(taglist)))
+      return
+   endif
    pos = 1
    t   = 0
    do
@@ -465,5 +482,94 @@ contains
    enddo
    mb_count_tags = max(mb_count_tags, 1)
  end function mb_count_tags
+
+ ! A ':'-list as iMOAB takes it: up to any C_NULL_CHAR, trimmed, NUL-terminated.
+ function mb_list_cstr(list) result(cs)
+   character(len=*), intent(in) :: list
+   character(len=len(list)+1)   :: cs
+   integer :: k
+   k = index(list, C_NULL_CHAR)
+   if (k > 0) then
+      cs = list(1:k-1)
+   else
+      cs = list
+   endif
+   cs = trim(cs)//C_NULL_CHAR
+ end function mb_list_cstr
+
+ ! iMOAB_GetDoubleTagStorage with an ensemble member (1-based): the same arguments, with
+ ! arrsize = entities * tags in the list, vals in the scalar layout. Returns 0 (aborts on error).
+ ! nens = 1: the plain iMOAB call.
+ integer function mbGetTagsM(appid, taglist, arrsize, ent_type, vals, member)
+   use iMOAB, only : iMOAB_GetDoubleTagStorage
+   integer,          intent(in)    :: appid, arrsize, ent_type, member
+   character(len=*), intent(in)    :: taglist
+   real(R8),         intent(inout) :: vals(*)
+   if (nens <= 1) then   ! exactly the call the driver made before
+      mbGetTagsM = iMOAB_GetDoubleTagStorage(appid, mb_list_cstr(taglist), arrsize, ent_type, vals)
+      return
+   endif
+   call mbGetTagsMember(appid, taglist, arrsize/mb_count_tags(taglist), ent_type, member, vals)
+   mbGetTagsM = 0
+ end function mbGetTagsM
+
+ ! iMOAB_SetDoubleTagStorage with an ensemble member (1-based; 0 = every member).
+ integer function mbSetTagsM(appid, taglist, arrsize, ent_type, vals, member)
+   use iMOAB, only : iMOAB_SetDoubleTagStorage
+   integer,          intent(in) :: appid, arrsize, ent_type, member
+   character(len=*), intent(in) :: taglist
+   real(R8),         intent(in) :: vals(*)
+   if (nens <= 1) then
+      mbSetTagsM = iMOAB_SetDoubleTagStorage(appid, mb_list_cstr(taglist), arrsize, ent_type, vals)
+      return
+   endif
+   call mbSetTagsMember(appid, taglist, arrsize/mb_count_tags(taglist), ent_type, member, vals)
+   mbSetTagsM = 0
+ end function mbSetTagsM
+
+ ! Number of passes for a driver loop over the ninst instances of a source whose MOAB work
+ ! covers every member at once (mapping): 1 with an ensemble, ninst otherwise.
+ integer function mbInstLoop(ninst)
+   integer, intent(in) :: ninst
+   mbInstLoop = ninst
+   if (nens > 1) mbInstLoop = min(ninst, 1)
+ end function mbInstLoop
+
+ ! Mod pairing (driver-mct's mod(e-1,ninst)+1): with ninst instances of a component filling
+ ! members 1..ninst of its tags, set member k > ninst to member mod(k-1,ninst)+1, so every
+ ! member k of every coupler tag is the source instance member k pairs with.
+ subroutine mbFillMembers(appid, taglist, ninst)
+   use iMOAB, only : iMOAB_GetDoubleTagStorage, iMOAB_SetDoubleTagStorage
+   integer,          intent(in) :: appid, ninst
+   character(len=*), intent(in) :: taglist
+   character(CXX) :: name
+   integer :: pos, nc, n, e, k, ierr, arrsize, ent_type
+   real(R8), allocatable :: full(:)
+   character(*), parameter :: subname = '(mbFillMembers) '
+
+   if (nens <= 1 .or. ninst >= nens .or. ninst < 1 .or. appid < 0) return
+   n = mbGetnCells(appid)
+   if (n <= 0) return
+   ent_type = mbGetEntityType(appid)
+   pos = 1
+   do
+      call mb_next_tag(taglist, pos, name)
+      if (len_trim(name) == 0) exit
+      nc = mbTagNcomp(name)
+      if (nc == 1) cycle
+      allocate(full(nc*n))
+      arrsize = nc*n
+      ierr = iMOAB_GetDoubleTagStorage(appid, trim(name)//C_NULL_CHAR, arrsize, ent_type, full)
+      if (ierr /= 0) call shr_sys_abort(subname//'cannot get tag '//trim(name))
+      do e = 1, n
+         do k = ninst+1, nc
+            full(nc*(e-1)+k) = full(nc*(e-1)+mod(k-1,ninst)+1)
+         enddo
+      enddo
+      ierr = iMOAB_SetDoubleTagStorage(appid, trim(name)//C_NULL_CHAR, arrsize, ent_type, full)
+      if (ierr /= 0) call shr_sys_abort(subname//'cannot set tag '//trim(name))
+      deallocate(full)
+   enddo
+ end subroutine mbFillMembers
 
 end module shr_moab_mod

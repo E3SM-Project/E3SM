@@ -197,6 +197,7 @@ module seq_frac_mct
 
   public seq_frac_init
   public seq_frac_set
+  public seq_frac_fill_members  ! ensemble: fraction members beyond num_inst_frc by mod pairing
 
   ! !PUBLIC DATA MEMBERS:
 
@@ -864,6 +865,22 @@ contains
   !    2007-may-07 - M. Vertenstein - initial cpl7 version.
   !
   ! !INTERFACE: ------------------------------------------------------------------
+
+  subroutine seq_frac_fill_members()
+    ! With 1 < num_inst_frc < nens, seq_frac_init / seq_frac_set fill fraction members
+    ! 1..num_inst_frc. Set member k > num_inst_frc to member mod(k-1,num_inst_frc)+1, as
+    ! driver-mct pairs fractions_*(efi) with efi = mod(e-1,num_inst_frc)+1. With one fraction
+    ! instance every member is already written (frac_member = 0); nothing to do then.
+    use seq_comm_mct, only : num_inst_frc
+    use shr_moab_mod, only : mbFillMembers
+    if (num_inst_frc <= 1) return
+    call mbFillMembers(mbaxid, 'afrac:ifrac:ofrac:lfrac:lfrin', num_inst_frc)
+    call mbFillMembers(mboxid, 'afrac:ifrac:ofrac:ifrad:ofrad', num_inst_frc)
+    call mbFillMembers(mbixid, 'afrac:ifrac:ofrac', num_inst_frc)
+    call mbFillMembers(mblxid, 'afrac:lfrac:lfrin', num_inst_frc)
+    call mbFillMembers(mbgxid, 'gfrac:lfrac', num_inst_frc)
+    call mbFillMembers(mbrxid, 'lfrac:lfrin:rfrac', num_inst_frc)
+  end subroutine seq_frac_fill_members
 
   integer function frac_member(member)
     ! Ensemble member of the fraction tags written by seq_frac_init / seq_frac_set: the

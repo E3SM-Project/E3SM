@@ -6,6 +6,7 @@ module prep_ice_mod
   use shr_kind_mod    , only: cl => SHR_KIND_CL
   use shr_sys_mod     , only: shr_sys_abort, shr_sys_flush
   use shr_moab_mod    , only: mbGetnCells, mbGetEntityType
+  use shr_moab_mod, only: mbInstLoop  ! ensemble: one mapping pass covers all members
   use seq_comm_mct    , only: num_inst_atm, num_inst_ocn, num_inst_glc
   use seq_comm_mct    , only: num_inst_ice, num_inst_frc, num_inst_rof
   use seq_comm_mct    , only: num_inst_wav
@@ -380,6 +381,8 @@ contains
   !================================================================================================
 
   subroutine prep_ice_mrg_moab(infodata, rof_c2_ice, timer_mrg)
+    use shr_moab_mod, only : mbGetTagsM, mbSetTagsM   ! one ensemble member of coupler tags
+    use seq_comm_mct, only : nens
     use iMOAB , only : iMOAB_GetDoubleTagStorage, &
     iMOAB_SetDoubleTagStorage, iMOAB_WriteMesh
 
@@ -448,6 +451,7 @@ contains
 
     character(*), parameter   :: subname = '(prep_ice_mrg_moab) '
     real(r8), allocatable, save :: g2i_im(:)   ! glc ice runoff (Figg_rofi) on the ice mesh
+    integer :: lmem   ! ensemble member
     !-----------------------------------------------------------------------
     call t_drvstartf (trim(timer_mrg),barrier=mpicom_CPLID)
     call seq_infodata_GetData(infodata, &
@@ -584,13 +588,16 @@ contains
     !call mct_aVect_copy(aVin=a2x_i, aVout=x2i_i, vector=mct_usevector, sharedIndices=a2x_SharedIndices)
     !call mct_aVect_copy(aVin=g2x_i, aVout=x2i_i, vector=mct_usevector, sharedIndices=g2x_SharedIndices)
 
+    ! Ensemble: member k of the merged fields from member k of every source (members are
+    ! filled by mod pairing, as driver-mct pairs instances). nens = 1: one pass, plain calls.
+    do lmem = 1, max(nens, 1)
     ! get data that needs custom merges
     ent_type = mbGetEntityType(mbixid)
 
    ! git the x2i_im field which has been mostly filled out by mapping calls.
     tagname = trim(seq_flds_x2i_fields)//C_NULL_CHAR
     arrsize = niflds * lsize
-    ierr = iMOAB_GetDoubleTagStorage ( mbixid, tagname, arrsize , ent_type, x2i_im)
+    ierr = mbGetTagsM( mbixid, tagname, arrsize , ent_type, x2i_im, lmem)
     if (ierr .ne. 0) then
       call shr_sys_abort(subname//' error in getting x2i_im array ')
     endif
@@ -598,7 +605,7 @@ contains
 ! get the a2x data that was mapped to i
     tagname = trim(seq_flds_a2x_fields)//C_NULL_CHAR
     arrsize = naflds * lsize !        allocate (a2x_om (lsize, naflds))
-    ierr = iMOAB_GetDoubleTagStorage ( mbixid, tagname, arrsize , ent_type, a2x_im)
+    ierr = mbGetTagsM( mbixid, tagname, arrsize , ent_type, a2x_im, lmem)
     if (ierr .ne. 0) then
       write(logunit, *) 'MOAB error ', ierr
       call shr_sys_abort(subname//' error in getting a2x_im array ')
@@ -607,7 +614,7 @@ contains
 ! get the r2x data that was mapped to i
     tagname = trim(seq_flds_r2x_fields)//C_NULL_CHAR
     arrsize = nrflds * lsize !        allocate (a2x_om (lsize, naflds))
-    ierr = iMOAB_GetDoubleTagStorage ( mbixid, tagname, arrsize , ent_type, r2x_im)
+    ierr = mbGetTagsM( mbixid, tagname, arrsize , ent_type, r2x_im, lmem)
     if (ierr .ne. 0) then
       call shr_sys_abort(subname//' error in getting r2x_im array ')
     endif
@@ -680,10 +687,11 @@ contains
     end do
     tagname = trim(seq_flds_x2i_fields)//C_NULL_CHAR
     arrsize = niflds * lsize
-    ierr = iMOAB_SetDoubleTagStorage ( mbixid, tagname, arrsize , ent_type, x2i_im)
+    ierr = mbSetTagsM( mbixid, tagname, arrsize , ent_type, x2i_im, lmem)
     if (ierr .ne. 0) then
       call shr_sys_abort(subname//' error in setting x2i_im array ')
     endif
+    enddo  ! ensemble members
 
     if (first_time) then
        if (iamroot) then
@@ -727,7 +735,7 @@ contains
     !---------------------------------------------------------------
 
     call t_drvstartf (trim(timer),barrier=mpicom_CPLID)
-    do eai = 1,num_inst_atm
+    do eai = 1,mbInstLoop(num_inst_atm)  ! MOAB maps every member at once
        call seq_map_map(mapper_SFo2i, a2x_ox(eai), a2x_ix(eai), norm=.true.)
     enddo
     call t_drvstopf  (trim(timer))
@@ -752,7 +760,7 @@ contains
     !---------------------------------------------------------------
 
     call t_drvstartf (trim(timer),barrier=mpicom_CPLID)
-    do eoi = 1,num_inst_ocn
+    do eoi = 1,mbInstLoop(num_inst_ocn)  ! MOAB maps every member at once
        o2x_ox => component_get_c2x_cx(ocn(eoi))
        call seq_map_map(mapper_SFo2i, o2x_ox, o2x_ix(eoi), norm=.true.)
     enddo
@@ -777,7 +785,7 @@ contains
     !---------------------------------------------------------------
 
     call t_drvstartf (trim(timer),barrier=mpicom_CPLID)
-    do eri = 1,num_inst_rof
+    do eri = 1,mbInstLoop(num_inst_rof)  ! MOAB maps every member at once
        r2x_rx => component_get_c2x_cx(rof(eri))
 
        call seq_map_map(mapper_Rr2i, r2x_rx, r2x_ix(eri), &
@@ -804,7 +812,7 @@ contains
     !---------------------------------------------------------------
 
     call t_drvstartf (trim(timer),barrier=mpicom_CPLID)
-    do egi = 1,num_inst_glc
+    do egi = 1,mbInstLoop(num_inst_glc)  ! MOAB maps every member at once
        g2x_gx => component_get_c2x_cx(glc(egi))
        ! map the glc ice runoff itself (driver-mct names the x2i field 'Fixx_rofi' here,
        ! which is in neither attribute vector, so its g2x_ix Figg_rofi stays zero)
@@ -832,7 +840,7 @@ contains
     !---------------------------------------------------------------
 
     call t_drvstartf (trim(timer),barrier=mpicom_CPLID)
-    do egi = 1,num_inst_rof
+    do egi = 1,mbInstLoop(num_inst_rof)  ! MOAB maps every member at once
        g2x_gx => component_get_c2x_cx(glc(egi))
        call seq_map_map(mapper_Sg2i, g2x_gx, g2x_ix(egi), &
                         fldlist='Sg_icemask_coupled_fluxes', norm=.true.)
@@ -858,7 +866,7 @@ contains
     !---------------------------------------------------------------
 
     call t_drvstartf (trim(timer),barrier=mpicom_CPLID)
-    do ewi = 1,num_inst_wav
+    do ewi = 1,mbInstLoop(num_inst_wav)  ! MOAB maps every member at once
        w2x_wx => component_get_c2x_cx(wav(ewi))
        call seq_map_map(mapper_Sw2i, w2x_wx, w2x_ix(ewi), fldlist=seq_flds_w2x_states, norm=.true.)
     enddo

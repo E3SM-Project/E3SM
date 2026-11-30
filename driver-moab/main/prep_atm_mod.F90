@@ -6,6 +6,7 @@ module prep_atm_mod
   use shr_kind_mod,     only: cl => SHR_KIND_CL
   use shr_kind_mod,     only: CX => shr_kind_CX, CXX => shr_kind_CXX
   use shr_sys_mod,      only: shr_sys_abort, shr_sys_flush
+  use shr_moab_mod, only: mbInstLoop  ! ensemble: one mapping pass covers all members
   use seq_comm_mct,     only: num_inst_atm, num_inst_ocn, num_inst_ice, num_inst_lnd, num_inst_xao, &
        num_inst_frc, num_inst_max, CPLID, logunit
   use seq_comm_mct,     only: seq_comm_getData=>seq_comm_setptrs
@@ -1024,6 +1025,8 @@ contains
   !================================================================================================
 
   subroutine prep_atm_mrg_moab(infodata, xao_ax, timer_mrg)
+    use shr_moab_mod, only : mbGetTagsM, mbSetTagsM   ! one ensemble member of coupler tags
+    use seq_comm_mct, only : nens
     use iMOAB , only : iMOAB_GetMeshInfo, iMOAB_GetDoubleTagStorage, &
      iMOAB_SetDoubleTagStorage, iMOAB_WriteMesh
    ! use seq_comm_mct , only : mbaxid, mbofxid ! ocean and atm-ocean flux instances
@@ -1091,6 +1094,7 @@ contains
 #endif
 
     character(*), parameter   :: subname = '(prep_atm_mrg_moab) '
+    integer :: lmem   ! ensemble member
     !-----------------------------------------------------------------------
     !
     call t_drvstartf (trim(timer_mrg),barrier=mpicom_CPLID)
@@ -1321,6 +1325,9 @@ contains
        end do
     endif  ! end first-time
 
+    ! Ensemble: member k of the merged fields from member k of every source (members are
+    ! filled by mod pairing, as driver-mct pairs instances). nens = 1: one pass, plain calls.
+    do lmem = 1, max(nens, 1)
     !  Get data from MOAB
     if (atm_coupler_mesh_is_fv) then
        ent_type = 1 ! cells (PG atmosphere or dead comps FV mesh)
@@ -1329,7 +1336,7 @@ contains
     endif
     tagname = trim(seq_flds_x2a_fields)//C_NULL_CHAR
     arrsize = naflds * lsize
-    ierr = iMOAB_GetDoubleTagStorage ( mbaxid, tagname, arrsize , ent_type, x2a_am)
+    ierr = mbGetTagsM( mbaxid, tagname, arrsize , ent_type, x2a_am, lmem)
     if (ierr .ne. 0) then
         call shr_sys_abort(subname//' error in getting moab tags with 0 ')
     endif
@@ -1359,7 +1366,7 @@ contains
 
     tagname = 'afrac:ifrac:ofrac:lfrac:lfrin'//C_NULL_CHAR
     arrsize = 5 * lsize
-    ierr = iMOAB_GetDoubleTagStorage ( mbaxid, tagname, arrsize , ent_type, fractions_am)
+    ierr = mbGetTagsM( mbaxid, tagname, arrsize , ent_type, fractions_am, lmem)
     if (ierr .ne. 0) then
          call shr_sys_abort(subname//' error in getting fractions_am from atm instance ')
     endif
@@ -1367,7 +1374,7 @@ contains
     if (mboxid > 0) then ! retrieve projection only when ox is active ?
        tagname = trim(seq_flds_o2x_fields)//C_NULL_CHAR
        arrsize = noflds * lsize !        allocate (o2x_am (lsize, noflds))
-       ierr = iMOAB_GetDoubleTagStorage ( mbaxid, tagname, arrsize , ent_type, o2x_am)
+       ierr = mbGetTagsM( mbaxid, tagname, arrsize , ent_type, o2x_am, lmem)
        if (ierr .ne. 0) then
          call shr_sys_abort(subname//' error in getting o2x_am array ')
        endif
@@ -1378,7 +1385,7 @@ contains
     if (mbixid > 0) then
        tagname = trim(seq_flds_i2x_fields)//C_NULL_CHAR
        arrsize = niflds * lsize !        allocate (i2x_am (lsize, niflds))
-       ierr = iMOAB_GetDoubleTagStorage ( mbaxid, tagname, arrsize , ent_type, i2x_am)
+       ierr = mbGetTagsM( mbaxid, tagname, arrsize , ent_type, i2x_am, lmem)
        if (ierr .ne. 0) then
           call shr_sys_abort(subname//' error in getting i2x_am array ')
        endif
@@ -1389,7 +1396,7 @@ contains
     if (mblxid > 0) then !
        tagname = trim(seq_flds_l2x_fields)//C_NULL_CHAR
        arrsize = nlflds * lsize !        allocate (l2x_am (lsize, nlflds))
-       ierr = iMOAB_GetDoubleTagStorage ( mbaxid, tagname, arrsize , ent_type, l2x_am)
+       ierr = mbGetTagsM( mbaxid, tagname, arrsize , ent_type, l2x_am, lmem)
        if (ierr .ne. 0) then
           call shr_sys_abort(subname//' error in getting l2x_am array ')
        endif
@@ -1400,7 +1407,7 @@ contains
     if (mboxid > 0) then
        tagname = trim(seq_flds_xao_fields)//C_NULL_CHAR
        arrsize = nxflds * lsize !        allocate (xao_am (lsize, nxflds))
-       ierr = iMOAB_GetDoubleTagStorage ( mbaxid, tagname, arrsize , ent_type, xao_am)
+       ierr = mbGetTagsM( mbaxid, tagname, arrsize , ent_type, xao_am, lmem)
        if (ierr .ne. 0) then
           call shr_sys_abort(subname//' error in getting xao_om array ')
        endif
@@ -1418,7 +1425,7 @@ contains
     end do
 
     !--- document fraction operations ---
-    if (first_time) then
+    if (first_time .and. lmem == 1) then
        mrgstr(index_x2a_sf_lfrac) = trim(mrgstr(index_x2a_sf_lfrac))//' = fractions_a%'//trim(fracstr)
        mrgstr(index_x2a_sf_ifrac) = trim(mrgstr(index_x2a_sf_ifrac))//' = fractions_a%ifrac'
        mrgstr(index_x2a_sf_ofrac) = trim(mrgstr(index_x2a_sf_ofrac))//' = fractions_a%ofrac'
@@ -1429,7 +1436,7 @@ contains
     ! (o2x_a and x2a_a) and in (l2x_a and x2a_a), etc.
 
     !--- document copy operations ---
-    if (first_time) then
+    if (first_time .and. lmem == 1) then
        !--- document merge ---
        do i=1,l2x_SharedIndices%shared_real%num_indices
           i1=l2x_SharedIndices%shared_real%aVindices1(i)
@@ -1476,7 +1483,7 @@ contains
 
     do ka = 1,naflds
        !--- document merge ---
-       if (first_time) then
+       if (first_time .and. lmem == 1) then
           if (lindx(ka) > 0) then
              if (lstate(ka)) then
                 if (lmerge(ka)) then
@@ -1574,10 +1581,11 @@ contains
 
     tagname = trim(seq_flds_x2a_fields)//C_NULL_CHAR
     arrsize = naflds * lsize
-    ierr = iMOAB_SetDoubleTagStorage ( mbaxid, tagname, arrsize , ent_type, x2a_am)
+    ierr = mbSetTagsM( mbaxid, tagname, arrsize , ent_type, x2a_am, lmem)
     if (ierr .ne. 0) then
       call shr_sys_abort(subname//' error in setting x2a_am array in atm merging ')
     endif
+    enddo  ! ensemble members
 
 #ifdef MOABDEBUG
     if (mboxid .ge. 0 ) then !  we are on coupler pes, for sure
@@ -1631,7 +1639,7 @@ contains
 #endif
     !---------------------------------------------------------------
     call t_drvstartf (trim(timer),barrier=mpicom_CPLID)
-    do emi = 1,num_inst_max
+    do emi = 1,mbInstLoop(num_inst_max)  ! MOAB maps every member at once
        eoi = mod((emi-1),num_inst_ocn) + 1
        efi = mod((emi-1),num_inst_frc) + 1
 
@@ -1671,7 +1679,7 @@ contains
     !---------------------------------------------------------------
 
     call t_drvstartf (trim(timer),barrier=mpicom_CPLID)
-    do eii = 1,num_inst_ice
+    do eii = 1,mbInstLoop(num_inst_ice)  ! MOAB maps every member at once
        efi = mod((eii-1),num_inst_frc) + 1
 
        i2x_ix => component_get_c2x_cx(ice(eii))
@@ -1705,7 +1713,7 @@ contains
     !---------------------------------------------------------------
 
     call t_drvstartf (trim(timer),barrier=mpicom_CPLID)
-    do eli = 1,num_inst_lnd
+    do eli = 1,mbInstLoop(num_inst_lnd)  ! MOAB maps every member at once
        efi = mod((eli-1),num_inst_frc) + 1
 
        l2x_lx => component_get_c2x_cx(lnd(eli))

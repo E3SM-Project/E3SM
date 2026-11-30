@@ -38,6 +38,7 @@ module seq_rest_mod
 
   ! Sets mpi communicators, logunit and loglevel
   use seq_comm_mct, only: seq_comm_getdata=>seq_comm_setptrs, seq_comm_setnthreads, &
+  use seq_comm_mct, only: nens   ! ensemble width (guard)
        seq_comm_iamin, CPLID, GLOID, logunit, loglevel
 
   ! "infodata" gathers various control flags into one datatype
@@ -210,6 +211,9 @@ subroutine seq_rest_mb_read(rest_file, infodata, samegrid_al, samegrid_lr)
     !-------------------------------------------------------------------------------
     ! actual moab name is
     !moab_rest_file = 'moab_'//trim(rest_file)
+    ! ensemble guard: coupler history / restart are not ensemble aware yet (phase 3)
+    if (nens > 1) call shr_sys_abort('(seq_rest_mb_read) MOAB driver ensembles (NINST>1): coupler '// &
+         'history/restart not supported yet; use HIST_OPTION=never, REST_OPTION=never, startup runs')
     moab_rest_file = trim(rest_file)
     !----------------------------------------------------------------------------
     ! get required infodata
@@ -531,6 +535,9 @@ subroutine seq_rest_mb_read(rest_file, infodata, samegrid_al, samegrid_lr)
     !----------------------------------------------------------------------------
     ! get required infodata
     !----------------------------------------------------------------------------
+    ! ensemble guard: coupler history / restart are not ensemble aware yet (phase 3)
+    if (nens > 1) call shr_sys_abort('(seq_rest_mb_write) MOAB driver ensembles (NINST>1): coupler '// &
+         'history/restart not supported yet; use HIST_OPTION=never, REST_OPTION=never, startup runs')
     iamin_CPLID  = seq_comm_iamin(CPLID)
 
     call seq_comm_getdata(GLOID,&

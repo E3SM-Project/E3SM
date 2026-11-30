@@ -144,7 +144,7 @@ module cime_comp_mod
   use seq_flux_mct, only: seq_flux_atmocn_moab ! will set the ao fluxes on atm or ocn coupler mesh
 
   ! domain fraction routines
-  use seq_frac_mct, only : seq_frac_init, seq_frac_set
+  use seq_frac_mct, only : seq_frac_init, seq_frac_set, seq_frac_fill_members
 
   ! i/o subroutines
   use seq_io_mod, only : seq_io_cpl_init
@@ -2402,6 +2402,7 @@ contains
                fractions_ax(efi), fractions_ix(efi), fractions_ox(efi), member=efi)
 
        enddo
+       call seq_frac_fill_members()   ! ensemble: members beyond num_inst_frc (mod pairing)
        if (drv_threading) call seq_comm_setnthreads(nthreads_GLOID)
 
        call t_adj_detailf(-2)
@@ -2419,24 +2420,20 @@ contains
     endif
 
     !----------------------------------------------------------
-    !| MOAB ensembles (nens > 1): phase 1 stops here.
-    !  Component init, per-instance comm graphs, c2x exchange into
-    !  member slots of the coupler vector tags, area corrections,
-    !  fractions and prep_*_init (maps, tag definitions) are
-    !  instance aware.  Ocean albedos, atm/ocn fluxes, merges,
-    !  accumulators, diagnostics and history/restart are not yet
-    !  (phase 2), so stop before they would silently mix members.
+    !| MOAB ensembles (nens > 1): init, exchanges, maps, fractions, ocean albedos,
+    !  atm/ocn fluxes, merges and accumulators work per member (phase 2). Not yet:
+    !  glc coupling (elevation classes, lnd->glc accumulation) and coupler
+    !  history / restart (guarded in seq_hist_mod / seq_rest_mod).
     !----------------------------------------------------------
 
     if (nens > 1) then
        if (iamroot_CPLID) then
           write(logunit,*) ' '
-          write(logunit,'(a,i0,a)') trim(subname)//' MOAB driver ensemble phase 1: nens = ', nens, &
-               ' ; init/exchange/fractions complete, stopping before albedos/fluxes/merges (phase 2)'
+          write(logunit,'(a,i0)') trim(subname)//' MOAB driver ensemble: nens = ', nens
           call shr_sys_flush(logunit)
        endif
-       call shr_sys_abort(subname//' MOAB driver ensembles (NINST>1): only phase 1 '// &
-            '(init + component exchange) is implemented; see MOAB_ENSEMBLE_VECTOR_TAG_PLAN.md')
+       if (glc_present) call shr_sys_abort(subname//' MOAB driver ensembles (NINST>1) with GLC '// &
+            'are not supported yet (phase 3)')
     endif
 
     !----------------------------------------------------------
@@ -2480,7 +2477,7 @@ contains
     ! NOTE:  a2x_ox and xao_ox are zero on input.
     ! MOAB: update rad fractions
     !----------------------------------------------------------
-          do exi = 1,num_inst_xao
+          do exi = 1,mbInstLoop(num_inst_xao)  ! MOAB: the routine loops over ensemble members
              !tcx is this correct? relation between xao and frc for ifrad and ofrad
              efi = mod((exi-1),num_inst_frc) + 1
              eai = mod((exi-1),num_inst_atm) + 1
@@ -4121,7 +4118,7 @@ contains
        if (ocn_c2_atm) call prep_atm_calc_o2x_ax(timer='CPL:atmoca_ocn2atm')
 
        call t_drvstartf ('CPL:atmocna_fluxa',barrier=mpicom_CPLID, hashint=hashint(6))
-       do exi = 1,num_inst_xao
+       do exi = 1,mbInstLoop(num_inst_xao)  ! MOAB: the routine loops over ensemble members
           eai = mod((exi-1),num_inst_atm) + 1
           eoi = mod((exi-1),num_inst_ocn) + 1
           efi = mod((exi-1),num_inst_frc) + 1
@@ -4141,7 +4138,7 @@ contains
     !----------------------------------------------------------
     if (trim(aoflux_grid) == 'ocn') then
        call t_drvstartf ('CPL:atmocnp_fluxo',barrier=mpicom_CPLID, hashint=hashint(6))
-       do exi = 1,num_inst_xao
+       do exi = 1,mbInstLoop(num_inst_xao)  ! MOAB: the routine loops over ensemble members
           eai = mod((exi-1),num_inst_atm) + 1
           eoi = mod((exi-1),num_inst_ocn) + 1
           efi = mod((exi-1),num_inst_frc) + 1
@@ -4161,7 +4158,7 @@ contains
     integer, intent(inout) :: hashint(:)
 
     call t_drvstartf ('CPL:atmocnp_ocnalb', barrier=mpicom_CPLID, hashint=hashint(5))
-    do exi = 1,num_inst_xao
+    do exi = 1,mbInstLoop(num_inst_xao)  ! MOAB: the routine loops over ensemble members
        efi = mod((exi-1),num_inst_frc) + 1
        eai = mod((exi-1),num_inst_atm) + 1
        xao_ox => prep_aoflux_get_xao_ox()        ! array over all instances
@@ -5015,6 +5012,7 @@ contains
           call seq_frac_set(infodata, ice(eii), ocn(1), fractions_ax(efi), fractions_ix(efi), fractions_ox(efi), &
                member=efi)
        enddo
+       call seq_frac_fill_members()   ! ensemble: members beyond num_inst_frc (mod pairing)
        call t_drvstopf  ('CPL:fracset_fracset')
 
        if (drv_threading) call seq_comm_setnthreads(nthreads_GLOID)

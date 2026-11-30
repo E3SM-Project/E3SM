@@ -1505,7 +1505,7 @@ if (single_column .and. .not. scm_multcols) then
     ! multi-component tags from the member ids. Infodata goes through instance 1 only, as in
     ! driver-mct's component_exch.
     use seq_infodata_mod, only: seq_infodata_type
-    use shr_moab_mod,     only: mbGetnCells, mbGetEntityType, mbGetTagsMember, mbSetTagsMember, mb_count_tags
+    use shr_moab_mod,     only: mbFillMembers
     type(component_type)     , intent(in)              :: comp(:)
     integer                  , intent(in)              :: mbAPPid1, mbAppid2
     character(len=*)         , intent(in)              :: direction
@@ -1519,8 +1519,7 @@ if (single_column .and. .not. scm_multcols) then
     character(len=*)         , intent(in), optional    :: timer_comp_exch
     character(len=*)         , intent(in), optional    :: timer_map_exch
     character(len=*)         , intent(in), optional    :: timer_infodata_exch
-    integer :: eci, n, ent, nf
-    real(R8), allocatable :: vals(:)
+    integer :: eci
 
     do eci = 1, size(comp)
        if (eci == 1) then
@@ -1534,19 +1533,11 @@ if (single_column .and. .not. scm_multcols) then
        endif
     enddo
 
-    ! A component with a single instance in an ensemble fills member 1 only: copy it to every
-    ! member, so all members downstream see this component's fields (driver-mct's mod(...)
-    ! instance pairing). Scalar (domain) tags are written once.
-    if (direction == 'c2x' .and. size(comp) == 1 .and. nens > 1 .and. mbAppid2 >= 0) then
-       n   = mbGetnCells(mbAppid2)
-       ent = mbGetEntityType(mbAppid2)
-       nf  = mb_count_tags(fields)
-       if (n > 0) then
-          allocate(vals(n*nf))
-          call mbGetTagsMember(mbAppid2, fields, n, ent, 1, vals)
-          call mbSetTagsMember(mbAppid2, fields, n, ent, 0, vals)
-          deallocate(vals)
-       endif
+    ! A component with fewer instances than the ensemble fills members 1..ninst only: set member
+    ! k > ninst to member mod(k-1,ninst)+1 (driver-mct's instance pairing), so that member k of
+    ! every coupler tag is what ensemble member k pairs with. Scalar (domain) tags are skipped.
+    if (direction == 'c2x' .and. size(comp) < nens .and. mbAppid2 >= 0) then
+       call mbFillMembers(mbAppid2, fields, size(comp))
     endif
   end subroutine component_exch_moab_all
 

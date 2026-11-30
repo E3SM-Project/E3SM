@@ -7,8 +7,11 @@ module prep_rof_mod
   use shr_kind_mod,     only: cl => SHR_KIND_CL
   use shr_kind_mod,     only: cxx => SHR_KIND_CXX
   use shr_sys_mod,      only: shr_sys_abort, shr_sys_flush
+  use shr_moab_mod, only: mbInstLoop  ! ensemble: one mapping pass covers all members
   use seq_comm_mct,     only: num_inst_lnd, num_inst_rof, num_inst_frc, num_inst_atm, num_inst_ocn
   use seq_comm_mct,     only: CPLID, ROFID, logunit
+  use seq_comm_mct,     only: nens   ! ensemble width of the coupler tags
+  use shr_moab_mod,     only: mbGetTagsM, mbSetTagsM
   use seq_comm_mct,     only: mblxid   ! iMOAB id for LND on coupler PEs (read now from h5m file)
   use seq_comm_mct,     only: mbaxid   ! iMOAB id for ATM migrated mesh to coupler PEs (migrate either mhid or mhpgx, depending on atm_pg_active)
   use seq_comm_mct,     only: mbrxid   ! iMOAB id of MOAB ROF read on couple PEs
@@ -294,7 +297,7 @@ contains
           write(logunit,*) subname,'  seq_flds_l2x_fluxes_to_rof=', trim(seq_flds_l2x_fluxes_to_rof)
           write(logunit,*) subname,' lsize_lm=', lsize_lm
        endif
-       allocate(l2racc_lm(lsize_lm, nfields_sh_lr))
+       allocate(l2racc_lm(lsize_lm, nfields_sh_lr*max(nens,1)))  ! ensemble: one block of columns per member
        allocate(l2x_lm2(lsize_lm, nfields_sh_lr)) ! this will be obtained from land instance
        l2racc_lm(:,:) = 0.
        l2racc_lm_cnt = 0
@@ -524,7 +527,7 @@ contains
        endif
        ! get size of mesh
        lsize_am = mbGetnCells(mbaxid)
-       allocate(a2racc_am(lsize_am, nfields_sh_ar))
+       allocate(a2racc_am(lsize_am, nfields_sh_ar*max(nens,1)))  ! ensemble: one block of columns per member
        allocate(a2x_am2(lsize_am, nfields_sh_ar)) ! this will be obtained from atm instance
        if(iamroot_CPLID) then
           write(logunit,*) subname,' sharedFieldsAtmRof = ', trim(sharedFieldsAtmRof)
@@ -789,7 +792,7 @@ contains
       endif
       ! ocn is fully cell now
       lsize_om = nvise(1)
-      allocate(o2racc_om(lsize_om, nfields_sh_or))
+      allocate(o2racc_om(lsize_om, nfields_sh_or*max(nens,1)))  ! ensemble: one block of columns per member
       allocate(o2r_om2(lsize_om, nfields_sh_or)) ! this will be obtained from ocn instance
       if(iamroot_CPLID) then
          write(logunit,*) subname,' sharedFieldsOcnRof=', trim(sharedFieldsOcnRof)
@@ -901,6 +904,7 @@ contains
    character(CXX) ::tagname
    integer :: arrsize, ent_type, ierr
    character(*), parameter  :: subname = '(prep_rof_accum_lnd_moab)'
+    integer :: lmem, j0, j1   ! ensemble member, its block of accumulator columns
    !---------------------------------------------------------------
 
    call t_drvstartf (trim(timer),barrier=mpicom_CPLID)
@@ -917,16 +921,20 @@ contains
    tagname = trim(sharedFieldsLndRof)//C_NULL_CHAR
    arrsize = nfields_sh_lr * lsize_lm
    ent_type = 1 ! cell type
-   ierr = iMOAB_GetDoubleTagStorage ( mblxid, tagname, arrsize , ent_type, l2x_lm2)
+   do lmem = 1, max(nens, 1)   ! ensemble: each member into its block (nens = 1: one block)
+      j0 = (lmem-1)*nfields_sh_lr + 1
+      j1 = lmem*nfields_sh_lr
+   ierr = mbGetTagsM ( mblxid, tagname, arrsize , ent_type, l2x_lm2, lmem)
    if (ierr .ne. 0) then
       call shr_sys_abort(subname//' error in getting shared fields from land instance ')
    endif
    ! big assumption is that l2x_lm2 is the same size as l2racc_lm
    if (l2racc_lm_cnt == 0) then
-      l2racc_lm = l2x_lm2
+      l2racc_lm(:, j0:j1) = l2x_lm2
    else
-      l2racc_lm = l2racc_lm + l2x_lm2
+      l2racc_lm(:, j0:j1) = l2racc_lm(:, j0:j1) + l2x_lm2
    endif
+   enddo
    l2racc_lm_cnt = l2racc_lm_cnt + 1
    call t_drvstopf (trim(timer))
 
@@ -950,6 +958,7 @@ contains
    character(CXX) ::tagname
    integer :: arrsize, ent_type, ierr
    character(*), parameter  :: subname = '(prep_rof_accum_atm_moab)'
+    integer :: lmem, j0, j1   ! ensemble member, its block of accumulator columns
    !---------------------------------------------------------------
 
    call t_drvstartf (trim(timer),barrier=mpicom_CPLID)
@@ -957,16 +966,20 @@ contains
    tagname = trim(sharedFieldsAtmRof)//C_NULL_CHAR
    arrsize = nfields_sh_ar * lsize_am
    ent_type = 1 ! cell type
-   ierr = iMOAB_GetDoubleTagStorage ( mbaxid, tagname, arrsize , ent_type, a2x_am2)
+   do lmem = 1, max(nens, 1)   ! ensemble: each member into its block (nens = 1: one block)
+      j0 = (lmem-1)*nfields_sh_ar + 1
+      j1 = lmem*nfields_sh_ar
+   ierr = mbGetTagsM ( mbaxid, tagname, arrsize , ent_type, a2x_am2, lmem)
    if (ierr .ne. 0) then
       call shr_sys_abort(subname//' error in getting shared fields from atm instance ')
    endif
    ! big assumption is that a2x_am2 is the same size as a2racc_am
    if (a2racc_am_cnt == 0) then
-      a2racc_am = a2x_am2
+      a2racc_am(:, j0:j1) = a2x_am2
    else
-      a2racc_am = a2racc_am + a2x_am2
+      a2racc_am(:, j0:j1) = a2racc_am(:, j0:j1) + a2x_am2
    endif
+   enddo
    a2racc_am_cnt = a2racc_am_cnt + 1
    call t_drvstopf (trim(timer))
 
@@ -987,6 +1000,7 @@ subroutine prep_rof_accum_ocn_moab(timer)
    character(CXX) ::tagname
    integer :: arrsize, ent_type, ierr
    character(*), parameter  :: subname = '(prep_rof_accum_ocn_moab)'
+    integer :: lmem, j0, j1   ! ensemble member, its block of accumulator columns
    !---------------------------------------------------------------
 
    call t_drvstartf (trim(timer),barrier=mpicom_CPLID)
@@ -994,16 +1008,20 @@ subroutine prep_rof_accum_ocn_moab(timer)
    tagname = trim(sharedFieldsOcnRof)//C_NULL_CHAR
    arrsize = nfields_sh_or * lsize_om
    ent_type = 1 ! cell type
-   ierr = iMOAB_GetDoubleTagStorage ( mboxid, tagname, arrsize , ent_type, o2r_om2)
+   do lmem = 1, max(nens, 1)   ! ensemble: each member into its block (nens = 1: one block)
+      j0 = (lmem-1)*nfields_sh_or + 1
+      j1 = lmem*nfields_sh_or
+   ierr = mbGetTagsM ( mboxid, tagname, arrsize , ent_type, o2r_om2, lmem)
    if (ierr .ne. 0) then
       call shr_sys_abort(subname//' error in getting shared fields from ocn instance ')
    endif
    ! big assumption is that o2r_om2 is the same size as o2racc_om
    if (o2racc_om_cnt == 0) then
-      o2racc_om = o2r_om2
+      o2racc_om(:, j0:j1) = o2r_om2
    else
-      o2racc_om = o2racc_om + o2r_om2
+      o2racc_om(:, j0:j1) = o2racc_om(:, j0:j1) + o2r_om2
    endif
+   enddo
    o2racc_om_cnt = o2racc_om_cnt + 1
    call t_drvstopf (trim(timer))
 
@@ -1030,6 +1048,7 @@ subroutine prep_rof_accum_ocn_moab(timer)
     character*32             :: outfile, wopts, lnum
 #endif
     character(*), parameter :: subname = '(prep_rof_accum_avg_moab)'
+    integer :: lmem, j0, j1   ! ensemble member, its block of accumulator columns
     !---------------------------------------------------------------
 
     call t_drvstartf (trim(timer),barrier=mpicom_CPLID)
@@ -1043,7 +1062,12 @@ subroutine prep_rof_accum_ocn_moab(timer)
     arrsize = nfields_sh_lr * lsize_lm
     ent_type = 1 ! cell type
     if (arrsize > 0) then
-      ierr = iMOAB_SetDoubleTagStorage ( mblxid, tagname, arrsize , ent_type, l2racc_lm)
+      do lmem = 1, max(nens, 1)   ! ensemble: member k from its block
+         j0 = (lmem-1)*nfields_sh_lr + 1
+         j1 = lmem*nfields_sh_lr
+         ierr = mbSetTagsM ( mblxid, tagname, arrsize , ent_type, l2racc_lm(:, j0:j1), lmem)
+         if (ierr .ne. 0) exit
+      enddo
       if (ierr .ne. 0) then
          call shr_sys_abort(subname//' error in setting accumulated shared fields on rof on land instance ')
       endif
@@ -1071,7 +1095,12 @@ subroutine prep_rof_accum_ocn_moab(timer)
     arrsize = nfields_sh_ar * lsize_am
     ent_type = 1 ! cell type
     if (arrsize > 0) then
-      ierr = iMOAB_SetDoubleTagStorage ( mbaxid, tagname, arrsize , ent_type, a2racc_am)
+      do lmem = 1, max(nens, 1)   ! ensemble: member k from its block
+         j0 = (lmem-1)*nfields_sh_ar + 1
+         j1 = lmem*nfields_sh_ar
+         ierr = mbSetTagsM ( mbaxid, tagname, arrsize , ent_type, a2racc_am(:, j0:j1), lmem)
+         if (ierr .ne. 0) exit
+      enddo
       if (ierr .ne. 0) then
          call shr_sys_abort(subname//' error in setting accumulated shared fields on rof on atm instance ')
       endif
@@ -1098,7 +1127,12 @@ subroutine prep_rof_accum_ocn_moab(timer)
        arrsize = nfields_sh_or * lsize_om
        ent_type = 1 ! cell type
        if (arrsize > 0 ) then
-         ierr = iMOAB_SetDoubleTagStorage ( mboxid, tagname, arrsize , ent_type, o2racc_om)
+         do lmem = 1, max(nens, 1)   ! ensemble: member k from its block
+            j0 = (lmem-1)*nfields_sh_or + 1
+            j1 = lmem*nfields_sh_or
+            ierr = mbSetTagsM ( mboxid, tagname, arrsize , ent_type, o2racc_om(:, j0:j1), lmem)
+            if (ierr .ne. 0) exit
+         enddo
          if (ierr .ne. 0) then
             call shr_sys_abort(subname//' error in setting accumulated shared fields on rof on ocn instance ')
          endif
@@ -1123,6 +1157,8 @@ subroutine prep_rof_accum_ocn_moab(timer)
   !================================================================================================
 
   subroutine prep_rof_mrg_moab  (infodata, timer_mrg)
+    use shr_moab_mod, only : mbGetTagsM, mbSetTagsM   ! one ensemble member of coupler tags
+    use seq_comm_mct, only : nens
    use iMOAB , only : iMOAB_GetMeshInfo, iMOAB_GetDoubleTagStorage, &
      iMOAB_SetDoubleTagStorage, iMOAB_WriteMesh
      use seq_comm_mct, only : num_moab_exports ! for debug
@@ -1215,6 +1251,7 @@ subroutine prep_rof_accum_ocn_moab(timer)
     character(CL) :: field        ! field string
     character(CL),allocatable :: mrgstr(:)   ! temporary string
     character(*), parameter   :: subname = '(prep_rof_mrg_moab) '
+    integer :: lmem   ! ensemble member
 
  integer nvert(3), nvise(3), nbl(3), nsurf(3), nvisBC(3) ! for moab info
 
@@ -1410,12 +1447,15 @@ subroutine prep_rof_accum_ocn_moab(timer)
     end if
 ! fill in with data from moab tags
 
+    ! Ensemble: member k of the merged fields from member k of every source (members are
+    ! filled by mod pairing, as driver-mct pairs instances). nens = 1: one pass, plain calls.
+    do lmem = 1, max(nens, 1)
 ! fill with fractions from river instance
 ! fractions_rm,
     ent_type = 1 ! cells
     tagname = 'lfrac:lfrin:rfrac'//C_NULL_CHAR
     arrsize = 3 * lsize
-    ierr = iMOAB_GetDoubleTagStorage ( mbrxid, tagname, arrsize , ent_type, fractions_rm)
+    ierr = mbGetTagsM( mbrxid, tagname, arrsize , ent_type, fractions_rm, lmem)
     if (ierr .ne. 0) then
          call shr_sys_abort(subname//' error in getting fractions_om from rof instance ')
     endif
@@ -1434,7 +1474,7 @@ subroutine prep_rof_accum_ocn_moab(timer)
     if (rof_heat) then
        tagname = trim(seq_flds_a2x_fields_to_rof)//C_NULL_CHAR
        arrsize = naflds * lsize !        allocate (a2x_rm (lsize, naflds))
-       ierr = iMOAB_GetDoubleTagStorage ( mbrxid, tagname, arrsize , ent_type, a2x_rm)
+       ierr = mbGetTagsM( mbrxid, tagname, arrsize , ent_type, a2x_rm, lmem)
        if (ierr .ne. 0) then
          call shr_sys_abort(subname//' error in getting a2x_rm array ')
        endif
@@ -1442,7 +1482,7 @@ subroutine prep_rof_accum_ocn_moab(timer)
     if (ocn_rof_two_way) then
        tagname = trim(seq_flds_o2x_fields_to_rof)//C_NULL_CHAR
        arrsize = noflds * lsize !        allocate (o2x_rm (lsize, noflds))
-       ierr = iMOAB_GetDoubleTagStorage ( mbrxid, tagname, arrsize , ent_type, o2x_rm)
+       ierr = mbGetTagsM( mbrxid, tagname, arrsize , ent_type, o2x_rm, lmem)
        if (ierr .ne. 0) then
          call shr_sys_abort(subname//' error in getting o2x_rm array ')
        endif
@@ -1450,7 +1490,7 @@ subroutine prep_rof_accum_ocn_moab(timer)
     !  l2x_rm
     tagname = trim(seq_flds_l2x_fluxes_to_rof)//C_NULL_CHAR
     arrsize = nlflds * lsize !
-    ierr = iMOAB_GetDoubleTagStorage ( mbrxid, tagname, arrsize , ent_type, l2x_rm)
+    ierr = mbGetTagsM( mbrxid, tagname, arrsize , ent_type, l2x_rm, lmem)
     if (ierr .ne. 0) then
       call shr_sys_abort(subname//' error in getting l2x_rm array ')
     endif
@@ -1508,10 +1548,11 @@ subroutine prep_rof_accum_ocn_moab(timer)
 
     tagname = trim(seq_flds_x2r_fields)//C_NULL_CHAR
     arrsize = nflds * lsize
-    ierr = iMOAB_SetDoubleTagStorage ( mbrxid, tagname, arrsize , ent_type, x2r_rm)
+    ierr = mbSetTagsM( mbrxid, tagname, arrsize , ent_type, x2r_rm, lmem)
     if (ierr .ne. 0) then
       call shr_sys_abort(subname//' error in setting x2r_rm array ')
     endif
+    enddo  ! ensemble members
     if (first_time) then
        if (iamroot) then
           write(logunit,'(A)') subname//' Summary:'
@@ -1601,7 +1642,7 @@ subroutine prep_rof_accum_ocn_moab(timer)
     !---------------------------------------------------------------
 
     call t_drvstartf (trim(timer),barrier=mpicom_CPLID)
-    do eri = 1,num_inst_rof
+    do eri = 1,mbInstLoop(num_inst_rof)  ! MOAB maps every member at once
        eai = mod((eri-1),num_inst_atm) + 1
        r2x_rx => component_get_c2x_cx(rof(eri))
        call seq_map_map(mapper_Sa2r, a2racc_ax(eai), a2r_rx(eri), fldlist=seq_flds_a2x_states_to_rof, norm=.true.)
@@ -1627,7 +1668,7 @@ subroutine prep_rof_accum_ocn_moab(timer)
     !---------------------------------------------------------------
 
     call t_drvstartf (trim(timer),barrier=mpicom_CPLID)
-    do eri = 1,num_inst_rof
+    do eri = 1,mbInstLoop(num_inst_rof)  ! MOAB maps every member at once
        eoi = mod((eri-1),num_inst_ocn) + 1
        r2x_rx => component_get_c2x_cx(rof(eri))
        call seq_map_map(mapper_So2r, o2racc_ox(eoi), o2r_rx(eri), fldlist=seq_flds_o2x_states_to_rof, norm=.true.)

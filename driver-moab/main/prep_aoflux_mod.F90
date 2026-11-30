@@ -7,6 +7,7 @@ module prep_aoflux_mod
   use shr_kind_mod,     only: CXX => SHR_KIND_CXX
   use shr_sys_mod,      only: shr_sys_abort, shr_sys_flush
   use shr_moab_mod,     only: mbGetnCells, mbGetEntityType
+  use shr_moab_mod, only: mbInstLoop  ! ensemble: one mapping pass covers all members
   use seq_comm_mct,     only: num_inst_xao, num_inst_frc, num_inst_ocn
   use seq_comm_mct,     only: CPLID, logunit
   use seq_comm_mct,     only : mbofxid ! iMOAB id for mpas ocean migrated mesh to coupler pes, just for xao flux calculations
@@ -266,7 +267,7 @@ contains
 
     call t_drvstartf (trim(timer),barrier=mpicom_CPLID)
     if (trim(flds) == 'albedos') then
-       do exi = 1,num_inst_xao
+       do exi = 1,mbInstLoop(num_inst_xao)  ! MOAB maps every member at once
           efi = mod((exi-1),num_inst_frc) + 1
 
           mapper_Sof2a => prep_atm_get_mapper_Sof2a()
@@ -277,7 +278,7 @@ contains
     end if
 
     if (trim(flds) == 'states_and_fluxes') then
-       do exi = 1,num_inst_xao
+       do exi = 1,mbInstLoop(num_inst_xao)  ! MOAB maps every member at once
           efi = mod((exi-1),num_inst_frc) + 1
 
           mapper_Sof2a => prep_atm_get_mapper_Sof2a()
@@ -343,7 +344,7 @@ contains
     ! due to the masking of the xao_ax data and the fact that a2oS is bilinear
 
     call t_drvstartf (trim(timer),barrier=mpicom_CPLID)
-    do exi = 1,num_inst_xao
+    do exi = 1,mbInstLoop(num_inst_xao)  ! MOAB maps every member at once
        !       if (iamroot_CPLID .and. exi == 1) then
        !          write(logunit,F00) 'Calling map_atm2ocn_mct for mapping xao_ax to xao_ox'
        !       end if

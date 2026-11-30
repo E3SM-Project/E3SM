@@ -6,6 +6,7 @@ module prep_glc_mod
   use shr_kind_mod    , only: cl => SHR_KIND_CL
   use shr_kind_mod    , only: CXX => SHR_KIND_CXX
   use shr_sys_mod     , only: shr_sys_abort, shr_sys_flush
+  use shr_moab_mod, only: mbInstLoop  ! ensemble: one mapping pass covers all members
   use seq_comm_mct    , only: num_inst_glc, num_inst_lnd, num_inst_frc, &
                               num_inst_ocn
   use seq_comm_mct    , only: CPLID, GLCID, logunit
@@ -925,7 +926,7 @@ contains
        if (ierr /= 0) call shr_sys_abort(subname//' ERROR saving the x2g tags')
     endif
 
-    do eoi = 1,num_inst_ocn
+    do eoi = 1,mbInstLoop(num_inst_ocn)  ! MOAB maps every member at once
       o2x_ox => component_get_c2x_cx(ocn(eoi))
       if (ocn_c2_glctf) then
          call seq_map_map(mapper_So2g_tf, o2x_ox, o2x_gx(eoi), &

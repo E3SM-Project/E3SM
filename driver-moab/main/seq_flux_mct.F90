@@ -855,6 +855,7 @@ contains
   subroutine seq_flux_ocnalb( infodata, ocn, a2x_o, fractions_o, xao_o )
 
     use shr_moab_mod,     only: mbGetnCells, mbGetEntityType, mbGetCellTagVals, mbSetCellTagVals
+    use shr_moab_mod,     only: mbGetTagsM, mbSetTagsM
     !-----------------------------------------------------------------------
     !
     ! Arguments
@@ -900,6 +901,7 @@ contains
     logical,save        :: first_call = .true.
     integer, save       :: lSize, nloc_of
     real(r8)            :: anidr1, avsdr1, anidf1, avsdf1, swdnc1, swupc1
+    integer             :: lmem   ! ensemble member (1..nens)
 
 #ifdef MOABDEBUG
     character*100 outfile, wopts, lnum
@@ -1006,6 +1008,17 @@ contains
        endif
 
     endif
+    ! Ensemble: albedos and swdn/swup of member k from member k of the atm shortwave
+    ! (driver-mct: xao_o(exi) from a2x_o(eai)). Every member starts from the same state on
+    ! the first call (zero albedos, as MCT assumed). nens = 1: one pass, the plain calls.
+    do lmem = 1, max(nens, 1)
+    if (first_call .and. mbofxid .ge. 0) then
+       avsdr = 0.0_r8
+       anidr = 0.0_r8
+       avsdf = 0.0_r8
+       anidf = 0.0_r8
+    endif
+    update_alb = .false.
     ent_type = mbGetEntityType(mboxid)
 
     if (flux_albav) then
@@ -1023,10 +1036,10 @@ contains
        !avsdf = anidr
 
        if (mbofxid .ge. 0) then
-          call mbSetCellTagVals(mbofxid, 'So_avsdr', avsdr, nloc_of)
-          call mbSetCellTagVals(mbofxid, 'So_anidr', anidr, nloc_of)
-          call mbSetCellTagVals(mbofxid, 'So_avsdf', avsdf, nloc_of)
-          call mbSetCellTagVals(mbofxid, 'So_anidf', anidf, nloc_of)
+          call mbSetCellTagVals(mbofxid, 'So_avsdr', avsdr, nloc_of, member=lmem)
+          call mbSetCellTagVals(mbofxid, 'So_anidr', anidr, nloc_of, member=lmem)
+          call mbSetCellTagVals(mbofxid, 'So_avsdf', avsdf, nloc_of, member=lmem)
+          call mbSetCellTagVals(mbofxid, 'So_anidf', anidf, nloc_of, member=lmem)
        endif
 
        update_alb = .true.
@@ -1040,15 +1053,15 @@ contains
 ! Note these are undefined in first call during init
 ! so use the initial value of zero set above which MCT assumed
           if(.not.first_call) then
-            call mbGetCellTagVals(mbofxid, 'So_avsdr', avsdr, nloc_of)
-            call mbGetCellTagVals(mbofxid, 'So_anidr', anidr, nloc_of)
-            call mbGetCellTagVals(mbofxid, 'So_avsdf', avsdf, nloc_of)
-            call mbGetCellTagVals(mbofxid, 'So_anidf', anidf, nloc_of)
+            call mbGetCellTagVals(mbofxid, 'So_avsdr', avsdr, nloc_of, member=lmem)
+            call mbGetCellTagVals(mbofxid, 'So_anidr', anidr, nloc_of, member=lmem)
+            call mbGetCellTagVals(mbofxid, 'So_avsdf', avsdf, nloc_of, member=lmem)
+            call mbGetCellTagVals(mbofxid, 'So_anidf', anidf, nloc_of, member=lmem)
 
-            call mbGetCellTagVals(mboxid, 'Faxa_swndr', swndr, nloc_of)
-            call mbGetCellTagVals(mboxid, 'Faxa_swndf', swndf, nloc_of)
-            call mbGetCellTagVals(mboxid, 'Faxa_swvdr', swvdr, nloc_of)
-            call mbGetCellTagVals(mboxid, 'Faxa_swvdf', swvdf, nloc_of)
+            call mbGetCellTagVals(mboxid, 'Faxa_swndr', swndr, nloc_of, member=lmem)
+            call mbGetCellTagVals(mboxid, 'Faxa_swndf', swndf, nloc_of, member=lmem)
+            call mbGetCellTagVals(mboxid, 'Faxa_swvdr', swvdr, nloc_of, member=lmem)
+            call mbGetCellTagVals(mboxid, 'Faxa_swvdf', swvdf, nloc_of, member=lmem)
           endif
           do n=1,nloc_of
              avsdr1 = avsdr(n)
@@ -1070,8 +1083,8 @@ contains
               swdnc(n) = swdnc1
               swupc(n) = swupc1
           end do
-          call mbSetCellTagVals(mbofxid, 'Faox_swdn', swdnc, nloc_of)
-          call mbSetCellTagVals(mbofxid, 'Faox_swup', swupc, nloc_of)
+          call mbSetCellTagVals(mbofxid, 'Faox_swdn', swdnc, nloc_of, member=lmem)
+          call mbSetCellTagVals(mbofxid, 'Faox_swup', swupc, nloc_of, member=lmem)
        endif ! end if mbofxid
 
        ! Solar declination
@@ -1103,10 +1116,10 @@ contains
              end if
           end do   ! nloc_o
           if (mbofxid .ge. 0) then
-             call mbSetCellTagVals(mbofxid, 'So_avsdr', avsdr, nloc_of)
-             call mbSetCellTagVals(mbofxid, 'So_anidr', anidr, nloc_of)
-             call mbSetCellTagVals(mbofxid, 'So_avsdf', avsdf, nloc_of)
-             call mbSetCellTagVals(mbofxid, 'So_anidf', anidf, nloc_of)
+             call mbSetCellTagVals(mbofxid, 'So_avsdr', avsdr, nloc_of, member=lmem)
+             call mbSetCellTagVals(mbofxid, 'So_anidr', anidr, nloc_of, member=lmem)
+             call mbSetCellTagVals(mbofxid, 'So_avsdf', avsdf, nloc_of, member=lmem)
+             call mbSetCellTagVals(mbofxid, 'So_anidf', anidf, nloc_of, member=lmem)
           endif
 
           update_alb = .true.
@@ -1120,13 +1133,13 @@ contains
        if (mboxid > 0 ) then
          tagname = 'ifrac:ofrac'//C_NULL_CHAR
          ent_type = mbGetEntityType(mboxid)
-         ierr = iMOAB_GetDoubleTagStorage( mboxid, tagname,  arrSize, ent_type, tagValues)
+         ierr = mbGetTagsM( mboxid, tagname,  arrSize, ent_type, tagValues, lmem)
          if (ierr .ne. 0) then
            write(logunit,*) subname,' error in getting ifrac, ofrac  '
            call shr_sys_abort(subname//' ERROR in getting ifrac, ofrac')
          endif
          tagname = 'ifrad:ofrad'//C_NULL_CHAR
-         ierr = iMOAB_SetDoubleTagStorage( mboxid, tagname,  arrSize, ent_type, tagValues)
+         ierr = mbSetTagsM( mboxid, tagname,  arrSize, ent_type, tagValues, lmem)
          if (ierr .ne. 0) then
            write(logunit,*) subname,' error in setting ifrad, ofrad  '
            call shr_sys_abort(subname//' ERROR in setting ifrad, ofrad ')
@@ -1134,6 +1147,7 @@ contains
        endif
 
     endif
+    enddo  ! ensemble members
     if (first_call) first_call=.false.
 #ifdef MOABDEBUG
     if (mbofxid > 0) then
@@ -1549,6 +1563,7 @@ contains
     real(r8)    :: flux_convergence ! convergence criteria for imlicit flux computation
     integer(in) :: flux_max_iteration ! maximum number of iterations for convergence
     logical :: coldair_outbreak_mod !  cold air outbreak adjustment  (Mahrt & Sun 1995,MWR)
+    integer :: lmem    ! ensemble member (1..nens); every coupler data tag holds one per member
 
 #ifdef MOABDEBUG
     character*100 outfile, wopts, lnum
@@ -1671,6 +1686,11 @@ contains
     endif
 
 
+    ! Ensemble: the fluxes of member k come from member k of the atm and ocn states (members
+    ! are filled by mod pairing), as driver-mct's xao(exi) from a2x(eai), o2x(eoi). nens = 1:
+    ! one pass with the plain tag calls.
+    do lmem = 1, max(nens, 1)
+
     nloc = mbGetnCells(mbid)
 
     nlocf = mbGetnCells(mbfid)
@@ -1741,57 +1761,57 @@ contains
        enddo
     else  ! not dead comps
        ! these calls will completely fill the arrays.
-       call mbGetCellTagVals(mbid, 'Sa_z', zbot, nloc)
-       call mbGetCellTagVals(mbid, 'Sa_u', ubot, nloc)
-       call mbGetCellTagVals(mbid, 'Sa_v', vbot, nloc)
+       call mbGetCellTagVals(mbid, 'Sa_z', zbot, nloc, member=lmem)
+       call mbGetCellTagVals(mbid, 'Sa_u', ubot, nloc, member=lmem)
+       call mbGetCellTagVals(mbid, 'Sa_v', vbot, nloc, member=lmem)
        if (atm_flux_method == 'implicit_stress') then
-          call mbGetCellTagVals(mbid, 'Sa_wsresp', wsresp, nloc)
-          call mbGetCellTagVals(mbid, 'Sa_tau_est', tau_est, nloc)
+          call mbGetCellTagVals(mbid, 'Sa_wsresp', wsresp, nloc, member=lmem)
+          call mbGetCellTagVals(mbid, 'Sa_tau_est', tau_est, nloc, member=lmem)
        endif
        if (atm_gustiness) then
-          call mbGetCellTagVals(mbid, 'Sa_ugust', ugust_atm, nloc)
+          call mbGetCellTagVals(mbid, 'Sa_ugust', ugust_atm, nloc, member=lmem)
        endif
-       call mbGetCellTagVals(mbid, 'Sa_ptem', thbot, nloc)
-       call mbGetCellTagVals(mbid, 'Sa_shum', shum, nloc)
+       call mbGetCellTagVals(mbid, 'Sa_ptem', thbot, nloc, member=lmem)
+       call mbGetCellTagVals(mbid, 'Sa_shum', shum, nloc, member=lmem)
        if ( index_a2x_Sa_shum_16O /= 0 ) then
-          call mbGetCellTagVals(mbid, 'Sa_shum_16O', shum_16O, nloc)
+          call mbGetCellTagVals(mbid, 'Sa_shum_16O', shum_16O, nloc, member=lmem)
        endif
        if ( index_a2x_Sa_shum_HDO /= 0 ) then
-          call mbGetCellTagVals(mbid, 'Sa_shum_HDO', shum_HDO, nloc)
+          call mbGetCellTagVals(mbid, 'Sa_shum_HDO', shum_HDO, nloc, member=lmem)
        endif
        if ( index_a2x_Sa_shum_18O /= 0 ) then
-          call mbGetCellTagVals(mbid, 'Sa_shum_18O', shum_18O, nloc)
+          call mbGetCellTagVals(mbid, 'Sa_shum_18O', shum_18O, nloc, member=lmem)
        endif
-       call mbGetCellTagVals(mbid, 'Sa_dens', dens, nloc)
-       call mbGetCellTagVals(mbid, 'Sa_tbot', tbot, nloc)
-       call mbGetCellTagVals(mbid, 'Sa_pslv', pslv, nloc)
+       call mbGetCellTagVals(mbid, 'Sa_dens', dens, nloc, member=lmem)
+       call mbGetCellTagVals(mbid, 'Sa_tbot', tbot, nloc, member=lmem)
+       call mbGetCellTagVals(mbid, 'Sa_pslv', pslv, nloc, member=lmem)
 
-       call mbGetCellTagVals(mbid, 'So_t', tocn, nloc)
-       call mbGetCellTagVals(mbid, 'So_u', uocn, nloc)
-       call mbGetCellTagVals(mbid, 'So_v', vocn, nloc)
+       call mbGetCellTagVals(mbid, 'So_t', tocn, nloc, member=lmem)
+       call mbGetCellTagVals(mbid, 'So_u', uocn, nloc, member=lmem)
+       call mbGetCellTagVals(mbid, 'So_v', vocn, nloc, member=lmem)
 
        if ( index_o2x_So_roce_16O /= 0 ) then
-          call mbGetCellTagVals(mbid, 'So_roce_16O', roce_16O, nloc)
+          call mbGetCellTagVals(mbid, 'So_roce_16O', roce_16O, nloc, member=lmem)
        endif
        if ( index_o2x_So_roce_HDO /= 0 ) then
-          call mbGetCellTagVals(mbid, 'So_roce_HDO', roce_HDO, nloc)
+          call mbGetCellTagVals(mbid, 'So_roce_HDO', roce_HDO, nloc, member=lmem)
        endif
        if ( index_o2x_So_roce_18O /= 0 ) then
-          call mbGetCellTagVals(mbid, 'So_roce_18O', roce_18O, nloc)
+          call mbGetCellTagVals(mbid, 'So_roce_18O', roce_18O, nloc, member=lmem)
        endif
-       call mbGetCellTagVals(mbid, 'Faxa_lwdn', lwdn, nloc)
-       call mbGetCellTagVals(mbid, 'Faxa_rainc', rainc, nloc)
-       call mbGetCellTagVals(mbid, 'Faxa_rainl', rainl, nloc)
-       call mbGetCellTagVals(mbid, 'Faxa_snowc', snowc, nloc)
-       call mbGetCellTagVals(mbid, 'Faxa_snowl', snowl, nloc)
+       call mbGetCellTagVals(mbid, 'Faxa_lwdn', lwdn, nloc, member=lmem)
+       call mbGetCellTagVals(mbid, 'Faxa_rainc', rainc, nloc, member=lmem)
+       call mbGetCellTagVals(mbid, 'Faxa_rainl', rainl, nloc, member=lmem)
+       call mbGetCellTagVals(mbid, 'Faxa_snowc', snowc, nloc, member=lmem)
+       call mbGetCellTagVals(mbid, 'Faxa_snowl', snowl, nloc, member=lmem)
 
-       call mbGetCellTagVals(mbid, 'So_fswpen', fswpen, nloc)
-       call mbGetCellTagVals(mbid, 'So_s', ocnsal, nloc)
+       call mbGetCellTagVals(mbid, 'So_fswpen', fswpen, nloc, member=lmem)
+       call mbGetCellTagVals(mbid, 'So_s', ocnsal, nloc, member=lmem)
 
        if (flux_diurnal) then
-         call mbGetCellTagVals(mbfid, 'So_warm_diurn', warm, nloc)
-         call mbGetCellTagVals(mbfid, 'So_salt_diurn', salt, nloc)
-         call mbGetCellTagVals(mbfid, 'So_speed_diurn', speed, nloc)
+         call mbGetCellTagVals(mbfid, 'So_warm_diurn', warm, nloc, member=lmem)
+         call mbGetCellTagVals(mbfid, 'So_salt_diurn', salt, nloc, member=lmem)
+         call mbGetCellTagVals(mbfid, 'So_speed_diurn', speed, nloc, member=lmem)
          ! TODO:  Finish with more diun if we're keeping that option
        endif
 
@@ -1918,25 +1938,27 @@ contains
     enddo
 
 
-    call mbSetCellTagVals(mbfid, 'Faox_sen', sen, nloc)
-    call mbSetCellTagVals(mbfid, 'Faox_lat', lat, nloc)
-    call mbSetCellTagVals(mbfid, 'Faox_taux', taux, nloc)
-    call mbSetCellTagVals(mbfid, 'Faox_tauy', tauy, nloc)
-    call mbSetCellTagVals(mbfid, 'Faox_evap', evap, nloc)
+    call mbSetCellTagVals(mbfid, 'Faox_sen', sen, nloc, member=lmem)
+    call mbSetCellTagVals(mbfid, 'Faox_lat', lat, nloc, member=lmem)
+    call mbSetCellTagVals(mbfid, 'Faox_taux', taux, nloc, member=lmem)
+    call mbSetCellTagVals(mbfid, 'Faox_tauy', tauy, nloc, member=lmem)
+    call mbSetCellTagVals(mbfid, 'Faox_evap', evap, nloc, member=lmem)
     ! TODO:  evap isotopes
-    call mbSetCellTagVals(mbfid, 'So_tref', tref, nloc)
-    call mbSetCellTagVals(mbfid, 'So_qref', qref, nloc)
-    call mbSetCellTagVals(mbfid, 'So_ustar', ustar, nloc)
-    call mbSetCellTagVals(mbfid, 'So_re', re, nloc)
-    call mbSetCellTagVals(mbfid, 'So_ssq', ssq, nloc)
-    call mbSetCellTagVals(mbfid, 'Faox_lwup', lwup, nloc)
-    call mbSetCellTagVals(mbfid, 'So_duu10n', duu10n, nloc)
-    call mbSetCellTagVals(mbfid, 'So_u10', u10res, nloc)
+    call mbSetCellTagVals(mbfid, 'So_tref', tref, nloc, member=lmem)
+    call mbSetCellTagVals(mbfid, 'So_qref', qref, nloc, member=lmem)
+    call mbSetCellTagVals(mbfid, 'So_ustar', ustar, nloc, member=lmem)
+    call mbSetCellTagVals(mbfid, 'So_re', re, nloc, member=lmem)
+    call mbSetCellTagVals(mbfid, 'So_ssq', ssq, nloc, member=lmem)
+    call mbSetCellTagVals(mbfid, 'Faox_lwup', lwup, nloc, member=lmem)
+    call mbSetCellTagVals(mbfid, 'So_duu10n', duu10n, nloc, member=lmem)
+    call mbSetCellTagVals(mbfid, 'So_u10', u10res, nloc, member=lmem)
     u10gust = sqrt(duu10n)
-    call mbSetCellTagVals(mbfid, 'So_u10withgusts', u10gust, nloc)
+    call mbSetCellTagVals(mbfid, 'So_u10withgusts', u10gust, nloc, member=lmem)
     ! xao copy of fswpen: renamed So_fswpen_ao so it does not collide with the o2x So_fswpen
     ! tag on the shared (aliased) ocn coupler mesh. See seq_flds_mod / cplcomp_moab_init_ocn.
-    call mbSetCellTagVals(mbfid, 'So_fswpen_ao', fswpen, nloc)
+    call mbSetCellTagVals(mbfid, 'So_fswpen_ao', fswpen, nloc, member=lmem)
+
+    enddo  ! ensemble members
 
 #ifdef MOABDEBUG
         ! debug out file

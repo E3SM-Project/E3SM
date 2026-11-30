@@ -27,6 +27,7 @@ module seq_hist_mod
   use seq_io_mod        ! lower level io routines
 
   use seq_comm_mct     , only: seq_comm_getdata=>seq_comm_setptrs
+  use seq_comm_mct, only: nens   ! ensemble width (guard)
   use seq_comm_mct,      only: seq_comm_setnthreads, seq_comm_iamin
   use seq_comm_mct,      only: CPLID, GLOID, logunit, loglevel
   use seq_comm_mct,      only: num_inst_atm, num_inst_lnd, num_inst_ocn
@@ -197,6 +198,9 @@ contains
     !----------------------------------------------------------------------------
     ! get required infodata
     !----------------------------------------------------------------------------
+    ! ensemble guard: coupler history / restart are not ensemble aware yet (phase 3)
+    if (nens > 1) call shr_sys_abort('(seq_hist_write) MOAB driver ensembles (NINST>1): coupler '// &
+         'history/restart not supported yet; use HIST_OPTION=never, REST_OPTION=never, startup runs')
     iamin_CPLID  = seq_comm_iamin(CPLID)
 
     call seq_comm_getdata(GLOID,mpicom=mpicom_GLOID,nthreads=nthreads_GLOID)
@@ -512,6 +516,9 @@ contains
     !----------------------------------------------------------------------------
     ! get required infodata
     !----------------------------------------------------------------------------
+    ! ensemble guard: coupler history / restart are not ensemble aware yet (phase 3)
+    if (nens > 1) call shr_sys_abort('(seq_hist_writeavg) MOAB driver ensembles (NINST>1): coupler '// &
+         'history/restart not supported yet; use HIST_OPTION=never, REST_OPTION=never, startup runs')
     iamin_CPLID  = seq_comm_iamin(CPLID)
     call seq_comm_getdata(GLOID, &
          mpicom=mpicom_GLOID, nthreads=nthreads_GLOID)
@@ -1313,6 +1320,9 @@ contains
     !----------------------------------------------------------------------------
     ! get required infodata
     !----------------------------------------------------------------------------
+    ! ensemble guard: coupler history / restart are not ensemble aware yet (phase 3)
+    if (nens > 1) call shr_sys_abort('(seq_hist_writeaux) MOAB driver ensembles (NINST>1): coupler '// &
+         'history/restart not supported yet; use HIST_OPTION=never, REST_OPTION=never, startup runs')
     iamin_CPLID  = seq_comm_iamin(CPLID)
 
     call seq_comm_getdata(GLOID, &

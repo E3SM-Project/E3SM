@@ -6,6 +6,7 @@ module prep_lnd_mod
   use shr_kind_mod    , only: cl => SHR_KIND_CL
   use shr_kind_mod    , only: cxx => SHR_KIND_CXX
   use shr_sys_mod     , only: shr_sys_abort, shr_sys_flush
+  use shr_moab_mod, only: mbInstLoop  ! ensemble: one mapping pass covers all members
   use seq_comm_mct    , only: num_inst_atm, num_inst_rof, num_inst_glc
   use seq_comm_mct    , only: num_inst_lnd, num_inst_frc
   use seq_comm_mct    , only: CPLID, LNDID, logunit
@@ -935,7 +936,7 @@ contains
     !---------------------------------------------------------------
 
     call t_drvstartf (trim(timer),barrier=mpicom_CPLID)
-    do eai = 1,num_inst_atm
+    do eai = 1,mbInstLoop(num_inst_atm)  ! MOAB maps every member at once
        a2x_ax => component_get_c2x_cx(atm(eai))
        call seq_map_map(mapper_Fa2l, a2x_ax, a2x_lx(eai), norm=.true.)
     enddo
@@ -963,7 +964,7 @@ contains
     !---------------------------------------------------------------
 
     call t_drvstartf (trim(timer),barrier=mpicom_CPLID)
-    do eri = 1,num_inst_rof
+    do eri = 1,mbInstLoop(num_inst_rof)  ! MOAB maps every member at once
        r2x_rx => component_get_c2x_cx(rof(eri))
 
        ! Note that one of these fields (a volr field) is remapped from rof -> lnd in
@@ -1003,7 +1004,7 @@ contains
     !---------------------------------------------------------------
 
     call t_drvstartf (trim(timer),barrier=mpicom_CPLID)
-    do egi = 1,num_inst_glc
+    do egi = 1,mbInstLoop(num_inst_glc)  ! MOAB maps every member at once
        g2x_gx => component_get_c2x_cx(glc(egi))
 
        ! Map fields that are NOT separated by elevation class on the land grid

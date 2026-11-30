@@ -18,6 +18,8 @@ module component_mod
   use shr_reprosum_mod, only: shr_reprosum_setopts
   use seq_comm_mct,     only: GLOID, CPLID, logunit
   use seq_comm_mct,     only: seq_comm_iamin, seq_comm_namelen, num_inst_frc
+  use seq_comm_mct,     only: nens            ! ensemble width of the coupler tags
+  use shr_moab_mod,     only: mbFillMembers   ! ensemble: mod-pairing fill of coupler tag members
   use seq_comm_mct,     only: seq_comm_suffix, seq_comm_name, seq_comm_setnthreads
   use seq_comm_mct,     only: seq_comm_getinfo => seq_comm_setptrs
   use seq_infodata_mod, only: seq_infodata_putData, seq_infodata_GetData
@@ -726,6 +728,9 @@ subroutine component_init_areacor_moab (comp, samegrid, mbccid, mbcxid, seq_flds
       call component_exch_moab(comp(eci), mbccid, mbcxid, 'c2x', seq_flds_c2x_fields, context_exch='aftareacor')
    endif
    enddo
+
+   ! ensemble: members beyond this component's instances by mod pairing (see component_exch_moab_all)
+   if (size(comp) < nens .and. mbcxid >= 0) call mbFillMembers(mbcxid, seq_flds_c2x_fields, size(comp))
 
   end subroutine component_init_areacor_moab
   !===============================================================================
