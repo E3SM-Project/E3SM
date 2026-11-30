@@ -406,7 +406,11 @@ void velocity_solver_prune_unanchored(int const* verticesMask_in_F, int const* c
         anchored = true;
         break;
       }
-      if (dirichletCellsMask_in_F[(nLayers + 1) * iCell] != 0) {
+      // velocity_solver_compute_2d_grid sets a Dirichlet node at every level where the mask is set
+      bool isDirichlet = false;
+      for (int il = 0; il < nLayers + 1; il++)
+        isDirichlet = isDirichlet || (dirichletCellsMask_in_F[(nLayers + 1) * iCell + il] != 0);
+      if (isDirichlet) {
         anchored = true;
         break;
       }
