@@ -51,6 +51,10 @@ double thermal_thickness_limit; //[km]
 const double minBeta = 1e-5;
 double rho_ice;
 double rho_ocean;
+// pruneStaleCell[iCell]: cell iCell is Albany-active in the mask but no longer solid in the current geometry, as found
+// by the last call of velocity_solver_prune_unanchored (empty if it has not been called).  A boundary edge of the FE
+// grid touching such a cell is a calving-front (ice-margin) edge; see velocity_solver_compute_2d_grid.
+std::vector<char> pruneStaleCell;
 //unsigned char dynamic_ice_bit_value;
 //unsigned char ice_present_bit_value;
 int dynamic_ice_bit_value;
@@ -401,6 +405,7 @@ void velocity_solver_prune_unanchored(int const* verticesMask_in_F, int const* c
     // grounded exactly as in li_calculate_mask, where ice at flotation counts as floating
     solidGrounded[iCell] = solid[iCell] && ((rho_ice / rho_ocean * H) > (seaLevel - bedTopography_F[iCell]));
   }
+  pruneStaleCell.assign(stale.begin(), stale.end());
 
   // seed: anchored triangles.  Only owned triangles are seeded; halo triangles get their owners' values in the exchange
   // below.  All three cells of an owned triangle are local (at least one is owned and the others are its edge
@@ -793,9 +798,14 @@ void velocity_solver_compute_2d_grid(int const* _verticesMask_F, int const* _cel
       int fCell0 = cellsOnEdge_F[2 * fEdge] - 1;
       int fCell1 = cellsOnEdge_F[2 * fEdge + 1] - 1;
       assert((fCell0<nCells_F) && (fCell1<nCells_F));
-      bool isCell0OnMargin = !(cellsMask_F[fCell0] & dynamic_ice_bit_value) &&
+      // A cell that is still Albany-active but has (nearly) melted out (stale, see velocity_solver_prune_unanchored)
+      // also puts a boundary edge on the margin: such edges appear when pruning removes the triangles beyond them,
+      // e.g. in RK intermediate stages, where the masks are held at their start-of-step values.
+      bool isCell0Stale = !pruneStaleCell.empty() && pruneStaleCell[fCell0];
+      bool isCell1Stale = !pruneStaleCell.empty() && pruneStaleCell[fCell1];
+      bool isCell0OnMargin = (!(cellsMask_F[fCell0] & dynamic_ice_bit_value) || isCell0Stale) &&
           (dirichletCellsMask_F[(nLayers+1)*fCell0] == 0);
-      bool isCell1OnMargin = !(cellsMask_F[fCell1] & dynamic_ice_bit_value) &&
+      bool isCell1OnMargin = (!(cellsMask_F[fCell1] & dynamic_ice_bit_value) || isCell1Stale) &&
           (dirichletCellsMask_F[(nLayers+1)*fCell1] == 0);
       if(isCell0OnMargin || isCell1OnMargin)
         iceMarginEdgesLIds.push_back(index);
