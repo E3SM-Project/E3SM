@@ -90,7 +90,9 @@ TEST_CASE("mam_wetscav_zm_transport_gas_mass_conservation",
   }
 
   // Entrainment/detrainment rates [1/s] consistent with the flux profiles
-  // (ZM convention: mu(k) is at the top interface of layer k).
+  // ZM convention: mu(k), md(k) are at the top interface of layer k, and
+  //   mu(k) = mu(k+1) + (eu(k) - du(k)) * dp(k)   (updraft, flows up)
+  //   md(k+1) = md(k) - ed(k) * dp(k)              (downdraft, md <= 0)
   for(int k = 0; k < nlev; ++k) {
     const int kp1      = std::min(nlev - 1, k + 1);
     const Real dp_mb   = pdel_h(k) / ZMF::ZMC::mb_to_pa;
@@ -98,7 +100,7 @@ TEST_CASE("mam_wetscav_zm_transport_gas_mass_conservation",
     const Real dmd     = (mflx_dn_h(0, k) - (k + 1 < nlev ? mflx_dn_h(0, kp1) : 0)) * kgm2s_to_mb;
     entr_up_h(0, k) = std::max(Real(0), dmu) / dp_mb;
     detr_up_h(0, k) = std::max(Real(0), -dmu) / dp_mb;
-    entr_dn_h(0, k) = std::max(Real(0), -dmd) / dp_mb;
+    entr_dn_h(0, k) = std::max(Real(0), dmd) / dp_mb;
   }
 
   // ---------------------------------------------------------------------
@@ -232,6 +234,9 @@ TEST_CASE("mam_wetscav_zm_transport_gas_mass_conservation",
   for(int g = 0; g < ngas; ++g) {
     Real M0_dry = 0, M1_dry = 0, M0_moist = 0, M1_moist = 0, max_change = 0;
     for(int k = 0; k < nlev; ++k) {
+      // No level may hit the zero clip in zm_tracer_transport_column, since
+      // clipping adds mass and would hide (or fake) a conservation error.
+      REQUIRE(q_after_h(g, k) > 0);
       M0_dry   += q_before_h(g, k) * pdel_dry_h(k) / gravit;
       M1_dry   += q_after_h(g, k)  * pdel_dry_h(k) / gravit;
       M0_moist += q_before_h(g, k) * pdel_h(k) / gravit;
