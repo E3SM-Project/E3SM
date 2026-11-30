@@ -34,6 +34,7 @@ void Functions<S,D>::zm_transport_tracer(
   const Int& kbm,                         // Highest bottom level for any column
   const uview_2d<const Real>& fracis,     // fraction of tracer that is insoluble
   const uview_1d<const Real>& dpdry,      // delta pressure between interfaces
+  const bool& is_dry,                     // true: tracers are dry mixing ratios
   const Real& dt,                         // model time increment)
   // Outputs
   const uview_2d<Real>& dqdt)             // output tendency array
@@ -62,10 +63,12 @@ void Functions<S,D>::zm_transport_tracer(
   Kokkos::parallel_for(Kokkos::TeamVectorRange(team, 1, ncnst), [&] (const Int& m) {
     if (!doconvtran(m)) return;
 
-    // Initialize temporary arrays (always use moist formulation)
+    // Initialize temporary arrays. Tracers given as dry mixing ratios use the
+    // dry layer thickness and rescaled entrainment/detrainment rates
+    // (EAM: cnst_get_type_byind(m) == 'dry'); otherwise use the moist
+    // formulation.
     for (Int k = 0; k < pver; ++k) {
-      // if (cnst_get_type_byind(m).eq.'dry') then
-      if (false) { // dry, assume false for now
+      if (is_dry) {
         const Real ratio = dp(k)/dpdry(k);
         dptmp(m, k) = dpdry(k);
         dutmp(m, k) = du(k) * ratio;
