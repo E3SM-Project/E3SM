@@ -188,9 +188,12 @@ private:
   // zm_tracer_transport: transport gases (and aerosols when convproc_do_aer is
   // false) through the ZM plume after aero_model_wetdep.
   bool zm_tracer_transport_ = false;
+  // zm_tracer_transport_is_dry: use ZM's dry formulation (MAM tracers are
+  // dry mixing ratios); false selects the moist formulation
+  bool zm_tracer_transport_is_dry_ = true;
 
   // Per-column scratch for the transport call, carved from the MAM buffer:
-  //   [ q (nlev*pcnst) | dqdt (nlev*pcnst) | mu (nlev) | md (nlev) | dp (nlev) ]
+  //   [ q (nlev*pcnst) | dqdt (nlev*pcnst) | mu | md | dp | dpdry ] (last 4: nlev)
   view_2d zm_transport_work_;
   // Length (in Reals) of the per-column scratch above; 0 without ZM
   int get_zm_transport_work_len() const;
@@ -216,6 +219,7 @@ public:
     view_2d work;                       // per-column scratch
     ZMF::WorkspaceManager wsm;          // workspace for zm_transport_tracer
     ZMF::ZmRuntimeOpt runtime_opt;      // ZM options (zm_microp)
+    bool is_dry = true;                 // zm_tracer_transport_is_dry_
     int ktm = 0;                        // min cloud top over active columns
     int kbm = 0;                        // min cloud base over active columns
   };
@@ -234,7 +238,8 @@ public:
   static int zm_tracer_transport_work_len(const int nlev);
 
   // Device (whole team): ZM tracer transport for column icol, applied in
-  // place to the MAM dry state in progs
+  // place to the MAM dry state in progs. p_del and p_del_dry are the moist
+  // and dry pseudo densities; zm.is_dry selects the ZM formulation.
   KOKKOS_INLINE_FUNCTION
   static void zm_tracer_transport_column(const ThreadTeam &team,
                                          const ZmTransportInputs &zm,
@@ -242,7 +247,8 @@ public:
                                          const Real dt,
                                          const mam4::Atmosphere &atm,
                                          const mam4::Prognostics &progs,
-                                         const const_view_2d &p_del);
+                                         const const_view_2d &p_del,
+                                         const const_view_2d &p_del_dry);
 
 private:
   // doconvtran(m): true if constituent m is transported by ZM
