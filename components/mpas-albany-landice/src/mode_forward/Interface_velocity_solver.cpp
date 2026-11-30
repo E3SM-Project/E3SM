@@ -425,10 +425,16 @@ void velocity_solver_prune_unanchored(int const* verticesMask_in_F, int const* c
   }
   allToAll(reached, sendVerticesList_F, recvVerticesList_F);
 
-  // spread anchoring through edges (with a solid node and no stale node) shared by two dynamic triangles.  Only owned triangles are updated, and the
-  // halo is refreshed after each sweep, so that all procs agree.
-  while (true) {
-    int changed = 0;
+  // Spread anchoring through edges (with a solid node and no stale node) shared by two dynamic triangles.  The local
+  // triangle adjacency through such edges is built once; each round exhausts local reachability with a work queue
+  // (also passing through halo triangles, which only shortens the paths), then refreshes the halo from the owners.  The
+  // number of rounds is set by how many partition boundaries the paths cross, not by their length.  A triangle found
+  // reachable through local edges is reachable globally, so marking it is always right; the halo exchange may reset a
+  // halo triangle until its owner reaches it too.  The rounds stop when no proc reaches a new owned triangle.
+  std::vector<int> adjOffset(nVertices_F + 1, 0), adjList;
+  {
+    std::vector<std::pair<int, int> > links;
+    links.reserve(nEdges_F);
     for (int iEdge = 0; iEdge < nEdges_F; iEdge++) {
       int v1 = verticesOnEdge_F[2 * iEdge] - 1;
       int v2 = verticesOnEdge_F[2 * iEdge + 1] - 1;
@@ -442,19 +448,44 @@ void velocity_solver_prune_unanchored(int const* verticesMask_in_F, int const* c
         continue;
       if (!(solid[c1] || solid[c2]) || stale[c1] || stale[c2])
         continue;
-      if (reached[v1] && !reached[v2] && (v2 < nVerticesSolve_F)) {
-        reached[v2] = 1;
-        changed = 1;
-      } else if (reached[v2] && !reached[v1] && (v1 < nVerticesSolve_F)) {
-        reached[v1] = 1;
-        changed = 1;
+      links.push_back(std::make_pair(v1, v2));
+      adjOffset[v1 + 1]++;
+      adjOffset[v2 + 1]++;
+    }
+    for (int i = 0; i < nVertices_F; i++)
+      adjOffset[i + 1] += adjOffset[i];
+    adjList.resize(adjOffset[nVertices_F]);
+    std::vector<int> fill(adjOffset.begin(), adjOffset.end() - 1);
+    for (size_t l = 0; l < links.size(); l++) {
+      adjList[fill[links[l].first]++] = links[l].second;
+      adjList[fill[links[l].second]++] = links[l].first;
+    }
+  }
+  std::vector<int> queue;
+  queue.reserve(nVertices_F);
+  while (true) {
+    int changed = 0;
+    queue.clear();
+    for (int i = 0; i < nVertices_F; i++)
+      if (reached[i])
+        queue.push_back(i);
+    for (size_t q = 0; q < queue.size(); q++) {
+      int v = queue[q];
+      for (int a = adjOffset[v]; a < adjOffset[v + 1]; a++) {
+        int w = adjList[a];
+        if (!reached[w]) {
+          reached[w] = 1;
+          queue.push_back(w);
+          if (w < nVerticesSolve_F)
+            changed = 1;
+        }
       }
     }
+    allToAll(reached, sendVerticesList_F, recvVerticesList_F);
     int globalChanged;
     MPI_Allreduce(&changed, &globalChanged, 1, MPI_INT, MPI_MAX, comm);
     if (!globalChanged)
       break;
-    allToAll(reached, sendVerticesList_F, recvVerticesList_F);
   }
 
   // Closure: also keep any triangle all of whose nodes already belong to a reached triangle.  The edge rule above
