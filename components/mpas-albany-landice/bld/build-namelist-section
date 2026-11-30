@@ -6,6 +6,7 @@ if ($MALI_USE_ALBANY eq 'TRUE') {
 ###################################
 
 add_default($nl, 'config_velocity_solver', 'mali_use_albany'=>"$MALI_USE_ALBANY");
+add_default($nl, 'config_fem_prune_unanchored_ice');
 add_default($nl, 'config_sia_tangent_slope_calculation');
 add_default($nl, 'config_flowParamA_calculation');
 add_default($nl, 'config_do_velocity_reconstruction_for_external_dycore');
