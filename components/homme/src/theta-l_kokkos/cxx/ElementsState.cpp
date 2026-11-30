@@ -5,6 +5,7 @@
  *******************************************************************************/
 
 #include "ElementsState.hpp"
+#include <cstdlib>
 #include "ElementOps.hpp"
 #include "EquationOfState.hpp"
 #include "utilities/SubviewUtils.hpp"
@@ -489,12 +490,15 @@ void check_print_abort_on_bad_elems (const std::string& label, const int tlvl,
 
 HashType ElementsState::hash (const int tl) const {
   HashType accum = 0;
-  Homme::hash(tl, m_v,         NUM_PHYSICAL_LEV, accum);
-  Homme::hash(tl, m_w_i,       NUM_PHYSICAL_LEV, accum);
-  Homme::hash(tl, m_vtheta_dp, NUM_PHYSICAL_LEV, accum);
-  Homme::hash(tl, m_phinh_i,   NUM_PHYSICAL_LEV, accum);
-  Homme::hash(tl, m_dp3d,      NUM_PHYSICAL_LEV, accum);
-  Homme::hash(tl, m_ps_v,                        accum);
+  // TEMP debug (do not merge): select which views get hashed via env var DBG_HASH_VIEWS (bitmask, default all)
+  int mask = 0x3f;
+  if (const char* e = std::getenv("DBG_HASH_VIEWS")) mask = static_cast<int>(std::strtol(e, nullptr, 0));
+  if (mask & 0x01) Homme::hash(tl, m_v,         NUM_PHYSICAL_LEV, accum);
+  if (mask & 0x02) Homme::hash(tl, m_w_i,       NUM_PHYSICAL_LEV, accum);
+  if (mask & 0x04) Homme::hash(tl, m_vtheta_dp, NUM_PHYSICAL_LEV, accum);
+  if (mask & 0x08) Homme::hash(tl, m_phinh_i,   NUM_PHYSICAL_LEV, accum);
+  if (mask & 0x10) Homme::hash(tl, m_dp3d,      NUM_PHYSICAL_LEV, accum);
+  if (mask & 0x20) Homme::hash(tl, m_ps_v,                        accum);
   return accum;
 }
 

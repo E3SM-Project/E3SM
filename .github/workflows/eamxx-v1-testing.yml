@@ -71,10 +71,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {runner: cuda, name: ERS_Ln5.ne4pg2_ne4pg2.F2010-SCREAMv1.ghci_gnu-cuda.eamxx-internal_diagnostics_level--eamxx-dbg_hashmode11}
-          - {runner: cuda, name: ERS_Ln5.ne4pg2_ne4pg2.F2010-SCREAMv1.ghci_gnu-cuda.eamxx-internal_diagnostics_level--eamxx-dbg_hashmode10}
-          - {runner: cuda, name: ERS_Ln5.ne4pg2_ne4pg2.F2010-SCREAMv1.ghci_gnu-cuda.eamxx-internal_diagnostics_level--eamxx-dbg_hashmode8}
-          - {runner: cuda, name: ERS_Ln5.ne4pg2_ne4pg2.F2010-SCREAMv1.ghci_gnu-cuda.eamxx-internal_diagnostics_level--eamxx-dbg_hashmode9}
+          - {runner: cuda, name: ERS_Ln5.ne4pg2_ne4pg2.F2010-SCREAMv1.ghci_gnu-cuda.eamxx-internal_diagnostics_level}
     name: ${{ matrix.name }}
     steps:
       - name: Check out the repository
@@ -88,7 +85,40 @@ jobs:
       - name: Run test
         id: run-tests
         run: |
+          # TEMP debug (do not merge): build once, then re-run the model with different DBG_HASH_* settings
+          set +e
           ./cime/scripts/create_test ${{ matrix.name }} ${{ env.flags }} --wait
+          echo "create_test rc=$?"
+          CASE=$(ls -d /tmp/${{ matrix.name }}.C.* | head -1)
+          echo "CASE=$CASE"
+          cd "$CASE"
+          run_variant () {
+            local label="$1"; shift
+            ./xmlchange CONTINUE_RUN=FALSE,RESUBMIT=0 >/dev/null 2>&1
+            rm -f run/e3sm.log.* run/rpointer.*
+            env "$@" ./case.submit --skip-preview-namelist --no-batch > /tmp/dbg_variant.out 2>&1
+            local rc=$?
+            local log=$(ls -t run/e3sm.log.* 2>/dev/null | head -1)
+            local sig=none
+            if [ -n "$log" ] && zcat -f "$log" | grep -aq "illegal linear times"; then sig=CRASH_illegal_linear_times; fi
+            if [ -z "$log" ]; then sig=no_e3sm_log; fi
+            local rs=$(grep -a " RUN$" TestStatus | head -1)
+            echo "RESULT | $label | env: $* | submit_rc=$rc | signature=$sig | $rs"
+          }
+          run_variant default        DBG_X=1
+          run_variant no_hash        DBG_HASH_VIEWS=0 DBG_HASH_TLS=0 DBG_HASH_TR=0
+          run_variant es_only        DBG_HASH_TR=0
+          run_variant tracers_only   DBG_HASH_VIEWS=0
+          run_variant view_v         DBG_HASH_TR=0 DBG_HASH_VIEWS=0x01
+          run_variant view_w_i       DBG_HASH_TR=0 DBG_HASH_VIEWS=0x02
+          run_variant view_vtheta_dp DBG_HASH_TR=0 DBG_HASH_VIEWS=0x04
+          run_variant view_phinh_i   DBG_HASH_TR=0 DBG_HASH_VIEWS=0x08
+          run_variant view_dp3d      DBG_HASH_TR=0 DBG_HASH_VIEWS=0x10
+          run_variant view_ps_v      DBG_HASH_TR=0 DBG_HASH_VIEWS=0x20
+          run_variant tl_nm1         DBG_HASH_TR=0 DBG_HASH_TLS=1
+          run_variant tl_n0          DBG_HASH_TR=0 DBG_HASH_TLS=2
+          run_variant tl_np1         DBG_HASH_TR=0 DBG_HASH_TLS=4
+          exit 0
       - name: Print TestStatus.log
         if: ${{ always() && steps.run-tests.outcome == 'failure' }}
         run: |

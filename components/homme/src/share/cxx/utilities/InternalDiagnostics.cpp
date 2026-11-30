@@ -14,10 +14,17 @@
 #include "mpi/Comm.hpp"
 
 #include <cinttypes>
+#include <cstdlib>
 
 namespace Homme {
 
 namespace {
+// TEMP debug (do not merge)
+int dbg_mask (const char* name, const int dflt) {
+  const char* e = std::getenv(name);
+  return e ? static_cast<int>(std::strtol(e, nullptr, 0)) : dflt;
+}
+
 void reduce_hash (void* invec, void* inoutvec, int* len, MPI_Datatype* /* datatype */) {
   const int n = *len;
   const auto* s = reinterpret_cast<const HashType*>(invec);
@@ -47,13 +54,16 @@ void print_global_state_hash (const std::string& label) {
   const auto& comm = c.get<Comm>();
   HashType accum[NUM_TIME_LEVELS + Q_NUM_TIME_LEVELS] = {0};
 #if !(defined(DBG_HASH_MODE) && DBG_HASH_MODE==9)
-  hash(es.hash(tl.nm1), accum[0]);
-  hash(es.hash(tl.n0 ), accum[1]);
-  hash(es.hash(tl.np1), accum[2]);
+  { const int tls = dbg_mask("DBG_HASH_TLS", 7);
+    if (tls & 1) hash(es.hash(tl.nm1), accum[0]);
+    if (tls & 2) hash(es.hash(tl.n0 ), accum[1]);
+    if (tls & 4) hash(es.hash(tl.np1), accum[2]); }
 #endif
 #if !(defined(DBG_HASH_MODE) && DBG_HASH_MODE==8)
-  hash(tr.hash(tl.n0_qdp ), accum[3]);
-  hash(tr.hash(tl.np1_qdp), accum[4]);
+  if (dbg_mask("DBG_HASH_TR", 1)) {
+    hash(tr.hash(tl.n0_qdp ), accum[3]);
+    hash(tr.hash(tl.np1_qdp), accum[4]);
+  }
 #endif
 #if defined(DBG_HASH_MODE) && DBG_HASH_MODE==5
   return; // TEMP debug: local hashes only, no MPI reduce / print
