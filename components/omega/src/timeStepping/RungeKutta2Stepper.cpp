@@ -69,6 +69,7 @@ void RungeKutta2Stepper::doStep(OceanState *State,   // model state
 
    // q^{n+1} = q^{n} + dt*R_q^{n+0.5}
    updateStateByTend(State, NextLevel, State, CurLevel, TimeStep);
+   prescribeState(State, NextLevel, State, CurLevel, SimTime + TimeStep);
    updateTracersByTend(NextTracerArray, CurTracerArray, State, NextLevel, State,
                        CurLevel, TimeStep);
 
