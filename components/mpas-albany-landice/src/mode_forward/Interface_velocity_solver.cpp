@@ -389,7 +389,8 @@ void velocity_solver_prune_unanchored(int const* verticesMask_in_F, int const* c
   for (int iCell = 0; iCell < nCells_F; iCell++) {
     const double H = thickness_F[iCell];
     solid[iCell] = (cellsMask_in_F[iCell] & ice_present_bit_value) && (H > dynamicThickness);
-    solidGrounded[iCell] = solid[iCell] && (rho_ice * H >= rho_ocean * (seaLevel - bedTopography_F[iCell]));
+    // grounded exactly as in li_calculate_mask, where ice at flotation counts as floating
+    solidGrounded[iCell] = solid[iCell] && ((rho_ice / rho_ocean * H) > (seaLevel - bedTopography_F[iCell]));
   }
 
   // seed: anchored triangles
