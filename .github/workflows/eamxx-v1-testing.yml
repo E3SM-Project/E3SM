@@ -92,7 +92,7 @@ jobs:
           CASE=$(ls -d /tmp/${{ matrix.name }}.C.* | head -1)
           echo "CASE=$CASE"
           cd "$CASE"
-          run_variant () DBG_CUDA_ERR=1 {
+          run_variant () {
             local label="$1"; shift
             ./xmlchange CONTINUE_RUN=FALSE,RESUBMIT=0 >/dev/null 2>&1
             rm -f run/e3sm.log.* run/cpl.log.* run/atm.log.* run/rpointer.*
