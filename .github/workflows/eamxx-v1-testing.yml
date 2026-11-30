@@ -105,19 +105,16 @@ jobs:
             local rs=$(grep -a " RUN$" TestStatus | head -1)
             echo "RESULT | $label | env: $* | submit_rc=$rc | signature=$sig | $rs"
           }
-          run_variant default        DBG_X=1
-          run_variant no_hash        DBG_HASH_VIEWS=0 DBG_HASH_TLS=0 DBG_HASH_TR=0
-          run_variant es_only        DBG_HASH_TR=0
-          run_variant tracers_only   DBG_HASH_VIEWS=0
-          run_variant view_v         DBG_HASH_TR=0 DBG_HASH_VIEWS=0x01
-          run_variant view_w_i       DBG_HASH_TR=0 DBG_HASH_VIEWS=0x02
-          run_variant view_vtheta_dp DBG_HASH_TR=0 DBG_HASH_VIEWS=0x04
-          run_variant view_phinh_i   DBG_HASH_TR=0 DBG_HASH_VIEWS=0x08
-          run_variant view_dp3d      DBG_HASH_TR=0 DBG_HASH_VIEWS=0x10
-          run_variant view_ps_v      DBG_HASH_TR=0 DBG_HASH_VIEWS=0x20
-          run_variant tl_nm1         DBG_HASH_TR=0 DBG_HASH_TLS=1
-          run_variant tl_n0          DBG_HASH_TR=0 DBG_HASH_TLS=2
-          run_variant tl_np1         DBG_HASH_TR=0 DBG_HASH_TLS=4
+          run_variant ps_only_impl0  DBG_HASH_TR=0 DBG_HASH_VIEWS=0x20 DBG_PS_IMPL=0
+          run_variant ps_only_impl1  DBG_HASH_TR=0 DBG_HASH_VIEWS=0x20 DBG_PS_IMPL=1
+          run_variant ps_only_impl2  DBG_HASH_TR=0 DBG_HASH_VIEWS=0x20 DBG_PS_IMPL=2
+          run_variant ps_only_impl3  DBG_HASH_TR=0 DBG_HASH_VIEWS=0x20 DBG_PS_IMPL=3
+          run_variant ps_only_impl4  DBG_HASH_TR=0 DBG_HASH_VIEWS=0x20 DBG_PS_IMPL=4
+          run_variant full_impl0     DBG_PS_IMPL=0
+          run_variant full_impl1     DBG_PS_IMPL=1
+          run_variant full_impl2     DBG_PS_IMPL=2
+          run_variant full_impl3     DBG_PS_IMPL=3
+          run_variant full_impl4     DBG_PS_IMPL=4
           exit 0
       - name: Print TestStatus.log
         if: ${{ always() && steps.run-tests.outcome == 'failure' }}

@@ -6,6 +6,8 @@
 
 #include "Hash.hpp"
 
+#include <cstdlib>
+
 #if defined(DBG_HASH_MODE) && DBG_HASH_MODE==4
 #define DBG_ACCUM_INIT = 0
 #else
@@ -85,15 +87,53 @@ void hash (const ExecViewManaged<Scalar*****>& v, int n4,
 
 void hash (const int tl, const ExecViewManaged<Real****>& v,
            HashType& accum_out) {
-  HashType accum DBG_ACCUM_INIT;
-  dbg_parallel_reduce(
-    MDRangePolicy<ExecSpace, 4>(
-      {0, tl, 0, 0},
-      {v.extent_int(0), tl+1, v.extent_int(2), v.extent_int(3)}),
-    KOKKOS_LAMBDA(int i0, int i1, int i2, int i3, HashType& accum) {
-      Homme::hash(v(i0,i1,i2,i3), accum);
-    }, accum);
-  DBG_FENCE
+  // TEMP debug (do not merge): DBG_PS_IMPL selects the implementation (0 = original)
+  int impl = 0;
+  if (const char* e = std::getenv("DBG_PS_IMPL")) impl = std::atoi(e);
+  const int n0 = v.extent_int(0), n2 = v.extent_int(2), n3 = v.extent_int(3);
+  HashType accum = 0;
+  if (impl == 1) {
+    // flattened 1d range (as in EAMxx)
+    dbg_parallel_reduce(
+      Kokkos::RangePolicy<ExecSpace>(0, n0*n2*n3),
+      KOKKOS_LAMBDA(const int idx, HashType& accum) {
+        const int i3 = idx % n3;
+        const int r  = idx / n3;
+        const int i2 = r % n2;
+        const int i0 = r / n2;
+        Homme::hash(v(i0,tl,i2,i3), accum);
+      }, accum);
+  } else if (impl == 2) {
+    // rank-3 md range, time level fixed
+    dbg_parallel_reduce(
+      MDRangePolicy<ExecSpace, 3>({0, 0, 0}, {n0, n2, n3}),
+      KOKKOS_LAMBDA(int i0, int i2, int i3, HashType& accum) {
+        Homme::hash(v(i0,tl,i2,i3), accum);
+      }, accum);
+  } else if (impl == 3) {
+    // rank-4 md range with explicit tile
+    dbg_parallel_reduce(
+      MDRangePolicy<ExecSpace, 4>({0, tl, 0, 0}, {n0, tl+1, n2, n3}, {1, 1, 4, 4}),
+      KOKKOS_LAMBDA(int i0, int i1, int i2, int i3, HashType& accum) {
+        Homme::hash(v(i0,i1,i2,i3), accum);
+      }, accum);
+  } else if (impl == 4) {
+    // no kernel: copy to host and hash there
+    auto h = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), v);
+    for (int i0 = 0; i0 < n0; ++i0)
+      for (int i2 = 0; i2 < n2; ++i2)
+        for (int i3 = 0; i3 < n3; ++i3)
+          Homme::hash(h(i0,tl,i2,i3), accum);
+  } else {
+    // original
+    dbg_parallel_reduce(
+      MDRangePolicy<ExecSpace, 4>(
+        {0, tl, 0, 0},
+        {v.extent_int(0), tl+1, v.extent_int(2), v.extent_int(3)}),
+      KOKKOS_LAMBDA(int i0, int i1, int i2, int i3, HashType& accum) {
+        Homme::hash(v(i0,i1,i2,i3), accum);
+      }, accum);
+  }
   hash(accum, accum_out);
 }
 
