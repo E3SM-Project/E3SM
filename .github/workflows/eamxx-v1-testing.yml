@@ -123,8 +123,12 @@ jobs:
               local label="$1"; local tool="$2"; shift; shift
               rm -f /tmp/san_${label}.*
               ( cd run && env "$@" timeout 1500 mpirun --bind-to core -np 2 "$SAN" --tool "$tool" --print-limit 25 \
-                  --log-file "/tmp/san_${label}.%q{OMPI_COMM_WORLD_RANK}.txt" "$EXE" > "/tmp/san_${label}.out" 2>&1 )
-              echo "SAN | $label | tool=$tool | env: $* | rc=$?"
+                  --log-file "/tmp/san_${label}.%p.txt" "$EXE" > "/tmp/san_${label}.out" 2>&1 )
+              local src=$?
+              echo "SAN | $label | tool=$tool | env: $* | rc=$src"
+              echo "   --- model/launcher output (first 25 lines):"
+              head -25 "/tmp/san_${label}.out" | cut -c1-220 | sed 's/^/   OUT: /'
+              ls -la /tmp/san_${label}.* 2>/dev/null | sed 's/^/   FILE: /' 
               for f in /tmp/san_${label}.*.txt; do
                 echo "   --- $f"
                 grep -aE "ERROR SUMMARY|Invalid|Race|Hazard|Barrier|Uninitialized|Illegal|out of bounds|Address|Saved host|Kokkos|Hash|hash|Error" "$f" | head -30 | sed 's/^/   /'
