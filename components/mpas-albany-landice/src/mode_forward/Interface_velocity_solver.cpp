@@ -375,8 +375,9 @@ void velocity_solver_finalize() {
 // rotate about it with no strain and no velocity at that node.  Anchoring
 // then spreads through edges shared by two dynamic triangles, but only edges whose two nodes are solid, so that a path
 // through (nearly) melted-out cells does not count.  "Solid" uses the current geometry, not the masks: thickness
-// greater than the dynamic thickness; "grounded" is the flotation test on the current thickness and bed.  Triangles
-// never reached are not anchored.  This is evaluated before the FE grid is built, so the caller can rebuild the grid
+// greater than the dynamic thickness; "grounded" is the flotation test on the current thickness and bed.  Finally, a
+// triangle all of whose nodes belong to a reached triangle is kept too (e.g. a margin triangle with two ice-free
+// extension nodes, which no solid edge reaches).  Triangles still not reached are not anchored.  This is evaluated before the FE grid is built, so the caller can rebuild the grid
 // whenever the result changes; cells left with no FE triangle get zero velocity (see mapVerticesToCells).
 void velocity_solver_prune_unanchored(int const* verticesMask_in_F, int const* cellsMask_in_F,
     int const* dirichletCellsMask_in_F, double const* thickness_F, double const* bedTopography_F,
@@ -449,6 +450,40 @@ void velocity_solver_prune_unanchored(int const* verticesMask_in_F, int const* c
       break;
     allToAll(reached, sendVerticesList_F, recvVerticesList_F);
   }
+
+  // Closure: also keep any triangle all of whose nodes already belong to a reached triangle.  The edge rule above
+  // cannot reach a triangle whose edges all touch a non-solid node, such as the outermost triangle at a margin with one
+  // ice node and two ice-free extension nodes (e.g. G1-E0-E1 between G0-G1-E0 and G1-G2-E1).  Those triangles are part
+  // of the normal FE boundary, where the extension geometry and the calving-front condition apply.  This adds no new
+  // node to the retained mesh, so it cannot bring back detached ice, a hinge, or a region beyond a thin neck, and one
+  // pass is enough.
+  std::vector<int> inMesh(nCells_F, 0);
+  for (int i = 0; i < nVertices_F; i++) {
+    if (!reached[i] || !(verticesMask_in_F[i] & dynamic_ice_bit_value))
+      continue;
+    for (int k = 0; k < 3; k++) {
+      int iCell = cellsOnVertex_F[3 * i + k] - 1;
+      if ((iCell >= 0) && (iCell < nCells_F))
+        inMesh[iCell] = 1;
+    }
+  }
+  // owned cells see all their triangles locally; refresh the halo cells from their owners
+  allToAll(inMesh, sendCellsList_F, recvCellsList_F);
+  for (int i = 0; i < nVerticesSolve_F; i++) {
+    if (reached[i] || !(verticesMask_in_F[i] & dynamic_ice_bit_value))
+      continue;
+    bool allNodesInMesh = true;
+    for (int k = 0; k < 3; k++) {
+      int iCell = cellsOnVertex_F[3 * i + k] - 1;
+      if ((iCell < 0) || (iCell >= nCells_F) || !inMesh[iCell]) {
+        allNodesInMesh = false;
+        break;
+      }
+    }
+    if (allNodesInMesh)
+      reached[i] = 1;
+  }
+  allToAll(reached, sendVerticesList_F, recvVerticesList_F);
 
   // pruned mask, count, and the location of the pruned triangle with the lowest global ID (for the log)
   int numPruned = 0;
