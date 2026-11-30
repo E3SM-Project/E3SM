@@ -59,6 +59,7 @@ module seq_io_mod
   public seq_io_sec2hms
   public seq_io_read
   public seq_io_write
+  public seq_io_var_exists   ! is a variable on a (restart) file
   public seq_io_cpl_init
   ! !PUBLIC DATA MEMBERS
 
@@ -1801,5 +1802,38 @@ contains
   end subroutine seq_io_read_moab_tags
 
   !===============================================================================
+  !===============================================================================
+
+  !===============================================================================
+  ! .true. if the variable dname (with the file's version prefix, as seq_io_read uses) is
+  ! on the file. Collective over CPLID.
+  logical function seq_io_var_exists(filename, dname)
+    character(len=*), intent(in) :: filename
+    character(len=*), intent(in) :: dname
+    integer(in) :: rcode, iam, mpicom
+    type(file_desc_t) :: pioid
+    type(var_desc_t)  :: varid
+    logical :: exists
+    character(CL) :: lversion, name1
+    call seq_comm_setptrs(CPLID,iam=iam,mpicom=mpicom)
+    seq_io_var_exists = .false.
+    if (iam==0) inquire(file=trim(filename),exist=exists)
+    call shr_mpi_bcast(exists,mpicom,'seq_io_var_exists exists')
+    if (.not. exists) return
+    lversion = trim(version0)
+    rcode = pio_openfile(cpl_io_subsystem, pioid, cpl_pio_iotype, trim(filename), pio_nowrite)
+    call pio_seterrorhandling(pioid,PIO_BCAST_ERROR)
+    rcode = pio_get_att(pioid,pio_global,"file_version",lversion)
+    if (trim(lversion) == trim(version)) then
+       name1 = trim(dname)
+    else
+       name1 = trim(prefix)//trim(dname)
+    endif
+    rcode = pio_inq_varid(pioid, trim(name1), varid)
+    seq_io_var_exists = (rcode == pio_noerr)
+    call pio_seterrorhandling(pioid,PIO_INTERNAL_ERROR)
+    call pio_closefile(pioid)
+  end function seq_io_var_exists
+
   !===============================================================================
 end module seq_io_mod

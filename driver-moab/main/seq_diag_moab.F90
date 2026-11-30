@@ -44,6 +44,7 @@ module seq_diag_moab
   use shr_log_mod, only: s_logunit=>shr_log_unit
   use seq_comm_mct, only: logunit, cplid, seq_comm_setptrs, seq_comm_clean, &
        mbaxid, mblxid, mboxid, mbixid, mbrxid, mbofxid
+  use seq_comm_mct, only: nens   ! ensemble width of the coupler tags
   use shr_moab_mod, only: mbGetnCells, mbGetCellTagVals
   use seq_timemgr_mod, only : seq_timemgr_EClockGetData
   use component_type_mod, only : COMPONENT_GET_C2X_CX, COMPONENT_GET_X2C_CX, COMPONENT_TYPE
@@ -71,6 +72,10 @@ module seq_diag_moab
   public seq_diag_accum_moab
   public seq_diag_sum0_moab
   public seq_diag_print_moab
+  public seq_diag_set_member_moab   ! ensemble: switch the budgets to one member
+  public seq_diag_ens_size_moab     ! ensemble: size of the packed budgets of all members
+  public seq_diag_ens_pack_moab     ! ensemble: all members' global budgets (restart)
+  public seq_diag_ens_unpack_moab   ! ensemble: set all members' global budgets (restart)
   ! seq_diag_avect removed (not needed for MOAB)
   
   
@@ -240,6 +245,15 @@ module seq_diag_moab
   real(r8),public :: budg_dataL(f_size,c_size,p_size) ! local sum, valid on all pes
   real(r8),public :: budg_dataG(f_size,c_size,p_size) ! global sum, valid only on root pe
   real(r8),public :: budg_ns   (f_size,c_size,p_size) ! counter, valid only on root pe
+
+  ! Ensemble (nens > 1): every member keeps its own budgets. The arrays above hold the
+  ! current member (diag_member); the others are kept here and swapped in by
+  ! seq_diag_set_member_moab. The seq_diag_*_moab routines read member diag_member of the
+  ! coupler fields.
+  integer ,public :: diag_member = 1
+  real(r8), allocatable :: ens_dataL(:,:,:,:)   ! (f_size,c_size,p_size,nens)
+  real(r8), allocatable :: ens_dataG(:,:,:,:)
+  real(r8), allocatable :: ens_ns   (:,:,:,:)
 
   character(len=*),parameter :: afldname  = 'aream'
   character(len=*),parameter :: latname   = 'lat'
@@ -514,11 +528,11 @@ contains
     allocate(area_data(lSize), lat_data(lSize))
     allocate(afrac_data(lSize), lfrac_data(lSize), ofrac_data(lSize), ifrac_data(lSize))
 
-    call mbGetCellTagVals(mbaxid, afldname,  area_data,  lSize)
-    call mbGetCellTagVals(mbaxid, latname,   lat_data,   lSize)
-    call mbGetCellTagVals(mbaxid, afracname, afrac_data, lSize)
-    call mbGetCellTagVals(mbaxid, ofracname, ofrac_data, lSize)
-    call mbGetCellTagVals(mbaxid, ifracname, ifrac_data, lSize)
+    call mbGetCellTagVals(mbaxid, afldname,  area_data, lSize, member=diag_member)
+    call mbGetCellTagVals(mbaxid, latname,   lat_data, lSize, member=diag_member)
+    call mbGetCellTagVals(mbaxid, afracname, afrac_data, lSize, member=diag_member)
+    call mbGetCellTagVals(mbaxid, ofracname, ofrac_data, lSize, member=diag_member)
+    call mbGetCellTagVals(mbaxid, ifracname, ifrac_data, lSize, member=diag_member)
 
     if (first_time) then
        call seq_infodata_getData(infodata   , &
@@ -537,9 +551,9 @@ contains
     end if
 
     if (samegrid_al) then
-       call mbGetCellTagVals(mbaxid, lfracname, lfrac_data, lSize)
+       call mbGetCellTagVals(mbaxid, lfracname, lfrac_data, lSize, member=diag_member)
     else
-       call mbGetCellTagVals(mbaxid, lfrinname, lfrac_data, lSize)
+       call mbGetCellTagVals(mbaxid, lfrinname, lfrac_data, lSize, member=diag_member)
     endif
 
     !---------------------------------------------------------------------------
@@ -552,12 +566,12 @@ contains
        allocate(fld_swnet(lSize), fld_lwdn(lSize))
        allocate(fld_rainc(lSize), fld_rainl(lSize), fld_snowc(lSize), fld_snowl(lSize))
 
-       call mbGetCellTagVals(mbaxid, 'Faxa_swnet', fld_swnet, lSize)
-       call mbGetCellTagVals(mbaxid, 'Faxa_lwdn',  fld_lwdn,  lSize)
-       call mbGetCellTagVals(mbaxid, 'Faxa_rainc', fld_rainc, lSize)
-       call mbGetCellTagVals(mbaxid, 'Faxa_rainl', fld_rainl, lSize)
-       call mbGetCellTagVals(mbaxid, 'Faxa_snowc', fld_snowc, lSize)
-       call mbGetCellTagVals(mbaxid, 'Faxa_snowl', fld_snowl, lSize)
+       call mbGetCellTagVals(mbaxid, 'Faxa_swnet', fld_swnet, lSize, member=diag_member)
+       call mbGetCellTagVals(mbaxid, 'Faxa_lwdn',  fld_lwdn, lSize, member=diag_member)
+       call mbGetCellTagVals(mbaxid, 'Faxa_rainc', fld_rainc, lSize, member=diag_member)
+       call mbGetCellTagVals(mbaxid, 'Faxa_rainl', fld_rainl, lSize, member=diag_member)
+       call mbGetCellTagVals(mbaxid, 'Faxa_snowc', fld_snowc, lSize, member=diag_member)
+       call mbGetCellTagVals(mbaxid, 'Faxa_snowl', fld_snowl, lSize, member=diag_member)
 
        if (flds_wiso_atm) then
           allocate(fld_rainc_16O(lSize), fld_rainc_18O(lSize), fld_rainc_HDO(lSize))
@@ -565,18 +579,18 @@ contains
           allocate(fld_snowc_16O(lSize), fld_snowc_18O(lSize), fld_snowc_HDO(lSize))
           allocate(fld_snowl_16O(lSize), fld_snowl_18O(lSize), fld_snowl_HDO(lSize))
 
-          call mbGetCellTagVals(mbaxid, 'Faxa_rainc_16O', fld_rainc_16O, lSize)
-          call mbGetCellTagVals(mbaxid, 'Faxa_rainc_18O', fld_rainc_18O, lSize)
-          call mbGetCellTagVals(mbaxid, 'Faxa_rainc_HDO', fld_rainc_HDO, lSize)
-          call mbGetCellTagVals(mbaxid, 'Faxa_rainl_16O', fld_rainl_16O, lSize)
-          call mbGetCellTagVals(mbaxid, 'Faxa_rainl_18O', fld_rainl_18O, lSize)
-          call mbGetCellTagVals(mbaxid, 'Faxa_rainl_HDO', fld_rainl_HDO, lSize)
-          call mbGetCellTagVals(mbaxid, 'Faxa_snowc_16O', fld_snowc_16O, lSize)
-          call mbGetCellTagVals(mbaxid, 'Faxa_snowc_18O', fld_snowc_18O, lSize)
-          call mbGetCellTagVals(mbaxid, 'Faxa_snowc_HDO', fld_snowc_HDO, lSize)
-          call mbGetCellTagVals(mbaxid, 'Faxa_snowl_16O', fld_snowl_16O, lSize)
-          call mbGetCellTagVals(mbaxid, 'Faxa_snowl_18O', fld_snowl_18O, lSize)
-          call mbGetCellTagVals(mbaxid, 'Faxa_snowl_HDO', fld_snowl_HDO, lSize)
+          call mbGetCellTagVals(mbaxid, 'Faxa_rainc_16O', fld_rainc_16O, lSize, member=diag_member)
+          call mbGetCellTagVals(mbaxid, 'Faxa_rainc_18O', fld_rainc_18O, lSize, member=diag_member)
+          call mbGetCellTagVals(mbaxid, 'Faxa_rainc_HDO', fld_rainc_HDO, lSize, member=diag_member)
+          call mbGetCellTagVals(mbaxid, 'Faxa_rainl_16O', fld_rainl_16O, lSize, member=diag_member)
+          call mbGetCellTagVals(mbaxid, 'Faxa_rainl_18O', fld_rainl_18O, lSize, member=diag_member)
+          call mbGetCellTagVals(mbaxid, 'Faxa_rainl_HDO', fld_rainl_HDO, lSize, member=diag_member)
+          call mbGetCellTagVals(mbaxid, 'Faxa_snowc_16O', fld_snowc_16O, lSize, member=diag_member)
+          call mbGetCellTagVals(mbaxid, 'Faxa_snowc_18O', fld_snowc_18O, lSize, member=diag_member)
+          call mbGetCellTagVals(mbaxid, 'Faxa_snowc_HDO', fld_snowc_HDO, lSize, member=diag_member)
+          call mbGetCellTagVals(mbaxid, 'Faxa_snowl_16O', fld_snowl_16O, lSize, member=diag_member)
+          call mbGetCellTagVals(mbaxid, 'Faxa_snowl_18O', fld_snowl_18O, lSize, member=diag_member)
+          call mbGetCellTagVals(mbaxid, 'Faxa_snowl_HDO', fld_snowl_HDO, lSize, member=diag_member)
        end if
 
        do n=1,lSize
@@ -651,11 +665,11 @@ contains
 
        ! if model is not prognostic, need to make sure these fields are zero
        if (atm_prognostic) then
-          call mbGetCellTagVals(mbaxid, 'Faxx_lwup',    fld_lwup,    lSize)
-          call mbGetCellTagVals(mbaxid, 'Faxx_lat',     fld_lat,     lSize)
-          call mbGetCellTagVals(mbaxid, 'Faxx_sen',     fld_sen,     lSize)
-          call mbGetCellTagVals(mbaxid, 'Faxx_evap',    fld_evap,    lSize)
-          call mbGetCellTagVals(mbaxid, 'Faoo_h2otemp', fld_h2otemp, lSize)
+          call mbGetCellTagVals(mbaxid, 'Faxx_lwup',    fld_lwup, lSize, member=diag_member)
+          call mbGetCellTagVals(mbaxid, 'Faxx_lat',     fld_lat, lSize, member=diag_member)
+          call mbGetCellTagVals(mbaxid, 'Faxx_sen',     fld_sen, lSize, member=diag_member)
+          call mbGetCellTagVals(mbaxid, 'Faxx_evap',    fld_evap, lSize, member=diag_member)
+          call mbGetCellTagVals(mbaxid, 'Faoo_h2otemp', fld_h2otemp, lSize, member=diag_member)
        else
           fld_lwup(:)    = 0.0_r8
           fld_lat(:)     = 0.0_r8
@@ -668,9 +682,9 @@ contains
           allocate(fld_evap_16O(lSize), fld_evap_18O(lSize), fld_evap_HDO(lSize))
        ! if model is not prognostic, need to make sure these fields are zero
           if (atm_prognostic) then
-            call mbGetCellTagVals(mbaxid, 'Faxx_evap_16O', fld_evap_16O, lSize)
-            call mbGetCellTagVals(mbaxid, 'Faxx_evap_18O', fld_evap_18O, lSize)
-            call mbGetCellTagVals(mbaxid, 'Faxx_evap_HDO', fld_evap_HDO, lSize)
+            call mbGetCellTagVals(mbaxid, 'Faxx_evap_16O', fld_evap_16O, lSize, member=diag_member)
+            call mbGetCellTagVals(mbaxid, 'Faxx_evap_18O', fld_evap_18O, lSize, member=diag_member)
+            call mbGetCellTagVals(mbaxid, 'Faxx_evap_HDO', fld_evap_HDO, lSize, member=diag_member)
           else
             fld_evap_16O(:) = 0.0_r8
             fld_evap_18O(:) = 0.0_r8
@@ -829,8 +843,8 @@ contains
     lSize = mbGetnCells(mblxid)
     allocate(area_data(lSize), lfrin_data(lSize))
 
-    call mbGetCellTagVals(mblxid, afldname,  area_data,  lSize)
-    call mbGetCellTagVals(mblxid, lfrinname, lfrin_data, lSize)
+    call mbGetCellTagVals(mblxid, afldname,  area_data, lSize, member=diag_member)
+    call mbGetCellTagVals(mblxid, lfrinname, lfrin_data, lSize, member=diag_member)
 
     if (first_time) then
        call seq_infodata_getData(infodata   , &
@@ -853,19 +867,19 @@ contains
        allocate(fld_rofsur(lSize), fld_rofgwl(lSize), fld_rofsub(lSize), fld_rofdto(lSize), fld_wslake(lSize))
        allocate(fld_rofi(lSize))
 
-       call mbGetCellTagVals(mblxid, 'Fall_swnet',  fld_swnet,  lSize)
-       call mbGetCellTagVals(mblxid, 'Fall_lwup',   fld_lwup,   lSize)
-       call mbGetCellTagVals(mblxid, 'Fall_lat',    fld_lat,    lSize)
-       call mbGetCellTagVals(mblxid, 'Fall_sen',    fld_sen,    lSize)
-       call mbGetCellTagVals(mblxid, 'Fall_evap',   fld_evap,   lSize)
-       call mbGetCellTagVals(mblxid, 'Flrl_rofi',   fld_rofi,   lSize)
+       call mbGetCellTagVals(mblxid, 'Fall_swnet',  fld_swnet, lSize, member=diag_member)
+       call mbGetCellTagVals(mblxid, 'Fall_lwup',   fld_lwup, lSize, member=diag_member)
+       call mbGetCellTagVals(mblxid, 'Fall_lat',    fld_lat, lSize, member=diag_member)
+       call mbGetCellTagVals(mblxid, 'Fall_sen',    fld_sen, lSize, member=diag_member)
+       call mbGetCellTagVals(mblxid, 'Fall_evap',   fld_evap, lSize, member=diag_member)
+       call mbGetCellTagVals(mblxid, 'Flrl_rofi',   fld_rofi, lSize, member=diag_member)
        ! if model is not prognostic, need to make sure these fields are zero
        if (lnd_prognostic) then
-          call mbGetCellTagVals(mblxid, 'Flrl_rofsur', fld_rofsur, lSize)
-          call mbGetCellTagVals(mblxid, 'Flrl_rofgwl', fld_rofgwl, lSize)
-          call mbGetCellTagVals(mblxid, 'Flrl_rofsub', fld_rofsub, lSize)
-          call mbGetCellTagVals(mblxid, 'Flrl_rofdto', fld_rofdto, lSize)
-          call mbGetCellTagVals(mblxid, 'Flrl_wslake', fld_wslake, lSize)
+          call mbGetCellTagVals(mblxid, 'Flrl_rofsur', fld_rofsur, lSize, member=diag_member)
+          call mbGetCellTagVals(mblxid, 'Flrl_rofgwl', fld_rofgwl, lSize, member=diag_member)
+          call mbGetCellTagVals(mblxid, 'Flrl_rofsub', fld_rofsub, lSize, member=diag_member)
+          call mbGetCellTagVals(mblxid, 'Flrl_rofdto', fld_rofdto, lSize, member=diag_member)
+          call mbGetCellTagVals(mblxid, 'Flrl_wslake', fld_wslake, lSize, member=diag_member)
        else
           fld_rofsur(:) = 0.0_r8
           fld_rofgwl(:) = 0.0_r8
@@ -876,34 +890,34 @@ contains
 
        if (index_l2x_Flrl_irrig /= 0) then
           allocate(fld_irrig(lSize))
-          call mbGetCellTagVals(mblxid, 'Flrl_irrig', fld_irrig, lSize)
+          call mbGetCellTagVals(mblxid, 'Flrl_irrig', fld_irrig, lSize, member=diag_member)
        end if
 
        if (flds_wiso_lnd) then
           allocate(fld_evap_16O(lSize), fld_evap_18O(lSize), fld_evap_HDO(lSize))
           allocate(fld_rofl_16O(lSize), fld_rofl_18O(lSize), fld_rofl_HDO(lSize))
           allocate(fld_rofi_16O(lSize), fld_rofi_18O(lSize), fld_rofi_HDO(lSize))
-          call mbGetCellTagVals(mblxid, 'Fall_evap_16O', fld_evap_16O, lSize)
-          call mbGetCellTagVals(mblxid, 'Fall_evap_18O', fld_evap_18O, lSize)
-          call mbGetCellTagVals(mblxid, 'Fall_evap_HDO', fld_evap_HDO, lSize)
-          call mbGetCellTagVals(mblxid, 'Flrl_rofl_16O', fld_rofl_16O, lSize)
-          call mbGetCellTagVals(mblxid, 'Flrl_rofl_18O', fld_rofl_18O, lSize)
-          call mbGetCellTagVals(mblxid, 'Flrl_rofl_HDO', fld_rofl_HDO, lSize)
-          call mbGetCellTagVals(mblxid, 'Flrl_rofi_16O', fld_rofi_16O, lSize)
-          call mbGetCellTagVals(mblxid, 'Flrl_rofi_18O', fld_rofi_18O, lSize)
-          call mbGetCellTagVals(mblxid, 'Flrl_rofi_HDO', fld_rofi_HDO, lSize)
+          call mbGetCellTagVals(mblxid, 'Fall_evap_16O', fld_evap_16O, lSize, member=diag_member)
+          call mbGetCellTagVals(mblxid, 'Fall_evap_18O', fld_evap_18O, lSize, member=diag_member)
+          call mbGetCellTagVals(mblxid, 'Fall_evap_HDO', fld_evap_HDO, lSize, member=diag_member)
+          call mbGetCellTagVals(mblxid, 'Flrl_rofl_16O', fld_rofl_16O, lSize, member=diag_member)
+          call mbGetCellTagVals(mblxid, 'Flrl_rofl_18O', fld_rofl_18O, lSize, member=diag_member)
+          call mbGetCellTagVals(mblxid, 'Flrl_rofl_HDO', fld_rofl_HDO, lSize, member=diag_member)
+          call mbGetCellTagVals(mblxid, 'Flrl_rofi_16O', fld_rofi_16O, lSize, member=diag_member)
+          call mbGetCellTagVals(mblxid, 'Flrl_rofi_18O', fld_rofi_18O, lSize, member=diag_member)
+          call mbGetCellTagVals(mblxid, 'Flrl_rofi_HDO', fld_rofi_HDO, lSize, member=diag_member)
        end if
 
        ! per-elevation-class SMB sent to the ice sheet, and the glc fields it is
        ! weighted by; mirrors the f_wgsmb term of seq_diag_lnd_mct
        if (glc_nec >= 1) then
           allocate(fld_qice(lSize,0:glc_nec), fld_frac(lSize,0:glc_nec), fld_icemask(lSize))
-          call mbGetCellTagVals(mblxid, 'Sg_icemask', fld_icemask, lSize)
+          call mbGetCellTagVals(mblxid, 'Sg_icemask', fld_icemask, lSize, member=diag_member)
           do num = 0,glc_nec
              call mbGetCellTagVals(mblxid, 'Flgl_qice'//glc_elevclass_as_string(num), &
-                  fld_qice(:,num), lSize)
+                  fld_qice(:,num), lSize, member=diag_member)
              call mbGetCellTagVals(mblxid, 'Sg_ice_covered'//glc_elevclass_as_string(num), &
-                  fld_frac(:,num), lSize)
+                  fld_frac(:,num), lSize, member=diag_member)
           end do
        end if
 
@@ -978,15 +992,15 @@ contains
        allocate(fld_lwdn(lSize), fld_rainc(lSize), fld_rainl(lSize), fld_snowc(lSize), fld_snowl(lSize))
        allocate(fld_flood(lSize), fld_supply(lSize))
 
-       call mbGetCellTagVals(mblxid, 'Faxa_lwdn',   fld_lwdn,   lSize)
-       call mbGetCellTagVals(mblxid, 'Faxa_rainc',  fld_rainc,  lSize)
-       call mbGetCellTagVals(mblxid, 'Faxa_rainl',  fld_rainl,  lSize)
-       call mbGetCellTagVals(mblxid, 'Faxa_snowc',  fld_snowc,  lSize)
-       call mbGetCellTagVals(mblxid, 'Faxa_snowl',  fld_snowl,  lSize)
+       call mbGetCellTagVals(mblxid, 'Faxa_lwdn',   fld_lwdn, lSize, member=diag_member)
+       call mbGetCellTagVals(mblxid, 'Faxa_rainc',  fld_rainc, lSize, member=diag_member)
+       call mbGetCellTagVals(mblxid, 'Faxa_rainl',  fld_rainl, lSize, member=diag_member)
+       call mbGetCellTagVals(mblxid, 'Faxa_snowc',  fld_snowc, lSize, member=diag_member)
+       call mbGetCellTagVals(mblxid, 'Faxa_snowl',  fld_snowl, lSize, member=diag_member)
        ! if model is not prognostic, need to make sure these fields are zero
        if(lnd_prognostic) then
-          call mbGetCellTagVals(mblxid, 'Flrr_flood',  fld_flood,  lSize)
-          call mbGetCellTagVals(mblxid, 'Flrr_supply', fld_supply, lSize)
+          call mbGetCellTagVals(mblxid, 'Flrr_flood',  fld_flood, lSize, member=diag_member)
+          call mbGetCellTagVals(mblxid, 'Flrr_supply', fld_supply, lSize, member=diag_member)
        else
           fld_supply(:) = 0.0_r8
           fld_flood(:) = 0.0_r8
@@ -998,21 +1012,21 @@ contains
           allocate(fld_snowc_16O(lSize), fld_snowc_18O(lSize), fld_snowc_HDO(lSize))
           allocate(fld_snowl_16O(lSize), fld_snowl_18O(lSize), fld_snowl_HDO(lSize))
           allocate(fld_flood_16O(lSize), fld_flood_18O(lSize), fld_flood_HDO(lSize))
-          call mbGetCellTagVals(mblxid, 'Faxa_rainc_16O', fld_rainc_16O, lSize)
-          call mbGetCellTagVals(mblxid, 'Faxa_rainc_18O', fld_rainc_18O, lSize)
-          call mbGetCellTagVals(mblxid, 'Faxa_rainc_HDO', fld_rainc_HDO, lSize)
-          call mbGetCellTagVals(mblxid, 'Faxa_rainl_16O', fld_rainl_16O, lSize)
-          call mbGetCellTagVals(mblxid, 'Faxa_rainl_18O', fld_rainl_18O, lSize)
-          call mbGetCellTagVals(mblxid, 'Faxa_rainl_HDO', fld_rainl_HDO, lSize)
-          call mbGetCellTagVals(mblxid, 'Faxa_snowc_16O', fld_snowc_16O, lSize)
-          call mbGetCellTagVals(mblxid, 'Faxa_snowc_18O', fld_snowc_18O, lSize)
-          call mbGetCellTagVals(mblxid, 'Faxa_snowc_HDO', fld_snowc_HDO, lSize)
-          call mbGetCellTagVals(mblxid, 'Faxa_snowl_16O', fld_snowl_16O, lSize)
-          call mbGetCellTagVals(mblxid, 'Faxa_snowl_18O', fld_snowl_18O, lSize)
-          call mbGetCellTagVals(mblxid, 'Faxa_snowl_HDO', fld_snowl_HDO, lSize)
-          call mbGetCellTagVals(mblxid, 'Flrr_flood_16O', fld_flood_16O, lSize)
-          call mbGetCellTagVals(mblxid, 'Flrr_flood_18O', fld_flood_18O, lSize)
-          call mbGetCellTagVals(mblxid, 'Flrr_flood_HDO', fld_flood_HDO, lSize)
+          call mbGetCellTagVals(mblxid, 'Faxa_rainc_16O', fld_rainc_16O, lSize, member=diag_member)
+          call mbGetCellTagVals(mblxid, 'Faxa_rainc_18O', fld_rainc_18O, lSize, member=diag_member)
+          call mbGetCellTagVals(mblxid, 'Faxa_rainc_HDO', fld_rainc_HDO, lSize, member=diag_member)
+          call mbGetCellTagVals(mblxid, 'Faxa_rainl_16O', fld_rainl_16O, lSize, member=diag_member)
+          call mbGetCellTagVals(mblxid, 'Faxa_rainl_18O', fld_rainl_18O, lSize, member=diag_member)
+          call mbGetCellTagVals(mblxid, 'Faxa_rainl_HDO', fld_rainl_HDO, lSize, member=diag_member)
+          call mbGetCellTagVals(mblxid, 'Faxa_snowc_16O', fld_snowc_16O, lSize, member=diag_member)
+          call mbGetCellTagVals(mblxid, 'Faxa_snowc_18O', fld_snowc_18O, lSize, member=diag_member)
+          call mbGetCellTagVals(mblxid, 'Faxa_snowc_HDO', fld_snowc_HDO, lSize, member=diag_member)
+          call mbGetCellTagVals(mblxid, 'Faxa_snowl_16O', fld_snowl_16O, lSize, member=diag_member)
+          call mbGetCellTagVals(mblxid, 'Faxa_snowl_18O', fld_snowl_18O, lSize, member=diag_member)
+          call mbGetCellTagVals(mblxid, 'Faxa_snowl_HDO', fld_snowl_HDO, lSize, member=diag_member)
+          call mbGetCellTagVals(mblxid, 'Flrr_flood_16O', fld_flood_16O, lSize, member=diag_member)
+          call mbGetCellTagVals(mblxid, 'Flrr_flood_18O', fld_flood_18O, lSize, member=diag_member)
+          call mbGetCellTagVals(mblxid, 'Flrr_flood_HDO', fld_flood_HDO, lSize, member=diag_member)
        end if
 
        ic = c_lnd_ls
@@ -1130,7 +1144,7 @@ contains
 
     lSize = mbGetnCells(mbrxid)
     allocate(area_data(lSize))
-    call mbGetCellTagVals(mbrxid, afldname, area_data, lSize)
+    call mbGetCellTagVals(mbrxid, afldname, area_data, lSize, member=diag_member)
 
     if (first_time) then
        av_tmp => component_get_x2c_cx(rof)
@@ -1150,11 +1164,11 @@ contains
     allocate(fld_rofsur(lSize), fld_rofgwl(lSize), fld_rofsub(lSize), fld_rofdto(lSize), fld_rofi(lSize))
     ! if model is not prognostic, need to make sure these fields are zero
     if(rof_prognostic) then
-       call mbGetCellTagVals(mbrxid, 'Flrl_rofsur', fld_rofsur, lSize)
-       call mbGetCellTagVals(mbrxid, 'Flrl_rofgwl', fld_rofgwl, lSize)
-       call mbGetCellTagVals(mbrxid, 'Flrl_rofsub', fld_rofsub, lSize)
-       call mbGetCellTagVals(mbrxid, 'Flrl_rofdto', fld_rofdto, lSize)
-       call mbGetCellTagVals(mbrxid, 'Flrl_rofi',   fld_rofi,   lSize)
+       call mbGetCellTagVals(mbrxid, 'Flrl_rofsur', fld_rofsur, lSize, member=diag_member)
+       call mbGetCellTagVals(mbrxid, 'Flrl_rofgwl', fld_rofgwl, lSize, member=diag_member)
+       call mbGetCellTagVals(mbrxid, 'Flrl_rofsub', fld_rofsub, lSize, member=diag_member)
+       call mbGetCellTagVals(mbrxid, 'Flrl_rofdto', fld_rofdto, lSize, member=diag_member)
+       call mbGetCellTagVals(mbrxid, 'Flrl_rofi',   fld_rofi, lSize, member=diag_member)
     else
        fld_rofsur(:) = 0.0_r8
        fld_rofgwl(:) = 0.0_r8
@@ -1165,17 +1179,17 @@ contains
 
     if (index_x2r_Flrl_irrig /= 0) then
        allocate(fld_irrig(lSize))
-       call mbGetCellTagVals(mbrxid, 'Flrl_irrig', fld_irrig, lSize)
+       call mbGetCellTagVals(mbrxid, 'Flrl_irrig', fld_irrig, lSize, member=diag_member)
     end if
     if ( flds_wiso_rof ) then
        allocate(fld_rofl_16O(lSize), fld_rofl_18O(lSize), fld_rofl_HDO(lSize))
        allocate(fld_x2r_rofi_16O(lSize), fld_x2r_rofi_18O(lSize), fld_x2r_rofi_HDO(lSize))
-       call mbGetCellTagVals(mbrxid, 'Flrl_rofl_16O', fld_rofl_16O,      lSize)
-       call mbGetCellTagVals(mbrxid, 'Flrl_rofl_18O', fld_rofl_18O,      lSize)
-       call mbGetCellTagVals(mbrxid, 'Flrl_rofl_HDO', fld_rofl_HDO,      lSize)
-       call mbGetCellTagVals(mbrxid, 'Flrl_rofi_16O', fld_x2r_rofi_16O,  lSize)
-       call mbGetCellTagVals(mbrxid, 'Flrl_rofi_18O', fld_x2r_rofi_18O,  lSize)
-       call mbGetCellTagVals(mbrxid, 'Flrl_rofi_HDO', fld_x2r_rofi_HDO,  lSize)
+       call mbGetCellTagVals(mbrxid, 'Flrl_rofl_16O', fld_rofl_16O, lSize, member=diag_member)
+       call mbGetCellTagVals(mbrxid, 'Flrl_rofl_18O', fld_rofl_18O, lSize, member=diag_member)
+       call mbGetCellTagVals(mbrxid, 'Flrl_rofl_HDO', fld_rofl_HDO, lSize, member=diag_member)
+       call mbGetCellTagVals(mbrxid, 'Flrl_rofi_16O', fld_x2r_rofi_16O, lSize, member=diag_member)
+       call mbGetCellTagVals(mbrxid, 'Flrl_rofi_18O', fld_x2r_rofi_18O, lSize, member=diag_member)
+       call mbGetCellTagVals(mbrxid, 'Flrl_rofi_HDO', fld_x2r_rofi_HDO, lSize, member=diag_member)
     end if
     do n=1,lSize
        ca_r = area_data(n)
@@ -1208,26 +1222,26 @@ contains
     ic = c_rof_rs
     allocate(fld_r2x_rofl(lSize), fld_r2x_rofi(lSize), fld_firr_rofi(lSize))
     allocate(fld_flood(lSize), fld_supply(lSize))
-    call mbGetCellTagVals(mbrxid, 'Forr_rofl',   fld_r2x_rofl, lSize)
-    call mbGetCellTagVals(mbrxid, 'Forr_rofi',   fld_r2x_rofi, lSize)
-    call mbGetCellTagVals(mbrxid, 'Firr_rofi',   fld_firr_rofi, lSize)
-    call mbGetCellTagVals(mbrxid, 'Flrr_flood',  fld_flood,    lSize)
-    call mbGetCellTagVals(mbrxid, 'Flrr_supply', fld_supply,   lSize)
+    call mbGetCellTagVals(mbrxid, 'Forr_rofl',   fld_r2x_rofl, lSize, member=diag_member)
+    call mbGetCellTagVals(mbrxid, 'Forr_rofi',   fld_r2x_rofi, lSize, member=diag_member)
+    call mbGetCellTagVals(mbrxid, 'Firr_rofi',   fld_firr_rofi, lSize, member=diag_member)
+    call mbGetCellTagVals(mbrxid, 'Flrr_flood',  fld_flood, lSize, member=diag_member)
+    call mbGetCellTagVals(mbrxid, 'Flrr_supply', fld_supply, lSize, member=diag_member)
     ! if model is not prognostic, need to make sure these fields are zero
     if(.not.rof_prognostic) fld_supply(:) = 0.0_r8
     if ( flds_wiso_rof ) then
        allocate(fld_r2x_rofl_16O(lSize), fld_r2x_rofl_18O(lSize), fld_r2x_rofl_HDO(lSize))
        allocate(fld_r2x_rofi_16O(lSize), fld_r2x_rofi_18O(lSize), fld_r2x_rofi_HDO(lSize))
        allocate(fld_flood_16O(lSize),    fld_flood_18O(lSize),    fld_flood_HDO(lSize))
-       call mbGetCellTagVals(mbrxid, 'Forr_rofl_16O',  fld_r2x_rofl_16O, lSize)
-       call mbGetCellTagVals(mbrxid, 'Forr_rofl_18O',  fld_r2x_rofl_18O, lSize)
-       call mbGetCellTagVals(mbrxid, 'Forr_rofl_HDO',  fld_r2x_rofl_HDO, lSize)
-       call mbGetCellTagVals(mbrxid, 'Forr_rofi_16O',  fld_r2x_rofi_16O, lSize)
-       call mbGetCellTagVals(mbrxid, 'Forr_rofi_18O',  fld_r2x_rofi_18O, lSize)
-       call mbGetCellTagVals(mbrxid, 'Forr_rofi_HDO',  fld_r2x_rofi_HDO, lSize)
-       call mbGetCellTagVals(mbrxid, 'Flrr_flood_16O', fld_flood_16O,    lSize)
-       call mbGetCellTagVals(mbrxid, 'Flrr_flood_18O', fld_flood_18O,    lSize)
-       call mbGetCellTagVals(mbrxid, 'Flrr_flood_HDO', fld_flood_HDO,    lSize)
+       call mbGetCellTagVals(mbrxid, 'Forr_rofl_16O',  fld_r2x_rofl_16O, lSize, member=diag_member)
+       call mbGetCellTagVals(mbrxid, 'Forr_rofl_18O',  fld_r2x_rofl_18O, lSize, member=diag_member)
+       call mbGetCellTagVals(mbrxid, 'Forr_rofl_HDO',  fld_r2x_rofl_HDO, lSize, member=diag_member)
+       call mbGetCellTagVals(mbrxid, 'Forr_rofi_16O',  fld_r2x_rofi_16O, lSize, member=diag_member)
+       call mbGetCellTagVals(mbrxid, 'Forr_rofi_18O',  fld_r2x_rofi_18O, lSize, member=diag_member)
+       call mbGetCellTagVals(mbrxid, 'Forr_rofi_HDO',  fld_r2x_rofi_HDO, lSize, member=diag_member)
+       call mbGetCellTagVals(mbrxid, 'Flrr_flood_16O', fld_flood_16O, lSize, member=diag_member)
+       call mbGetCellTagVals(mbrxid, 'Flrr_flood_18O', fld_flood_18O, lSize, member=diag_member)
+       call mbGetCellTagVals(mbrxid, 'Flrr_flood_HDO', fld_flood_HDO, lSize, member=diag_member)
     end if
     do n=1,lSize
        ca_r = area_data(n)
@@ -1324,17 +1338,17 @@ contains
     have_ismf     = index(':'//trim(seq_flds_x2g_fields)//':', ':Foxo_ismf:') > 0
     have_ismf_h   = index(':'//trim(seq_flds_x2g_fields)//':', ':Foxo_ismf_h:') > 0
     allocate(area_data(lSize))
-    call mbGetCellTagVals(mbgxid, afldname, area_data, lSize)
+    call mbGetCellTagVals(mbgxid, afldname, area_data, lSize, member=diag_member)
 
     if (present(do_g2x)) then  ! fields from glc to coupler (g2x_)
 
        ic = c_glc_gr
        allocate(fld_rofl(lSize), fld_rofi(lSize), fld_irrofi(lSize))
-       call mbGetCellTagVals(mbgxid, 'Fogg_rofl', fld_rofl,  lSize)
-       call mbGetCellTagVals(mbgxid, 'Fogg_rofi', fld_rofi,  lSize)
-       call mbGetCellTagVals(mbgxid, 'Figg_rofi', fld_irrofi,lSize)
+       call mbGetCellTagVals(mbgxid, 'Fogg_rofl', fld_rofl,  lSize, member=diag_member)
+       call mbGetCellTagVals(mbgxid, 'Fogg_rofi', fld_rofi,  lSize, member=diag_member)
+       call mbGetCellTagVals(mbgxid, 'Figg_rofi', fld_irrofi,lSize, member=diag_member)
        allocate(fld_hcond(lSize))
-       if (have_hcond) call mbGetCellTagVals(mbgxid, 'Fogg_hcond', fld_hcond, lSize)
+       if (have_hcond) call mbGetCellTagVals(mbgxid, 'Fogg_hcond', fld_hcond, lSize, member=diag_member)
        do n=1,lSize
           ca_g = area_data(n)
           nf = f_wroff; budg_dataL(nf,ic,ip) = budg_dataL(nf,ic,ip) - ca_g*fld_rofl(n)
@@ -1357,8 +1371,8 @@ contains
        l2gacc_lm_cnt_avg => prep_glc_get_l2gacc_lm_cnt_avg()
        ic = c_glc_gs
        allocate(fld_qice(lSize), fld_icemask(lSize))
-       call mbGetCellTagVals(mbgxid, 'Flgl_qice',  fld_qice,    lSize)
-       call mbGetCellTagVals(mbgxid, 'Sg_icemask', fld_icemask, lSize)
+       call mbGetCellTagVals(mbgxid, 'Flgl_qice',  fld_qice, lSize, member=diag_member)
+       call mbGetCellTagVals(mbgxid, 'Sg_icemask', fld_icemask, lSize, member=diag_member)
        nf = f_wgsmb
        do n=1,lSize
           ca_g = area_data(n) * fld_icemask(n)
@@ -1373,9 +1387,9 @@ contains
           ! applies to its floating ice.  It balances the ocean's AIS terms.
           x2gacc_gm_cnt_avg => prep_glc_get_x2gacc_gm_cnt_avg()
           allocate(fld_ismf(lSize), fld_ismf_h(lSize), fld_floating(lSize))
-          call mbGetCellTagVals(mbgxid, 'Foxo_ismf', fld_ismf, lSize)
-          if (have_ismf_h) call mbGetCellTagVals(mbgxid, 'Foxo_ismf_h', fld_ismf_h, lSize)
-          call mbGetCellTagVals(mbgxid, 'Sg_icemask_floating', fld_floating, lSize)
+          call mbGetCellTagVals(mbgxid, 'Foxo_ismf', fld_ismf, lSize, member=diag_member)
+          if (have_ismf_h) call mbGetCellTagVals(mbgxid, 'Foxo_ismf_h', fld_ismf_h, lSize, member=diag_member)
+          call mbGetCellTagVals(mbgxid, 'Sg_icemask_floating', fld_floating, lSize, member=diag_member)
           hEnthalpy = 0.0_r8
           do n=1,lSize
              ca_g = area_data(n)*fld_floating(n)
@@ -1476,9 +1490,9 @@ contains
 
     lSize = mbGetnCells(mboxid)
     allocate(area_data(lSize), ofrac_data(lSize), ifrac_data(lSize))
-    call mbGetCellTagVals(mboxid, afldname,  area_data,  lSize)
-    call mbGetCellTagVals(mboxid, ofracname, ofrac_data, lSize)
-    call mbGetCellTagVals(mboxid, ifracname, ifrac_data, lSize)
+    call mbGetCellTagVals(mboxid, afldname,  area_data, lSize, member=diag_member)
+    call mbGetCellTagVals(mboxid, ofracname, ofrac_data, lSize, member=diag_member)
+    call mbGetCellTagVals(mboxid, ifracname, ifrac_data, lSize, member=diag_member)
 
     if (first_time) then
        av_tmp => component_get_c2x_cx(ocn)
@@ -1497,20 +1511,20 @@ contains
     if (present(do_o2x)) then
        allocate(fld_frazilm(lSize), fld_h2otemp(lSize))
        allocate(fld_frazilh(lSize), fld_frazils(lSize))
-       call mbGetCellTagVals(mboxid, 'Fioo_frazilm',  fld_frazilm,  lSize)
-       call mbGetCellTagVals(mboxid, 'Fioo_frazils', fld_frazils, lSize)
-       call mbGetCellTagVals(mboxid, 'Fioo_frazilh', fld_frazilh, lSize)
-       call mbGetCellTagVals(mboxid, 'Faoo_h2otemp', fld_h2otemp, lSize)
+       call mbGetCellTagVals(mboxid, 'Fioo_frazilm',  fld_frazilm, lSize, member=diag_member)
+       call mbGetCellTagVals(mboxid, 'Fioo_frazils', fld_frazils, lSize, member=diag_member)
+       call mbGetCellTagVals(mboxid, 'Fioo_frazilh', fld_frazilh, lSize, member=diag_member)
+       call mbGetCellTagVals(mboxid, 'Faoo_h2otemp', fld_h2otemp, lSize, member=diag_member)
        if (flds_polar) then
           allocate(fld_frazil_li(lSize), fld_q_li(lSize))
           allocate(fld_ismw(lSize), fld_rrofl(lSize), fld_rrofi(lSize), fld_ismh(lSize), fld_rrofih(lSize))
-          call mbGetCellTagVals(mboxid, 'Foxo_frazil_li', fld_frazil_li, lSize)
-          call mbGetCellTagVals(mboxid, 'Foxo_q_li',      fld_q_li,      lSize)
-          call mbGetCellTagVals(mboxid, 'Foxo_ismw',      fld_ismw,      lSize)
-          call mbGetCellTagVals(mboxid, 'Foxo_rrofl',     fld_rrofl,     lSize)
-          call mbGetCellTagVals(mboxid, 'Foxo_rrofi',     fld_rrofi,     lSize)
-          call mbGetCellTagVals(mboxid, 'Foxo_ismh',      fld_ismh,      lSize)
-          call mbGetCellTagVals(mboxid, 'Foxo_rrofih',    fld_rrofih,    lSize)
+          call mbGetCellTagVals(mboxid, 'Foxo_frazil_li', fld_frazil_li, lSize, member=diag_member)
+          call mbGetCellTagVals(mboxid, 'Foxo_q_li',      fld_q_li, lSize, member=diag_member)
+          call mbGetCellTagVals(mboxid, 'Foxo_ismw',      fld_ismw, lSize, member=diag_member)
+          call mbGetCellTagVals(mboxid, 'Foxo_rrofl',     fld_rrofl, lSize, member=diag_member)
+          call mbGetCellTagVals(mboxid, 'Foxo_rrofi',     fld_rrofi, lSize, member=diag_member)
+          call mbGetCellTagVals(mboxid, 'Foxo_ismh',      fld_ismh, lSize, member=diag_member)
+          call mbGetCellTagVals(mboxid, 'Foxo_rrofih',    fld_rrofih, lSize, member=diag_member)
        end if
        ic = c_ocn_or
        do n=1,lSize
@@ -1538,15 +1552,15 @@ contains
 
     if (present(do_xao)) then
        allocate(fld_lwup(lSize), fld_lat(lSize), fld_sen(lSize), fld_evap(lSize))
-       call mbGetCellTagVals(mbofxid, 'Faox_lwup', fld_lwup, lSize)
-       call mbGetCellTagVals(mbofxid, 'Faox_lat',  fld_lat,  lSize)
-       call mbGetCellTagVals(mbofxid, 'Faox_sen',  fld_sen,  lSize)
-       call mbGetCellTagVals(mbofxid, 'Faox_evap', fld_evap, lSize)
+       call mbGetCellTagVals(mbofxid, 'Faox_lwup', fld_lwup, lSize, member=diag_member)
+       call mbGetCellTagVals(mbofxid, 'Faox_lat',  fld_lat, lSize, member=diag_member)
+       call mbGetCellTagVals(mbofxid, 'Faox_sen',  fld_sen, lSize, member=diag_member)
+       call mbGetCellTagVals(mbofxid, 'Faox_evap', fld_evap, lSize, member=diag_member)
        if ( flds_wiso_ocn ) then
           allocate(fld_evap_16O(lSize), fld_evap_18O(lSize), fld_evap_HDO(lSize))
-          call mbGetCellTagVals(mbofxid, 'Faox_evap_16O', fld_evap_16O, lSize)
-          call mbGetCellTagVals(mbofxid, 'Faox_evap_18O', fld_evap_18O, lSize)
-          call mbGetCellTagVals(mbofxid, 'Faox_evap_HDO', fld_evap_HDO, lSize)
+          call mbGetCellTagVals(mbofxid, 'Faox_evap_16O', fld_evap_16O, lSize, member=diag_member)
+          call mbGetCellTagVals(mbofxid, 'Faox_evap_18O', fld_evap_18O, lSize, member=diag_member)
+          call mbGetCellTagVals(mbofxid, 'Faox_evap_HDO', fld_evap_HDO, lSize, member=diag_member)
        end if
        ic = c_ocn_or
        do n=1,lSize
@@ -1573,10 +1587,10 @@ contains
           ! these are in x2o but they really are the atm/ocean flux
           ! computed in the coupler and are "like" an o2x
           allocate(fld_lwup(lSize), fld_lat(lSize), fld_sen(lSize), fld_evap(lSize))
-          call mbGetCellTagVals(mboxid, 'Foxx_lwup', fld_lwup, lSize)
-          call mbGetCellTagVals(mboxid, 'Foxx_lat',  fld_lat,  lSize)
-          call mbGetCellTagVals(mboxid, 'Foxx_sen',  fld_sen,  lSize)
-          call mbGetCellTagVals(mboxid, 'Foxx_evap', fld_evap, lSize)
+          call mbGetCellTagVals(mboxid, 'Foxx_lwup', fld_lwup, lSize, member=diag_member)
+          call mbGetCellTagVals(mboxid, 'Foxx_lat',  fld_lat, lSize, member=diag_member)
+          call mbGetCellTagVals(mboxid, 'Foxx_sen',  fld_sen, lSize, member=diag_member)
+          call mbGetCellTagVals(mboxid, 'Foxx_evap', fld_evap, lSize, member=diag_member)
           ic = c_ocn_or
           do n=1,lSize
              ca_o =  area_data(n) * ofrac_data(n)
@@ -1595,19 +1609,19 @@ contains
        allocate(fld_frazilmi(lSize), fld_frazilhi(lSize), fld_frazilsi(lSize))
     ! if model is not prognostic, need to make sure these fields are zero
        if(ocn_prognostic) then
-         call mbGetCellTagVals(mboxid, 'Fioi_melth',  fld_melth,   lSize)
-         call mbGetCellTagVals(mboxid, 'Fioi_meltw',  fld_meltw,   lSize)
-         call mbGetCellTagVals(mboxid, 'Foxx_swnet',  fld_swnet,   lSize)
-         call mbGetCellTagVals(mboxid, 'Faxa_snow',   fld_snow,    lSize)
-         call mbGetCellTagVals(mboxid, 'Faxa_rain',   fld_rain,    lSize)
-         call mbGetCellTagVals(mboxid, 'Foxx_rofi',   fld_rofi,    lSize)
-         call mbGetCellTagVals(mboxid, 'Foxx_rofl',   fld_rofl,    lSize)
-         call mbGetCellTagVals(mboxid, 'PFioi_bergh', fld_bergh,   lSize)
-         call mbGetCellTagVals(mboxid, 'PFioi_bergw', fld_bergw,   lSize)
-         call mbGetCellTagVals(mboxid, 'Fioi_salt',   fld_salt,    lSize)
-         call mbGetCellTagVals(mboxid, 'Fioi_frazilm',fld_frazilmi,lSize)
-         call mbGetCellTagVals(mboxid, 'Fioi_frazilh',fld_frazilhi,lSize)
-         call mbGetCellTagVals(mboxid, 'Fioi_frazils',fld_frazilsi,lSize)
+         call mbGetCellTagVals(mboxid, 'Fioi_melth',  fld_melth, lSize, member=diag_member)
+         call mbGetCellTagVals(mboxid, 'Fioi_meltw',  fld_meltw, lSize, member=diag_member)
+         call mbGetCellTagVals(mboxid, 'Foxx_swnet',  fld_swnet, lSize, member=diag_member)
+         call mbGetCellTagVals(mboxid, 'Faxa_snow',   fld_snow, lSize, member=diag_member)
+         call mbGetCellTagVals(mboxid, 'Faxa_rain',   fld_rain, lSize, member=diag_member)
+         call mbGetCellTagVals(mboxid, 'Foxx_rofi',   fld_rofi, lSize, member=diag_member)
+         call mbGetCellTagVals(mboxid, 'Foxx_rofl',   fld_rofl, lSize, member=diag_member)
+         call mbGetCellTagVals(mboxid, 'PFioi_bergh', fld_bergh, lSize, member=diag_member)
+         call mbGetCellTagVals(mboxid, 'PFioi_bergw', fld_bergw, lSize, member=diag_member)
+         call mbGetCellTagVals(mboxid, 'Fioi_salt',   fld_salt, lSize, member=diag_member)
+         call mbGetCellTagVals(mboxid, 'Fioi_frazilm',fld_frazilmi, lSize, member=diag_member)
+         call mbGetCellTagVals(mboxid, 'Fioi_frazilh',fld_frazilhi, lSize, member=diag_member)
+         call mbGetCellTagVals(mboxid, 'Fioi_frazils',fld_frazilsi, lSize, member=diag_member)
        else
          fld_melth(:)=0.0_r8
          fld_meltw(:)=0.0_r8
@@ -1623,7 +1637,7 @@ contains
          fld_frazilhi(:) = 0.0_r8
          fld_frazilsi(:) = 0.0_r8
        endif
-       call mbGetCellTagVals(mboxid, 'Faxa_lwdn',   fld_lwdn,   lSize)
+       call mbGetCellTagVals(mboxid, 'Faxa_lwdn',   fld_lwdn, lSize, member=diag_member)
        if ( flds_wiso_ocn ) then
           allocate(fld_meltw_16O(lSize), fld_meltw_18O(lSize), fld_meltw_HDO(lSize))
           allocate(fld_rain_16O(lSize),  fld_rain_18O(lSize),  fld_rain_HDO(lSize))
@@ -1631,21 +1645,21 @@ contains
           allocate(fld_rofl_16O(lSize),  fld_rofi_16O(lSize))
           allocate(fld_rofl_18O(lSize),  fld_rofi_18O(lSize))
           allocate(fld_rofl_HDO(lSize),  fld_rofi_HDO(lSize))
-          call mbGetCellTagVals(mboxid, 'Fioi_meltw_16O', fld_meltw_16O, lSize)
-          call mbGetCellTagVals(mboxid, 'Fioi_meltw_18O', fld_meltw_18O, lSize)
-          call mbGetCellTagVals(mboxid, 'Fioi_meltw_HDO', fld_meltw_HDO, lSize)
-          call mbGetCellTagVals(mboxid, 'Faxa_rain_16O',  fld_rain_16O,  lSize)
-          call mbGetCellTagVals(mboxid, 'Faxa_rain_18O',  fld_rain_18O,  lSize)
-          call mbGetCellTagVals(mboxid, 'Faxa_rain_HDO',  fld_rain_HDO,  lSize)
-          call mbGetCellTagVals(mboxid, 'Faxa_snow_16O',  fld_snow_16O,  lSize)
-          call mbGetCellTagVals(mboxid, 'Faxa_snow_18O',  fld_snow_18O,  lSize)
-          call mbGetCellTagVals(mboxid, 'Faxa_snow_HDO',  fld_snow_HDO,  lSize)
-          call mbGetCellTagVals(mboxid, 'Foxx_rofl_16O',  fld_rofl_16O,  lSize)
-          call mbGetCellTagVals(mboxid, 'Foxx_rofi_16O',  fld_rofi_16O,  lSize)
-          call mbGetCellTagVals(mboxid, 'Foxx_rofl_18O',  fld_rofl_18O,  lSize)
-          call mbGetCellTagVals(mboxid, 'Foxx_rofi_18O',  fld_rofi_18O,  lSize)
-          call mbGetCellTagVals(mboxid, 'Foxx_rofl_HDO',  fld_rofl_HDO,  lSize)
-          call mbGetCellTagVals(mboxid, 'Foxx_rofi_HDO',  fld_rofi_HDO,  lSize)
+          call mbGetCellTagVals(mboxid, 'Fioi_meltw_16O', fld_meltw_16O, lSize, member=diag_member)
+          call mbGetCellTagVals(mboxid, 'Fioi_meltw_18O', fld_meltw_18O, lSize, member=diag_member)
+          call mbGetCellTagVals(mboxid, 'Fioi_meltw_HDO', fld_meltw_HDO, lSize, member=diag_member)
+          call mbGetCellTagVals(mboxid, 'Faxa_rain_16O',  fld_rain_16O, lSize, member=diag_member)
+          call mbGetCellTagVals(mboxid, 'Faxa_rain_18O',  fld_rain_18O, lSize, member=diag_member)
+          call mbGetCellTagVals(mboxid, 'Faxa_rain_HDO',  fld_rain_HDO, lSize, member=diag_member)
+          call mbGetCellTagVals(mboxid, 'Faxa_snow_16O',  fld_snow_16O, lSize, member=diag_member)
+          call mbGetCellTagVals(mboxid, 'Faxa_snow_18O',  fld_snow_18O, lSize, member=diag_member)
+          call mbGetCellTagVals(mboxid, 'Faxa_snow_HDO',  fld_snow_HDO, lSize, member=diag_member)
+          call mbGetCellTagVals(mboxid, 'Foxx_rofl_16O',  fld_rofl_16O, lSize, member=diag_member)
+          call mbGetCellTagVals(mboxid, 'Foxx_rofi_16O',  fld_rofi_16O, lSize, member=diag_member)
+          call mbGetCellTagVals(mboxid, 'Foxx_rofl_18O',  fld_rofl_18O, lSize, member=diag_member)
+          call mbGetCellTagVals(mboxid, 'Foxx_rofi_18O',  fld_rofi_18O, lSize, member=diag_member)
+          call mbGetCellTagVals(mboxid, 'Foxx_rofl_HDO',  fld_rofl_HDO, lSize, member=diag_member)
+          call mbGetCellTagVals(mboxid, 'Foxx_rofi_HDO',  fld_rofi_HDO, lSize, member=diag_member)
        end if
        ic = c_ocn_os
        do n=1,lSize
@@ -1779,10 +1793,10 @@ contains
 
     lSize = mbGetnCells(mbixid)
     allocate(area_data(lSize), lat_data(lSize), ofrac_data(lSize), ifrac_data(lSize))
-    call mbGetCellTagVals(mbixid, afldname,  area_data,  lSize)
-    call mbGetCellTagVals(mbixid, latname,   lat_data,   lSize)
-    call mbGetCellTagVals(mbixid, ofracname, ofrac_data, lSize)
-    call mbGetCellTagVals(mbixid, ifracname, ifrac_data, lSize)
+    call mbGetCellTagVals(mbixid, afldname,  area_data, lSize, member=diag_member)
+    call mbGetCellTagVals(mbixid, latname,   lat_data, lSize, member=diag_member)
+    call mbGetCellTagVals(mbixid, ofracname, ofrac_data, lSize, member=diag_member)
+    call mbGetCellTagVals(mbixid, ifracname, ifrac_data, lSize, member=diag_member)
 
     if (first_time) then
        av_tmp => component_get_c2x_cx(ice)
@@ -1803,27 +1817,27 @@ contains
        allocate(fld_melth(lSize), fld_meltw(lSize), fld_swpen(lSize), fld_swnet(lSize))
        allocate(fld_frazilmi(lSize), fld_frazilhi(lSize), fld_frazilsi(lSize))
        allocate(fld_lwup(lSize), fld_lat(lSize), fld_sen(lSize), fld_evap(lSize), fld_salt(lSize))
-       call mbGetCellTagVals(mbixid, 'Fioi_melth',  fld_melth,   lSize)
-       call mbGetCellTagVals(mbixid, 'Fioi_meltw',  fld_meltw,   lSize)
-       call mbGetCellTagVals(mbixid, 'Fioi_swpen',  fld_swpen,   lSize)
-       call mbGetCellTagVals(mbixid, 'Faii_swnet',  fld_swnet,   lSize)
-       call mbGetCellTagVals(mbixid, 'Faii_lwup',   fld_lwup,    lSize)
-       call mbGetCellTagVals(mbixid, 'Faii_lat',    fld_lat,     lSize)
-       call mbGetCellTagVals(mbixid, 'Faii_sen',    fld_sen,     lSize)
-       call mbGetCellTagVals(mbixid, 'Faii_evap',   fld_evap,    lSize)
-       call mbGetCellTagVals(mbixid, 'Fioi_salt',   fld_salt,    lSize)
-       call mbGetCellTagVals(mbixid, 'Fioi_frazilm', fld_frazilmi,lSize)
-       call mbGetCellTagVals(mbixid, 'Fioi_frazilh',fld_frazilhi,lSize)
-       call mbGetCellTagVals(mbixid, 'Fioi_frazils',fld_frazilsi,lSize)
+       call mbGetCellTagVals(mbixid, 'Fioi_melth',  fld_melth, lSize, member=diag_member)
+       call mbGetCellTagVals(mbixid, 'Fioi_meltw',  fld_meltw, lSize, member=diag_member)
+       call mbGetCellTagVals(mbixid, 'Fioi_swpen',  fld_swpen, lSize, member=diag_member)
+       call mbGetCellTagVals(mbixid, 'Faii_swnet',  fld_swnet, lSize, member=diag_member)
+       call mbGetCellTagVals(mbixid, 'Faii_lwup',   fld_lwup, lSize, member=diag_member)
+       call mbGetCellTagVals(mbixid, 'Faii_lat',    fld_lat, lSize, member=diag_member)
+       call mbGetCellTagVals(mbixid, 'Faii_sen',    fld_sen, lSize, member=diag_member)
+       call mbGetCellTagVals(mbixid, 'Faii_evap',   fld_evap, lSize, member=diag_member)
+       call mbGetCellTagVals(mbixid, 'Fioi_salt',   fld_salt, lSize, member=diag_member)
+       call mbGetCellTagVals(mbixid, 'Fioi_frazilm', fld_frazilmi, lSize, member=diag_member)
+       call mbGetCellTagVals(mbixid, 'Fioi_frazilh',fld_frazilhi, lSize, member=diag_member)
+       call mbGetCellTagVals(mbixid, 'Fioi_frazils',fld_frazilsi, lSize, member=diag_member)
        if ( flds_wiso_ice ) then
           allocate(fld_meltw_16O(lSize), fld_meltw_18O(lSize), fld_meltw_HDO(lSize))
           allocate(fld_evap_16O(lSize),  fld_evap_18O(lSize),  fld_evap_HDO(lSize))
-          call mbGetCellTagVals(mbixid, 'Fioi_meltw_16O', fld_meltw_16O, lSize)
-          call mbGetCellTagVals(mbixid, 'Fioi_meltw_18O', fld_meltw_18O, lSize)
-          call mbGetCellTagVals(mbixid, 'Fioi_meltw_HDO', fld_meltw_HDO, lSize)
-          call mbGetCellTagVals(mbixid, 'Faii_evap_16O',  fld_evap_16O,  lSize)
-          call mbGetCellTagVals(mbixid, 'Faii_evap_18O',  fld_evap_18O,  lSize)
-          call mbGetCellTagVals(mbixid, 'Faii_evap_HDO',  fld_evap_HDO,  lSize)
+          call mbGetCellTagVals(mbixid, 'Fioi_meltw_16O', fld_meltw_16O, lSize, member=diag_member)
+          call mbGetCellTagVals(mbixid, 'Fioi_meltw_18O', fld_meltw_18O, lSize, member=diag_member)
+          call mbGetCellTagVals(mbixid, 'Fioi_meltw_HDO', fld_meltw_HDO, lSize, member=diag_member)
+          call mbGetCellTagVals(mbixid, 'Faii_evap_16O',  fld_evap_16O, lSize, member=diag_member)
+          call mbGetCellTagVals(mbixid, 'Faii_evap_18O',  fld_evap_18O, lSize, member=diag_member)
+          call mbGetCellTagVals(mbixid, 'Faii_evap_HDO',  fld_evap_HDO, lSize, member=diag_member)
        end if
        do n=1,lSize
           if (lat_data(n) > 0.0_r8) then
@@ -1875,22 +1889,22 @@ contains
        allocate(fld_lwdn(lSize), fld_rain(lSize), fld_snow(lSize))
        allocate(fld_frazilm(lSize), fld_rofi(lSize))
        allocate(fld_frazilh(lSize), fld_frazils(lSize))
-       call mbGetCellTagVals(mbixid, 'Faxa_lwdn',   fld_lwdn,   lSize)
-       call mbGetCellTagVals(mbixid, 'Faxa_rain',   fld_rain,   lSize)
-       call mbGetCellTagVals(mbixid, 'Faxa_snow',   fld_snow,   lSize)
-       call mbGetCellTagVals(mbixid, 'Fioo_frazilm',fld_frazilm,lSize)
-       call mbGetCellTagVals(mbixid, 'Fioo_frazilh',fld_frazilh,lSize)
-       call mbGetCellTagVals(mbixid, 'Fioo_frazils',fld_frazils,lSize)
-       call mbGetCellTagVals(mbixid, 'Fixx_rofi',   fld_rofi,   lSize)
+       call mbGetCellTagVals(mbixid, 'Faxa_lwdn',   fld_lwdn, lSize, member=diag_member)
+       call mbGetCellTagVals(mbixid, 'Faxa_rain',   fld_rain, lSize, member=diag_member)
+       call mbGetCellTagVals(mbixid, 'Faxa_snow',   fld_snow, lSize, member=diag_member)
+       call mbGetCellTagVals(mbixid, 'Fioo_frazilm',fld_frazilm, lSize, member=diag_member)
+       call mbGetCellTagVals(mbixid, 'Fioo_frazilh',fld_frazilh, lSize, member=diag_member)
+       call mbGetCellTagVals(mbixid, 'Fioo_frazils',fld_frazils, lSize, member=diag_member)
+       call mbGetCellTagVals(mbixid, 'Fixx_rofi',   fld_rofi, lSize, member=diag_member)
        if ( flds_wiso_ice_x2i ) then
           allocate(fld_rain_16O(lSize), fld_rain_18O(lSize), fld_rain_HDO(lSize))
           allocate(fld_snow_16O(lSize), fld_snow_18O(lSize), fld_snow_HDO(lSize))
-          call mbGetCellTagVals(mbixid, 'Faxa_rain_16O', fld_rain_16O, lSize)
-          call mbGetCellTagVals(mbixid, 'Faxa_rain_18O', fld_rain_18O, lSize)
-          call mbGetCellTagVals(mbixid, 'Faxa_rain_HDO', fld_rain_HDO, lSize)
-          call mbGetCellTagVals(mbixid, 'Faxa_snow_16O', fld_snow_16O, lSize)
-          call mbGetCellTagVals(mbixid, 'Faxa_snow_18O', fld_snow_18O, lSize)
-          call mbGetCellTagVals(mbixid, 'Faxa_snow_HDO', fld_snow_HDO, lSize)
+          call mbGetCellTagVals(mbixid, 'Faxa_rain_16O', fld_rain_16O, lSize, member=diag_member)
+          call mbGetCellTagVals(mbixid, 'Faxa_rain_18O', fld_rain_18O, lSize, member=diag_member)
+          call mbGetCellTagVals(mbixid, 'Faxa_rain_HDO', fld_rain_HDO, lSize, member=diag_member)
+          call mbGetCellTagVals(mbixid, 'Faxa_snow_16O', fld_snow_16O, lSize, member=diag_member)
+          call mbGetCellTagVals(mbixid, 'Faxa_snow_18O', fld_snow_18O, lSize, member=diag_member)
+          call mbGetCellTagVals(mbixid, 'Faxa_snow_HDO', fld_snow_HDO, lSize, member=diag_member)
        end if
        do n=1,lSize
           if (lat_data(n) > 0.0_r8) then
@@ -1958,6 +1972,89 @@ contains
   ! !REVISION HISTORY:
   !
   ! !INTERFACE: ------------------------------------------------------------------
+
+  !===============================================================================
+  ! Ensemble budgets: one set per member, the current one in budg_dataL/G/ns.
+
+  subroutine seq_diag_ens_alloc()
+    integer :: k
+    if (nens <= 1 .or. allocated(ens_dataL)) return
+    allocate(ens_dataL(f_size,c_size,p_size,nens))
+    allocate(ens_dataG(f_size,c_size,p_size,nens))
+    allocate(ens_ns   (f_size,c_size,p_size,nens))
+    ! every member starts from the current state (zero at init, or a single-member restart)
+    do k = 1, nens
+       ens_dataL(:,:,:,k) = budg_dataL
+       ens_dataG(:,:,:,k) = budg_dataG
+       ens_ns   (:,:,:,k) = budg_ns
+    enddo
+  end subroutine seq_diag_ens_alloc
+
+  subroutine seq_diag_set_member_moab(member)
+    ! Make member the current one: save the current member's budgets, load member's.
+    ! No-op without an ensemble.
+    integer, intent(in) :: member
+    if (nens <= 1) return
+    call seq_diag_ens_alloc()
+    if (member == diag_member) return
+    ens_dataL(:,:,:,diag_member) = budg_dataL
+    ens_dataG(:,:,:,diag_member) = budg_dataG
+    ens_ns   (:,:,:,diag_member) = budg_ns
+    budg_dataL = ens_dataL(:,:,:,member)
+    budg_dataG = ens_dataG(:,:,:,member)
+    budg_ns    = ens_ns   (:,:,:,member)
+    diag_member = member
+  end subroutine seq_diag_set_member_moab
+
+  integer function seq_diag_ens_size_moab()
+    ! size of the packed global budgets of all members (restart)
+    seq_diag_ens_size_moab = f_size*c_size*p_size*max(nens,1)
+  end function seq_diag_ens_size_moab
+
+  subroutine seq_diag_ens_pack_moab(ds, ns)
+    ! all members' budg_dataG and budg_ns, member outermost, then (f, c, p) in the order
+    ! the restart uses for the single-member arrays
+    real(r8), intent(out) :: ds(:), ns(:)
+    integer :: k, n1, n2, n3, n
+    call seq_diag_ens_alloc()
+    ens_dataG(:,:,:,diag_member) = budg_dataG
+    ens_ns   (:,:,:,diag_member) = budg_ns
+    n = 0
+    do k = 1, nens
+       do n1 = 1, f_size
+          do n2 = 1, c_size
+             do n3 = 1, p_size
+                n = n + 1
+                ds(n) = ens_dataG(n1,n2,n3,k)
+                ns(n) = ens_ns   (n1,n2,n3,k)
+             enddo
+          enddo
+       enddo
+    enddo
+  end subroutine seq_diag_ens_pack_moab
+
+  subroutine seq_diag_ens_unpack_moab(ds, ns)
+    ! inverse of seq_diag_ens_pack_moab; reloads the current member
+    real(r8), intent(in) :: ds(:), ns(:)
+    integer :: k, n1, n2, n3, n
+    call seq_diag_ens_alloc()
+    n = 0
+    do k = 1, nens
+       do n1 = 1, f_size
+          do n2 = 1, c_size
+             do n3 = 1, p_size
+                n = n + 1
+                ens_dataG(n1,n2,n3,k) = ds(n)
+                ens_ns   (n1,n2,n3,k) = ns(n)
+             enddo
+          enddo
+       enddo
+    enddo
+    budg_dataG = ens_dataG(:,:,:,diag_member)
+    budg_ns    = ens_ns   (:,:,:,diag_member)
+  end subroutine seq_diag_ens_unpack_moab
+
+  !===============================================================================
 
   SUBROUTINE seq_diag_print_moab(EClock, stop_alarm, do_bgc_budg, &
        budg_print_inst,  budg_print_daily,  budg_print_month,  &
@@ -2063,6 +2160,11 @@ contains
              dataGpr = dataGpr/budg_ns
 
              if (iam /= 0) return
+             if (nens > 1) then
+                write(logunit,*) ' '
+                write(logunit,'(a,i0,a,i0)') subname//' budgets of ensemble member ', &
+                     diag_member, ' of ', nens
+             endif
           endif
 
           ! ---------------------------------------------------------
