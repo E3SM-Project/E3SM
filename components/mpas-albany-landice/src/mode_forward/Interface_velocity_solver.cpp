@@ -80,6 +80,9 @@ double flatCliffFreeboardRampEnd = 0.0;
 // ice (config_fem_flat_cliff_surface_slope_max_floating and _grounded); 0 turns each off.
 double flatCliffSurfaceSlopeMaxFloating = 0.0;
 double flatCliffSurfaceSlopeMaxGrounded = 0.0;
+// Largest surface slope from a dynamic neighbor down to a land extension node (any method;
+// config_fem_land_downhill_slope_max); 0 turns the limit off.
+double landDownhillSlopeMax = 0.0;
 
 // Velocity condition at FE nodes on steep land walls (config_fem_land_wall_velocity), and the
 // bed slope above which a land extension node is a wall (config_fem_land_wall_slope).  The
@@ -226,7 +229,8 @@ void velocity_solver_set_parameters(double const* gravity_F, double const* ice_d
                          int const* flat_cliff_mixed_ramp_F,
                          double const* flat_cliff_freeboard_ramp_start_F, double const* flat_cliff_freeboard_ramp_end_F,
                          double const* flat_cliff_surface_slope_max_floating_F,
-                         double const* flat_cliff_surface_slope_max_grounded_F) {
+                         double const* flat_cliff_surface_slope_max_grounded_F,
+                         double const* land_downhill_slope_max_F) {
   // This function sets parameter values used by MPAS on the C/C++ side
   rho_ice = *ice_density_F;
   rho_ocean = *ocean_density_F;
@@ -242,6 +246,7 @@ void velocity_solver_set_parameters(double const* gravity_F, double const* ice_d
   flatCliffFreeboardRampEnd = *flat_cliff_freeboard_ramp_end_F / unit_length;
   flatCliffSurfaceSlopeMaxFloating = *flat_cliff_surface_slope_max_floating_F;
   flatCliffSurfaceSlopeMaxGrounded = *flat_cliff_surface_slope_max_grounded_F;
+  landDownhillSlopeMax = *land_downhill_slope_max_F;
   velocity_solver_set_physical_parameters__(*gravity_F, rho_ice, *ocean_density_F, *sea_level_F/unit_length, *flowParamA_F*std::pow(unit_length,4)*secondsInAYear, 
                                             *flowLawExponent_F, *dynamic_thickness_F/unit_length, (*use_GLP_F != 0), *clausius_clapeyron_coeff);
 }
@@ -1585,6 +1590,36 @@ void importFields(std::vector<std::pair<int, int> >& marineBdyExtensionMap,
             }
           }
         } // femExtensionMethod != FEM_EXT_ISMIP6_ERA
+
+        // Optional downhill limit (any method; config_fem_land_downhill_slope_max), the counterpart of the cap above.
+        // Where the bed falls away from the ice, e.g. below thin ice on a mountain peak or ridge, the thin column on
+        // this node's own bed puts a steep surface drop onto a node with little basal resistance, which gives very fast
+        // velocities there and at the dynamic ice next to it.  So raise the FEM bed (not the MPAS bed) until the
+        // surface is no more than landDownhillSlopeMax times the distance below the surface of every dynamic neighbor.
+        // The raised surface stays below the highest neighbor surface, so this never undoes the cap above.
+        if (landDownhillSlopeMax > 0.0) {
+          double lowestAllowedElev = -1e10;
+          int nEdg = nEdgesOnCells_F[fCell];
+          for (int j = 0; j < nEdg; j++) {
+            int fEdge = edgesOnCell_F[maxNEdgesOnCell_F * fCell + j] - 1;
+            if (fEdge >= nEdges_F)
+              continue;
+            int c0 = cellsOnEdge_F[2 * fEdge] - 1;
+            int c1 = cellsOnEdge_F[2 * fEdge + 1] - 1;
+            if ((c0 < 0) || (c1 < 0) || (c0 >= nCells_F) || (c1 >= nCells_F))
+              continue;
+            int c = (fCellToVertex[c0] == iV) ? c1 : c0;
+            if (cellsMask_F[c] & dynamic_ice_bit_value) {
+              const double neighborElev = (thickness_F[c] + lowerSurface_F[c]) / unit_length;
+              const double dc = cellDistance(fCell, c) / unit_length;
+              lowestAllowedElev = std::max(lowestAllowedElev, neighborElev - landDownhillSlopeMax * dc);
+            }
+          }
+          if (lowestAllowedElev > elevationData[iV]) {
+            bedTopographyData[iV] = lowestAllowedElev - thicknessData[iV];
+            elevationData[iV] = lowestAllowedElev;
+          }
+        }
 
       } // else (nonmarine)
     } // is on margin (not dynamic vertex check)

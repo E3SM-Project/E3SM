@@ -68,7 +68,8 @@ module li_velocity_external
          li_mask_ValueDynamicIce, li_mask_ValueIce, config_use_glp, fem_extension_method_code, &
          config_fem_flat_cliff_slope_limit, land_wall_velocity_code, config_fem_land_wall_slope, &
          flat_cliff_mixed_ramp, config_fem_flat_cliff_freeboard_ramp_start, config_fem_flat_cliff_freeboard_ramp_end, &
-         config_fem_flat_cliff_surface_slope_max_floating, config_fem_flat_cliff_surface_slope_max_grounded) &
+         config_fem_flat_cliff_surface_slope_max_floating, config_fem_flat_cliff_surface_slope_max_grounded, &
+         config_fem_land_downhill_slope_max) &
          bind(C, name="velocity_solver_set_parameters")
 
          use iso_c_binding, only: C_INT, C_DOUBLE
@@ -92,7 +93,8 @@ module li_velocity_external
                            config_fem_land_wall_slope, config_fem_flat_cliff_freeboard_ramp_start, &
                            config_fem_flat_cliff_freeboard_ramp_end, &
                            config_fem_flat_cliff_surface_slope_max_floating, &
-                           config_fem_flat_cliff_surface_slope_max_grounded
+                           config_fem_flat_cliff_surface_slope_max_grounded, &
+                           config_fem_land_downhill_slope_max
       end subroutine velocity_solver_set_parameters
 
    end interface
@@ -285,7 +287,8 @@ contains
                                     config_fem_flat_cliff_slope_limit, config_fem_land_wall_slope, &
                                     config_fem_flat_cliff_freeboard_ramp_start, config_fem_flat_cliff_freeboard_ramp_end, &
                                     config_fem_flat_cliff_surface_slope_max_floating, &
-                                    config_fem_flat_cliff_surface_slope_max_grounded
+                                    config_fem_flat_cliff_surface_slope_max_grounded, &
+                                    config_fem_land_downhill_slope_max
       logical, pointer :: config_use_glp, config_fem_flat_cliff_mixed_ramp
       character (len=StrKIND), pointer :: femExtensionMethod
       integer(C_INT) :: fem_extension_method_code
@@ -395,6 +398,11 @@ contains
          config_fem_flat_cliff_surface_slope_max_floating)
       call mpas_pool_get_config(liConfigs, 'config_fem_flat_cliff_surface_slope_max_grounded', &
          config_fem_flat_cliff_surface_slope_max_grounded)
+      call mpas_pool_get_config(liConfigs, 'config_fem_land_downhill_slope_max', config_fem_land_downhill_slope_max)
+      if (config_fem_land_downhill_slope_max < 0.0_RKIND) then
+         call mpas_log_write('config_fem_land_downhill_slope_max must be non-negative.', MPAS_LOG_ERR)
+         err = 1
+      end if
       ! femExtensionMethod is resolved (never 'auto') by li_core_init before this routine
       ! runs, and stored per-block in meshPool rather than read from configs directly.
       call mpas_pool_get_array(meshPool, 'femExtensionMethod', femExtensionMethod)
@@ -458,7 +466,8 @@ contains
          land_wall_velocity_code, config_fem_land_wall_slope, &
          merge(1_C_INT, 0_C_INT, config_fem_flat_cliff_mixed_ramp), &
          config_fem_flat_cliff_freeboard_ramp_start, config_fem_flat_cliff_freeboard_ramp_end, &
-         config_fem_flat_cliff_surface_slope_max_floating, config_fem_flat_cliff_surface_slope_max_grounded )
+         config_fem_flat_cliff_surface_slope_max_floating, config_fem_flat_cliff_surface_slope_max_grounded, &
+         config_fem_land_downhill_slope_max )
 
       call interface_reset_stdout()
 #endif
