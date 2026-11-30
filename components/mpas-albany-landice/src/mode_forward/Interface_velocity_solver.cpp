@@ -369,9 +369,10 @@ void velocity_solver_finalize() {
 // stages, a floating region that is now joined to the rest only through cells the stage geometry has thinned to
 // (almost) nothing, while the masks are held at their start-of-step values.
 //
-// A triangle is anchored if at least two of its nodes are solid grounded ice (so one of its edges is on grounded ice),
-// or if a node has a Dirichlet condition or lies outside the local mesh (conservatively kept).  One grounded node is not
-// enough: a floating patch joined to grounded ice at a single node (a "hinge") can still rotate about it.  Anchoring
+// A triangle is anchored if at least two of its nodes are fixed, i.e. solid grounded ice or a Dirichlet node (so one of
+// its edges is held), or if a node lies outside the local mesh (conservatively kept).  One fixed node is not enough: a
+// floating patch joined to grounded ice at a single node (a "hinge"), or held by a single Dirichlet column, can still
+// rotate about it with no strain and no velocity at that node.  Anchoring
 // then spreads through edges shared by two dynamic triangles, but only edges whose two nodes are solid, so that a path
 // through (nearly) melted-out cells does not count.  "Solid" uses the current geometry, not the masks: thickness
 // greater than the dynamic thickness; "grounded" is the flotation test on the current thickness and bed.  Triangles
@@ -399,7 +400,7 @@ void velocity_solver_prune_unanchored(int const* verticesMask_in_F, int const* c
     if (!(verticesMask_in_F[i] & dynamic_ice_bit_value))
       continue;
     bool anchored = false;
-    int numGrounded = 0;
+    int numFixed = 0;  // nodes that are solid grounded ice or Dirichlet
     for (int k = 0; k < 3; k++) {
       int iCell = cellsOnVertex_F[3 * i + k] - 1;
       if ((iCell < 0) || (iCell >= nCells_F)) {
@@ -410,14 +411,10 @@ void velocity_solver_prune_unanchored(int const* verticesMask_in_F, int const* c
       bool isDirichlet = false;
       for (int il = 0; il < nLayers + 1; il++)
         isDirichlet = isDirichlet || (dirichletCellsMask_in_F[(nLayers + 1) * iCell + il] != 0);
-      if (isDirichlet) {
-        anchored = true;
-        break;
-      }
-      if (solidGrounded[iCell])
-        numGrounded++;
+      if (isDirichlet || solidGrounded[iCell])
+        numFixed++;
     }
-    reached[i] = (anchored || (numGrounded >= 2)) ? 1 : 0;
+    reached[i] = (anchored || (numFixed >= 2)) ? 1 : 0;
   }
   allToAll(reached, sendVerticesList_F, recvVerticesList_F);
 
