@@ -8,6 +8,10 @@
 
 #include <cstdlib>
 #include <cstdio>
+#include <set>
+#include <string>
+#include <type_traits>
+#include <utility>
 
 #if defined(DBG_HASH_MODE) && DBG_HASH_MODE==4
 #define DBG_ACCUM_INIT = 0
@@ -23,9 +27,44 @@
 
 namespace Homme {
 
+// TEMP debug (do not merge): print the resolved MDRangePolicy tiling (env DBG_PRINT_TILES)
+template <class P, class = void> struct dbg_has_tile : std::false_type {};
+template <class P>
+struct dbg_has_tile<P, std::void_t<decltype(std::declval<const P&>().m_tile),
+                                   decltype(std::declval<const P&>().m_lower),
+                                   decltype(std::declval<const P&>().m_upper),
+                                   decltype(std::declval<const P&>().m_prod_tile_dims),
+                                   decltype(std::declval<const P&>().m_num_tiles)>> : std::true_type {};
+
+template <class... Props>
+static void dbg_print_policy (const Kokkos::MDRangePolicy<Props...>& p) {
+  using P = Kokkos::MDRangePolicy<Props...>;
+  static const bool on = std::getenv("DBG_PRINT_TILES") != nullptr;
+  if (!on) return;
+  static std::set<std::string> seen;
+  if constexpr (dbg_has_tile<P>::value) {
+    const int rk = static_cast<int>(p.m_tile.size());
+    std::string ext, tile;
+    for (int i = 0; i < rk; ++i) {
+      ext  += (i ? "," : "") + std::to_string(static_cast<long long>(p.m_upper[i] - p.m_lower[i]));
+      tile += (i ? "," : "") + std::to_string(static_cast<long long>(p.m_tile[i]));
+    }
+    const std::string key = ext + "|" + tile;
+    if (!seen.insert(key).second) return;
+    std::fprintf(stderr, "dbgtile> rank=%d extents=(%s) tile=(%s) prod_tile=%lld num_tiles=%lld\n",
+                 rk, ext.c_str(), tile.c_str(),
+                 static_cast<long long>(p.m_prod_tile_dims), static_cast<long long>(p.m_num_tiles));
+  } else {
+    if (!seen.insert("noaccess").second) return;
+    std::fprintf(stderr, "dbgtile> MDRangePolicy tile members are not accessible in this Kokkos version\n");
+  }
+}
+template <class P> static void dbg_print_policy (const P&) {}
+
 // TEMP debug helper: all hash reductions go through here
 template <typename Policy, typename Functor>
 static void dbg_parallel_reduce (const Policy& p, const Functor& f, HashType& accum) {
+  dbg_print_policy(p);
 #if defined(DBG_HASH_MODE) && DBG_HASH_MODE==10
   // built-in reducer (host result), bitwise identical to hash() accumulation (modular sum)
   Kokkos::parallel_reduce(p, f, Kokkos::Sum<HashType>(accum));
