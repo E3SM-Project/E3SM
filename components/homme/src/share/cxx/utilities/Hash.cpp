@@ -12,6 +12,12 @@
 #define DBG_ACCUM_INIT
 #endif
 
+#if defined(DBG_HASH_MODE) && DBG_HASH_MODE==7
+#define DBG_FENCE Kokkos::fence();
+#else
+#define DBG_FENCE
+#endif
+
 namespace Homme {
 
 void hash (const int tl, const ExecViewManaged<Scalar******>& v, int n5,
@@ -25,6 +31,7 @@ void hash (const int tl, const ExecViewManaged<Scalar******>& v, int n5,
       const auto* vcol = &v(i0,i1,i2,i3,i4,0)[0];
       Homme::hash(vcol[i5], accum);
     }, HashReducer<>(accum));
+  DBG_FENCE
   hash(accum, accum_out);
 }
 
@@ -39,6 +46,7 @@ void hash (const int tl, const ExecViewManaged<Scalar*****>& v, int n4,
       const auto* vcol = &v(i0,i1,i2,i3,0)[0];
       Homme::hash(vcol[i4], accum);
     }, HashReducer<>(accum));
+  DBG_FENCE
   hash(accum, accum_out);
 }
 
@@ -53,6 +61,7 @@ void hash (const ExecViewManaged<Scalar*****>& v, int n4,
       const auto* vcol = &v(i0,i1,i2,i3,0)[0];
       Homme::hash(vcol[i4], accum);
     }, HashReducer<>(accum));
+  DBG_FENCE
   hash(accum, accum_out);
 }
 
@@ -66,6 +75,7 @@ void hash (const int tl, const ExecViewManaged<Real****>& v,
     KOKKOS_LAMBDA(int i0, int i1, int i2, int i3, HashType& accum) {
       Homme::hash(v(i0,i1,i2,i3), accum);
     }, HashReducer<>(accum));
+  DBG_FENCE
   hash(accum, accum_out);
 }
 

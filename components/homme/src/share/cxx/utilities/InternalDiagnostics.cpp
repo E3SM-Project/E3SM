@@ -51,6 +51,9 @@ void print_global_state_hash (const std::string& label) {
   hash(es.hash(tl.np1), accum[2]);
   hash(tr.hash(tl.n0_qdp ), accum[3]);
   hash(tr.hash(tl.np1_qdp), accum[4]);
+#if defined(DBG_HASH_MODE) && DBG_HASH_MODE==5
+  return; // TEMP debug: local hashes only, no MPI reduce / print
+#endif
   HashType gaccum[NUM_TIME_LEVELS + Q_NUM_TIME_LEVELS];
   all_reduce_HashType(comm.mpi_comm(), accum, gaccum, 5);
   if (comm.root()) {
