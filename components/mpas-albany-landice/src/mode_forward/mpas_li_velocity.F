@@ -428,7 +428,7 @@ contains
             ! while the masks do not (e.g. between RK stages), so it is recomputed before every solve and it is what
             ! is compared with the mask the current grid was built from: the grid is rebuilt whenever it changes.
             if (config_fem_prune_unanchored_ice) then
-               call li_velocity_external_prune_unanchored(geometryPool, velocityPool, err_tmp)
+               call li_velocity_external_prune_unanchored(domain, meshPool, geometryPool, velocityPool, err_tmp)
                err = ior(err, err_tmp)
                femMask => femVertexMask
             else

@@ -600,7 +600,8 @@ contains
          call mpas_log_write("Generating new external velocity solver FEM grid.", flushNow=.true.)
          if (config_fem_prune_unanchored_ice) then
             ! femVertexMask is normally set by li_velocity_external_prune_unanchored, called from li_velocity_solve
-            if (.not. associated(femVertexMask)) call li_velocity_external_prune_unanchored(geometryPool, velocityPool, err)
+            if (.not. associated(femVertexMask)) &
+               call li_velocity_external_prune_unanchored(domain, meshPool, geometryPool, velocityPool, err)
             call generate_fem_grid(config_velocity_solver, femVertexMask, cellMask, dirichletVelocityMask, &
                  layerThicknessFractions, lowerSurface, thickness, err)
          else
@@ -762,15 +763,24 @@ contains
 !>  dynamic bit cleared (see velocity_solver_prune_unanchored in Interface_velocity_solver.cpp).
 !>  It uses the current thickness and bed, so it must be called before every solve, after the
 !>  masks and their halos are up to date.  It does halo exchanges and reductions, so all
-!>  processors must call it.
+!>  processors must call it.  When anything is pruned, it also reports, as a warning, the
+!>  Albany-active cells left with no FE triangle, which get zero velocity in that solve: their
+!>  number, area and ice volume.  This is so that a sizeable region held still this way (e.g. a
+!>  floating patch held by a single grounded cell, which iceberg removal treats as connected)
+!>  shows up in the log.
 !
 !-----------------------------------------------------------------------
 
-   subroutine li_velocity_external_prune_unanchored(geometryPool, velocityPool, err)
+   subroutine li_velocity_external_prune_unanchored(domain, meshPool, geometryPool, velocityPool, err)
 
       !-----------------------------------------------------------------
       ! input variables
       !-----------------------------------------------------------------
+
+      type (domain_type), intent(in) :: domain !< Input: domain (for global sums)
+
+      type (mpas_pool_type), intent(in) :: &
+          meshPool !< Input: mesh information
 
       type (mpas_pool_type), intent(in) :: &
           geometryPool !< Input: geometry information
@@ -794,6 +804,13 @@ contains
       real (kind=RKIND), pointer :: config_dynamic_thickness, config_sea_level
       integer :: numPruned
       real (kind=RKIND) :: xPruned, yPruned
+      integer, dimension(:), pointer :: nEdgesOnCell
+      integer, dimension(:,:), pointer :: verticesOnCell
+      real (kind=RKIND), dimension(:), pointer :: areaCell
+      integer, pointer :: nCellsSolve
+      integer :: iCell, iV, numFrozenLocal, numFrozen
+      logical :: inFEGrid
+      real (kind=RKIND) :: localSums(2), globalSums(2)  ! area, volume of the cells left out
 
       err = 0
 
@@ -826,6 +843,36 @@ contains
          call mpas_log_write("Left $i FE triangles of unanchored floating ice out of the FE grid " // &
               "(config_fem_prune_unanchored_ice); the one with the lowest ID is at x=$r, y=$r.", &
               intArgs=(/numPruned/), realArgs=(/xPruned, yPruned/))
+
+         ! Albany-active cells with no FE triangle left: they get zero velocity in this solve
+         call mpas_pool_get_dimension(meshPool, 'nCellsSolve', nCellsSolve)
+         call mpas_pool_get_array(meshPool, 'nEdgesOnCell', nEdgesOnCell)
+         call mpas_pool_get_array(meshPool, 'verticesOnCell', verticesOnCell)
+         call mpas_pool_get_array(meshPool, 'areaCell', areaCell)
+         numFrozenLocal = 0
+         localSums(:) = 0.0_RKIND
+         do iCell = 1, nCellsSolve
+            if (.not. li_mask_is_albany_active(cellMask(iCell))) cycle
+            inFEGrid = .false.
+            do iV = 1, nEdgesOnCell(iCell)
+               if (li_mask_is_albany_active(femVertexMask(verticesOnCell(iV, iCell)))) then
+                  inFEGrid = .true.
+                  exit
+               endif
+            enddo
+            if (.not. inFEGrid) then
+               numFrozenLocal = numFrozenLocal + 1
+               localSums(1) = localSums(1) + areaCell(iCell)
+               localSums(2) = localSums(2) + areaCell(iCell) * thickness(iCell)
+            endif
+         enddo
+         call mpas_dmpar_sum_int(domain % dminfo, numFrozenLocal, numFrozen)
+         call mpas_dmpar_sum_real_array(domain % dminfo, 2, localSums, globalSums)
+         if (numFrozen > 0) then
+            call mpas_log_write("$i Albany-active cells (area $r km^2, ice volume $r km^3) have no FE triangle " // &
+                 "left after pruning unanchored ice and get zero velocity in this solve.", MPAS_LOG_WARN, &
+                 intArgs=(/numFrozen/), realArgs=(/globalSums(1) / 1.0e6_RKIND, globalSums(2) / 1.0e9_RKIND/))
+         endif
       endif
 #endif
 
@@ -1051,7 +1098,7 @@ subroutine li_velocity_external_write_albany_mesh(domain)
       ! Create FEM mesh (without unanchored floating ice, as for a solve, if config_fem_prune_unanchored_ice)
       call mpas_log_write("Generating new external velocity solver FEM grid.", flushNow=.true.)
       if (config_fem_prune_unanchored_ice) then
-         call li_velocity_external_prune_unanchored(geometryPool, velocityPool, err)
+         call li_velocity_external_prune_unanchored(domain, meshPool, geometryPool, velocityPool, err)
          call generate_fem_grid(config_velocity_solver, femVertexMask, cellMask, dirichletVelocityMask, &
                  layerThicknessFractions, lowerSurface, thickness, err)
       else
