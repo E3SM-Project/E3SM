@@ -1665,9 +1665,21 @@ void importFields(std::vector<std::pair<int, int> >& marineBdyExtensionMap,
       // tallest *marine* cliff next to E: a grounded neighbor whose bed is below sea level.  Thin
       // ice perched on a fjord wall (bed above sea level) can have a surface hundreds of meters
       // up, but it is not a marine cliff, and ramping E next to it puts a steep drop onto a
-      // floating node (in a Helheim test this more than doubled the fast extension nodes there).  The blended column is then made
-      // consistent with the natural bed by the same rules as above, so it stays continuous as the
-      // cliff grows or shrinks.  Floating columns are left alone.
+      // floating node (in a Helheim test this more than doubled the fast extension nodes
+      // there).  The blended column is then made consistent with the natural bed by the same
+      // rules as above, so it stays continuous as the cliff grows or shrinks.  Floating columns
+      // are left alone.
+      //
+      // Known discontinuity: the blend is not continuous across flotation.  It applies only
+      // when E's column is grounded (thick < floatThick), and maxMarineCliffElev counts only
+      // grounded neighbors.  In deep water a column at flotation stands about 11% of its
+      // thickness above the water (90-170 m for 800-1500 m of ice), so when E's column, or the
+      // tallest marine neighbor, crosses flotation the weight w can jump between 0 and 1 and
+      // E's thickness between the flat-cliff column and the near-zero ramp.  A continuous
+      // version would taper w with each column's height above flotation.  It is not done here
+      // because this blend is the configuration used and tested in ISMIP7 GIS runs (and an
+      // AIS test where turning it off made fast near-flotation fronts far more frequent), and
+      // changing it would change those results; a taper should be a separate, optional change.
       if ((flatCliffFreeboardRampEnd > 0.0) && (thick < floatThick)) {
         double w = (stats.maxMarineCliffElev - flatCliffFreeboardRampStart) / (flatCliffFreeboardRampEnd - flatCliffFreeboardRampStart);
         w = std::min(1.0, std::max(0.0, w));
