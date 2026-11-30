@@ -258,7 +258,7 @@ class Polaris(CrayMachine):
         compiler = "gnugpu"
 
         cls.env_setup = [f"eval $({CIMEROOT}/CIME/Tools/get_case_env -c SMS.ne4pg2_ne4pg2.F2010-SCREAMv1.{cls.name}_{compiler})"]
-        
+
         cls.batch = "qsub -q debug_scaling -l walltime=01:00:00 -A E3SM_RRM"
         cls.num_run_res = 4 # four gpus
 
@@ -287,7 +287,7 @@ class Mappy(Machine):
         super().setup_base("mappy")
 
         cls.env_setup = ["module purge",
-                          "module load sems-cmake/3.27.9 sems-git/2.42.0 sems-gcc/13.2.0 sems-openmpi-no-cuda/4.1.6 sems-netcdf-c/4.9.2 sems-netcdf-cxx/4.2 sems-netcdf-fortran/4.6.1 sems-parallel-netcdf/1.12.3 sems-openblas",
+                          "module load sems-cmake/3.27.9 sems-python/3.13.5 sems-git/2.42.0 sems-gcc/13.2.0 sems-openmpi-no-cuda/4.1.6 sems-netcdf-c/4.9.2 sems-netcdf-cxx/4.2 sems-netcdf-fortran/4.6.1 sems-parallel-netcdf/1.12.3 sems-openblas",
                           "export GATOR_INITIAL_MB=4000MB",
                          ]
         cls.baselines_dir = "/sems-data-store/ACME/baselines/scream/master-baselines"
