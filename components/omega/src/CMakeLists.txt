@@ -20,6 +20,17 @@ target_include_directories(
     ${OMEGA_BUILD_DIR}/external/GSW-C
 )
 
+# The GSW-C include directory above is populated by the gswteos
+# ExternalProject (external/CMakeLists.txt), which copies the sources into
+# the build tree. Ocean sources include gswteos-10.h, so every target that
+# compiles with these flags must wait for it. Dependencies on an interface
+# library are followed transitively by each target that links it, so this
+# one line orders the ExternalProject before OmegaLib, OmegaLib_SP, ocn,
+# omega.exe and all tests. Without it, Ninja schedules those compiles
+# alongside the copy and fails with "gswteos-10.h: No such file or
+# directory".
+add_dependencies(OmegaLibFlags gswteos)
+
 target_compile_definitions(
     OmegaLibFlags
     INTERFACE
@@ -93,10 +104,6 @@ endif()
 file(GLOB_RECURSE _LIBSRC_FILES analysis/*.cpp infra/*.cpp base/*.cpp ocn/*.cpp timeStepping/*.cpp)
 
 add_library(${OMEGA_LIB_NAME} ${_LIBSRC_FILES})
-
-if(OMEGA_BUILD_TEST)
-  add_dependencies(${OMEGA_LIB_NAME} gswteos)
-endif()
 
 target_link_libraries(
     ${OMEGA_LIB_NAME}
