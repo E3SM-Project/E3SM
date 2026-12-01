@@ -647,8 +647,7 @@ contains
         use, intrinsic :: ieee_arithmetic
         logical :: fl
         call ieee_get_flag(ieee_invalid, fl)
-        write(6,'(a,i6,a,i12,a,l2)') 'DBGCICE2 post istep=',istep,' sec=',sec,' invflag=',fl, &
-           ' round=',merge(1,0,ieee_get_rounding_mode_eq())
+        write(6,'(a,i6,a,i12,a,l2)') 'DBGCICE2 post istep=',istep,' sec=',sec,' invflag=',fl
       end block
     endif
 
