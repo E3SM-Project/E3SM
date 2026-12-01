@@ -423,6 +423,15 @@ contains
          err = 1
          fem_extension_method_code = 0_C_INT
       end select
+      ! The config_fem_flat_cliff_* options are used only by 'flat-cliff'; say so if one is set
+      ! away from its default under another method, rather than ignoring it silently.
+      if ((trim(femExtensionMethod) /= 'flat-cliff') .and. &
+          ((config_fem_flat_cliff_slope_limit /= 0.05_RKIND) .or. config_fem_flat_cliff_mixed_ramp .or. &
+           (config_fem_flat_cliff_freeboard_ramp_start /= 0.0_RKIND) .or. &
+           (config_fem_flat_cliff_freeboard_ramp_end /= 0.0_RKIND))) then
+         call mpas_log_write('config_fem_flat_cliff_* options are set but have no effect with ' // &
+            "config_fem_extension_method = '" // trim(femExtensionMethod) // "'.", MPAS_LOG_WARN)
+      end if
       select case (trim(config_fem_land_wall_velocity))
       case ('free')
          land_wall_velocity_code = 0_C_INT
