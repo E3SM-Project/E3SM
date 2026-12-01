@@ -221,6 +221,9 @@ protected:
   RunType                                   m_run_type;
   bool                                      m_branch_run = false;
 
+  // The name of the restart file (empty for initial runs), resolved by init_time_stamps
+  std::string                               m_restart_filename;
+
   // This is the comm containing all (and only) the processes assigned to the atmosphere
   ekat::Comm                                m_atm_comm;
 
