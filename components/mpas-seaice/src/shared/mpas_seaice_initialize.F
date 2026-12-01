@@ -663,6 +663,7 @@ contains
     integer, pointer :: &
          nCellsSolve, &
          nCategories, &
+         nIceLayers, &
          nSnowLayers
 
     real(kind=RKIND), dimension(:), pointer :: &
@@ -681,7 +682,8 @@ contains
          snowVolumeCategory, &
          surfaceTemperature, &
          iceEnthalpy, &
-         snowEnthalpy
+         snowEnthalpy, &
+         iceSalinity
 
     real(kind=RKIND), dimension(:), pointer :: &
          iceAreaCell
@@ -717,6 +719,7 @@ contains
     integer :: &
          iCell, &
          iCategory, &
+         iIceLayer, &
          iSnowLayer, &
          nIceCells, &
          nAreaBelowMin, &
@@ -751,6 +754,7 @@ contains
 
     call MPAS_pool_get_dimension(mesh, "nCells", nCellsSolve)
     call MPAS_pool_get_dimension(mesh, "nCategories", nCategories)
+    call MPAS_pool_get_dimension(mesh, "nIceLayers", nIceLayers)
      call MPAS_pool_get_dimension(mesh, "nSnowLayers", nSnowLayers)
 
     call MPAS_pool_get_array(mesh, "latCell", latCell)
@@ -762,6 +766,7 @@ contains
     call MPAS_pool_get_array(tracers, "surfaceTemperature", surfaceTemperature, 1)
      call MPAS_pool_get_array(tracers, "iceEnthalpy", iceEnthalpy, 1)
      call MPAS_pool_get_array(tracers, "snowEnthalpy", snowEnthalpy, 1)
+    call MPAS_pool_get_array(tracers, "iceSalinity", iceSalinity, 1)
 
      call MPAS_pool_get_array(atmos_coupling, "airTemperature", airTemperature)
 
@@ -868,6 +873,16 @@ contains
 
     deallocate(initialCategoryIceArea)
     deallocate(initialCategoryIceThickness)
+
+    ! set the vertical salinity profile for all cells, as in the other
+    ! cold-start initial condition types
+    do iCell = 1, nCellsSolve
+       do iCategory = 1, nCategories
+          do iIceLayer = 1, nIceLayers
+             iceSalinity(iIceLayer,iCategory,iCell) = initialSalinityProfile(iIceLayer,iCell)
+          enddo ! iIceLayer
+       enddo ! iCategory
+    enddo ! iCell
 
     ! integrated quantities
     do iCell = 1, nCellsSolve
