@@ -3841,6 +3841,8 @@ contains
 !  floating ice, so that glc conserves it after applying it only to its
 !  floating ice.  The flux in cells where that fraction is too small is
 !  not sent and is saved in landIceFreshwaterFluxNotSentToGlc instead.
+!  The enthalpy of the interface part (excluding frazil), used only by the
+!  coupler's budgets, is normalized and masked the same way.
 !
 !  The ice-ocean interface temperature (in Kelvin) is weighted by the
 !  floating fraction where it is computed, and the weight is sent as well,
@@ -3874,6 +3876,7 @@ contains
                                                landIceGlcFloatingFraction, &
                                                avgLandIceFreshwaterFlux, &
                                                avgLandIceInterfaceTemperature, &
+                                               avgLandIceInterfaceEnthalpyFlux, &
                                                landIceFreshwaterFluxNotSentToGlc, &
                                                accumulatedFrazilIceMass
 
@@ -3902,6 +3905,7 @@ contains
       call mpas_pool_get_array(forcingPool, 'landIceGlcFloatingFraction', landIceGlcFloatingFraction)
       call mpas_pool_get_array(forcingPool, 'avgLandIceFreshwaterFlux', avgLandIceFreshwaterFlux)
       call mpas_pool_get_array(forcingPool, 'avgLandIceInterfaceTemperature', avgLandIceInterfaceTemperature)
+      call mpas_pool_get_array(forcingPool, 'avgLandIceInterfaceEnthalpyFlux', avgLandIceInterfaceEnthalpyFlux)
       call mpas_pool_get_array(forcingPool, 'landIceFreshwaterFluxNotSentToGlc', &
                                landIceFreshwaterFluxNotSentToGlc)
       if ( frazilIceActive ) then
@@ -3924,14 +3928,14 @@ contains
 
          if (landIceGlcFloatingFraction(i) > config_glc_ice_shelf_coupling_min_floating_fraction) then
             o2x_o(index_o2x_Foxo_ismf, n) = netFlux / landIceGlcFloatingFraction(i)
-            if (index_o2x_Foxo_ismf_frazil > 0) then
-               o2x_o(index_o2x_Foxo_ismf_frazil, n) = frazilFlux / landIceGlcFloatingFraction(i)
+            if (index_o2x_Foxo_ismf_h > 0) then
+               o2x_o(index_o2x_Foxo_ismf_h, n) = avgLandIceInterfaceEnthalpyFlux(i) / landIceGlcFloatingFraction(i)
             end if
             landIceFreshwaterFluxNotSentToGlc(i) = 0.0_RKIND
          else
             o2x_o(index_o2x_Foxo_ismf, n) = 0.0_RKIND
-            if (index_o2x_Foxo_ismf_frazil > 0) then
-               o2x_o(index_o2x_Foxo_ismf_frazil, n) = 0.0_RKIND
+            if (index_o2x_Foxo_ismf_h > 0) then
+               o2x_o(index_o2x_Foxo_ismf_h, n) = 0.0_RKIND
             end if
             landIceFreshwaterFluxNotSentToGlc(i) = netFlux
          end if

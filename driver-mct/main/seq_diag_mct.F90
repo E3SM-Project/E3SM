@@ -34,8 +34,7 @@ module seq_diag_mct
   use shr_sys_mod, only : shr_sys_abort, shr_sys_flush
   use shr_mpi_mod, only : shr_mpi_max, shr_mpi_sum
   use shr_const_mod, only: shr_const_rearth, shr_const_pi, shr_const_latice, &
-       shr_const_ice_ref_sal, shr_const_ocn_ref_sal, shr_const_isspval, &
-       shr_const_cpice, shr_const_cpsw, shr_const_tkfrz
+       shr_const_ice_ref_sal, shr_const_ocn_ref_sal, shr_const_isspval
   use mct_mod, only: mct_ggrid, mct_avect, mct_avect_lsize, mct_string, &
        mct_string_tochar, mct_gsmap, mct_aVect_indexRA, MCT_AVECT_NRATTR, &
        mct_string_clean, mct_avect_getrlist
@@ -368,9 +367,7 @@ module seq_diag_mct
   integer :: index_x2g_Flgl_qice 
   integer :: index_g2x_Sg_icemask
   integer :: index_x2g_Foxo_ismf
-  integer :: index_x2g_Foxo_ismf_frazil
-  integer :: index_x2g_So_tfrz_isf
-  integer :: index_x2g_So_liflfrac
+  integer :: index_x2g_Foxo_ismf_h
   integer :: index_g2x_Sg_icemask_floating
   integer :: index_g2x_Fogg_hcond
 
@@ -1362,9 +1359,6 @@ contains
     integer(in)              :: lSize           ! size of aVect
     real(r8)                 :: ca_g            ! area of a grid cell
     real(r8)                 :: wpolar_g        ! ice-shelf mass flux into a grid cell
-    real(r8)                 :: winterface_g    ! the part of wpolar_g not from frazil
-    real(r8)                 :: tInterface      ! ice-ocean interface temperature (C)
-    real(r8)                 :: cp              ! heat capacity of the exchanged water
     real(r8)                 :: hEnthalpy       ! enthalpy carried by the exchanged water
     logical,save             :: first_time = .true.
 
@@ -1402,9 +1396,7 @@ contains
 
        ! indices needed for ice-shelf coupling with the ocean
        index_x2g_Foxo_ismf = mct_aVect_indexRA(x2g_g,'Foxo_ismf',perrWith='quiet')
-       index_x2g_Foxo_ismf_frazil = mct_aVect_indexRA(x2g_g,'Foxo_ismf_frazil',perrWith='quiet')
-       index_x2g_So_tfrz_isf = mct_aVect_indexRA(x2g_g,'So_tfrz_isf',perrWith='quiet')
-       index_x2g_So_liflfrac = mct_aVect_indexRA(x2g_g,'So_liflfrac',perrWith='quiet')
+       index_x2g_Foxo_ismf_h = mct_aVect_indexRA(x2g_g,'Foxo_ismf_h',perrWith='quiet')
        index_g2x_Sg_icemask_floating = mct_aVect_indexRA(g2x_g,'Sg_icemask_floating',perrWith='quiet')
        index_g2x_Fogg_hcond = mct_aVect_indexRA(g2x_g,'Fogg_hcond',perrWith='quiet')
 
@@ -1456,25 +1448,12 @@ contains
              ca_g = dom_g%data%rAttr(kArea,n)*g2x_g%rAttr(index_g2x_Sg_icemask_floating,n)
              wpolar_g = -ca_g*x2g_g%rAttr(index_x2g_Foxo_ismf,n)
              nf = f_wpolar; budg_dataL(nf,ic,ip) = budg_dataL(nf,ic,ip) + wpolar_g
-             ! The ocean values the water it melts or freezes at the ice-ocean
-             ! interface at the interface temperature, as ice where it melts and
-             ! as seawater where it freezes, relative to 0 C.  Frazil leaves the
-             ! ocean at 0 C, so it carries latent heat alone.
-             winterface_g = wpolar_g
-             if (index_x2g_Foxo_ismf_frazil /= 0) then
-                winterface_g = wpolar_g - ca_g*x2g_g%rAttr(index_x2g_Foxo_ismf_frazil,n)
-             end if
-             if (index_x2g_So_tfrz_isf /= 0 .and. index_x2g_So_liflfrac /= 0) then
-                if (x2g_g%rAttr(index_x2g_So_liflfrac,n) > 0.0_r8) then
-                   tInterface = x2g_g%rAttr(index_x2g_So_tfrz_isf,n) &
-                              / x2g_g%rAttr(index_x2g_So_liflfrac,n) - shr_const_tkfrz
-                   if (winterface_g < 0.0_r8) then
-                      cp = shr_const_cpice
-                   else
-                      cp = shr_const_cpsw
-                   end if
-                   hEnthalpy = hEnthalpy + winterface_g*cp*tInterface
-                end if
+             ! The enthalpy, at the interface temperature relative to 0 C, that the
+             ! ocean applied with the water it melted or froze at the ice-ocean
+             ! interface, as the ocean averaged it, so the two sides agree.  Frazil
+             ! leaves the ocean at 0 C, so it carries latent heat alone.
+             if (index_x2g_Foxo_ismf_h /= 0) then
+                hEnthalpy = hEnthalpy - ca_g*x2g_g%rAttr(index_x2g_Foxo_ismf_h,n)
              end if
           end do
           ! x2g holds the average of the ocean samples since glc last ran and is zero

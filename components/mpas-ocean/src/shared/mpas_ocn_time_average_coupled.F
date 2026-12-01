@@ -58,7 +58,8 @@ module ocn_time_average_coupled
                                                     avgLandIceFreshwaterFlux, &
                                                     avgRemovedRiverRunoffFlux, avgRemovedIceRunoffFlux, &
                                                     avgLandIceHeatFlux, avgRemovedIceRunoffHeatFlux, &
-                                                    avgLandIceInterfaceTemperature
+                                                    avgLandIceInterfaceTemperature, &
+                                                    avgLandIceInterfaceEnthalpyFlux
 
         real (kind=RKIND), dimension(:,:), pointer :: avgThermalForcingAtZLevels
         real (kind=RKIND), dimension(:,:), pointer :: avgThermalForcingAtZLevelsMask
@@ -110,11 +111,13 @@ module ocn_time_average_coupled
 
         if (config_glc_ice_shelf_coupling) then
            call mpas_pool_get_array(forcingPool, 'avgLandIceInterfaceTemperature', avgLandIceInterfaceTemperature)
+           call mpas_pool_get_array(forcingPool, 'avgLandIceInterfaceEnthalpyFlux', avgLandIceInterfaceEnthalpyFlux)
 
            !$omp parallel
            !$omp do schedule(runtime)
            do iCell = 1, nCells
               avgLandIceInterfaceTemperature(iCell) = 0.0_RKIND
+              avgLandIceInterfaceEnthalpyFlux(iCell) = 0.0_RKIND
            end do
            !$omp end do
            !$omp end parallel
@@ -282,7 +285,9 @@ module ocn_time_average_coupled
                                                     removedRiverRunoffFlux, avgRemovedRiverRunoffFlux, &
                                                     removedIceRunoffFlux, avgRemovedIceRunoffFlux, &
                                                     avgRemovedIceRunoffHeatFlux, &
-                                                    avgLandIceInterfaceTemperature
+                                                    avgLandIceInterfaceTemperature, &
+                                                    landIceInterfaceEnthalpyFlux, &
+                                                    avgLandIceInterfaceEnthalpyFlux
 
         type (mpas_pool_type), pointer :: tracersPool
 
@@ -362,12 +367,18 @@ module ocn_time_average_coupled
            call mpas_pool_get_array(forcingPool, 'landIceInterfaceTracers', landIceInterfaceTracers)
            call mpas_pool_get_dimension(forcingPool, 'index_landIceInterfaceTemperature', &
                                         index_landIceInterfaceTemperaturePtr)
+           call mpas_pool_get_array(forcingPool, 'avgLandIceInterfaceEnthalpyFlux', avgLandIceInterfaceEnthalpyFlux)
+           call mpas_pool_get_array(forcingPool, 'landIceInterfaceEnthalpyFlux', landIceInterfaceEnthalpyFlux)
 
            !$omp parallel
            !$omp do schedule(runtime)
            do iCell = 1, nCells
               avgLandIceInterfaceTemperature(iCell) = ( avgLandIceInterfaceTemperature(iCell) * nAccumulatedCoupled &
                  + landIceInterfaceTracers(index_landIceInterfaceTemperaturePtr, iCell) ) / ( nAccumulatedCoupled + 1 )
+              ! the same average as avgLandIceHeatFlux, so glc's column of the coupler's
+              ! heat budget gets the enthalpy the ocean actually applied
+              avgLandIceInterfaceEnthalpyFlux(iCell) = ( avgLandIceInterfaceEnthalpyFlux(iCell) * nAccumulatedCoupled &
+                 + landIceInterfaceEnthalpyFlux(iCell) ) / ( nAccumulatedCoupled + 1 )
            end do
            !$omp end do
            !$omp end parallel

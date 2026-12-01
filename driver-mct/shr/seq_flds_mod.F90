@@ -3340,17 +3340,20 @@ contains
        attname  = 'Foxo_ismf'
        call metadata_set(attname, longname, stdname, units)
 
-       ! the frazil part of Foxo_ismf, which glc does not import; the coupler
-       ! budgets use it to give frazil its latent heat alone
-       name = 'Foxo_ismf_frazil'
+       ! the enthalpy the ocean applied with the water melted or frozen at the
+       ! ice-ocean interface (frazil excluded), averaged over the coupling interval
+       ! as the ocean computed it, which glc does not import; the coupler budgets
+       ! use it for glc's sensible-heat term
+       name = 'Foxo_ismf_h'
        call seq_flds_add(o2x_fluxes,trim(name))
        call seq_flds_add(x2g_fluxes,trim(name))
        call seq_flds_add(x2g_shelf_fluxes_from_ocn,trim(name))
        call seq_flds_add(x2g_shelf_fields_from_ocn,trim(name))
-       longname = 'Frazil accretion included in Foxo_ismf, per unit area of floating ice'
-       stdname  = 'iceshelf_frazil_accretion_flux_per_floating_area'
-       units    = 'kg m-2 s-1'
-       attname  = 'Foxo_ismf_frazil'
+       longname = 'Enthalpy flux into the ocean of the ice-shelf interface melt or freeze in Foxo_ismf ' // &
+                  '(excluding frazil), at the interface temperature relative to 0 C, per unit area of floating ice'
+       stdname  = 'iceshelf_interface_melt_enthalpy_flux_per_floating_area'
+       units    = 'W m-2'
+       attname  = 'Foxo_ismf_h'
        call metadata_set(attname, longname, stdname, units)
 
        name = 'So_tfrz_isf'
