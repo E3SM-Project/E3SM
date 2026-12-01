@@ -1526,10 +1526,14 @@ void importFields(std::vector<std::pair<int, int> >& marineBdyExtensionMap,
         // Where the bed falls away from the ice, e.g. below thin ice on a mountain peak or ridge, the thin column on
         // this node's own bed puts a steep surface drop onto a node with little basal resistance, which gives very fast
         // velocities there and at the dynamic ice next to it.  So raise the FEM bed (not the MPAS bed) until the
-        // surface is no more than landDownhillSlopeMax times the distance below the surface of every dynamic neighbor.
-        // The raised surface stays below the highest neighbor surface, so this never undoes the cap above.
+        // surface is no more than landDownhillSlopeMax times the distance below the surface of every dynamic neighbor,
+        // but never above the lowest dynamic-neighbor surface: where this node lies between high ice (e.g. on a peak)
+        // and much lower ice (e.g. an outlet glacier below it), raising it toward the high ice would build a cliff up
+        // from the low ice (in an AIS 4 km test, a FEM bed raised by 1 km beside an outlet glacier).  So the limit
+        // only raises a node that is below all of its dynamic neighbors, and never undoes the cap above.
         if (landDownhillSlopeMax > 0.0) {
           double lowestAllowedElev = -1e10;
+          double lowestNeighborElev = 1e10;
           int nEdg = nEdgesOnCells_F[fCell];
           for (int j = 0; j < nEdg; j++) {
             int fEdge = edgesOnCell_F[maxNEdgesOnCell_F * fCell + j] - 1;
@@ -1544,8 +1548,10 @@ void importFields(std::vector<std::pair<int, int> >& marineBdyExtensionMap,
               const double neighborElev = (thickness_F[c] + lowerSurface_F[c]) / unit_length;
               const double dc = cellDistance(fCell, c) / unit_length;
               lowestAllowedElev = std::max(lowestAllowedElev, neighborElev - landDownhillSlopeMax * dc);
+              lowestNeighborElev = std::min(lowestNeighborElev, neighborElev);
             }
           }
+          lowestAllowedElev = std::min(lowestAllowedElev, lowestNeighborElev);
           if (lowestAllowedElev > elevationData[iV]) {
             bedTopographyData[iV] = lowestAllowedElev - thicknessData[iV];
             elevationData[iV] = lowestAllowedElev;
