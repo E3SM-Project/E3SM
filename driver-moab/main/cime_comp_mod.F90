@@ -5912,7 +5912,7 @@ contains
   subroutine dbg_print_clocks(site, seq) bind(C, name="dbg_print_clocks")
     use iso_c_binding, only: c_int
     integer(c_int), value :: site, seq
-    integer :: ymd_d, tod_d, ymd_o, tod_o, ymd_a, tod_a
+    integer :: ymd_d, tod_d, ymd_o, tod_o, ymd_a, tod_a, ymd_i, tod_i, ymd_l, tod_l
     logical, save :: reported = .false.
     integer, save :: ncalls = 0
     logical :: bad
@@ -5921,13 +5921,16 @@ contains
     call seq_timemgr_EClockGetData( EClock_d, curr_ymd=ymd_d, curr_tod=tod_d )
     call seq_timemgr_EClockGetData( EClock_o, curr_ymd=ymd_o, curr_tod=tod_o )
     call seq_timemgr_EClockGetData( EClock_a, curr_ymd=ymd_a, curr_tod=tod_a )
-    bad = (ymd_d > 20000 .or. ymd_o > 20000 .or. ymd_a > 20000 .or. &
-           tod_d < 0 .or. tod_o < 0 .or. tod_a < 0 .or. &
-           tod_d > 86400 .or. tod_o > 86400 .or. tod_a > 86400)
+    call seq_timemgr_EClockGetData( EClock_i, curr_ymd=ymd_i, curr_tod=tod_i )
+    call seq_timemgr_EClockGetData( EClock_l, curr_ymd=ymd_l, curr_tod=tod_l )
+    bad = (ymd_d > 20000 .or. ymd_o > 20000 .or. ymd_a > 20000 .or. ymd_i > 20000 .or. ymd_l > 20000 .or. &
+           tod_d < 0 .or. tod_o < 0 .or. tod_a < 0 .or. tod_i < 0 .or. tod_l < 0 .or. &
+           tod_d > 86400 .or. tod_o > 86400 .or. tod_a > 86400 .or. tod_i > 86400 .or. tod_l > 86400)
     if (ncalls <= 3 .or. (bad .and. .not. reported) .or. mod(ncalls,5000) == 0) then
-       write(6,'(A,I0,A,I0,A,I0,A,I0,1X,I0,A,I0,1X,I0,A,I0,1X,I0,A,L1)') &
+       write(6,'(A,I0,A,I0,A,I0,5(A,I0,1X,I0),A,L1)') &
             'DBGCLK call=', ncalls, ' site=', site, ' seq=', seq, &
-            ' drv(ymd,tod)=', ymd_d, tod_d, ' ocn=', ymd_o, tod_o, ' atm=', ymd_a, tod_a, ' BAD=', bad
+            ' drv=', ymd_d, tod_d, ' ocn=', ymd_o, tod_o, ' atm=', ymd_a, tod_a, &
+            ' ice=', ymd_i, tod_i, ' lnd=', ymd_l, tod_l, ' BAD=', bad
        call flush(6)
     end if
     if (bad) reported = .true.

@@ -670,6 +670,10 @@ CONTAINS
     call seq_timemgr_EClockGetData( EClock, dtime=idt, calendar=calendar)
     dt = idt * 1.0_r8
     write_restart = seq_timemgr_RestartAlarmIsOn(EClock)
+    ! TEMP debug (do not merge)
+    write(6,'(A,I0,1X,I0,A,I0,1X,I0,1X,I0,A,I0)') 'DBGICE dice_comp_run read clock ymd,tod=', CurrentYMD, CurrentTOD, &
+         ' y,m,d=', yy, mm, dd, ' task=', my_task
+    call flush(6)
 
     call t_stopf('dice_run1')
 
