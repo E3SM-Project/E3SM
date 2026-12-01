@@ -1,6 +1,6 @@
 # CMake initial cache file for pm-gpu for BFB testing
 #
-# This machine file works with either Intel or gnu
+# This machine file works with Intel, GNU, or NVIDIA (NVHPC)
 # (selected by which modules are loaded)
 #
 # Perlmutter generic MPI enabled compiler wrappers:
@@ -18,12 +18,13 @@ SET (CMAKE_CXX_COMPILER     CC    CACHE FILEPATH "")
 # Manually probe the compiler before project()
 execute_process(
     COMMAND ftn --version
-    OUTPUT_VARIABLE FTN_VERSION_RAW
-    ERROR_VARIABLE  FTN_VERSION_RAW
+    OUTPUT_VARIABLE FTN_VERSION_OUT
+    ERROR_VARIABLE  FTN_VERSION_ERR
     RESULT_VARIABLE FTN_PROBE_RESULT
 )
 
-# Extract the first line for parsing
+# Extract the first non-empty line for parsing
+string(STRIP "${FTN_VERSION_OUT}\n${FTN_VERSION_ERR}" FTN_VERSION_RAW)
 string(REGEX MATCH "^[^\n]*" FTN_VERSION_SUMMARY "${FTN_VERSION_RAW}")
 
 # 1. Detection Logic
@@ -102,9 +103,12 @@ ELSEIF (MY_COMPILER_TYPE STREQUAL "GNU")
     SET(ADD_C_FLAGS "-ffp-contract=off -g -O0" CACHE STRING "")
 
 ELSEIF (MY_COMPILER_TYPE MATCHES "NVHPC")
-    SET(ADD_Fortran_FLAGS "-traceback -g -O0" CACHE STRING "")
-    SET(ADD_C_FLAGS       "-g -O0" CACHE STRING "")
-    SET(ADD_CXX_FLAGS     "-g -O0" CACHE STRING "")
+    SET(OPT_FLAGS         "-O0" CACHE STRING "")
+    SET(ADD_Fortran_FLAGS "-traceback -noacc -Mnofma -Mnovect -O0 -Kieee -g" CACHE STRING "")
+    SET(ADD_C_FLAGS       "-noacc -Mnofma -Mnovect -O0 -Kieee -g" CACHE STRING "")
+    SET(ADD_CXX_FLAGS     "-DTHRUST_IGNORE_CUB_VERSION_CHECK -noacc -Mnofma -Mnovect -O0 -Kieee -g" CACHE STRING "")
+    SET(ADD_LINKER_FLAGS  "-Wl,--allow-multiple-definition -lstdc++ -L$ENV{CRAY_MPICH_ROOTDIR}/gtl/lib -Wl,--no-as-needed -lmpi_gtl_cuda -Wl,--as-needed -noacc -lacchost" CACHE STRING "")
+    SET(CMAKE_Fortran_FLAGS_DEBUG "-g -O0" CACHE STRING "")
 ELSE()
     MESSAGE(STATUS "Unknown compiler ID: ${MY_COMPILER_TYPE}. No specific flags set.")
 ENDIF()
