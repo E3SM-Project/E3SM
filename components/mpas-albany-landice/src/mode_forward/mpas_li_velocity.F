@@ -455,6 +455,11 @@ contains
                     if ( any(iand(femMask, li_mask_ValueAlbanyActive) /= femVertexAlbanyActiveMask) ) then
                         blockDynamicVertexMaskChanged = 1
                     endif
+                    ! The pruning counted pinned land walls that differ from those of the current grid (the bed can
+                    ! change them while the masks do not): rebuild, so that the solve has the walls it relied on.
+                    if (femWallsChanged == 1) then
+                        blockDynamicVertexMaskChanged = 1
+                    endif
                 endif
                 if ( any(dirichletVelocityMask /= femDirichletMask) ) then
                     blockDirichletMaskChanged = 1

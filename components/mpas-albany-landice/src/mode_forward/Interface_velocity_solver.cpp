@@ -151,14 +151,16 @@ static bool isPinnedWallVertex(int index) {
 // from at least one edge-neighbor that is either dynamic or marine (bed below sea level).  Only the bed and the dynamic mask are used (not the evolving ice surface),
 // so the classification cannot flicker; it is redone whenever the FE mesh is rebuilt, which
 // happens whenever the dynamic cell mask changes.  All inputs are valid in the halo, so no
-// communication is needed.
-static void findLandWallCells(double const* bedTopography_F) {
-  isPinnedWallCell.assign(nCells_F, false);
+// communication is needed.  velocity_solver_compute_2d_grid sets isPinnedWallCell with it;
+// velocity_solver_prune_unanchored calls it with the same masks and bed to count walls as fixed.
+static void findLandWallCells(int const* cellsMask, int const* dirichletCellsMask,
+    double const* bedTopography_F, std::vector<bool>& wallCell, bool logCount) {
+  wallCell.assign(nCells_F, false);
   if (landWallVelocity == LAND_WALL_FREE)
     return;
   int numWallCells = 0;
   for (int iCell = 0; iCell < nCells_F; iCell++) {
-    if ((cellsMask_F[iCell] & dynamic_ice_bit_value) || (dirichletCellsMask_F[(nLayers+1)*iCell] != 0) ||
+    if ((cellsMask[iCell] & dynamic_ice_bit_value) || (dirichletCellsMask[(nLayers+1)*iCell] != 0) ||
         (bedTopography_F[iCell] < 0.0))
       continue;
     // The bed rise is measured from two kinds of neighbor:
@@ -182,7 +184,7 @@ static void findLandWallCells(double const* bedTopography_F) {
       if ((c0 < 0) || (c1 < 0) || (c0 >= nCells_F) || (c1 >= nCells_F))
         continue;
       int c = (c0 == iCell) ? c1 : c0;
-      const bool dynamicNeighbor = (cellsMask_F[c] & dynamic_ice_bit_value);
+      const bool dynamicNeighbor = (cellsMask[c] & dynamic_ice_bit_value);
       hasDynamicNeighbor = hasDynamicNeighbor || dynamicNeighbor;
       if (!dynamicNeighbor && (bedTopography_F[c] >= 0.0))
         continue;
@@ -194,12 +196,13 @@ static void findLandWallCells(double const* bedTopography_F) {
         isWall = true;
     }
     if (isWall && hasDynamicNeighbor) {
-      isPinnedWallCell[iCell] = true;
+      wallCell[iCell] = true;
       numWallCells++;
     }
   }
-  std::cout << "Land wall cells with zero-velocity condition (this rank, incl. halo): "
-            << numWallCells << std::endl;
+  if (logCount)
+    std::cout << "Land wall cells with zero-velocity condition (this rank, incl. halo): "
+              << numWallCells << std::endl;
 }
 
 extern "C" {
@@ -487,9 +490,10 @@ void velocity_solver_finalize() {
 // stages, a floating region that is now joined to the rest only through cells the stage geometry has thinned to
 // (almost) nothing, while the masks are held at their start-of-step values.
 //
-// A triangle is anchored if at least two of its nodes are fixed, i.e. solid grounded ice or a Dirichlet node (so one of
-// its edges is held).  One fixed node is not enough: a floating patch joined to grounded ice at a single node (a
-// "hinge"), or held by a single Dirichlet column, can still rotate about it with no strain and no velocity at that
+// A triangle is anchored if at least two of its nodes are fixed, i.e. solid grounded ice, a Dirichlet node or a pinned
+// land wall (config_fem_land_wall_velocity = 'zero'), so that one of its edges is held.  One fixed node is not enough:
+// a floating patch joined to grounded ice at a single node (a "hinge"), or held by a single Dirichlet column, can
+// still rotate about it with no strain and no velocity at that
 // node.  (With interpolated basal friction, one grounded node holds the patch only very weakly rather than not at all,
 // which still makes the solve badly conditioned; requiring two is a deliberately conservative choice.)  Anchoring then
 // spreads through edges shared by two dynamic triangles, but only edges with at least one solid node and no "stale"
@@ -506,7 +510,7 @@ void velocity_solver_finalize() {
 void velocity_solver_prune_unanchored(int const* verticesMask_in_F, int const* cellsMask_in_F,
     int const* dirichletCellsMask_in_F, double const* thickness_F, double const* bedTopography_F,
     double const* dynamicThickness_F, double const* seaLevel_F, int* prunedVerticesMask_F,
-    int* numPrunedGlobal_F, double* xPruned_F, double* yPruned_F) {
+    int* numPrunedGlobal_F, double* xPruned_F, double* yPruned_F, int* wallsChanged_F) {
   const double dynamicThickness = *dynamicThickness_F;
   const double seaLevel = *seaLevel_F;
 
@@ -522,6 +526,17 @@ void velocity_solver_prune_unanchored(int const* verticesMask_in_F, int const* c
   }
   pruneStaleCell.assign(stale.begin(), stale.end());
 
+  // Pinned land walls (config_fem_land_wall_velocity = 'zero') are zero-velocity Dirichlet nodes at every level, so they
+  // are fixed like dirichletVelocityMask nodes.  They are set when the grid is built (velocity_solver_compute_2d_grid);
+  // this uses the same classification with the same masks and bed, so it gives the same set if the grid is built now.
+  // The classification also depends on the bed, which can evolve (e.g. GIA) while the masks do not, so the set can
+  // differ from the one the current grid was built with.  *wallsChanged_F reports that (on this rank), so that the
+  // caller rebuilds the grid: otherwise ice kept here because of a new wall would be solved without that wall's
+  // constraint.  Before the first grid build there is nothing to compare with (the grid is built then anyway).
+  std::vector<bool> pinnedWall;
+  findLandWallCells(cellsMask_in_F, dirichletCellsMask_in_F, bedTopography_F, pinnedWall, false);
+  *wallsChanged_F = (!isPinnedWallCell.empty() && (pinnedWall != isPinnedWallCell)) ? 1 : 0;
+
   // seed: anchored triangles.  Only owned triangles are seeded; halo triangles get their owners' values in the exchange
   // below, so the result does not depend on the partition.  All three cells of an owned triangle are local (at least
   // one is owned and the others are its edge neighbors, in the first halo layer), and an Albany-active triangle has
@@ -532,7 +547,7 @@ void velocity_solver_prune_unanchored(int const* verticesMask_in_F, int const* c
     if (!(verticesMask_in_F[i] & dynamic_ice_bit_value))
       continue;
     bool anchored = false;
-    int numFixed = 0;  // nodes that are solid grounded ice or Dirichlet
+    int numFixed = 0;  // nodes that are solid grounded ice, Dirichlet or pinned land walls
     for (int k = 0; k < 3; k++) {
       int iCell = cellsOnVertex_F[3 * i + k] - 1;
       if ((iCell < 0) || (iCell >= nCells_F)) {
@@ -543,7 +558,7 @@ void velocity_solver_prune_unanchored(int const* verticesMask_in_F, int const* c
       bool isDirichlet = false;
       for (int il = 0; il < nLayers + 1; il++)
         isDirichlet = isDirichlet || (dirichletCellsMask_in_F[(nLayers + 1) * iCell + il] != 0);
-      if (isDirichlet || solidGrounded[iCell])
+      if (isDirichlet || solidGrounded[iCell] || pinnedWall[iCell])
         numFixed++;
     }
     reached[i] = (anchored || (numFixed >= 2)) ? 1 : 0;
@@ -693,7 +708,7 @@ void velocity_solver_compute_2d_grid(int const* _verticesMask_F, int const* _cel
   verticesMask_F = _verticesMask_F;
   dirichletCellsMask_F = _dirichletCellsMask_F;
 
-  findLandWallCells(bedTopography_F);
+  findLandWallCells(cellsMask_F, dirichletCellsMask_F, bedTopography_F, isPinnedWallCell, true);
 
   MPI_Comm_size(comm, &numProcs);
   MPI_Comm_rank(comm, &me);
