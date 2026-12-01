@@ -1590,6 +1590,19 @@ void importFields(std::vector<std::pair<int, int> >& marineBdyExtensionMap,
       double floatThick = rho_ocean / (rho_ocean - rho_ice) * elev;
       thick = std::min(std::min(stats.meanThick, elev - bed), floatThick);
 
+      // Whether a column is lighter than flotation at its surface, i.e. grounded if its base
+      // reaches the bed.  A column at flotation is not: E next to floating ice only, taking
+      // their mean surface and thickness (one floating neighbor, or identical ones), is exactly
+      // at flotation in exact arithmetic, and without a tolerance roundoff would decide whether
+      // it is a grounded cliff on a FEM bed raised to the shelf base (with 910/1028 kg/m^3 it
+      // always was).  The relative tolerance is far above roundoff and far below any real
+      // grounded cliff.
+      const double flotationTol = 1.0e-10;
+      auto lighterThanFlotation = [flotationTol](double h, double hFloat) {
+        return h < hFloat - flotationTol * std::abs(hFloat);
+      };
+      bool blendedColumn = false;
+
       // Optional cliff-height limit.  A grounded column (lighter than flotation at its surface)
       // presents a subaerial cliff of height elev at the edge of the FE mesh, and the calving-
       // front force there grows with that height.  Grounded marine cliffs much more than about
@@ -1605,8 +1618,17 @@ void importFields(std::vector<std::pair<int, int> >& marineBdyExtensionMap,
       // rules as above, so it stays continuous as the cliff grows or shrinks.  Floating columns
       // are left alone.
       //
+      // A blended column is a grounded cliff by construction, including the ramp itself (w = 1):
+      // that is a near-zero column exactly at flotation, standing on a FEM bed raised to its
+      // base, with the grounded neighbors' basal fields (below).  So the grounding line is at E,
+      // the limit of the blend as w -> 1, rather than at a subgrid position anywhere in the
+      // element that would depend on the details of the natural bed there (and with the grounding
+      // line far from E the ramp would be nearly frictionless).  The flag makes this explicit:
+      // with the flotation test alone, the ramp's thickness and flotation thickness are equal in
+      // exact arithmetic and roundoff would decide.
+      //
       // Known discontinuity: the blend is not continuous across flotation.  It applies only
-      // when E's column is grounded (thick < floatThick), and maxMarineCliffElev counts only
+      // when E's column is lighter than flotation, and maxMarineCliffElev counts only
       // grounded neighbors.  In deep water a column at flotation stands about 11% of its
       // thickness above the water (90-170 m for 800-1500 m of ice), so when E's column, or the
       // tallest marine neighbor, crosses flotation the weight w can jump between 0 and 1 and
@@ -1615,7 +1637,7 @@ void importFields(std::vector<std::pair<int, int> >& marineBdyExtensionMap,
       // because this blend is the configuration used and tested in ISMIP7 GIS runs (and an
       // AIS test where turning it off made fast near-flotation fronts far more frequent), and
       // changing it would change those results; a taper should be a separate, optional change.
-      if ((flatCliffFreeboardRampEnd > 0.0) && (thick < floatThick)) {
+      if ((flatCliffFreeboardRampEnd > 0.0) && lighterThanFlotation(thick, floatThick)) {
         double w = (stats.maxMarineCliffElev - flatCliffFreeboardRampStart) / (flatCliffFreeboardRampEnd - flatCliffFreeboardRampStart);
         w = std::min(1.0, std::max(0.0, w));
         if (w > 0.0) {
@@ -1623,6 +1645,7 @@ void importFields(std::vector<std::pair<int, int> >& marineBdyExtensionMap,
           elev = (1.0 - w) * elev + w * (1.0 - rho_ice / rho_ocean) * eps;
           floatThick = rho_ocean / (rho_ocean - rho_ice) * elev;
           thick = std::min(std::min(hBlend, elev - bed), floatThick);
+          blendedColumn = true;
         }
       }
 
@@ -1630,7 +1653,7 @@ void importFields(std::vector<std::pair<int, int> >& marineBdyExtensionMap,
       // base lies above the natural bed.  That is a grounded cliff, so raise the FEM bed (not
       // the MPAS bed) to the column base to make it consistent.  Otherwise the column is
       // either grounded on the natural bed or floating, and the bed is unchanged.
-      if ((thick < elev - bed) && (thick < floatThick)) {
+      if ((thick < elev - bed) && (blendedColumn || lighterThanFlotation(thick, floatThick))) {
         bed = elev - thick;
         bedTopographyData[iv] = bed;
 
