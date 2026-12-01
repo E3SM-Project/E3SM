@@ -740,6 +740,7 @@ module cime_comp_mod
   real(r8) , pointer :: a2x_ox_tag_vals(:,:)     ! a2x-ox tags (accumulated, pre-mapping)
   real(r8) , pointer :: a2x_ox_new_tag_vals(:,:) ! a2x-ox tags (new, post-mapping)
   integer ::   a2x_ox_size
+  logical, save :: dbg_clocks_ready = .false.   ! TEMP debug (do not merge)
   !===============================================================================
 contains
   !===============================================================================
@@ -2759,6 +2760,7 @@ contains
 113 format( A14, 999999999(:, ',', f13.3) )
 
     call t_startf ('CPL:cime_run_init')
+    dbg_clocks_ready = .true.  ! TEMP debug (do not merge)
     hashint = 0
     drv_resume=.FALSE.
 
@@ -5901,5 +5903,34 @@ contains
     call shr_file_freeUnit(doi)
 
   end function copy_and_trim_rpointer_file
+
+
+  !===============================================================================
+  ! TEMP debug (do not merge): called from C++ (hash / boundary exchange code) to detect, and localize,
+  ! the moment the driver/ocean/atm ESMF clocks become abnormal. Prints the first 3 calls, the first call
+  ! that sees an abnormal clock, and every 5000th call.
+  subroutine dbg_print_clocks(site, seq) bind(C, name="dbg_print_clocks")
+    use iso_c_binding, only: c_int
+    integer(c_int), value :: site, seq
+    integer :: ymd_d, tod_d, ymd_o, tod_o, ymd_a, tod_a
+    logical, save :: reported = .false.
+    integer, save :: ncalls = 0
+    logical :: bad
+    if (.not. dbg_clocks_ready) return
+    ncalls = ncalls + 1
+    call seq_timemgr_EClockGetData( EClock_d, curr_ymd=ymd_d, curr_tod=tod_d )
+    call seq_timemgr_EClockGetData( EClock_o, curr_ymd=ymd_o, curr_tod=tod_o )
+    call seq_timemgr_EClockGetData( EClock_a, curr_ymd=ymd_a, curr_tod=tod_a )
+    bad = (ymd_d > 20000 .or. ymd_o > 20000 .or. ymd_a > 20000 .or. &
+           tod_d < 0 .or. tod_o < 0 .or. tod_a < 0 .or. &
+           tod_d > 86400 .or. tod_o > 86400 .or. tod_a > 86400)
+    if (ncalls <= 3 .or. (bad .and. .not. reported) .or. mod(ncalls,5000) == 0) then
+       write(6,'(A,I0,A,I0,A,I0,A,I0,1X,I0,A,I0,1X,I0,A,I0,1X,I0,A,L1)') &
+            'DBGCLK call=', ncalls, ' site=', site, ' seq=', seq, &
+            ' drv(ymd,tod)=', ymd_d, tod_d, ' ocn=', ymd_o, tod_o, ' atm=', ymd_a, tod_a, ' BAD=', bad
+       call flush(6)
+    end if
+    if (bad) reported = .true.
+  end subroutine dbg_print_clocks
 
 end module cime_comp_mod

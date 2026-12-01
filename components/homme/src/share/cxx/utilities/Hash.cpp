@@ -5,6 +5,7 @@
  *******************************************************************************/
 
 #include "Hash.hpp"
+#include "DbgClock.hpp"
 
 #include <cstdlib>
 #include <cstdio>
@@ -68,6 +69,7 @@ template <class P> static void dbg_print_policy (const P&) {}
 // TEMP debug helper: all hash reductions go through here
 template <typename Policy, typename Functor>
 static void dbg_parallel_reduce (const Policy& p, const Functor& f, HashType& accum) {
+  dbg_clk(2);
   dbg_print_policy(p);
 #ifdef KOKKOS_ENABLE_CUDA
   // TEMP debug: report CUDA launch/runtime errors around each hash reduction (env DBG_CUDA_ERR)
@@ -102,6 +104,7 @@ static void dbg_parallel_reduce (const Policy& p, const Functor& f, HashType& ac
                    typeid(Policy).name(), cudaGetErrorString(e1));
   }
 #endif
+  dbg_clk(3);
 }
 
 void hash (const int tl, const ExecViewManaged<Scalar******>& v, int n5,

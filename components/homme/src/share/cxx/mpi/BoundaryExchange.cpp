@@ -11,6 +11,7 @@
 #include "profiling.hpp"
 
 #include "utilities/VectorUtils.hpp"
+#include "utilities/DbgClock.hpp"  // TEMP debug (do not merge)
 
 #ifndef HOMME_BE_NO_HASHER
 // It's convenient and clean to use boundary exchanges as the place to hash
@@ -306,11 +307,14 @@ void BoundaryExchange::exchange (const ExecViewUnmanaged<const Real * [NP][NP]>*
                             m_connectivity->get_comm().mpi_comm());
   m_recv_pending = true;
 
+  Homme::dbg_clk(5);
   // ---- Pack and send ---- //
   pack_and_send ();
+  Homme::dbg_clk(6);
 
   // --- Recv and unpack --- //
   recv_and_unpack (rspheremp);
+  Homme::dbg_clk(7);
 
 #ifndef HOMME_BE_NO_HASHER
   if (m_diagnostics_level > 0)

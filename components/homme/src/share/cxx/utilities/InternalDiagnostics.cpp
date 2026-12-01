@@ -5,6 +5,7 @@
  *******************************************************************************/
 
 #include "InternalDiagnostics.hpp"
+#include "DbgClock.hpp"
 
 #include "Context.hpp"
 #include "ElementsState.hpp"
@@ -54,7 +55,8 @@ void print_global_state_hash (const std::string& label) {
   static const bool dbg_fstart = std::getenv("DBG_FENCE_START") != nullptr;
   static const bool dbg_dstart = std::getenv("DBG_DEVSYNC_START") != nullptr;
   static const bool dbg_fend   = std::getenv("DBG_FENCE_END") != nullptr;
-  struct DbgEndFence { bool on; ~DbgEndFence () { if (on) Kokkos::fence(); } } dbg_end_fence{dbg_fend};
+  struct DbgEndFence { bool on; ~DbgEndFence () { if (on) Kokkos::fence(); dbg_clk(4); } } dbg_end_fence{dbg_fend};
+  dbg_clk(1);
   if (dbg_fstart) Kokkos::fence();
 #ifdef KOKKOS_ENABLE_CUDA
   if (dbg_dstart) cudaDeviceSynchronize();
