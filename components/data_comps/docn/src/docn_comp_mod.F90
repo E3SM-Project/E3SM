@@ -713,6 +713,9 @@ CONTAINS
     ! NOTE: for SST_AQUAPANAL, the docn buildnml sets the stream to "null"
     ! and thereby shr_strdata_advance does nothing
 
+    ! TEMP debug (do not merge)
+    write(6,'(A,I0,1X,I0,A,I0)') 'DBGOCN docn_comp_run entry target_ymd,tod=', target_ymd, target_tod, ' task=', my_task
+    call flush(6)
     call t_startf('docn_strdata_advance')
     call shr_strdata_advance(SDOCN, target_ymd, target_tod, mpicom, 'docn')
     call t_stopf('docn_strdata_advance')

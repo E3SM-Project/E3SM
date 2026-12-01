@@ -108,13 +108,13 @@ jobs:
             local ok=$(zcat -f run/cpl.log.* 2>/dev/null | grep -ac "SUCCESSFUL TERMINATION")
             echo "RESULT | $label | env: $* | submit_rc=$rc | signature=$sig | aborts=$ab | cpl_ok=$ok"
             if [ -n "$log" ]; then zcat -f "$log" | grep -a "dbgtile>" | sort -u | sed 's/^/   TILE: /'; fi
-            if [ -n "$log" ]; then zcat -f "$log" | grep -a "DBGCLK" | head -12 | sed 's/^/   CLK: /'; fi
+            for lf in $(ls -tr run/e3sm.log.* 2>/dev/null); do echo "   LOG $lf"; zcat -f "$lf" | grep -aE "DBGOCN|DBGSTR" | head -16 | sed 's/^/   DBG: /'; done
             if [ -n "$log" ]; then zcat -f "$log" | grep -a "dbgcuda>" | sort | uniq -c | sed 's/^/   CUDA: /' | head -12; fi
           }
-          run_variant clk_orig_ps_only       DBG_CLK=1 DBG_HASH_TR=0 DBG_HASH_VIEWS=0x20 DBG_PS_IMPL=0
-          run_variant clk_all                DBG_CLK=1
-          run_variant clk_flat_all           DBG_CLK=1 DBG_PS_IMPL=1
-          run_variant clk_no_hash            DBG_CLK=1 DBG_HASH_VIEWS=0 DBG_HASH_TLS=0 DBG_HASH_TR=0
+          run_variant dbg_orig_ps_only     DBG_HASH_TR=0 DBG_HASH_VIEWS=0x20 DBG_PS_IMPL=0
+          run_variant dbg_all              DBG_X=1
+          run_variant dbg_flat_all         DBG_PS_IMPL=1
+          run_variant dbg_no_hash          DBG_HASH_VIEWS=0 DBG_HASH_TLS=0 DBG_HASH_TR=0
           exit 0
       - name: Print TestStatus.log
         if: ${{ always() && steps.run-tests.outcome == 'failure' }}

@@ -813,6 +813,10 @@ contains
     if (SDAT%nstreams > 0) then
        allocate(newData(SDAT%nstreams))
        allocate(ymdmod(SDAT%nstreams))
+       ! TEMP debug (do not merge)
+       write(6,'(A,I0,1X,I0,A,A,A,A)') 'DBGSTR advance entry ymd,tod=', ymd, tod, &
+            ' cal=', trim(SDAT%calendar), ' strmcal=', trim(SDAT%stream(1)%calendar)
+       call flush(6)
 
        do n = 1,SDAT%nstreams
           ! ------------------------------------------------------- !
@@ -1093,6 +1097,10 @@ contains
           elseif (trim(SDAT%tintalgo(n)) /= trim(shr_strdata_nullstr)) then
 
              call t_startf(trim(lstr)//trim(timname)//'_tint')
+             ! TEMP debug (do not merge)
+             write(6,'(A,I0,A,6(1X,I0))') 'DBGSTR pre-getFactors n=', n, ' lb,ub,mod(ymd,tod)=', &
+                  SDAT%ymdlb(n),SDAT%todlb(n),SDAT%ymdub(n),SDAT%todub(n),ymdmod(n),todmod
+             call flush(6)
              call shr_tInterp_getFactors(SDAT%ymdlb(n),SDAT%todlb(n),SDAT%ymdub(n),SDAT%todub(n), &
                   ymdmod(n),todmod,flb,fub, &
                   calendar=SDAT%stream(n)%calendar,algo=trim(SDAT%tintalgo(n)))

@@ -256,6 +256,9 @@ CONTAINS
 
     ! For mct - the component clock is advance at the beginning of the time interval
     call seq_timemgr_EClockGetData( EClock, curr_ymd=CurrentYMD, curr_tod=CurrentTOD)
+    ! TEMP debug (do not merge)
+    write(6,'(A,I0,1X,I0,A,I0)') 'DBGOCN ocn_run_mct read clock ymd,tod=', CurrentYMD, CurrentTOD, ' task=', my_task
+    call flush(6)
 
     call docn_comp_run(EClock, x2o, o2x, &
        SDOCN, gsmap, ggrid, mpicom, compid, my_task, master_task, &
