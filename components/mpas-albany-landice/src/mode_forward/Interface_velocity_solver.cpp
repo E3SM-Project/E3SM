@@ -1284,8 +1284,9 @@ static DynamicNeighborStats dynamicNeighborStats(int fCell,
     stats.meanElev += elev;
     stats.meanThick += thickness_F[c] / unit_length;
     stats.meanDist += std::sqrt(dx * dx + dy * dy + dz * dz) / unit_length;
-    // A marine cliff: grounded (by flotation) on a bed below sea level (0, as elsewhere here)
-    if ((bedTopography_F[c] < 0.0) && (rho_ice * thickness_F[c] >= -rho_ocean * bedTopography_F[c]))
+    // A marine cliff: grounded (by flotation) on a bed below sea level (0, as elsewhere here).
+    // Ice exactly at flotation counts as floating, as in li_calculate_mask.
+    if ((bedTopography_F[c] < 0.0) && (rho_ice * thickness_F[c] > -rho_ocean * bedTopography_F[c]))
       stats.maxMarineCliffElev = std::max(stats.maxMarineCliffElev, elev);
   }
   if (stats.count > 0) {
@@ -1297,7 +1298,8 @@ static DynamicNeighborStats dynamicNeighborStats(int fCell,
 }
 
 // Mean of the MPAS cell field field_F over the dynamic edge-neighbors of cell fCell that are
-// grounded by flotation (sea level at 0), or over all dynamic neighbors if none is grounded.
+// grounded by flotation (sea level at 0; ice exactly at flotation counts as floating, as in
+// li_calculate_mask), or over all dynamic neighbors if none is grounded.
 // Used by 'flat-cliff' to give a grounded-cliff extension node the basal properties of the ice
 // it continues, rather than those of the ice-free ocean cell it occupies.
 static double groundedNeighborMean(int fCell, double const* field_F,
@@ -1318,7 +1320,7 @@ static double groundedNeighborMean(int fCell, double const* field_F,
       continue;
     sumAll += field_F[c];
     nAll++;
-    if (rho_ice * thickness_F[c] >= -rho_ocean * bedTopography_F[c]) {
+    if (rho_ice * thickness_F[c] > -rho_ocean * bedTopography_F[c]) {
       sumGrounded += field_F[c];
       nGrounded++;
     }
