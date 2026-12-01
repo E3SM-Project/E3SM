@@ -649,6 +649,9 @@ contains
     if(prescribed_ice) then  ! read prescribed ice
        call t_barrierf('cice_run_presc_BARRIER',MPI_COMM_ICE)
        call t_startf ('cice_run_presc')
+       if (idate < 100000 .or. sec < 0 .or. sec > 86400 .or. time /= time .or. dt /= dt .or. istep <= 3) &
+          write(6,'(a,i9,a,es24.16,a,es24.16,a,3i12,a,2i12)') 'DBGCICE istep=',istep,' time=',time,' dt=',dt, &
+             ' idate,sec,mday=',idate,sec,mday,' nyr,month=',nyr,month
        call ice_prescribed_run(idate, sec)
        call t_stopf ('cice_run_presc')
     endif
