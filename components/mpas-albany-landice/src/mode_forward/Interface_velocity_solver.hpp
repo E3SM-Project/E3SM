@@ -81,8 +81,6 @@ void velocity_solver_set_parameters(double const* gravity_F, double const* ice_d
                         int const* land_wall_velocity_code_F, double const* land_wall_slope_F,
                         int const* flat_cliff_mixed_ramp_F,
                         double const* flat_cliff_freeboard_ramp_start_F, double const* flat_cliff_freeboard_ramp_end_F,
-                        double const* flat_cliff_surface_slope_max_floating_F,
-                        double const* flat_cliff_surface_slope_max_grounded_F,
                         double const* land_downhill_slope_max_F);
 
 void velocity_solver_init_l1l2(double const* levelsRatio);

@@ -456,8 +456,6 @@ add_default($nl, 'config_fem_flat_cliff_slope_limit');
 add_default($nl, 'config_fem_flat_cliff_mixed_ramp');
 add_default($nl, 'config_fem_flat_cliff_freeboard_ramp_start');
 add_default($nl, 'config_fem_flat_cliff_freeboard_ramp_end');
-add_default($nl, 'config_fem_flat_cliff_surface_slope_max_floating');
-add_default($nl, 'config_fem_flat_cliff_surface_slope_max_grounded');
 add_default($nl, 'config_fem_land_wall_velocity');
 add_default($nl, 'config_fem_land_wall_slope');
 add_default($nl, 'config_fem_land_downhill_slope_max');

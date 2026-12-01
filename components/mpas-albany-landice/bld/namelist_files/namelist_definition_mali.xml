@@ -100,22 +100,6 @@ Valid values: Any non-negative real value
 Default: Defined in namelist_defaults.xml
 </entry>
 
-<entry id="config_fem_flat_cliff_surface_slope_max_floating" type="real"
-	category="velocity_solver" group="velocity_solver">
-Only used when config_fem_extension_method is 'flat-cliff'. Maximum surface slope by which a floating marine extension column may continue the slope of the ice shelf it extends. Where the extension node's reference neighbor (its lowest-surface dynamic neighbor) is floating and the flat-cliff column at the node is floating, the node's surface is lowered from the flat-cliff value by this slope, or by the shelf's own slope if smaller, times the distance between the two cell centers, and the column is kept at flotation. The shelf's slope is the smallest downhill surface slope toward the node from the reference neighbor's dynamic, floating neighbors that are not on the dynamic margin and lie roughly opposite the node (within 60 degrees); 0 if there are none. This keeps some driving stress at the node, instead of the flat continuation, without reversing the slope. 0 (the default) turns it off; a typical ice-shelf slope (e.g. 0.002) caps it.
-
-Valid values: Any non-negative real value
-Default: Defined in namelist_defaults.xml
-</entry>
-
-<entry id="config_fem_flat_cliff_surface_slope_max_grounded" type="real"
-	category="velocity_solver" group="velocity_solver">
-Only used when config_fem_extension_method is 'flat-cliff'. As config_fem_flat_cliff_surface_slope_max_floating, for a grounded marine extension column whose reference neighbor is grounded: the slope is measured from the reference neighbor's dynamic, grounded neighbors lying roughly opposite the node, and the column keeps its base, losing as much thickness as surface. Mixed cases (one grounded, one floating) get no slope. 0 (the default) turns it off; a typical tidewater-glacier surface slope (e.g. 0.02) caps it.
-
-Valid values: Any non-negative real value
-Default: Defined in namelist_defaults.xml
-</entry>
-
 <entry id="config_fem_land_wall_velocity" type="char*1024"
 	category="velocity_solver" group="velocity_solver">
 Velocity condition at FE extension nodes on steep land walls (fjord walls, nunataks), for FEM velocity solvers (e.g. 'FO') with any config_fem_extension_method. A wall node is a non-dynamic FE node with bed at or above sea level (0) whose bed rises toward it, by a slope (bed difference over distance between cell centers) greater than config_fem_land_wall_slope, from at least one neighbor that is either dynamic or marine (bed below sea level, with or without ice). Including marine neighbors means a node beside the fjord floor is classified the same way whether or not the thin ice on the wall next to it is dynamic. Ice pressed against such a wall is held by lateral drag; the extension alone leaves it a free surface, which loses that resistance and can give very fast velocities at the wall and at junctions with the ocean. 'free' applies no condition. 'zero' applies a zero-velocity Dirichlet condition at wall nodes (which then do not get the calving-front boundary condition). Wall nodes are found from the bed and the dynamic-ice mask each time the FE mesh is rebuilt. Nodes that already have a Dirichlet condition from dirichletVelocityMask keep it. Wall nodes are labeled as Dirichlet nodes in the Albany ASCII mesh.

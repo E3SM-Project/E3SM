@@ -11,8 +11,6 @@
 <config_fem_flat_cliff_mixed_ramp>.false.</config_fem_flat_cliff_mixed_ramp>
 <config_fem_flat_cliff_freeboard_ramp_start>0.0</config_fem_flat_cliff_freeboard_ramp_start>
 <config_fem_flat_cliff_freeboard_ramp_end>0.0</config_fem_flat_cliff_freeboard_ramp_end>
-<config_fem_flat_cliff_surface_slope_max_floating>0.0</config_fem_flat_cliff_surface_slope_max_floating>
-<config_fem_flat_cliff_surface_slope_max_grounded>0.0</config_fem_flat_cliff_surface_slope_max_grounded>
 <config_fem_land_wall_velocity>'free'</config_fem_land_wall_velocity>
 <config_fem_land_wall_slope>0.1</config_fem_land_wall_slope>
 <config_fem_land_downhill_slope_max>0.0</config_fem_land_downhill_slope_max>
