@@ -99,11 +99,15 @@ MAMWetscav::get_zm_transport_inputs() const {
 // the tendencies are applied in place to progs (negative values clipped to
 // zero, as EAM's qneg3 does in physics_update).
 //
-// The MAM tracers are dry mixing ratios, so zm.is_dry = true (namelist
-// zm_tracer_transport_is_dry, the default) selects the dry formulation of
-// zm_transport_tracer (EAM: cnst_type 'dry'), which uses the dry layer
-// thickness and conserves sum_k q(k)*p_del_dry(k). zm.is_dry = false uses
-// the moist formulation, which conserves sum_k q(k)*p_del(k).
+// zm.is_dry (namelist zm_tracer_transport_is_dry) selects the formulation
+// of zm_transport_tracer and must match the state held by progs:
+//  - true (default): progs holds the dry MAM state (dry_aero_); the dry
+//    formulation (EAM: cnst_type 'dry') uses the dry layer thickness and
+//    conserves sum_k q_dry(k)*p_del_dry(k);
+//  - false: progs holds the wet EAMxx tracers (wet_aero_); the moist
+//    formulation uses the moist layer thickness and conserves
+//    sum_k q_wet(k)*p_del(k).
+// Both are the same column burden.
 //
 // Must be called by the whole team, and only for columns with active ZM
 // convection (cloud top/base indices are undefined otherwise).
@@ -143,7 +147,8 @@ void MAMWetscav::zm_tracer_transport_column(const ThreadTeam &team,
   const auto p_del_dry_c = ekat::subview(p_del_dry, icol);
   const ZMF::uview_1d<const bool> doconvtran(zm.doconvtran.data(), pcnst);
 
-  // pack gases and interstitial aerosols (dry mmr) and convert ZM inputs
+  // pack gases and interstitial aerosols (dry or wet mmr, see zm.is_dry)
+  // and convert ZM inputs
   Kokkos::parallel_for(Kokkos::TeamVectorRange(team, nlev), [&](int kk) {
     auto q_kk = ekat::subview(q, kk);
     for(int m = 0; m < pcnst; ++m) {
