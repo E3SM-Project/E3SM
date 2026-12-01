@@ -64,6 +64,11 @@ module li_velocity_external
    ! li_velocity_solve compares it, rather than vertexMask, with the mask the current grid was built from.
    integer, dimension(:), pointer, public :: femVertexMask => null()
 
+   ! Set by li_velocity_external_prune_unanchored: 1 if the pinned land walls (config_fem_land_wall_velocity = 'zero')
+   ! it counted as anchors differ, on this processor, from those of the current FE grid (the bed can change them while
+   ! the masks do not), so that li_velocity_solve rebuilds the grid with them; 0 otherwise.
+   integer, public :: femWallsChanged = 0
+
    interface
       ! Note: Could add all interface routines to this interface...
       ! For now, just trying it with this new routine.
@@ -102,7 +107,7 @@ module li_velocity_external
 
       subroutine velocity_solver_prune_unanchored(vertexMask, cellMask, dirichletVelocityMask, thickness, &
          bedTopography, config_dynamic_thickness, config_sea_level, prunedVertexMask, &
-         numPruned, xPruned, yPruned) &
+         numPruned, xPruned, yPruned, wallsChanged) &
          bind(C, name="velocity_solver_prune_unanchored")
 
          use iso_c_binding, only: C_INT, C_DOUBLE
@@ -113,6 +118,7 @@ module li_velocity_external
          INTEGER(C_INT), dimension(*), intent(out) :: prunedVertexMask
          INTEGER(C_INT), intent(out) :: numPruned
          REAL(C_DOUBLE), intent(out) :: xPruned, yPruned
+         INTEGER(C_INT), intent(out) :: wallsChanged
       end subroutine velocity_solver_prune_unanchored
 
    end interface
@@ -839,8 +845,9 @@ contains
 !> \brief   Removes unanchored floating ice from the mask the FE grid is built from
 !> \details
 !>  For config_fem_prune_unanchored_ice: sets femVertexMask to a copy of vertexMask in which the
-!>  FE triangles of floating ice not anchored to grounded ice or a Dirichlet node have the
-!>  dynamic bit cleared (see velocity_solver_prune_unanchored in Interface_velocity_solver.cpp).
+!>  FE triangles of floating ice not anchored to grounded ice, a Dirichlet node or a pinned land
+!>  wall have the dynamic bit cleared (see velocity_solver_prune_unanchored in
+!>  Interface_velocity_solver.cpp), and sets femWallsChanged.
 !>  It uses the current thickness and bed, so it must be called before every solve, after the
 !>  masks and their halos are up to date.  It does halo exchanges and reductions, so all
 !>  processors must call it.  When anything is pruned, it also reports, as a warning, the
@@ -882,7 +889,7 @@ contains
       integer, dimension(:,:), pointer :: dirichletVelocityMask
       real (kind=RKIND), dimension(:), pointer :: thickness, bedTopography
       real (kind=RKIND), pointer :: config_dynamic_thickness, config_sea_level
-      integer :: numPruned
+      integer :: numPruned, wallsChanged
       real (kind=RKIND) :: xPruned, yPruned
       integer, dimension(:), pointer :: nEdgesOnCell
       integer, dimension(:,:), pointer :: verticesOnCell
@@ -911,13 +918,15 @@ contains
       ! Start from vertexMask: this also sets the extra (garbage) entry beyond nVertices,
       ! which the interface does not touch.
       femVertexMask(:) = vertexMask(:)
+      femWallsChanged = 0
 
 #if defined(USE_EXTERNAL_L1L2) || defined(USE_EXTERNAL_FIRSTORDER) || defined(USE_EXTERNAL_STOKES)
       call mpas_timer_start("velocity_solver_prune_unanchored")
       call velocity_solver_prune_unanchored(vertexMask, cellMask, dirichletVelocityMask, thickness, &
            bedTopography, config_dynamic_thickness, config_sea_level, femVertexMask, &
-           numPruned, xPruned, yPruned)
+           numPruned, xPruned, yPruned, wallsChanged)
       call mpas_timer_stop("velocity_solver_prune_unanchored")
+      femWallsChanged = wallsChanged
 
       if (numPruned > 0) then
          call mpas_log_write("Left $i FE triangles of unanchored floating ice out of the FE grid " // &

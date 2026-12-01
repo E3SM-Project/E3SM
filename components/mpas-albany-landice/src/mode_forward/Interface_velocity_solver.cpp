@@ -510,7 +510,7 @@ void velocity_solver_finalize() {
 void velocity_solver_prune_unanchored(int const* verticesMask_in_F, int const* cellsMask_in_F,
     int const* dirichletCellsMask_in_F, double const* thickness_F, double const* bedTopography_F,
     double const* dynamicThickness_F, double const* seaLevel_F, int* prunedVerticesMask_F,
-    int* numPrunedGlobal_F, double* xPruned_F, double* yPruned_F) {
+    int* numPrunedGlobal_F, double* xPruned_F, double* yPruned_F, int* wallsChanged_F) {
   const double dynamicThickness = *dynamicThickness_F;
   const double seaLevel = *seaLevel_F;
 
@@ -528,9 +528,14 @@ void velocity_solver_prune_unanchored(int const* verticesMask_in_F, int const* c
 
   // Pinned land walls (config_fem_land_wall_velocity = 'zero') are zero-velocity Dirichlet nodes at every level, so they
   // are fixed like dirichletVelocityMask nodes.  They are set when the grid is built (velocity_solver_compute_2d_grid);
-  // this uses the same classification with the same masks and bed, so it gives the same set.
+  // this uses the same classification with the same masks and bed, so it gives the same set if the grid is built now.
+  // The classification also depends on the bed, which can evolve (e.g. GIA) while the masks do not, so the set can
+  // differ from the one the current grid was built with.  *wallsChanged_F reports that (on this rank), so that the
+  // caller rebuilds the grid: otherwise ice kept here because of a new wall would be solved without that wall's
+  // constraint.  Before the first grid build there is nothing to compare with (the grid is built then anyway).
   std::vector<bool> pinnedWall;
   findLandWallCells(cellsMask_in_F, dirichletCellsMask_in_F, bedTopography_F, pinnedWall, false);
+  *wallsChanged_F = (!isPinnedWallCell.empty() && (pinnedWall != isPinnedWallCell)) ? 1 : 0;
 
   // seed: anchored triangles.  Only owned triangles are seeded; halo triangles get their owners' values in the exchange
   // below, so the result does not depend on the partition.  All three cells of an owned triangle are local (at least
