@@ -68,6 +68,70 @@ Valid values: .true. or .false.
 Default: Defined in namelist_defaults.xml
 </entry>
 
+<entry id="config_fem_extension_method" type="char*1024"
+	category="velocity_solver" group="velocity_solver">
+Selection of the method used to extend thickness and elevation fields from dynamic FE vertices onto adjacent ice-free/inactive marine and terrestrial margin vertices for FEM velocity solvers (e.g. 'FO'). 'ismip6-era' is the extension scheme used prior to the ismip7-era margin-extension revisions. 'ismip7-era' is the revised scheme, which avoids smearing ice up terrestrial cliffs and ramps thickness to zero at extended marine margins that are in contact with both grounded and floating ice. 'flat-cliff' uses the 'ismip7-era' rules at terrestrial margins. At marine margins it continues the ice flat with no ramp, so the cliff force is carried by the calving-front boundary condition. The surface is the lowest dynamic-neighbor surface, but no more than config_fem_flat_cliff_slope_limit times the distance between cell centers below the neighbors' mean surface. The thickness is the neighbors' mean thickness, limited by the natural bed and by flotation. Where the thickness limit gives a column whose base is above the natural bed (a grounded cliff), the FEM bed (not the MPAS bed) is raised to the base of the column. 'ismip6-era-landcap' uses the 'ismip6-era' rules at marine margins and the 'ismip7-era' rules at terrestrial margins (the FEM bed of an extension cell is capped at the highest neighboring ice surface, so ice is not smeared up fjord walls and nunataks). 'auto' resolves to whichever of 'ismip6-era'/'ismip7-era'/'flat-cliff'/'ismip6-era-landcap' was used to produce this run's initial condition, read from the 'fem_extension_method' global attribute of the input (or restart, if this is a restart run) file; if that attribute is absent, 'auto' falls back to 'ismip6-era'. The method name is stored in the femExtensionMethod registry variable and is recorded in the 'fem_extension_method' global attribute of all restart and output files written by this run.
+
+Valid values: 'ismip6-era', 'ismip7-era', 'flat-cliff', 'ismip6-era-landcap', 'auto'
+Default: Defined in namelist_defaults.xml
+</entry>
+
+<entry id="config_fem_flat_cliff_slope_limit" type="real"
+	category="velocity_solver" group="velocity_solver">
+Only used when config_fem_extension_method is 'flat-cliff'. The surface of a marine extension node is the lowest surface of its dynamic neighbors, but it may lie no more than this slope times the mean distance to their cell centers below their mean surface. Where the neighbors have similar surfaces (most calving fronts) this has no effect and there is no reverse slope toward any neighbor. Where they differ a lot (e.g. steep grounded ice next to an ice shelf), it moves the extension surface toward the neighbors' mean, so the surface step between them is not directed out through the open corner. Smaller values approach the neighbors' mean surface everywhere; very large values recover the lowest neighbor surface everywhere.
+
+Valid values: Any non-negative real value
+Default: Defined in namelist_defaults.xml
+</entry>
+
+<entry id="config_fem_flat_cliff_mixed_ramp" type="logical"
+	category="velocity_solver" group="velocity_solver">
+Only used when config_fem_extension_method is 'flat-cliff'. If true, after the 'flat-cliff' marine extension, apply the 'ismip7-era' second pass: a marine extension node that touches both grounded and floating ice in the FE mesh is ramped to near-zero thickness on its natural bed, instead of continuing the ice. This targets extension nodes whose only dynamic neighbor is a tall grounded cliff, which 'flat-cliff' otherwise copies.
+
+Valid values: .true. or .false.
+Default: Defined in namelist_defaults.xml
+</entry>
+
+<entry id="config_fem_flat_cliff_freeboard_ramp_start" type="real"
+	category="velocity_solver" group="velocity_solver">
+Only used when config_fem_extension_method is 'flat-cliff' and config_fem_flat_cliff_freeboard_ramp_end is positive. A grounded marine extension column is blended toward a floating ramp to near-zero thickness when the tallest marine cliff next to it (a grounded dynamic neighbor on a bed below sea level) has its surface higher above sea level than this, reaching the ramp when that cliff reaches config_fem_flat_cliff_freeboard_ramp_end. Ice on beds above sea level (e.g. thin ice perched on fjord walls) does not count as a marine cliff. Grounded marine cliffs more than about 100 m high are not generally stable (marine ice-cliff instability), so the extension should not present one at the edge of the FE mesh. Must be at least 0 and less than config_fem_flat_cliff_freeboard_ramp_end.
+
+Valid values: Any non-negative real value
+Default: Defined in namelist_defaults.xml
+</entry>
+
+<entry id="config_fem_flat_cliff_freeboard_ramp_end" type="real"
+	category="velocity_solver" group="velocity_solver">
+Surface height above sea level at which a grounded 'flat-cliff' marine extension column becomes a floating ramp to near-zero thickness. See config_fem_flat_cliff_freeboard_ramp_start. 0 (the default) turns the blend off.
+
+Valid values: Any non-negative real value
+Default: Defined in namelist_defaults.xml
+</entry>
+
+<entry id="config_fem_land_wall_velocity" type="char*1024"
+	category="velocity_solver" group="velocity_solver">
+Velocity condition at FE extension nodes on steep land walls (fjord walls, nunataks), for FEM velocity solvers (e.g. 'FO') with any config_fem_extension_method. A wall node is a non-dynamic FE node with bed at or above sea level (0) whose bed rises toward it, by a slope (bed difference over distance between cell centers) greater than config_fem_land_wall_slope, from at least one neighbor that is either dynamic or marine (bed below sea level, with or without ice). Including marine neighbors means a node beside the fjord floor is classified the same way whether or not the thin ice on the wall next to it is dynamic. Ice pressed against such a wall is held by lateral drag; the extension alone leaves it a free surface, which loses that resistance and can give very fast velocities at the wall and at junctions with the ocean. 'free' applies no condition. 'zero' applies a zero-velocity Dirichlet condition at wall nodes (which then do not get the calving-front boundary condition). Wall nodes are found from the bed and the dynamic-ice mask each time the FE mesh is rebuilt. Nodes that already have a Dirichlet condition from dirichletVelocityMask keep it. Wall nodes are labeled as Dirichlet nodes in the Albany ASCII mesh.
+
+Valid values: 'free', 'zero'
+Default: Defined in namelist_defaults.xml
+</entry>
+
+<entry id="config_fem_land_wall_slope" type="real"
+	category="velocity_solver" group="velocity_solver">
+Bed slope above which a land FE extension node is treated as a wall when config_fem_land_wall_velocity='zero'. See config_fem_land_wall_velocity.
+
+Valid values: Any non-negative real value
+Default: Defined in namelist_defaults.xml
+</entry>
+
+<entry id="config_fem_land_downhill_slope_max" type="real"
+	category="velocity_solver" group="velocity_solver">
+Largest surface slope (surface difference over distance between cell centers) from a dynamic neighbor down to a land FE extension node (bed at or above sea level, 0), for FEM velocity solvers (e.g. 'FO') with any config_fem_extension_method. A land extension node gets a thin (1 m) column on its own bed, so where the bed falls away from the ice, e.g. below thin ice on a mountain peak or ridge, the FE surface drops steeply onto a thin node with little basal resistance, which gives very fast velocities there and at the dynamic ice next to it. If this is positive, the FEM bed (not the MPAS bed) of such a node is raised so that its surface is no more than this slope times the distance below the surface of any of its dynamic neighbors. The raised surface is never above the lowest dynamic-neighbor surface, so a node between high and much lower ice (e.g. between peak ice and an outlet glacier) does not become a cliff above the lower ice. This is the downhill counterpart of the cap on the FEM bed that keeps an extension node from being higher than the ice next to it (all methods but 'ismip6-era'). 0 turns it off.
+
+Valid values: Any non-negative real value
+Default: Defined in namelist_defaults.xml
+</entry>
+
 <entry id="config_sia_tangent_slope_calculation" type="char*1024"
 	category="velocity_solver" group="velocity_solver">
 Selection of the method for calculating the tangent component of surface slope at edges needed by the SIA velocity solver. 'from_vertex_barycentric' interpolates upperSurface values from cell centers to vertices using the barycentric interpolation routine in operators (mpas_cells_to_points_using_baryweights) and then calculates the slope between vertices.  It works for obtuse triangles, but will not work correctly across the edges of periodic meshes. 'from_vertex_barycentric_kiteareas' interpolates upperSurface values from cell centers to vertices using barycentric interpolation based on kiterea values and then calculates the slope between vertices.  It will work across the edges of periodic meshes, but will not work correctly for obtuse triangles. 'from_normal_slope' uses the vector operator mpas_tangential_vector_1d to calculate the tangent slopes from the normal slopes on the edges of the adjacent cells.  It will work for any mesh configuration, but is the least accurate method.
