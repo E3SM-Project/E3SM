@@ -244,6 +244,9 @@ contains
     logical, pointer :: config_glc_ice_shelf_coupling
     logical, pointer :: config_use_land_ice_pressure
     character (len=StrKIND), pointer :: config_land_ice_flux_mode
+    character (len=StrKIND), pointer :: config_land_ice_flux_formulation
+    logical, pointer :: config_land_ice_flux_useHollandJenkinsAdvDiff
+    logical :: usesGlcConductiveHeatFlux
 
     ! ssh coupling interval initialization
     integer, pointer :: index_avgZonalSSHGradient, index_avgMeridionalSSHGradient
@@ -951,6 +954,25 @@ contains
        if (trim(config_land_ice_flux_mode) /= 'active' .or. .not. config_use_land_ice_pressure) then
           call mpas_log_write("config_glc_ice_shelf_coupling = .true. requires " // &
                               "config_land_ice_flux_mode = 'active' and config_use_land_ice_pressure = .true.", &
+                              MPAS_LOG_CRIT)
+       end if
+       ! Only the Jenkins and Holland-Jenkins melt formulations without Holland and
+       ! Jenkins' advection-diffusion apply glc's conductive heat flux.  Any other
+       ! choice would leave it out of the ocean's heat and melt balance.
+       call mpas_pool_get_config(domain % configs, 'config_land_ice_flux_formulation', &
+                                 config_land_ice_flux_formulation)
+       call mpas_pool_get_config(domain % configs, 'config_land_ice_flux_useHollandJenkinsAdvDiff', &
+                                 config_land_ice_flux_useHollandJenkinsAdvDiff)
+       select case (trim(config_land_ice_flux_formulation))
+       case ('jenkins', 'Jenkins', 'JENKINS', 'hollandjenkins', 'HollandJenkins', 'HOLLANDJENKINS')
+          usesGlcConductiveHeatFlux = .not. config_land_ice_flux_useHollandJenkinsAdvDiff
+       case default
+          usesGlcConductiveHeatFlux = .false.
+       end select
+       if (.not. usesGlcConductiveHeatFlux) then
+          call mpas_log_write("config_glc_ice_shelf_coupling = .true. requires " // &
+                              "config_land_ice_flux_formulation = 'Jenkins' or 'HollandJenkins' and " // &
+                              "config_land_ice_flux_useHollandJenkinsAdvDiff = .false.", &
                               MPAS_LOG_CRIT)
        end if
        call ocn_init_land_ice_pressure_ramp(EClock)

@@ -933,7 +933,7 @@
 					possible_values="'off', '3d'"
 		/>
 		<nml_option name="config_glc_ice_shelf_coupling" type="logical" default_value=".false."
-					description="If .true., MPAS-Ocean exchanges ice-shelf melt fluxes and land-ice geometry with GLC (MALI) through the E3SM coupler.  MPAS-Ocean receives land-ice pressure, land-ice fractions and the conductive heat flux into the ocean, and sends the net ice-shelf melt flux and the ice-ocean interface temperature.  Requires config_land_ice_flux_mode = 'active' and config_use_land_ice_pressure = .true."
+					description="If .true., MPAS-Ocean exchanges ice-shelf melt fluxes and land-ice geometry with GLC (MALI) through the E3SM coupler.  MPAS-Ocean receives land-ice pressure, land-ice fractions and the conductive heat flux into the ocean, and sends the net ice-shelf melt flux and the ice-ocean interface temperature.  Requires config_land_ice_flux_mode = 'active', config_use_land_ice_pressure = .true., config_land_ice_flux_formulation = 'Jenkins' or 'HollandJenkins' and config_land_ice_flux_useHollandJenkinsAdvDiff = .false., the formulations that apply GLC's conductive heat flux."
 					possible_values=".true. or .false."
 		/>
 		<nml_option name="config_glc_ice_shelf_coupling_import_geometry" type="logical" default_value=".false."
