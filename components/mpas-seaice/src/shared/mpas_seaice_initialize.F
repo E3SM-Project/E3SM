@@ -703,6 +703,8 @@ contains
          scaleNorth, &
          scaleSouth, &
          snowThickness, &
+         iceAreaFromFileRawMin, &
+         iceAreaFromFileRawMax, &
          iceAreaFromFileMin, &
          iceAreaFromFileMax, &
          iceAreaCellMin, &
@@ -716,12 +718,29 @@ contains
          iCell, &
          iCategory, &
          iSnowLayer, &
-         nIceCells
+         nIceCells, &
+         nAreaBelowMin, &
+         nAreaAboveMax
 
     call MPAS_pool_get_config(configs, "config_iceArea_from_file_thickness_north", config_iceArea_from_file_thickness_north)
     call MPAS_pool_get_config(configs, "config_iceArea_from_file_thickness_south", config_iceArea_from_file_thickness_south)
     call MPAS_pool_get_config(configs, "config_iceArea_from_file_add_snow", config_iceArea_from_file_add_snow)
     call MPAS_pool_get_config(configs, "config_iceArea_from_file_snow_thickness", config_iceArea_from_file_snow_thickness)
+
+    ! validate runtime configuration
+    if (config_iceArea_from_file_thickness_north <= 0.0_RKIND .or. &
+        config_iceArea_from_file_thickness_south <= 0.0_RKIND) then
+       call mpas_log_write(&
+            "iceArea_from_file: config_iceArea_from_file_thickness_north and "// &
+            "config_iceArea_from_file_thickness_south must be positive", &
+            messageType=MPAS_LOG_CRIT)
+    endif
+    if (config_iceArea_from_file_add_snow .and. &
+        config_iceArea_from_file_snow_thickness < 0.0_RKIND) then
+       call mpas_log_write(&
+            "iceArea_from_file: config_iceArea_from_file_snow_thickness must not be negative", &
+            messageType=MPAS_LOG_CRIT)
+    endif
 
     call MPAS_pool_get_subpool(block % structs, "mesh", mesh)
     call MPAS_pool_get_subpool(block % structs, "tracers", tracers)
@@ -752,6 +771,22 @@ contains
      call MPAS_pool_get_array(initial, "initialMeltingTemperatureProfile", initialMeltingTemperatureProfile)
 
     call MPAS_pool_get_array(tracers_aggregate, "iceAreaCell", iceAreaCell)
+
+    ! validate the input concentrations: clip values outside [0,1] and
+    ! report how many cells were affected
+    nAreaBelowMin = count(iceAreaFromFile(:) < 0.0_RKIND)
+    nAreaAboveMax = count(iceAreaFromFile(:) > 1.0_RKIND)
+    if (nAreaBelowMin + nAreaAboveMax > 0) then
+       iceAreaFromFileRawMin = minval(iceAreaFromFile(:))
+       iceAreaFromFileRawMax = maxval(iceAreaFromFile(:))
+       iceAreaFromFile(:) = min(max(iceAreaFromFile(:), 0.0_RKIND), 1.0_RKIND)
+       call mpas_log_write(&
+            "iceArea_from_file: iceAreaFromFile outside [0,1]: "// &
+            "clipped $i cells below 0 and $i cells above 1; input min/max: $r $r", &
+            intArgs=(/nAreaBelowMin, nAreaAboveMax/), &
+            realArgs=(/iceAreaFromFileRawMin, iceAreaFromFileRawMax/), &
+            messageType=MPAS_LOG_WARN)
+    endif
 
     ! parabolic ITD area fractions (sum to 1) and their nominal thicknesses,
     ! independent of iceAreaFromFile or hemisphere
