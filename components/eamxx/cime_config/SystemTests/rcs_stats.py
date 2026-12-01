@@ -663,7 +663,7 @@ def run_stats_comparison(
     Args:
         run_dir: Directory containing run ensemble output
         base_dir: Directory containing baseline ensemble output
-        analysis_type: 'spatiotemporal' (area-weighted means) or
+        analysis_type: 'spatiotemporal' (area-weighted, time means) or
                       'temporal' (per-column means)
         test_type: Statistical test identifier:
             - 'ks': Kolmogorov-Smirnov (recommended, moderate sensitivity)
@@ -719,7 +719,7 @@ def run_stats_comparison(
 
     # Map analysis type to full description
     analysis_names = {
-        "spatiotemporal": "Spatiotemporal (area-weighted global means)",
+        "spatiotemporal": "Spatiotemporal (area-weighted global, time means)",
         "temporal": "Temporal (per-column means)",
     }
     analysis_full_name = analysis_names.get(
@@ -1060,10 +1060,14 @@ def _extract_data_for_var(var, ensemble_1, ensemble_2, analysis_type, area_weigh
 
             if analysis_type == "spatiotemporal":
                 if area_weights is not None and "ncol" in v.dims:
-                    arr = (v * area_weights).sum(dim="ncol", skipna=True).values
+                    arr = (
+                        (v * area_weights)
+                        .sum(dim="ncol", skipna=True)
+                        .mean(dim="time")
+                        .values
+                    )
                 else:
-                    spatial_dims = [d for d in v.dims if d != "time"]
-                    arr = v.mean(dim=spatial_dims, skipna=True).values
+                    arr = v.mean(skipna=True).values
             else:  # temporal
                 # Compute temporal mean along time axis (axis=0)
                 with warnings.catch_warnings():
@@ -1105,7 +1109,13 @@ def _extract_data_for_var(var, ensemble_1, ensemble_2, analysis_type, area_weigh
     if not data1 or not data2:
         raise ValueError(f"No valid data for variable {var}")
 
-    return np.concatenate(data1), np.concatenate(data2)
+    # If the shape of the arrays contained within data1, data2 is 0, then
+    # they're point data, so just reutrn an array, otherwise the arrays have
+    # shape and they can be concatenated together
+    if not data1[0].shape:
+        return np.array(data1), np.array(data2)
+    else:
+        return np.concatenate(data1), np.concatenate(data2)
 
 
 def coll_from_dict(d):
@@ -1209,7 +1219,7 @@ OR
         default="spatiotemporal",
         choices=["spatiotemporal", "temporal"],
         help="Analysis type: spatiotemporal (area-weighted "
-        "global means) or temporal (per-column means)",
+        "global, time means) or temporal (per-column means)",
     )
     parser.add_argument(
         "--test_type",
