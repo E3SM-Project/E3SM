@@ -1737,10 +1737,19 @@ void importFields(std::vector<std::pair<int, int> >& marineBdyExtensionMap,
     } // map vector loop ("do another pass")
     // Now loop through locations identified and apply the zero ramp
     for (const int iv : marineRevisionList) {
-        // 'flat-cliff' may have raised the FEM bed of a grounded-cliff node; a ramp sits on
-        // the natural bed (for 'ismip7-era' the bed was never changed).
-        if (femExtensionMethod == FEM_EXT_FLAT_CLIFF)
-          bedTopographyData[iv] = bedTopography_F[vertexToFCell[iv]] / unit_length;
+        // 'flat-cliff' may have raised the FEM bed of a grounded-cliff node and given it the
+        // grounded neighbors' basal fields; a ramp sits on the natural bed with the node's own
+        // basal fields, as imported (for 'ismip7-era' neither was ever changed).
+        if (femExtensionMethod == FEM_EXT_FLAT_CLIFF) {
+          const int fCellR = vertexToFCell[iv];
+          bedTopographyData[iv] = bedTopography_F[fCellR] / unit_length;
+          if (beta_F != 0) betaData[iv] = beta_F[fCellR] / unit_length;
+          if (effecPress_F != 0) effecPressData[iv] = effecPress_F[fCellR] / unit_length;
+          if (muFriction_F != 0) muFrictionData[iv] = muFriction_F[fCellR];
+          if (bedRoughnessRC_F != 0) bedRoughnessData[iv] = bedRoughnessRC_F[fCellR] / unit_length;
+          if (bulkFriction_F != 0) bulkFrictionData[iv] = bulkFriction_F[fCellR];
+          if (basalDebris_F != 0) basalDebrisData[iv] = basalDebris_F[fCellR];
+        }
         // modify existing thk,elev to create ramp to 0
         thicknessData[iv] = eps;
         elevationData[iv] = std::max(bedTopographyData[iv] + eps, (1.0 - rho_ice/rho_ocean)*eps);
