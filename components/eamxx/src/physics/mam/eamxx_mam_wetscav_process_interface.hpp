@@ -178,8 +178,9 @@ private:
   // zm_tracer_transport: transport gases (and aerosols when convproc_do_aer is
   // false) through the ZM plume after aero_model_wetdep.
   bool zm_tracer_transport_ = false;
-  // zm_tracer_transport_is_dry: use ZM's dry formulation (MAM tracers are
-  // dry mixing ratios); false selects the moist formulation
+  // zm_tracer_transport_is_dry: true transports the dry MAM state (dry_aero_)
+  // with ZM's dry formulation; false transports the wet EAMxx tracers
+  // (wet_aero_) with the moist formulation
   bool zm_tracer_transport_is_dry_ = true;
 
   // Per-column scratch for the transport call, carved from the MAM buffer:

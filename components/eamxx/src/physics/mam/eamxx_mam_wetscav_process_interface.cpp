@@ -842,8 +842,11 @@ void MAMWetscav::run_impl(const double dt) {
         // ZM convective tracer transport (EAM: convect_deep_tend_2 ->
         // zm_conv_tend_2 -> zm_transport_tracer), applied after wet
         // deposition so the transport sees the scavenged state.
+        // Dry formulation: transport the dry MAM state here. (The moist
+        // formulation transports wet_aero_ after post_process, below.)
         // -------------------------------------------------------------------
-        if(zm_tr.enabled && Kokkos::round(zm_tr.activity(icol)) > 0) {
+        if(zm_tr.enabled && zm_tr.is_dry &&
+           Kokkos::round(zm_tr.activity(icol)) > 0) {
           team.team_barrier();
           MAMWetscav::zm_tracer_transport_column(team, zm_tr, icol, nlev, dt,
                                                  atm, progs, dry_atm.p_del,
@@ -857,6 +860,31 @@ void MAMWetscav::run_impl(const double dt) {
   Kokkos::fence();
   post_process(wet_aero_, dry_aero_, dry_atm_);
   Kokkos::fence();  // wait before returning to calling function
+
+#ifdef EAMXX_HAS_ZM
+  // -------------------------------------------------------------------------
+  // ZM convective tracer transport, moist formulation
+  // (zm_tracer_transport_is_dry = false): EAMxx tracers are wet mixing
+  // ratios, so transport wet_aero_ (already updated by post_process) with
+  // the moist pseudo density.
+  // -------------------------------------------------------------------------
+  if(zm_tr.enabled && !zm_tr.is_dry) {
+    const mam_coupling::AerosolState &wet_aero = wet_aero_;
+    Kokkos::parallel_for("MAMWetscav::run_impl::zm_tracer_transport_wet",
+        policy, KOKKOS_LAMBDA(const ThreadTeam &team) {
+          const int icol = team.league_rank();
+          if(Kokkos::round(zm_tr.activity(icol)) <= 0) return;
+          const auto atm =
+              mam_coupling::atmosphere_for_column(wet_atm, dry_atm, icol);
+          const mam4::Prognostics wet_progs =
+              mam_coupling::interstitial_aerosols_for_column(wet_aero, icol);
+          MAMWetscav::zm_tracer_transport_column(team, zm_tr, icol, nlev, dt,
+                                                 atm, wet_progs, wet_atm.p_del,
+                                                 pseudo_density_dry);
+        });
+    Kokkos::fence();
+  }
+#endif
 }
 
 // =========================================================================================
