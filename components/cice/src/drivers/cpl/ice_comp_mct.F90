@@ -630,7 +630,27 @@ contains
     istep  = istep  + 1    ! update time step counters
     istep1 = istep1 + 1
     time = time + dt       ! determine the time and date
+    if (istep <= 3) then
+      block
+        use, intrinsic :: ieee_arithmetic
+        real(kind=dbl_kind) :: m
+        logical :: fl
+        m = mod(time,secday)
+        call ieee_get_flag(ieee_invalid, fl)
+        write(6,'(a,i6,a,es24.16,a,z16.16,a,es24.16,a,i8,a,l2)') 'DBGCICE2 pre  istep=',istep,' secday=',secday, &
+           ' secdayBITS=',transfer(secday,1_8),' mod=',m,' dpy=',days_per_year,' invflag=',fl
+      end block
+    endif
     call calendar(time)    ! at the end of the timestep
+    if (istep <= 3) then
+      block
+        use, intrinsic :: ieee_arithmetic
+        logical :: fl
+        call ieee_get_flag(ieee_invalid, fl)
+        write(6,'(a,i6,a,i12,a,l2)') 'DBGCICE2 post istep=',istep,' sec=',sec,' invflag=',fl, &
+           ' round=',merge(1,0,ieee_get_rounding_mode_eq())
+      end block
+    endif
 
     if (resttype == 'old' .and. istep == 1) &
        call init_shortwave    ! initialize radiative transfer using current swdn
