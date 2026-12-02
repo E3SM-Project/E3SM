@@ -155,6 +155,8 @@ struct Functions {
       alfa                = params.get<Real>("alfa",                ZMC::alfa);
       ke                  = params.get<Real>("ke",                  ZMC::ke);
       dmpdz               = params.get<Real>("dmpdz",               ZMC::dmpdz);
+      frac_turb_entr      = params.get<Real>("frac_turb_entr",      0);
+      frac_turb_detr      = params.get<Real>("frac_turb_detr",      0);
       tpert_fix           = params.get<bool>("tpert_fix",           true);
       tpert_fac           = params.get<Real>("tpert_fac",           2);
       tiedke_add          = params.get<Real>("tiedke_add",          ZMC::tiedke_add);
@@ -232,6 +234,8 @@ struct Functions {
       os << indent << "alfa            : " << alfa           << "\n";
       os << indent << "ke              : " << ke             << "\n";
       os << indent << "dmpdz           : " << dmpdz          << "\n";
+      os << indent << "frac_turb_entr  : " << frac_turb_entr << "\n";
+      os << indent << "frac_turb_detr  : " << frac_turb_detr << "\n";
       os << indent << "tpert_fix       : " << tpert_fix      << "\n";
       os << indent << "tpert_fac       : " << tpert_fac      << "\n";
       os << indent << "tiedke_add      : " << tiedke_add     << "\n";
@@ -263,6 +267,8 @@ struct Functions {
     Real alfa;              // max downdraft mass flux fraction
     Real ke;                // evaporation efficiency
     Real dmpdz;             // fractional mass entrainment rate [1/m]
+    Real frac_turb_entr;    // turbulent fractional entrainment rate added to the updraft [1/m]; positive increases mixing (0 disables)
+    Real frac_turb_detr;    // turbulent fractional detrainment rate added to the updraft [1/m]; positive increases mixing (0 disables)
     bool tpert_fix;         // flag to disable using applying tpert to PBL-rooted convection
     Real tpert_fac;         // tunable temperature perturbation factor
     Real tiedke_add;        // tunable temperature perturbation
