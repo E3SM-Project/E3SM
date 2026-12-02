@@ -1767,6 +1767,126 @@ void checkValueGswcTFromPt0Ice() {
    }
 }
 
+/// Compare in-situ ice properties against the host GSW functions.
+void checkValueGswcIceProperties() {
+   const double Temperatures[] = {-40.0, -10.0, -2.0, 0.0};
+   const double Pressures[]    = {0.0, 1.0e7, 5.0e7, 1.0e8};
+   constexpr int N             = 4 * 4;
+   Kokkos::View<double *> T("IceTemperature", N);
+   Kokkos::View<double *> P("IceEnthalpyPressure", N);
+   Kokkos::View<double *> H("IceEnthalpy", N);
+   Kokkos::View<double *> S("IceEntropy", N);
+   Kokkos::View<double *> Cp("IceHeatCapacity", N);
+   Kokkos::View<double *> V("IceSpecificVolume", N);
+   Kokkos::View<double *> G("IceGibbsEnergy", N);
+   auto THost = Kokkos::create_mirror_view(T);
+   auto PHost = Kokkos::create_mirror_view(P);
+   int I      = 0;
+   for (double Temperature : Temperatures)
+      for (double Pressure : Pressures) {
+         THost(I) = Temperature;
+         PHost(I) = Pressure;
+         ++I;
+      }
+   Kokkos::deep_copy(T, THost);
+   Kokkos::deep_copy(P, PHost);
+   Kokkos::parallel_for(
+       "IceEnthalpy", N, KOKKOS_LAMBDA(int J) {
+          H(J)  = Teos10Eos::calcEnthalpyIce(T(J), P(J));
+          S(J)  = Teos10Eos::calcEntropyIce(T(J), P(J));
+          Cp(J) = Teos10Eos::calcCpIce(T(J), P(J));
+          V(J)  = Teos10Eos::calcSpecVolIce(T(J), P(J));
+          G(J)  = Teos10Eos::calcGibbsIce(T(J), P(J));
+       });
+   auto HHost  = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), H);
+   auto SHost  = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), S);
+   auto CpHost = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), Cp);
+   auto VHost  = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), V);
+   auto GHost  = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), G);
+   for (I = 0; I < N; ++I) {
+      const double Pdbar      = PHost(I) * 1.0e-4;
+      const double HExpected  = gsw_enthalpy_ice(THost(I), Pdbar);
+      const double SExpected  = gsw_entropy_ice(THost(I), Pdbar);
+      const double CpExpected = gsw_cp_ice(THost(I), Pdbar);
+      const double VExpected  = gsw_specvol_ice(THost(I), Pdbar);
+      const double GExpected  = gsw_gibbs_ice(0, 0, THost(I), Pdbar);
+      if (!isApproxGswDouble(HHost(I), HExpected, 1e-7) ||
+          !isApproxGswDouble(SHost(I), SExpected, 1e-9) ||
+          !isApproxGswDouble(CpHost(I), CpExpected, 1e-9) ||
+          !isApproxGswDouble(VHost(I), VExpected, 1e-14) ||
+          !isApproxGswDouble(GHost(I), GExpected, 1e-7)) {
+         ABORT_ERROR("Ice properties differ from GSW at index {}: "
+                     "H={} expected {}, S={} expected {}, Cp={} expected {}, "
+                     "V={} expected {}, G={} expected {}",
+                     I, HHost(I), HExpected, SHost(I), SExpected, CpHost(I),
+                     CpExpected, VHost(I), VExpected, GHost(I), GExpected);
+      }
+   }
+}
+
+/// Compare exact freezing temperatures and dilution coefficients with GSW.
+void checkValueGswcFreezingExact() {
+   const double Salinities[] = {0.0, 1.0, 15.0, 35.0, 60.0, 120.0};
+   const double Pressures[]  = {0.0, 1.0e7, 5.0e7, 1.0e8};
+   const double AirFractions[] = {0.0, 0.5, 1.0};
+   constexpr int N = 6 * 4 * 3;
+   Kokkos::View<double *> Sa("FreezingSalinity", N);
+   Kokkos::View<double *> P("FreezingPressure", N);
+   Kokkos::View<double *> Air("FreezingAirFraction", N);
+   Kokkos::View<double *> T("ExactFreezingTemperature", N);
+   Kokkos::View<double *> D("DilutionCoefficient", N);
+   Kokkos::View<double *> TSa("FreezingSalinityDerivative", N);
+   auto SaHost  = Kokkos::create_mirror_view(Sa);
+   auto PHost   = Kokkos::create_mirror_view(P);
+   auto AirHost = Kokkos::create_mirror_view(Air);
+   int I = 0;
+   for (double S : Salinities)
+      for (double Pressure : Pressures)
+         for (double Fraction : AirFractions) {
+            SaHost(I)  = S;
+            PHost(I)   = Pressure;
+            AirHost(I) = Fraction;
+            ++I;
+         }
+   Kokkos::deep_copy(Sa, SaHost);
+   Kokkos::deep_copy(P, PHost);
+   Kokkos::deep_copy(Air, AirHost);
+   Kokkos::parallel_for(
+       "ExactFreezingTemperature", N, KOKKOS_LAMBDA(int J) {
+          T(J) = Teos10Eos::calcTFreezingExact(Sa(J), P(J), Air(J));
+          D(J) = Teos10Eos::calcDilutionCoefficientExact(Sa(J), T(J), P(J));
+          TSa(J) = Teos10Eos::calcTFreezingSaExact(Sa(J), P(J), Air(J));
+       });
+   auto THost = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), T);
+   auto DHost = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), D);
+   auto TSaHost = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), TSa);
+   for (I = 0; I < N; ++I) {
+      const double Expected =
+          gsw_t_freezing(SaHost(I), PHost(I) * 1.0e-4, AirHost(I));
+      const double ExpectedD =
+          gsw_dilution_coefficient_t_exact(SaHost(I), THost(I),
+                                           PHost(I) * 1.0e-4);
+      double ExpectedTSa;
+      gsw_t_freezing_first_derivatives(SaHost(I), PHost(I) * 1.0e-4, AirHost(I),
+                                      &ExpectedTSa, nullptr);
+      if (!isApproxGswDouble(THost(I), Expected, 1e-10)) {
+         ABORT_ERROR("Exact freezing temperature differs from GSW at index {}: "
+                     "T={} expected {}",
+                     I, THost(I), Expected);
+      }
+      if (!isApproxGswDouble(DHost(I), ExpectedD, 1e-10)) {
+         ABORT_ERROR("Dilution coefficient differs from GSW at index {}: "
+                     "D={} expected {}",
+                     I, DHost(I), ExpectedD);
+      }
+      if (!isApproxGswDouble(TSaHost(I), ExpectedTSa, 1e-12)) {
+         ABORT_ERROR("Freezing salinity derivative differs from GSW at index "
+                     "{}: derivative={} expected {}",
+                     I, TSaHost(I), ExpectedTSa);
+      }
+   }
+}
+
 /// Compare all equilibrium outputs, including GSW invalid and NaN results.
 void checkValueGswcFrazilPropertiesPotentialPoly() {
    const double Salinities[] = {0.0, 1.0, 15.0, 30.0, 35.0, 60.0, 100.0, 120.0};
@@ -1865,6 +1985,8 @@ void eosTest(const std::string &MeshFile = "OmegaMesh.nc") {
    checkValueGswcPtFromCt();
    checkValueGswcIceEnthalpy();
    checkValueGswcTFromPt0Ice();
+   checkValueGswcIceProperties();
+   checkValueGswcFreezingExact();
    checkValueGswcFrazilPropertiesPotentialPoly();
    checkValueGswcSpecVolDerivs();
    checkFiniteDiffSpecVolDerivs();
