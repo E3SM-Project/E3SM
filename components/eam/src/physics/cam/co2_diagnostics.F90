@@ -220,7 +220,8 @@ contains
       real(r8) :: sfc_flux_ocn(pcols)       ! surface ocean carbon flux
       real(r8) :: sfc_flux_fff(pcols)       ! surface fossil fuel carbon flux
 !      real(r8) :: sfc_flux_lnd(pcols)       ! surface land carbon flux
-      real(r8) :: sfc_flux_lnd(pcols)       ! surface NEE carbon flux
+      ! modified by LXu@12/02/2026: comment; sfc_flux_lnd holds CO2_NEE + CO2_FRE
+      real(r8) :: sfc_flux_lnd(pcols)       ! surface land carbon flux (NEE + fire)
       !------------------------------------------------------------------------
 
       if ( .not. co2_transport() ) return
@@ -479,9 +480,11 @@ contains
       gtc_flux_sfc = flux_ts_glob(1)
       gtc_flux_air = flux_ts_glob(2)
 ! modified by LXu@06/2026
-      gtc_flux_sff = flux_ts_glob(3)
-      gtc_flux_lnd = flux_ts_glob(4)
-      gtc_flux_ocn = flux_ts_glob(5)
+      ! modified by LXu@12/02/2026: flux_ts_glob has only f_ts_num_var = 2 elements (sfc, air); elements 3-5
+      ! do not exist. Per-component timestep fluxes are not kept in state, so they are not printed.
+!     gtc_flux_sff = flux_ts_glob(3)
+!     gtc_flux_lnd = flux_ts_glob(4)
+!     gtc_flux_ocn = flux_ts_glob(5)
 
       gtc_mflx_sfc = flux_mon_glob(1)
       gtc_mflx_air = flux_mon_glob(2)
@@ -526,17 +529,20 @@ contains
 
          write(iulog, '(71("-"),"|",20("-"))')
 
-         write(iulog,C_FF) 'Sfc Fssl Fuel Flux', gtc_flux_sff, gtc_flux_sff * dtime
-         write(iulog,C_FF) 'NEE   Surface Flux', gtc_flux_lnd, gtc_flux_lnd * dtime
-         write(iulog,C_FF) 'Ocean Surface Flux', gtc_flux_ocn, gtc_flux_ocn * dtime
+         ! modified by LXu@12/02/2026: fossil/land/ocean timestep values were read beyond flux_ts_glob(2)
+         ! (garbage); the timestep printout is Surface + Aircraft = SUM, as in v3.0.0. The monthly and
+         ! full-run printouts below keep the fossil / land / ocean breakdown.
+!        write(iulog,C_FF) 'Sfc Fssl Fuel Flux', gtc_flux_sff, gtc_flux_sff * dtime
+!        write(iulog,C_FF) 'NEE   Surface Flux', gtc_flux_lnd, gtc_flux_lnd * dtime
+!        write(iulog,C_FF) 'Ocean Surface Flux', gtc_flux_ocn, gtc_flux_ocn * dtime
 
-         write(iulog, '(71("-"),"|",26("-"))')
+!        write(iulog, '(71("-"),"|",26("-"))')
 
-         write(iulog,C_FF) '   *SUM*', &
-                 (gtc_flux_sff + gtc_flux_lnd + gtc_flux_ocn), &
-                 (gtc_flux_sff + gtc_flux_lnd + gtc_flux_ocn) * dtime
+!        write(iulog,C_FF) '   *SUM*', &
+!                (gtc_flux_sff + gtc_flux_lnd + gtc_flux_ocn), &
+!                (gtc_flux_sff + gtc_flux_lnd + gtc_flux_ocn) * dtime
 
-         write(iulog, '(71("-"),"|",26("-"))')
+!        write(iulog, '(71("-"),"|",26("-"))')
 
          write(iulog,C_FF) 'Surface  Emissions', gtc_flux_sfc, gtc_flux_sfc * dtime
          write(iulog,C_FF) 'Aircraft Emissions', gtc_flux_air, gtc_flux_air * dtime
@@ -604,7 +610,9 @@ contains
 
             write(iulog, '(71("-"),"|",20("-"))')
             write(iulog,C_FF) 'Accumulated Sfc Fssl Fuel Flux', gtc_iflx_sff / total_seconds, gtc_iflx_sff
-	    write(iulog,C_FF) 'Accumulated NEE   Surface Flux', gtc_iflx_lnd / total_seconds, gtc_iflx_lnd
+            ! modified by LXu@12/02/2026: label; the land term printed is CO2_NEE + CO2_FRE (NEE + fire)
+!write(iulog,C_FF) 'Accumulated NEE   Surface Flux', gtc_iflx_lnd / total_seconds, gtc_iflx_lnd
+            write(iulog,C_FF) 'Accumulated Land (NEE+fire) Surface Flux', gtc_iflx_lnd / total_seconds, gtc_iflx_lnd
             write(iulog,C_FF) 'Accumulated Ocean Surface Flux', gtc_iflx_ocn / total_seconds, gtc_iflx_ocn
             write(iulog, '(71("-"),"|",20("-"))')
             write(iulog,C_FF) '   *SUM*', &
@@ -672,7 +680,9 @@ contains
 
             write(iulog, '(71("-"),"|",20("-"))')
             write(iulog,C_FF) 'Accumulated Sfc Fssl Fuel Flux', gtc_mflx_sff / seconds_in_month, gtc_mflx_sff
-            write(iulog,C_FF) 'Accumulated NEE  Surface Flux',  gtc_mflx_lnd / seconds_in_month, gtc_mflx_lnd
+            ! modified by LXu@12/02/2026: label; the land term printed is CO2_NEE + CO2_FRE (NEE + fire)
+!write(iulog,C_FF) 'Accumulated NEE  Surface Flux',  gtc_mflx_lnd / seconds_in_month, gtc_mflx_lnd
+            write(iulog,C_FF) 'Accumulated Land (NEE+fire) Surface Flux',  gtc_mflx_lnd / seconds_in_month, gtc_mflx_lnd
             write(iulog,C_FF) 'Accumulated Ocean Surface Flux', gtc_mflx_ocn / seconds_in_month, gtc_mflx_ocn
             write(iulog, '(71("-"),"|",20("-"))')
             write(iulog,C_FF) '   *SUM*', &
