@@ -226,7 +226,7 @@ module shr_field_limits_mod
        shr_field_limit_type('Foxo_ismh', 'ocn', 'W m-2', 'limited', .true., -1000.0_r8, .true., .true., 1000.0_r8, .true., ''), &
        shr_field_limit_type('Foxo_rrofi', 'ocn', 'kg m-2 s-1', 'limited', .true., 0.0_r8, .true., .true., 0.1_r8, .true., ''), &
        shr_field_limit_type('Foxo_rrofih', 'ocn', 'W m-2', 'limited', .true., 0.0_r8, .true., .true., 1000.0_r8, .true., ''), &
-       shr_field_limit_type('So_s', 'ocn', 'g kg-1', 'limited', .true., -1e-10_r8, .true., .true., 50.0_r8, .true., ''), &
+       shr_field_limit_type('So_s', 'ocn', 'g kg-1', 'limited', .true., -1e-10_r8, .true., .true., 60.0_r8, .true., ''), &
        shr_field_limit_type('So_u', 'ocn', 'm s-1', 'limited', .true., -20.0_r8, .true., .true., 20.0_r8, .true., ''), &
        shr_field_limit_type('So_v', 'ocn', 'm s-1', 'limited', .true., -20.0_r8, .true., .true., 20.0_r8, .true., ''), &
        shr_field_limit_type('So_dhdx', 'ocn', 'm m-1', 'limited', .true., -0.001_r8, .true., .true., 0.001_r8, .true., ''), &
