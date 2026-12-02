@@ -123,7 +123,13 @@ def _build_model(blob: dict[str, Any]) -> nn.Module:
         )
     else:
         raise KeyError(f"Unsupported model type {model_type!r}.")
-    model.load_state_dict(blob["state_dict"])
+    state_dict = blob["state_dict"]
+    # Support exports that store the Sequential state dict directly (e.g.,
+    # ``0.weight``) as well as exports wrapped under ``network``.
+    if any(key.startswith("network.") for key in state_dict):
+        model.load_state_dict(state_dict)
+    else:
+        model.network.load_state_dict(state_dict)
     model.eval()
     model.requires_grad_(False)
     return model

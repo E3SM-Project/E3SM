@@ -280,6 +280,7 @@ void Functions<S,D>::shoc_main_internal(
     if (use_emulated_moment_w2 || use_emulated_moment_w3) {
       const Scalar min_emulated_w_sec = w2tune * (Scalar(2) / Scalar(3)) * SC::mintke;
       const auto w3clip = scream::shoc::Constants<Scalar>::w3clip;
+      uview_1d<Pack> emulated_w_sec_zi;
       const Int nlev_pack = ekat::npack<Pack>(nlev);
 
       if (use_emulated_moment_w2) {
@@ -294,10 +295,14 @@ void Functions<S,D>::shoc_main_internal(
 
       team.team_barrier();
       if (use_emulated_moment_w3) {
+        workspace.template take_many_contiguous_unsafe<1>(
+          {"emulated_w_sec_zi"}, {&emulated_w_sec_zi});
+        linear_interp(team, zt_grid, zi_grid, w_sec, emulated_w_sec_zi,
+                      nlev, nlevi, (Scalar(2) / Scalar(3)) * SC::mintke);
         Kokkos::parallel_for(Kokkos::TeamVectorRange(team, ekat::npack<Pack>(nlevi)),
                              [&] (const Int& k) {
           const auto active = zi_grid(k) < 8000;
-          const auto w2 = w_sec(k < nlev_pack ? k : nlev_pack - 1);
+          const auto w2 = emulated_w_sec_zi(k);
           const auto cond = w3clip * ekat::sqrt(Scalar(2) * ekat::cube(w2));
           const auto emulated_w3_value = emulated_w3(k);
           Pack tsign(1);
@@ -306,6 +311,8 @@ void Functions<S,D>::shoc_main_internal(
           w3(k).set(active, emulated_w3_value);
           w3(k).set(active && exceeds_limit, tsign * cond);
         });
+        team.team_barrier();
+        workspace.template release_many_contiguous<1>({&emulated_w_sec_zi});
       }
       team.team_barrier();
     }
@@ -592,6 +599,7 @@ void Functions<S,D>::shoc_main_internal(
     if (use_emulated_moment_w2 || use_emulated_moment_w3) {
       const Scalar min_emulated_w_sec = w2tune * (Scalar(2) / Scalar(3)) * SC::mintke;
       const auto w3clip = scream::shoc::Constants<Scalar>::w3clip;
+      view_2d<Pack> emulated_w_sec_zi;
       if (use_emulated_moment_w2) {
         Kokkos::parallel_for(shcol*nlev, KOKKOS_LAMBDA(const int idx) {
           const int i = idx/nlev;
@@ -606,14 +614,33 @@ void Functions<S,D>::shoc_main_internal(
         });
       }
       if (use_emulated_moment_w3) {
+        emulated_w_sec_zi = view_2d<Pack>("shoc_emulated_w_sec_zi", shcol,
+                                          ekat::npack<Pack>(nlevi));
         Kokkos::parallel_for(shcol*nlevi, KOKKOS_LAMBDA(const int idx) {
           const int i = idx/nlevi;
           const int k = idx%nlevi;
-          const int km = k < nlev ? k : nlev - 1;
-          const int kp = km/Pack::n;
-          const int s = km%Pack::n;
+          const int kup = k == 0 ? 0 : (k >= nlev ? nlev - 2 : k - 1);
+          const int klo = k == 0 ? 1 : (k >= nlev ? nlev - 1 : k);
+          const int kup_pack = kup/Pack::n;
+          const int kup_lane = kup%Pack::n;
+          const int klo_pack = klo/Pack::n;
+          const int klo_lane = klo%Pack::n;
+          const auto xup = zt_grid(i,kup_pack)[kup_lane];
+          const auto xlo = zt_grid(i,klo_pack)[klo_lane];
+          const auto yup = w_sec(i,kup_pack)[kup_lane];
+          const auto ylo = w_sec(i,klo_pack)[klo_lane];
+          const auto x = zi_grid(i,k/Pack::n)[k%Pack::n];
+          auto value = yup + (ylo - yup) * (x - xup) / (xlo - xup);
+          value = value < (Scalar(2) / Scalar(3)) * SC::mintke
+                    ? (Scalar(2) / Scalar(3)) * SC::mintke : value;
+          emulated_w_sec_zi(i,k/Pack::n)[k%Pack::n] = value;
+        });
+        Kokkos::fence();
+        Kokkos::parallel_for(shcol*nlevi, KOKKOS_LAMBDA(const int idx) {
+          const int i = idx/nlevi;
+          const int k = idx%nlevi;
           const auto active = zi_grid(i,k/Pack::n)[k%Pack::n] < 8000;
-          const auto theterm = w_sec(i,kp)[s];
+          const auto theterm = emulated_w_sec_zi(i,k/Pack::n)[k%Pack::n];
           const auto cond = w3clip * Kokkos::sqrt(
             Scalar(2) * theterm * theterm * theterm);
           const auto emulated_w3_value = emulated_w3(i,k/Pack::n)[k%Pack::n];
