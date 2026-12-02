@@ -1368,7 +1368,10 @@ void zm_cloud_properties(ZmCloudPropertiesData& d)
 
   const auto policy = ekat::TeamPolicyFactory<ExeSpace>::get_default_team_policy(d.pcols, d.pver);
   ZMF::ZmRuntimeOpt init_cp = ZMF::s_zm_opts;
-  WSM wsm(d.pverp, 20, policy);
+  // Override the turbulent mixing knobs from the test data (default to 0).
+  init_cp.frac_turb_entr = d.frac_turb_entr;
+  init_cp.frac_turb_detr = d.frac_turb_detr;
+  WSM wsm(d.pverp, 21, policy);
 
   // unpack data scalars because we do not want the lambda to capture d
   const Int limcnv = d.limcnv;
