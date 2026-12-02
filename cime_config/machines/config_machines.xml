@@ -2304,6 +2304,8 @@
     </environment_variables>
     <environment_variables compiler="gnu">
       <env name="MOAB_ROOT">$SHELL{if [ -z "$MOAB_ROOT" ]; then echo /sems-data-store/ACME/mappy/moab; else echo "$MOAB_ROOT"; fi}</env>
+      <env name="METIS_ROOT">$SHELL{if [ -z "$METIS_ROOT" ]; then echo /sems-data-store/ACME/mappy/metis; else echo "$METIS_ROOT"; fi}</env>
+      <env name="PARMETIS_ROOT">$SHELL{if [ -z "$PARMETIS_ROOT" ]; then echo /sems-data-store/ACME/mappy/parmetis; else echo "$PARMETIS_ROOT"; fi}</env>
     </environment_variables>
     <resource_limits>
       <resource name="RLIMIT_STACK">-1</resource>
