@@ -14,6 +14,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <exception>
 
 namespace OMEGA {
 
@@ -35,11 +36,25 @@ SplitExplicitInit::readConfigOptions(const TimeInterval &TimeStep,
                      "TimeIntegration::ModeSplitShare group not found in "
                      "Config; it is required by the split time steppers");
 
-   ModeSplitShareConfig.get("BarotropicHaloWidth",
-                            SEConfig.BarotropicHaloWidth);
-   if (SEConfig.BarotropicHaloWidth < 3) {
-      ABORT_ERROR("BarotropicHaloWidth must be at least 3, got {}",
-                  SEConfig.BarotropicHaloWidth);
+   std::string BarotropicHaloWidthStr = "Auto";
+   ModeSplitShareConfig.get("BarotropicHaloWidth", BarotropicHaloWidthStr);
+   if (BarotropicHaloWidthStr != "Auto") {
+      std::size_t ParsedLength = 0;
+      try {
+         SEConfig.BarotropicHaloWidth =
+             std::stoi(BarotropicHaloWidthStr, &ParsedLength);
+      } catch (const std::exception &) {
+         ABORT_ERROR("BarotropicHaloWidth must be Auto or an integer, got '{}'",
+                     BarotropicHaloWidthStr);
+      }
+      if (ParsedLength != BarotropicHaloWidthStr.size()) {
+         ABORT_ERROR("BarotropicHaloWidth must be Auto or an integer, got '{}'",
+                     BarotropicHaloWidthStr);
+      }
+      if (SEConfig.BarotropicHaloWidth < 3) {
+         ABORT_ERROR("BarotropicHaloWidth must be at least 3, got {}",
+                     SEConfig.BarotropicHaloWidth);
+      }
    }
 
    // For the unsplit schemes, SplitFactor is 0.
@@ -107,7 +122,7 @@ SplitExplicitInit::readConfigOptions(const TimeInterval &TimeStep,
                TimeStepSeconds, BtrTimeStepSeconds, SEConfig.NBtrSubcycles,
                TimeStepSeconds / SEConfig.NBtrSubcycles,
                SEConfig.NTimeStepIteration, SEConfig.NBclCoriolisIteration,
-               SEConfig.BarotropicHaloWidth);
+               BarotropicHaloWidthStr);
    }
 
    return SEConfig;

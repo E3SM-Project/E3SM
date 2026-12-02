@@ -49,7 +49,7 @@ in a `SplitExplicitConfig` member of the stepper.
 | ------ | ------- | ----- |
 | BtrTimeStepper | Predictor-Corrector | only choice; ignored by `UnsplitRK2` |
 | BtrTimeStep | none | required for `SplitExplicitRK2`, must satisfy `0 < BtrTimeStep < TimeStep` |
-| BarotropicHaloWidth | 6 | halo width must be at least 3 for barotropic subcycling |
+| BarotropicHaloWidth | Auto | `Auto` selects the default halo width on host and eight times that width on device; explicit values must be at least 3 |
 | NTimeStepIteration | 2 | positive integer iterations over Stages 1-3; 1 retains only the first-order predictor |
 | NBclCoriolisIteration | 2 | must be positive if supplied; then forced to 1 for `UnsplitRK2` |
 | ReinitSplitVelocity | false | recompute the velocity split every step; no effect for `UnsplitRK2` |
