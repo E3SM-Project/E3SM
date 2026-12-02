@@ -446,12 +446,13 @@ IF (HOMME_USE_KOKKOS)
   endif()
 
   # Add --fmad=false for BFB and CUDA
+  # NOTE: add the flag to the kokkos target, so it is propagated to all targets linking
+  #       to kokkos (and only to those, since other targets may use the host compiler).
   if (HOMMEXX_BFB_TESTING AND Kokkos_ENABLE_CUDA AND TARGET kokkoscore)
-    include (EkatSetCompilerFlags)
     if (Kokkos_ENABLE_COMPILE_AS_CMAKE_LANGUAGE)
-      SetCudaFlags(kokkoscore CUDA_LANG FLAGS --fmad=false)
+      target_compile_options (kokkoscore PUBLIC "$<$<COMPILE_LANGUAGE:CUDA>:--fmad=false>")
     else()
-      SetCudaFlags(kokkoscore FLAGS --fmad=false)
+      target_compile_options (kokkoscore PUBLIC "$<$<COMPILE_LANGUAGE:CXX>:--fmad=false>")
     endif()
   endif()
 
