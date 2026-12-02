@@ -3063,7 +3063,7 @@ contains
        units    = 'moles m-2 s-1'
        attname  = 'Fall_fco2_lnd'
        call metadata_set(attname, longname, stdname, units)
-!LXu@06/26
+
        call seq_flds_add(l2x_fluxes,  "Fall_fco2_fire")
        call seq_flds_add(x2a_fluxes,  "Fall_fco2_fire")
        longname = 'Surface flux of CO2 from land fire'
@@ -3071,6 +3071,7 @@ contains
        units    = 'moles m-2 s-1'
        attname  = 'Fall_fco2_fire'
        call metadata_set(attname, longname, stdname, units)
+
     else if (flds_co2c) then
 
        call seq_flds_add(a2x_states, "Sa_co2prog")
@@ -3098,7 +3099,6 @@ contains
        units    = 'moles m-2 s-1'
        attname  = 'Fall_fco2_lnd'
        call metadata_set(attname, longname, stdname, units)
-!LXu@06/26
        call seq_flds_add(l2x_fluxes, "Fall_fco2_fire")
        call seq_flds_add(x2a_fluxes, "Fall_fco2_fire")
        longname = 'Surface flux of CO2 from land fire'
@@ -3149,7 +3149,6 @@ contains
        attname  = 'Fall_fco2_lnd'
        call metadata_set(attname, longname, stdname, units)
 
-!LXu@06/26
        call seq_flds_add(l2x_fluxes, "Fall_fco2_fire")
        call seq_flds_add(x2a_fluxes, "Fall_fco2_fire")
        longname = 'Surface flux of CO2 from land fire'
@@ -3157,7 +3156,7 @@ contains
        units    = 'moles m-2 s-1'
        attname  = 'Fall_fco2_fire'
        call metadata_set(attname, longname, stdname, units)
-              
+
        call seq_flds_add(o2x_fluxes, "Faoo_fco2_ocn")
        call seq_flds_add(x2a_fluxes, "Faoo_fco2_ocn")
        longname = 'Surface flux of CO2 from ocean'

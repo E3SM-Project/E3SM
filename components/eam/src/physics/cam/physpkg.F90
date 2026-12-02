@@ -2764,9 +2764,6 @@ end if
        ! Note that these subroutine calls do not touch water vapor. They also have no effects
        ! on tracers for which cam_in%cflx(:,m) is zero at this point.
 
-      !if ( do_clubb_sgs .and. (cflx_cpl_opt==2) ) then
-      ! if ( cflx_cpl_opt==2 ) then
-!LXu@08/26
        ! For cflx_cpl_opt==2, pre-apply non-CO2 surface fluxes here only when
        ! CLUBB/SHOC is active. If vertical diffusion runs, it applies
        ! constituent surface fluxes in tphysac.
