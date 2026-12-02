@@ -71,9 +71,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {runner: cuda, name: ERS_Ln5.ne4pg2_oQU480.F2010-EAMxx-MAM4xx.ghci_gnu-cuda.eamxx-L72--eamxx-small_kernels}
-          - {runner: cuda, name: ERS_Ln22.ne4pg2_ne4pg2.F2010-SCREAMv1.ghci_gnu-cuda.eamxx-small_kernels--eamxx-internal_diagnostics_level}
-          - {runner: intel, name: ERS_Ln22.ne4pg2_ne4pg2.F2010-SCREAMv1.ghci_intel.eamxx-L72--eamxx-internal_diagnostics_level}
+          - {runner: cuda, name: ERS_Ln5.ne4pg2_ne4pg2.F2010-SCREAMv1.ghci_gnu-cuda.eamxx-internal_diagnostics_level}
     name: ${{ matrix.name }}
     steps:
       - name: Check out the repository
@@ -87,7 +85,37 @@ jobs:
       - name: Run test
         id: run-tests
         run: |
+          # TEMP debug (do not merge): build once, then re-run the model with different DBG_HASH_* settings
+          set +e
           ./cime/scripts/create_test ${{ matrix.name }} ${{ env.flags }} --wait
+          echo "create_test rc=$?"
+          CASE=$(ls -d /tmp/${{ matrix.name }}.C.* | head -1)
+          echo "CASE=$CASE"
+          cd "$CASE"
+          run_variant () {
+            local label="$1"; shift
+            ./xmlchange CONTINUE_RUN=FALSE,RESUBMIT=0 >/dev/null 2>&1
+            rm -f run/e3sm.log.* run/cpl.log.* run/atm.log.* run/rpointer.*
+            env "$@" ./case.submit --skip-preview-namelist --no-batch > /tmp/dbg_variant.out 2>&1
+            local rc=$?
+            local log=$(ls -t run/e3sm.log.* 2>/dev/null | head -1)
+            local sig=none
+            if [ -n "$log" ] && zcat -f "$log" | grep -aq "illegal linear times"; then sig=CRASH_illegal_linear_times; fi
+            if [ -z "$log" ]; then sig=no_e3sm_log; fi
+            local rs=$(grep -a " RUN$" TestStatus | head -1)
+            local ab=0
+            if [ -n "$log" ]; then ab=$(zcat -f "$log" | grep -aEc "MPI_Abort|Program aborted|terminate called|CUDA error|cudaError"); fi
+            local ok=$(zcat -f run/cpl.log.* 2>/dev/null | grep -ac "SUCCESSFUL TERMINATION")
+            echo "RESULT | $label | env: $* | submit_rc=$rc | signature=$sig | aborts=$ab | cpl_ok=$ok"
+            if [ -n "$log" ]; then zcat -f "$log" | grep -a "dbgtile>" | sort -u | sed 's/^/   TILE: /'; fi
+            for lf in $(ls -tr run/e3sm.log.* 2>/dev/null); do echo "   LOG $lf"; zcat -f "$lf" | grep -aE "DBGICE|DBGSTR|DBGCLK|DBGCICE" | head -40 | sed 's/^/   DBG: /'; done
+            if [ -n "$log" ]; then zcat -f "$log" | grep -a "dbgcuda>" | sort | uniq -c | sed 's/^/   CUDA: /' | head -12; fi
+          }
+          run_variant base_nodrop      DBG_CLK=0 DBG_SCALAR_DROP=0
+          run_variant drop5_rank4      DBG_CLK=0 DBG_SCALAR_DROP=1
+          run_variant drop6_rank5      DBG_CLK=0 DBG_SCALAR_DROP=2
+          run_variant drop_both        DBG_CLK=0 DBG_SCALAR_DROP=3
+          exit 0
       - name: Print TestStatus.log
         if: ${{ always() && steps.run-tests.outcome == 'failure' }}
         run: |
