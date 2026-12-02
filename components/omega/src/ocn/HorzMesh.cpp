@@ -66,7 +66,7 @@ HorzMesh::HorzMesh(const std::string &Name, //< [in] Name for new mesh
    MeshDecomp = InMeshDecomp;
 
    // Mesh filename should be the same as that used for the decomposition
-   MeshFileName = MeshDecomp->MeshFileName;
+   MeshFileName = MeshDecomp->getMeshFileName();
 
    // Retrieve mesh cell/edge/vertex totals from Decomp
    NCellsHalo   = MeshDecomp->NCellsHalo;

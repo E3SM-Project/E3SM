@@ -277,15 +277,17 @@ class Decomp {
    Decomp(const Decomp &) = delete;
    Decomp(Decomp &&)      = delete;
 
- public:
    // Variables
-   // Since these are used frequently, we make them public to reduce the
-   // number of retrievals required.
-
+ private:
    std::string MeshFileName; ///< The name of the file with mesh info
 
-   PartitioningMethod PartMethod; ///< The method used for partitioning
+   PartitioningMethod PartMethod;  ///< The method used for partitioning
+                                   ///
+   ReorderingMethod ReorderMethod; ///< The method used for reordering
 
+   // Since these are used frequently, we make them public to reduce the
+   // number of retrievals required.
+ public:
    // Sizes and global IDs
    // Note that all sizes are actual counts (1-based) so that loop extents
    // should always use the 0:NCellsXX-1 form.
@@ -391,8 +393,8 @@ class Decomp {
    create(const std::string &Name, ///< [in] Name for new decomposition
           const MachEnv *Env,      ///< [in] MachEnv for the new partition
           I4 NParts,               ///< [in] num of partitions for new decomp
-          PartitioningMethod PartMethod,  ///< [in] method for partitioning
-          ReorderingMethod ReorderMethod, ///< [in] method for reordering
+          PartitioningMethod InPartMethod,  ///< [in] method for partitioning
+          ReorderingMethod InReorderMethod, ///< [in] method for reordering
           I4 HaloWidth,                   ///< [in] width of halo in new decomp
           const std::string &MeshFileName ///< [in] name of file with mesh info
    );
@@ -416,6 +418,15 @@ class Decomp {
 
    /// Retrieve a decomposition by name.
    static Decomp *get(std::string name);
+
+   /// Get mesh file name
+   std::string getMeshFileName() const;
+
+   /// Get partitioning method
+   PartitioningMethod getPartMethod() const;
+
+   /// Get reordering method
+   ReorderingMethod getReorderMethod() const;
 
    /// Query functions
 
