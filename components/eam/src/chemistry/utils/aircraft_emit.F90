@@ -827,13 +827,17 @@ contains
        end do
 
        lchnk = state(ic)%lchnk
-       call outfld('AF'//trim(cnst_name(c_i(4))), vrt_interp_field(:ncol,:,ic), ncol, lchnk)
+       ! modified by LXu@11/30/2026: c_i(5) = 'CO2' (c_i(4) is CO2_FRE); must match addfld in co2_cycle.F90
+!      call outfld('AF'//trim(cnst_name(c_i(4))), vrt_interp_field(:ncol,:,ic), ncol, lchnk)
+       call outfld('AF'//trim(cnst_name(c_i(5))), vrt_interp_field(:ncol,:,ic), ncol, lchnk)
        ! AF is given in kg/m2/s already, so no pdel*rga scaling necessary to column integrate
        ftem(:ncol, ic) = vrt_interp_field(:ncol, 1, ic)
        do k = 2, pver
           ftem(:ncol, ic) = ftem(:ncol, ic) + vrt_interp_field(:ncol, k, ic)
        end do
-       call outfld('TAF'//trim(cnst_name(c_i(4))), ftem(:ncol, ic), ncol, lchnk)
+       ! modified by LXu@11/30/2026: c_i(5) = 'CO2' (c_i(4) is CO2_FRE); must match addfld in co2_cycle.F90
+!      call outfld('TAF'//trim(cnst_name(c_i(4))), ftem(:ncol, ic), ncol, lchnk)
+       call outfld('TAF'//trim(cnst_name(c_i(5))), ftem(:ncol, ic), ncol, lchnk)
 
     enddo
 

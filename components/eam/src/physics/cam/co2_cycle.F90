@@ -307,9 +307,13 @@ subroutine co2_init
 
     ! Options to output both 3D and 2D aircraft emissions (2D is column-integrated 3D field)
     ! Default is only to output the 2D field. -BEH
-    call addfld('AF'//trim(cnst_name(c_i(4))), (/ 'lev' /), 'A', 'kg/m2/s', trim(cnst_longname(co2_glo_ind))//' column aircraft flux')
-    call addfld('TAF'//trim(cnst_name(c_i(4))), horiz_only, 'A', 'kg/m2/s', trim(cnst_longname(co2_glo_ind))//' column-integrated aircraft flux')
-    call add_default('TAF'//trim(cnst_name(c_i(4))), 1, ' ')
+    ! modified by LXu@11/30/2026: use co2_glo_ind ('CO2'); c_i(4) is CO2_FRE after adding CO2_NEE/CO2_FRE
+!   call addfld('AF'//trim(cnst_name(c_i(4))), (/ 'lev' /), 'A', 'kg/m2/s', trim(cnst_longname(co2_glo_ind))//' column aircraft flux')
+!   call addfld('TAF'//trim(cnst_name(c_i(4))), horiz_only, 'A', 'kg/m2/s', trim(cnst_longname(co2_glo_ind))//' column-integrated aircraft flux')
+!   call add_default('TAF'//trim(cnst_name(c_i(4))), 1, ' ')
+    call addfld('AF'//trim(cnst_name(co2_glo_ind)), (/ 'lev' /), 'A', 'kg/m2/s', trim(cnst_longname(co2_glo_ind))//' column aircraft flux')
+    call addfld('TAF'//trim(cnst_name(co2_glo_ind)), horiz_only, 'A', 'kg/m2/s', trim(cnst_longname(co2_glo_ind))//' column-integrated aircraft flux')
+    call add_default('TAF'//trim(cnst_name(co2_glo_ind)), 1, ' ')   ! modified by LXu@11/30/2026
 
  
     ! Read flux data

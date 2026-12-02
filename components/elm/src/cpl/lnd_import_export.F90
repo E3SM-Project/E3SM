@@ -1357,9 +1357,9 @@ contains
     use domainMod          , only : ldomain
     use seq_drydep_mod     , only : n_drydep
     use shr_megan_mod      , only : shr_megan_mechcomps_n
-!LXu@01/20++++++
+! modified by LXu@01/2020++++++
     use shr_fire_emis_mod  , only : shr_fire_emis_mechcomps_n
-!LXu@01/20------
+! modified by LXu@01/2020------
     !
     ! !ARGUMENTS:
     implicit none
@@ -1405,6 +1405,10 @@ contains
        if (index_l2x_Fall_fco2_lnd /= 0) then
           l2x(index_l2x_Fall_fco2_lnd,i) = -lnd2atm_vars%nee_grc(g)  
        end if
+       ! modified by LXu@11/30/2026: send fire CO2 flux (kg CO2/m2/s, + to atm), same sign convention as NEE
+       if (index_l2x_Fall_fco2_fire /= 0) then
+          l2x(index_l2x_Fall_fco2_fire,i) = -lnd2atm_vars%fire_co2_grc(g)
+       end if
 
        ! Additional fields for DUST, PROGSSLT, dry-deposition and VOC
        ! These are now standard fields, but the check on the index makes sure the driver handles them
@@ -1437,14 +1441,14 @@ contains
        if (index_l2x_Fall_flxnh3 /= 0) then
           l2x(index_l2x_Fall_flxnh3,i) = -lnd2atm_vars%flux_nh3_grc(g)
        end if
-!LXu@01/20++++++
+! modified by LXu@01/2020++++++
        ! for fire emis fluxes
        if (index_l2x_Fall_flxfire  /= 0 ) then
           l2x(index_l2x_Fall_flxfire:index_l2x_Fall_flxfire+shr_fire_emis_mechcomps_n-1,i) = &
                -lnd2atm_vars%fireflx_grc(g,:shr_fire_emis_mechcomps_n)
           l2x(index_l2x_Sl_ztopfire,i) = lnd2atm_vars%fireztop_grc(g)
        end if
-!LXu@01/20------
+! modified by LXu@01/2020------
 
        ! sign convention is positive downward with 
        ! hierarchy of atm/glc/lnd/rof/ice/ocn.  so water sent from land to rof is positive

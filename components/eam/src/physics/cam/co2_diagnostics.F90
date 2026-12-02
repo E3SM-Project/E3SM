@@ -258,7 +258,10 @@ contains
          sfc_flux_ocn(i) = sfc_flux_ocn(i) + cam_in%cflx(i,co2_ocn_glo_ind)
          sfc_flux_fff(i) = sfc_flux_fff(i) + cam_in%cflx(i,co2_fff_glo_ind)
 !         sfc_flux_lnd(i) = sfc_flux_lnd(i) + cam_in%cflx(i,co2_lnd_glo_ind)
-         sfc_flux_lnd(i) = sfc_flux_lnd(i) + cam_in%cflx(i,co2_nee_glo_ind)
+!        sfc_flux_lnd(i) = sfc_flux_lnd(i) + cam_in%cflx(i,co2_nee_glo_ind)
+         ! modified by LXu@11/30/2026: land = fire-free NEE + fire CO2, so ocean + fossil + land = total
+         sfc_flux_lnd(i) = sfc_flux_lnd(i) + cam_in%cflx(i,co2_nee_glo_ind) &
+                                           + cam_in%cflx(i,co2_fre_glo_ind)
       end do
 
       ! put in state
@@ -390,7 +393,7 @@ contains
       real(r8) :: flux_mon_glob(f_mon_num_var)
       real(r8) :: flux_run_glob(f_run_num_var)
       real(r8) :: gtc_curr, gtc_init, gtc_mnst, gtc_prev, gtc_delta
-!LXu@06/26
+! modified by LXu@06/2026
 !      real(r8) :: gtc_flux_sfc, gtc_flux_air
       real(r8) :: gtc_flux_sfc, gtc_flux_air, gtc_flux_sff, gtc_flux_lnd, gtc_flux_ocn
       real(r8) :: gtc_mflx_sfc, gtc_mflx_air, gtc_mflx_sff, gtc_mflx_lnd, gtc_mflx_ocn
@@ -446,7 +449,9 @@ contains
            ( co2_print_diags_total .and. is_last_step() ) ) then
          call gmean(tc, tc_glob, c_num_var)
       else
-         tc_glob(:) = 1.e36
+         ! modified by LXu@12/01/2026: r8 literal for the fill value (tc_glob is real(r8))
+!        tc_glob(:) = 1.e36
+         tc_glob(:) = 1.e36_r8
       end if
 
       if ( co2_print_diags_timestep) then
@@ -473,7 +478,7 @@ contains
 
       gtc_flux_sfc = flux_ts_glob(1)
       gtc_flux_air = flux_ts_glob(2)
-!LXu@06/26
+! modified by LXu@06/2026
       gtc_flux_sff = flux_ts_glob(3)
       gtc_flux_lnd = flux_ts_glob(4)
       gtc_flux_ocn = flux_ts_glob(5)

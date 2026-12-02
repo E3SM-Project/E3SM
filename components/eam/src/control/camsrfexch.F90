@@ -110,7 +110,7 @@ module camsrfexch
      real(r8), allocatable :: snowhland(:)  ! snow depth (liquid water equivalent) over land
      real(r8), allocatable :: snowhice(:)   ! snow depth over ice
      real(r8), allocatable :: fco2_lnd(:)   ! co2 flux from lnd
-!LXu@6/26
+! modified by LXu@06/2026
      real(r8), allocatable :: fco2_fire(:)   ! fire co2 flux from land
      real(r8), allocatable :: fco2_ocn(:)   ! co2 flux from ocn
      real(r8), allocatable :: fdms(:)       ! dms flux
@@ -127,10 +127,10 @@ module camsrfexch
      real(r8), pointer, dimension(:,:) :: depvel   ! deposition velocities
      real(r8), pointer, dimension(:,:) :: dstflx   ! dust fluxes
      real(r8), pointer, dimension(:,:) :: meganflx ! MEGAN fluxes
-!LXu@02/20+++++
+! modified by LXu@02/2020+++++
      real(r8), pointer, dimension(:,:) :: fireflx  ! wild fire emissions
      real(r8), pointer, dimension(:)   :: fireztop ! wild fire emissions vert distribution top
-!LXu@02/20----- 
+! modified by LXu@02/2020----- 
   end type cam_in_t    
 
 !===============================================================================
@@ -157,10 +157,10 @@ CONTAINS
     use cam_cpl_indices, only: index_x2a_Sl_ram1, index_x2a_Sl_fv, index_x2a_Sl_soilw, index_x2a_Fall_flxdst1
     use cam_cpl_indices, only: index_x2a_Fall_flxvoc
     use shr_megan_mod,   only: shr_megan_mechcomps_n
-!LXu@02/20+++++
+! modified by LXu@02/2020+++++
     use cam_cpl_indices, only:  index_x2a_Fall_flxfire
     use shr_fire_emis_mod,only: shr_fire_emis_mechcomps_n
-!LXu@02/20----- 
+! modified by LXu@02/2020----- 
 
 !
 !!ARGUMENTS:
@@ -189,10 +189,10 @@ CONTAINS
        nullify(cam_in(c)%depvel)
        nullify(cam_in(c)%dstflx)
        nullify(cam_in(c)%meganflx)
-!LXu@02/20+++++
+! modified by LXu@02/2020+++++
        nullify(cam_in(c)%fireflx)
        nullify(cam_in(c)%fireztop)
-!LXu@02/20-----
+! modified by LXu@02/2020-----
     enddo  
     do c = begchunk,endchunk 
        allocate (cam_in(c)%asdir(pcols), stat=ierror)
@@ -251,7 +251,7 @@ CONTAINS
 
        allocate (cam_in(c)%fco2_lnd(pcols), stat=ierror)
        if ( ierror /= 0 ) call endrun('HUB2ATM_ALLOC error: allocation error fco2_lnd')
-!LXu@6/26
+! modified by LXu@06/2026
        allocate (cam_in(c)%fco2_fire(pcols), stat=ierror)
        if ( ierror /= 0 ) call endrun('HUB2ATM_ALLOC error: allocation error fco2_fire')
 
@@ -313,7 +313,7 @@ CONTAINS
        end do
     endif
 
-!LXu@02/20+++++
+! modified by LXu@02/2020+++++
     if ( index_x2a_Fall_flxfire>0 .and. shr_fire_emis_mechcomps_n>0 ) then
        do c = begchunk,endchunk 
           allocate(cam_in(c)%fireflx(pcols,shr_fire_emis_mechcomps_n), stat=ierror)
@@ -322,7 +322,7 @@ CONTAINS
           if ( ierror /= 0 ) call endrun('HUB2ATM_ALLOC error: allocation error fireztop')
        enddo
     endif
-!LXu@02/20-----
+! modified by LXu@02/2020-----
 
     do c = begchunk,endchunk
        cam_in(c)%lchnk = c
@@ -346,7 +346,7 @@ CONTAINS
        cam_in(c)%snowhland(:) = 0._r8
        cam_in(c)%snowhice (:) = 0._r8
        cam_in(c)%fco2_lnd (:) = 0._r8
-!LXu@6/26
+! modified by LXu@06/2026
        cam_in(c)%fco2_fire (:) = 0._r8
        cam_in(c)%fco2_ocn (:) = 0._r8
        cam_in(c)%fdms     (:) = 0._r8
@@ -373,13 +373,13 @@ CONTAINS
           cam_in(c)%depvel (:,:) = 0._r8
        endif
 
-!LXu@02/20+++++
+! modified by LXu@02/2020+++++
        if ( index_x2a_Fall_flxfire>0 .and. shr_fire_emis_mechcomps_n>0 ) then
 !       if (associated(cam_in(c)%fireflx)) then
           cam_in(c)%fireflx(:,:) = 0._r8
           cam_in(c)%fireztop(:) = 0._r8
        endif
-!LXu@02/20-----
+! modified by LXu@02/2020-----
     end do
 
   end subroutine hub2atm_alloc
@@ -666,7 +666,7 @@ CONTAINS
           deallocate(cam_in(c)%snowhland)
           deallocate(cam_in(c)%snowhice)
           deallocate(cam_in(c)%fco2_lnd)
-          deallocate(cam_in(c)%fco2_fire) !LXu@6/26
+          deallocate(cam_in(c)%fco2_fire) ! modified by LXu@06/2026
           deallocate(cam_in(c)%fco2_ocn)
           deallocate(cam_in(c)%fdms)
           deallocate(cam_in(c)%landfrac)
@@ -832,7 +832,10 @@ subroutine cam_export(state,cam_out,pbuf)
    cam_out%co2diag(:ncol) = chem_surfvals_get('CO2VMR') * 1.0e+6_r8 
    if (co2_transport()) then
       do i=1,ncol
-         cam_out%co2prog(i) = state%q(i,pver,c_i(4)) * 1.0e+6_r8 *mwdry/mwco2
+         ! modified by LXu@11/30/2026: prognostic CO2 sent to land/ocean is the total tracer c_i(5) = 'CO2'
+         ! (c_i(4) is CO2_FRE, fire CO2 only; ELM uses co2prog for photosynthesis when co2_type='prognostic')
+!        cam_out%co2prog(i) = state%q(i,pver,c_i(4)) * 1.0e+6_r8 *mwdry/mwco2
+         cam_out%co2prog(i) = state%q(i,pver,c_i(5)) * 1.0e+6_r8 *mwdry/mwco2
       end do
    end if
    !

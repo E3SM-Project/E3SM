@@ -33,14 +33,15 @@ module lnd2atmMod
   use GridcellDataType     , only : grc_ef, grc_ws, grc_wf
   use ColumnDataType       , only : col_ws, col_wf, col_cf, col_es, col_nf
   use VegetationDataType   , only : veg_es, veg_ef, veg_ws, veg_wf
+  use VegetationDataType   , only : veg_cf   ! modified by LXu@11/30/2026: for m_cpool_to_fire
   use SoilHydrologyType    , only : soilhydrology_type 
   use SedFluxType          , only : sedflux_type
   use spmdmod          , only: masterproc
   use elm_varctl     , only : iulog
-!LXu@01/20++++++
+! modified by LXu@01/2020++++++
   use shr_fire_emis_mod    , only : shr_fire_emis_mechcomps_n
   use CNFireEmissionsMod   , only : fireemis_type
-!LXu@01/20------
+! modified by LXu@01/2020------
   
   !
   ! !PUBLIC TYPES:
@@ -144,14 +145,14 @@ contains
   end subroutine lnd2atm_minimal
 
   !------------------------------------------------------------------------
-!LXu@02/20++++++
+! modified by LXu@02/2020++++++
   subroutine lnd2atm(bounds, &
        atm2lnd_vars, surfalb_vars, frictionvel_vars, &
        energyflux_vars, &
        solarabs_vars, drydepvel_vars, &
        vocemis_vars, dust_vars, fireemis_vars, ch4_vars, soilhydrology_vars, &
        sedflux_vars, lnd2atm_vars)
-!LXu@02/20-----
+! modified by LXu@02/2020-----
     !
     ! !DESCRIPTION:
     ! Compute lnd2atm_vars component of gridcell derived type
@@ -174,12 +175,15 @@ contains
     type(soilhydrology_type), intent(in)    :: soilhydrology_vars
     type(sedflux_type)     , intent(in)     :: sedflux_vars
     type(lnd2atm_type)     , intent(inout)  :: lnd2atm_vars
-!LXu@02/20++++++
+! modified by LXu@02/2020++++++
     type(fireemis_type)    , intent(in)     :: fireemis_vars
-!LXu@02/20------
+! modified by LXu@02/2020------
     !
     ! !LOCAL VARIABLES:
     integer :: g, lvl             ! index
+    integer :: p                  ! modified by LXu@11/30/2026
+    real(r8) :: cpool_fire_p  (bounds%begp:bounds%endp)  ! modified by LXu@11/30/2026: burned cpool, patch (gC/m2/s)
+    real(r8) :: cpool_fire_grc(bounds%begg:bounds%endg)  ! modified by LXu@11/30/2026: burned cpool, gridcell (gC/m2/s)
     real(r8), parameter :: amC   = 12.0_r8 ! Atomic mass number for Carbon
     real(r8), parameter :: amO   = 16.0_r8 ! Atomic mass number for Oxygen
     real(r8), parameter :: amCO2 = amC + 2.0_r8*amO ! Atomic mass number for CO2
@@ -218,7 +222,7 @@ contains
       eflx_lh_tot_grc => lnd2atm_vars%eflx_lh_tot_grc      , &
       nee             => col_cf%nee, &
       nee_grc         => lnd2atm_vars%nee_grc   , &
-!LXu
+! modified by LXu@06/2026 (date inferred: fire-CO2 coupling lines)
       fire_closs      => col_cf%fire_closs         , &
       fire_co2_grc    => lnd2atm_vars%fire_co2_grc , &
       velocity_patch  => drydepvel_vars%velocity_patch , &
@@ -334,11 +338,21 @@ contains
             nee    (bounds%begc:bounds%endc)   , &
             nee_grc(bounds%begg:bounds%endg)   , &
             c2l_scale_type= unity, l2g_scale_type=unity)
-!LXu@06/26
+! modified by LXu@06/2026
        call c2g(bounds, &
             fire_closs  (bounds%begc:bounds%endc)   , &
             fire_co2_grc(bounds%begg:bounds%endg)   , &
             c2l_scale_type= unity, l2g_scale_type=unity)
+       ! modified by LXu@11/30/2026: burned cpool (m_cpool_to_fire) is part of fire_closs but is not
+       ! emitted as smoke (CNFireEmissionsMod); keep it out of the fire CO2 sent to the atmosphere
+       do p = bounds%begp, bounds%endp
+          cpool_fire_p(p) = veg_cf%m_cpool_to_fire(p)
+          if (abs(cpool_fire_p(p)) > 1.e30_r8) cpool_fire_p(p) = 0._r8   ! spval on patches without fire code
+       end do
+       call p2g(bounds, &
+            cpool_fire_p  (bounds%begp:bounds%endp)   , &
+            cpool_fire_grc(bounds%begg:bounds%endg)   , &
+            p2c_scale_type=unity, c2l_scale_type= unity, l2g_scale_type=unity)
 
        if (use_lch4) then
           if (.not. ch4offline) then
@@ -352,15 +366,19 @@ contains
 
        ! Convert from gC/m2/s to kgCO2/m2/s
        do g = bounds%begg,bounds%endg
+          ! modified by LXu@11/30/2026: col nee includes all of fire_closs (incl. burned cpool); remove it so
+          ! nee_grc is fire-free. Fire CO2 sent to atm = fire_closs - burned cpool (smoke carbon only).
+          nee_grc(g) = nee_grc(g) - fire_co2_grc(g)     ! both in gC/m2/s here
           nee_grc(g) = nee_grc(g)*convertgC2kgCO2
-!LXu@06/26
-	  fire_co2_grc(g) = fire_co2_grc(g) * convertgC2kgCO2
+! modified by LXu@06/2026
+!	  fire_co2_grc(g) = fire_co2_grc(g) * convertgC2kgCO2
+	  fire_co2_grc(g) = (fire_co2_grc(g) - cpool_fire_grc(g)) * convertgC2kgCO2   ! modified by LXu@11/30/2026
 !	  fire_co2_grc(g) = (fire_co2_grc(g)/dmr *1.0e-3_r8) * (emf_CO2 *1.0e-3_r8) ! convert gC/m2/sec to kg species/m2/sec)
        end do
     else
        do g = bounds%begg,bounds%endg
           nee_grc(g) = 0._r8
-!LXu@06/26
+! modified by LXu@06/2026
 	  fire_co2_grc(g) = 0._r8
        end do
     end if
@@ -387,7 +405,7 @@ contains
          flxdst_grc           (bounds%begg:bounds%endg,:), &
          p2c_scale_type=unity, c2l_scale_type= unity, l2g_scale_type=unity)
 
-!LXu@02/20++++++
+! modified by LXu@02/2020++++++
     ! fire emissions fluxes
      if (use_cn .and. shr_fire_emis_mechcomps_n>0) then
         call p2g(bounds, shr_fire_emis_mechcomps_n, &
@@ -399,7 +417,7 @@ contains
              lnd2atm_vars%fireztop_grc(bounds%begg:bounds%endg), &
              p2c_scale_type='unity', c2l_scale_type= 'unity', l2g_scale_type='unity')
      endif
-!LXu@02/20-----
+! modified by LXu@02/2020-----
 
     ! ch4 flux
     if (use_lch4 .and. (.not. is_active_betr_bgc)) then

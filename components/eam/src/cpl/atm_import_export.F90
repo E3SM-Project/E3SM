@@ -19,9 +19,9 @@ contains
     use co2_cycle     , only: data_flux_ocn, data_flux_fuel
     use physconst     , only: mwco2
     use time_manager  , only: is_first_step
-!LXu@02/20+++++
+! modified by LXu@02/2020+++++
     use shr_fire_emis_mod, only: shr_fire_emis_mechcomps_n
-!LXu@02/20-----
+! modified by LXu@02/2020-----
     !
     ! Arguments
     !
@@ -122,7 +122,7 @@ contains
                   x2a(index_x2a_Fall_flxvoc:index_x2a_Fall_flxvoc+shr_megan_mechcomps_n-1, ig)
           endif
 
-!LXu@02/20+++++
+! modified by LXu@02/2020+++++
           ! Fire emission fluxes
 !          if ( associated(cam_in(c)%fireflx) .and. associated(cam_in(c)%fireztop) ) then
           if ( associated(cam_in(c)%fireflx) ) then
@@ -130,7 +130,7 @@ contains
                   x2a(index_x2a_Fall_flxfire:index_x2a_Fall_flxfire+shr_fire_emis_mechcomps_n-1, ig)
              cam_in(c)%fireztop(i) = x2a(index_x2a_Sl_ztopfire, ig)
           endif
-!LXu@02/20-----
+! modified by LXu@02/2020-----
 
           ! dry dep velocities
           if ( index_x2a_Sl_ddvel/=0 .and. n_drydep>0 ) then
@@ -149,7 +149,7 @@ contains
           if (index_x2a_Fall_fco2_lnd /= 0) then
              cam_in(c)%fco2_lnd(i) = -x2a(index_x2a_Fall_fco2_lnd,ig)
           end if
-!LXu@06/26          
+! modified by LXu@06/2026          
 	  if (index_x2a_Fall_fco2_fire /= 0) then
              cam_in(c)%fco2_fire(i) = -x2a(index_x2a_Fall_fco2_fire,ig)
           end if
@@ -167,7 +167,8 @@ contains
     end do
 
     ! Get total co2 flux from components,
-    ! Note - co2_transport determines if cam_in(c)%cflx(i,c_i(1:4)) is allocated
+    ! Note - co2_transport determines if cam_in(c)%cflx(i,c_i(1:5)) is allocated   ! modified by LXu@11/30/2026
+    !        c_i order: 1 CO2_OCN, 2 CO2_FFF, 3 CO2_NEE (fire-free), 4 CO2_FRE (fire), 5 CO2 (total)   ! modified by LXu@11/30/2026
 
     if (co2_transport().and.overwrite_flds) then
 
@@ -227,7 +228,7 @@ contains
                 cam_in(c)%cflx(i,c_i(3)) = 0._r8
              end if
 
-!LXu@6/26   ! co2 flux from land fire
+! modified by LXu@06/2026   ! co2 flux from land fire
              if (index_x2a_Fall_fco2_fire /= 0) then
                 cam_in(c)%cflx(i,c_i(4)) = cam_in(c)%fco2_fire(i)
              else
@@ -238,10 +239,16 @@ contains
 !                                        cam_in(c)%cflx(i,c_i(2)) + &
 !                                        cam_in(c)%cflx(i,c_i(3))
              ! merged co2 flux
-             cam_in(c)%cflx(i,c_i(4)) = cam_in(c)%cflx(i,c_i(1)) + &
+             ! modified by LXu@11/30/2026: the total goes to 'CO2' = c_i(5). Writing it to c_i(4)
+             ! overwrote the fire tracer CO2_FRE and left the total tracer CO2 with no surface flux.
+!            cam_in(c)%cflx(i,c_i(4)) = cam_in(c)%cflx(i,c_i(1)) + &
+!                                       cam_in(c)%cflx(i,c_i(2)) + &
+!                                       cam_in(c)%cflx(i,c_i(3))+ &
+!                                       cam_in(c)%cflx(i,c_i(4))
+             cam_in(c)%cflx(i,c_i(5)) = cam_in(c)%cflx(i,c_i(1)) + &
                                         cam_in(c)%cflx(i,c_i(2)) + &
-                                        cam_in(c)%cflx(i,c_i(3))+ &
-                                        cam_in(c)%cflx(i,c_i(4))
+                                        cam_in(c)%cflx(i,c_i(3)) + &
+                                        cam_in(c)%cflx(i,c_i(4))      ! modified by LXu@11/30/2026
           end do
        end do
     end if
