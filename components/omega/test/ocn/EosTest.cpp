@@ -33,6 +33,7 @@
 #include "VertCoord.h"
 
 #include <algorithm>
+#include <cmath>
 #include <gswteos-10.h>
 
 using namespace OMEGA;
@@ -1685,6 +1686,152 @@ void checkValueGswcPtFromCt() {
    return;
 }
 
+// The GSW port uses double even when Omega Real is single precision.
+bool isApproxGswDouble(double X, double Y, double ATol) {
+   constexpr double GswRTol = 1e-11;
+   return std::isfinite(X) && std::isfinite(Y) &&
+          std::abs(X - Y) <=
+              std::max(ATol, GswRTol * std::max(std::abs(X), std::abs(Y)));
+}
+
+/// Compare device ice enthalpy conversions against the host GSW functions.
+void checkValueGswcIceEnthalpy() {
+   constexpr int N = 5;
+   const double Enthalpies[N] = {-570000.0, -400000.0, -340000.0, -333360.0,
+                                 -330000.0};
+   const double Temperatures[N] = {-100.0, -30.0, -2.0, 0.0, 2.0};
+   Kokkos::View<double *> H("IceEnthalpyInput", N);
+   Kokkos::View<double *> Pt("IceTemperatureInput", N);
+   Kokkos::View<double *> PtResult("IceTemperatureResult", N);
+   Kokkos::View<double *> HResult("IceEnthalpyResult", N);
+   auto HHost  = Kokkos::create_mirror_view(H);
+   auto PtHost = Kokkos::create_mirror_view(Pt);
+   for (int I = 0; I < N; ++I) {
+      HHost(I)  = Enthalpies[I];
+      PtHost(I) = Temperatures[I];
+   }
+   Kokkos::deep_copy(H, HHost);
+   Kokkos::deep_copy(Pt, PtHost);
+   Kokkos::parallel_for(
+       "IceEnthalpyConversions", N, KOKKOS_LAMBDA(int I) {
+          PtResult(I) = Teos10Eos::calcPtFromPotEnthalpyIcePoly(H(I));
+          HResult(I)  = Teos10Eos::calcPotEnthalpyFromPtIcePoly(Pt(I));
+       });
+   auto PtResultHost =
+       Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), PtResult);
+   auto HResultHost =
+       Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), HResult);
+   for (int I = 0; I < N; ++I) {
+      const double PtExpected = gsw_pt_from_pot_enthalpy_ice_poly(Enthalpies[I]);
+      const double HExpected =
+          gsw_pot_enthalpy_from_pt_ice_poly(Temperatures[I]);
+      if (!isApproxGswDouble(PtResultHost(I), PtExpected, 1e-10) ||
+          !isApproxGswDouble(HResultHost(I), HExpected, 1e-7)) {
+         ABORT_ERROR("Ice enthalpy conversions differ from GSW at index {}: "
+                     "Pt={} expected {}, H={} expected {}",
+                     I, PtResultHost(I), PtExpected, HResultHost(I), HExpected);
+      }
+   }
+}
+
+/// Compare in-situ ice temperatures against the host GSW function.
+void checkValueGswcTFromPt0Ice() {
+   constexpr int N = 6;
+   const double Temperatures[N] = {-273.14, -273.01, -100.0, -30.0, -2.0, 0.0};
+   const double Pressures[N]    = {0.0, 1.0e8, 1.0e7, 1.0e8, 1.0e7, 0.0};
+   Kokkos::View<double *> Pt("IcePotentialTemperature", N);
+   Kokkos::View<double *> P("IcePressure", N);
+   Kokkos::View<double *> Result("IceTemperature", N);
+   auto PtHost = Kokkos::create_mirror_view(Pt);
+   auto PHost  = Kokkos::create_mirror_view(P);
+   for (int I = 0; I < N; ++I) {
+      PtHost(I) = Temperatures[I];
+      PHost(I)  = Pressures[I];
+   }
+   Kokkos::deep_copy(Pt, PtHost);
+   Kokkos::deep_copy(P, PHost);
+   Kokkos::parallel_for(
+       "IceTemperatureConversion", N, KOKKOS_LAMBDA(int I) {
+          Result(I) = Teos10Eos::calcTFromPt0Ice(Pt(I), P(I));
+       });
+   auto ResultHost =
+       Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), Result);
+   for (int I = 0; I < N; ++I) {
+      const double Expected =
+          gsw_t_from_pt0_ice(Temperatures[I], Pressures[I] * 1.0e-4);
+      if (!isApproxGswDouble(ResultHost(I), Expected, 1e-10)) {
+         ABORT_ERROR("Ice temperature conversion differs from GSW at index {}: "
+                     "T={} expected {}",
+                     I, ResultHost(I), Expected);
+      }
+   }
+}
+
+/// Compare all equilibrium outputs, including GSW invalid and NaN results.
+void checkValueGswcFrazilPropertiesPotentialPoly() {
+   const double Salinities[] = {0.0, 1.0, 15.0, 30.0, 35.0, 60.0, 100.0, 120.0};
+   const double Enthalpies[] = {-5000000.0, -400000.0, -100000.0, -10000.0,
+                                -8000.0, -5000.0, 0.0, 10000.0};
+   const double Pressures[]  = {0.0, 1.0e7, 3.0e7, 3.5e7, 1.0e8};
+   constexpr int N = 8 * 8 * 5;
+   Kokkos::View<double *> Sa("FrazilBulkSalinity", N);
+   Kokkos::View<double *> H("FrazilBulkEnthalpy", N);
+   Kokkos::View<double *> P("FrazilPressure", N);
+   Kokkos::View<double *> SaResult("FrazilSalinity", N);
+   Kokkos::View<double *> CtResult("FrazilTemperature", N);
+   Kokkos::View<double *> WResult("FrazilIceFraction", N);
+   auto SaHost = Kokkos::create_mirror_view(Sa);
+   auto HHost  = Kokkos::create_mirror_view(H);
+   auto PHost  = Kokkos::create_mirror_view(P);
+   int I       = 0;
+   for (double S : Salinities)
+      for (double E : Enthalpies)
+         for (double Pressure : Pressures) {
+            SaHost(I) = S;
+            HHost(I)  = E;
+            PHost(I)  = Pressure;
+            ++I;
+         }
+   Kokkos::deep_copy(Sa, SaHost);
+   Kokkos::deep_copy(H, HHost);
+   Kokkos::deep_copy(P, PHost);
+   Kokkos::parallel_for(
+       "FrazilPropertiesPotentialPoly", N, KOKKOS_LAMBDA(int J) {
+          double S, T, W;
+          Teos10Eos::calcFrazilPropertiesPotentialPoly(Sa(J), H(J), P(J), S, T,
+                                                        W);
+          SaResult(J) = S;
+          CtResult(J) = T;
+          WResult(J)  = W;
+       });
+   auto SaResultHost =
+       Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), SaResult);
+   auto CtResultHost =
+       Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), CtResult);
+   auto WResultHost =
+       Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), WResult);
+   for (I = 0; I < N; ++I) {
+      double ExpectedSa, ExpectedCt, ExpectedW;
+      gsw_frazil_properties_potential_poly(SaHost(I), HHost(I), PHost(I) * 1e-4,
+                                          &ExpectedSa, &ExpectedCt, &ExpectedW);
+      auto Matches = [](double Actual, double Expected) {
+         if (std::isnan(Expected))
+            return std::isnan(Actual);
+         if (Expected > GSW_ERROR_LIMIT)
+            return Actual == Expected;
+         return isApproxGswDouble(Actual, Expected, 1e-9);
+      };
+      if (!Matches(SaResultHost(I), ExpectedSa) ||
+          !Matches(CtResultHost(I), ExpectedCt) ||
+          !Matches(WResultHost(I), ExpectedW)) {
+         ABORT_ERROR("Frazil properties differ from GSW at index {}: "
+                     "SA={} expected {}, CT={} expected {}, W={} expected {}",
+                     I, SaResultHost(I), ExpectedSa, CtResultHost(I), ExpectedCt,
+                     WResultHost(I), ExpectedW);
+      }
+   }
+}
+
 // the main tests (all in one to have the same log):
 // Single value test:
 // --> test calls the external GSW-C library
@@ -1716,6 +1863,9 @@ void eosTest(const std::string &MeshFile = "OmegaMesh.nc") {
    checkValueGswcCtFreezing();
    checkValueGswcCtFromPt();
    checkValueGswcPtFromCt();
+   checkValueGswcIceEnthalpy();
+   checkValueGswcTFromPt0Ice();
+   checkValueGswcFrazilPropertiesPotentialPoly();
    checkValueGswcSpecVolDerivs();
    checkFiniteDiffSpecVolDerivs();
    checkValueGswcAlphaBeta();
