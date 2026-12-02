@@ -216,26 +216,30 @@ module shr_field_limits_mod
        shr_field_limit_type('Fioi_meltw_HDO', 'ice', 'kg m-2 s-1', 'unreviewed', .false., 0.0_r8, .true., .false., 0.0_r8, .true., ''), &
        shr_field_limit_type('Si_ifrac_*', 'ice', '1', 'unreviewed', .false., 0.0_r8, .true., .false., 0.0_r8, .true., ''), &
        shr_field_limit_type('PFioi_swpen_ifrac_*', 'ice', 'W m-2', 'unreviewed', .false., 0.0_r8, .true., .false., 0.0_r8, .true., ''), &
-       shr_field_limit_type('So_t', 'ocn', 'K', 'limited', .true., 0.0_r8, .false., .false., 0.0_r8, .true., ''), &
+       shr_field_limit_type('So_t', 'ocn', 'K', 'limited', .true., 270.15_r8, .true., .true., 313.15_r8, .true., ''), &
        shr_field_limit_type('So_frac_h2oocn', 'ocn', '-', 'limited', .true., 0.0_r8, .true., .true., 1.0_r8, .true., ''), &
-       shr_field_limit_type('Faoo_h2otemp', 'ocn', 'W m-2', 'unreviewed', .false., 0.0_r8, .true., .false., 0.0_r8, .true., ''), &
-       shr_field_limit_type('Fioo_q', 'ocn', 'W m-2', 'unreviewed', .false., 0.0_r8, .true., .false., 0.0_r8, .true., ''), &
-       shr_field_limit_type('Fioo_frazil', 'ocn', 'kg m-2 s-1', 'unreviewed', .false., 0.0_r8, .true., .false., 0.0_r8, .true., ''), &
-       shr_field_limit_type('Foxo_q_li', 'ocn', 'W m-2', 'unreviewed', .false., 0.0_r8, .true., .false., 0.0_r8, .true., ''), &
-       shr_field_limit_type('Foxo_frazil_li', 'ocn', 'kg m-2 s-1', 'unreviewed', .false., 0.0_r8, .true., .false., 0.0_r8, .true., ''), &
-       shr_field_limit_type('Foxo_ismw', 'ocn', 'kg m-2 s-1', 'unreviewed', .false., 0.0_r8, .true., .false., 0.0_r8, .true., ''), &
-       shr_field_limit_type('Foxo_ismh', 'ocn', 'W m-2', 'unreviewed', .false., 0.0_r8, .true., .false., 0.0_r8, .true., ''), &
-       shr_field_limit_type('Foxo_rrofl', 'ocn', 'kg m-2 s-1', 'unreviewed', .false., 0.0_r8, .true., .false., 0.0_r8, .true., ''), &
-       shr_field_limit_type('Foxo_rrofi', 'ocn', 'kg m-2 s-1', 'unreviewed', .false., 0.0_r8, .true., .false., 0.0_r8, .true., ''), &
-       shr_field_limit_type('Foxo_rrofih', 'ocn', 'W m-2', 'unreviewed', .false., 0.0_r8, .true., .false., 0.0_r8, .true., ''), &
-       shr_field_limit_type('So_s', 'ocn', 'g kg-1', 'unreviewed', .false., 0.0_r8, .true., .false., 0.0_r8, .true., ''), &
-       shr_field_limit_type('So_u', 'ocn', 'm s-1', 'unreviewed', .false., 0.0_r8, .true., .false., 0.0_r8, .true., ''), &
-       shr_field_limit_type('So_v', 'ocn', 'm s-1', 'unreviewed', .false., 0.0_r8, .true., .false., 0.0_r8, .true., '') ]
+       shr_field_limit_type('Faoo_h2otemp', 'ocn', 'W m-2', 'limited', .true., -100.0_r8, .true., .true., 2000.0_r8, .true., ''), &
+       shr_field_limit_type('Fioo_frazil', 'ocn', 'kg m-2 s-1', 'limited', .true., 0.0_r8, .true., .true., 0.1_r8, .true., ''), &
+       shr_field_limit_type('Foxo_q_li', 'ocn', 'W m-2', 'limited', .true., 0.0_r8, .true., .true., 2000.0_r8, .true., ''), &
+       shr_field_limit_type('Foxo_frazil_li', 'ocn', 'kg m-2 s-1', 'limited', .true., 0.0_r8, .true., .true., 0.1_r8, .true., ''), &
+       shr_field_limit_type('Foxo_ismw', 'ocn', 'kg m-2 s-1', 'limited', .true., -0.001_r8, .true., .true., 0.001_r8, .true., ''), &
+       shr_field_limit_type('Foxo_ismh', 'ocn', 'W m-2', 'limited', .true., -1000.0_r8, .true., .true., 1000.0_r8, .true., ''), &
+       shr_field_limit_type('Foxo_rrofi', 'ocn', 'kg m-2 s-1', 'limited', .true., 0.0_r8, .true., .true., 0.1_r8, .true., ''), &
+       shr_field_limit_type('Foxo_rrofih', 'ocn', 'W m-2', 'limited', .true., 0.0_r8, .true., .true., 1000.0_r8, .true., ''), &
+       shr_field_limit_type('So_s', 'ocn', 'g kg-1', 'limited', .true., -1e-10_r8, .true., .true., 50.0_r8, .true., ''), &
+       shr_field_limit_type('So_u', 'ocn', 'm s-1', 'limited', .true., -20.0_r8, .true., .true., 20.0_r8, .true., ''), &
+       shr_field_limit_type('So_v', 'ocn', 'm s-1', 'limited', .true., -20.0_r8, .true., .true., 20.0_r8, .true., ''), &
+       shr_field_limit_type('So_dhdx', 'ocn', 'm m-1', 'limited', .true., -0.001_r8, .true., .true., 0.001_r8, .true., ''), &
+       shr_field_limit_type('So_dhdy', 'ocn', 'm m-1', 'limited', .true., -0.001_r8, .true., .true., 0.001_r8, .true., '') ]
 
   type(shr_field_limit_type), parameter :: limits3(100) = [ &
-       shr_field_limit_type('So_dhdx', 'ocn', 'm m-1', 'unreviewed', .false., 0.0_r8, .true., .false., 0.0_r8, .true., ''), &
-       shr_field_limit_type('So_ssh', 'ocn', 'm', 'unreviewed', .false., 0.0_r8, .true., .false., 0.0_r8, .true., ''), &
-       shr_field_limit_type('So_dhdy', 'ocn', 'm m-1', 'unreviewed', .false., 0.0_r8, .true., .false., 0.0_r8, .true., ''), &
+       shr_field_limit_type('So_ssh', 'ocn', 'm', 'limited', .true., -2200.0_r8, .true., .true., 30.0_r8, .true., ''), &
+       shr_field_limit_type('So_blt', 'ocn', 'C', 'limited', .true., -3.0_r8, .true., .true., 40.0_r8, .true., ''), &
+       shr_field_limit_type('So_bls', 'ocn', 'psu', 'limited', .true., -1e-10_r8, .true., .true., 50.0_r8, .true., ''), &
+       shr_field_limit_type('So_htv', 'ocn', 'm/s', 'limited', .true., 0.0_r8, .true., .true., 0.01_r8, .true., ''), &
+       shr_field_limit_type('So_stv', 'ocn', 'm/s', 'limited', .true., 0.0_r8, .true., .true., 0.01_r8, .true., ''), &
+       shr_field_limit_type('Fioo_q', 'ocn', 'W m-2', 'unreviewed', .false., 0.0_r8, .true., .false., 0.0_r8, .true., ''), &
+       shr_field_limit_type('Foxo_rrofl', 'ocn', 'kg m-2 s-1', 'unreviewed', .false., 0.0_r8, .true., .false., 0.0_r8, .true., ''), &
        shr_field_limit_type('So_bldepth', 'ocn', 'm', 'unreviewed', .false., 0.0_r8, .true., .false., 0.0_r8, .true., ''), &
        shr_field_limit_type('So_fswpen', 'ocn', '1', 'unreviewed', .false., 0.0_r8, .true., .false., 0.0_r8, .true., ''), &
        shr_field_limit_type('So_algae1', 'ocn', 'mmol C m-3', 'unreviewed', .false., 0.0_r8, .true., .false., 0.0_r8, .true., ''), &
@@ -262,10 +266,6 @@ module shr_field_limits_mod
        shr_field_limit_type('So_zaer4', 'ocn', 'kg m-3', 'unreviewed', .false., 0.0_r8, .true., .false., 0.0_r8, .true., ''), &
        shr_field_limit_type('So_zaer5', 'ocn', 'kg m-3', 'unreviewed', .false., 0.0_r8, .true., .false., 0.0_r8, .true., ''), &
        shr_field_limit_type('So_zaer6', 'ocn', 'kg m-3', 'unreviewed', .false., 0.0_r8, .true., .false., 0.0_r8, .true., ''), &
-       shr_field_limit_type('So_blt', 'ocn', 'C', 'unreviewed', .false., 0.0_r8, .true., .false., 0.0_r8, .true., ''), &
-       shr_field_limit_type('So_bls', 'ocn', 'psu', 'unreviewed', .false., 0.0_r8, .true., .false., 0.0_r8, .true., ''), &
-       shr_field_limit_type('So_htv', 'ocn', 'm/s', 'unreviewed', .false., 0.0_r8, .true., .false., 0.0_r8, .true., ''), &
-       shr_field_limit_type('So_stv', 'ocn', 'm/s', 'unreviewed', .false., 0.0_r8, .true., .false., 0.0_r8, .true., ''), &
        shr_field_limit_type('So_rhoeff', 'ocn', 'Pa', 'unreviewed', .false., 0.0_r8, .true., .false., 0.0_r8, .true., ''), &
        shr_field_limit_type('Faoo_fco2_ocn', 'ocn', 'moles m-2 s-1', 'unreviewed', .false., 0.0_r8, .true., .false., 0.0_r8, .true., ''), &
        shr_field_limit_type('Faoo_fdms_ocn', 'ocn', 'moles m-2 s-1', 'unreviewed', .false., 0.0_r8, .true., .false., 0.0_r8, .true., ''), &
