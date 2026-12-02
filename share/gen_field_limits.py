@@ -78,6 +78,15 @@ def validate(fields):
             for key in ("min_inclusive", "max_inclusive", "where_positive"):
                 if key in entry:
                     errors.append(f"{where} '{key}' only applies to an entry with limits")
+        for side in ("min", "max"):
+            key = f"{side}_inclusive"
+            if key not in entry:
+                continue
+            if not isinstance(entry[key], bool):
+                errors.append(f"{where} '{key}' must be true or false (unquoted), "
+                              f"got {entry[key]!r}")
+            elif has_limit and side not in entry:
+                errors.append(f"{where} '{key}' needs a '{side}'")
 
         if len(str(entry.get("units", ""))) > UNITSLEN:
             errors.append(f"{where} units longer than {UNITSLEN} characters")
