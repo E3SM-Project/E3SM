@@ -1,6 +1,10 @@
 # Common settings for our ghci images
 include(${CMAKE_CURRENT_LIST_DIR}/ghci.cmake)
 
+# Set -Og debug flag
+set(CMAKE_CXX_FLAGS_DEBUG "-Og" CACHE STRING "Cxx debug compiler flags" FORCE)
+set(CMAKE_Fortran_FLAGS_DEBUG "-Og" CACHE STRING "Fortran debug compiler flags" FORCE)
+
 # Set Fortran flags
 set(CMAKE_Fortran_FLAGS "-fallow-argument-mismatch" CACHE STRING "Fortran compiler flags" FORCE)
 
