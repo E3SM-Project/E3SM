@@ -1039,7 +1039,7 @@ _TESTS = {
             # --- B Cases (Fully coupled EAM/ELM/MOSART/MPASSI/OMEGA) ---
             "SMS_D_Ld1.ne4pg2_oQU240.WCYCLXX1850NS-OMEGA",
             "ERS_Ld3.ne4pg2_oQU240.WCYCLXX1850NS-OMEGA",
-            "PEM_D_Ld3.ne4pg2_oQU240.WCYCLXX1850NS-OMEGA",
+            "PEM_D_Ld1.ne4pg2_oQU240.WCYCLXX1850NS-OMEGA",
         )
     },
 
