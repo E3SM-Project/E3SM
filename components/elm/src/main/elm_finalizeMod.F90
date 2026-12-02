@@ -1,0 +1,48 @@
+module elm_finalizeMod
+
+  !-----------------------------------------------------------------------
+  ! Performs land model cleanup
+  !
+  !
+  use SoilLittVertTranspMod, only : cleanupLitterTransportList
+
+  implicit none
+  save
+  public   ! By default everything is public
+  !
+  !-----------------------------------------
+  ! Instances of component types
+  !-----------------------------------------
+  !
+  public :: final
+  !-----------------------------------------------------------------------
+
+contains
+
+  !-----------------------------------------------------------------------
+  subroutine final( )
+    !
+    ! !DESCRIPTION:
+    ! Finalize land surface model
+    !
+#ifdef MOAB_LATERAL
+    use MOABGridType, only : elm_moab_finalize
+#endif
+    ! !USES:
+    use elm_varctl             , only : use_cn
+    !
+    ! !ARGUMENTS
+    implicit none
+    !
+
+#ifdef MOAB_LATERAL
+    call elm_moab_finalize()
+#endif
+
+    if (use_cn) then
+       call cleanupLitterTransportList()
+    endif
+
+  end subroutine final
+
+end module elm_finalizeMod

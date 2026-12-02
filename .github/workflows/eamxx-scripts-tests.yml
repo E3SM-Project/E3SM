@@ -1,0 +1,62 @@
+name: eamxx-scripts
+
+on:
+  # Runs on all PRs (the filter [master] would prevent testing stacked PRs)
+  pull_request:
+    types: [opened, synchronize, ready_for_review, reopened]
+    paths:
+      - 'components/eamxx/scripts/**'
+      - 'components/eamxx/cime_config/**'
+      - 'components/eamxx/CMakeLists.txt'
+      - 'externals/ekat'
+      - '.github/workflows/eamxx-scripts-tests.yml'
+
+  # Manual run for debug purposes only
+  workflow_dispatch:
+    inputs:
+      submit:
+        description: 'Force cdash submission'
+        required: true
+        type: boolean
+
+  # Add schedule trigger for nightly runs at midnight MT (Standard Time)
+  schedule:
+    - cron: '0 7 * * *'  # Runs at 7 AM UTC, which is midnight MT during Standard Time
+
+concurrency:
+  # Two runs are in the same group if they have the same trigger and test the same git ref
+  #  - if trigger=pull_request, the ref is refs/pull/<PR_NUMBER>/merge
+  #  - for other triggers, the ref is the branch tested
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
+  # Only PR pushes supersede older runs. Cancelling scheduled/dispatched runs would let
+  # e.g. the nightly cron kill a manual (possibly bless) run on master.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  # Submit to cdash only for nightlies or if the user explicitly forced a submission via workflow dispatch
+  submit: ${{ github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.submit) }}
+
+defaults:
+  run:
+    shell: bash -leo pipefail {0}
+
+jobs:
+  gnu:
+    runs-on:  [self-hosted, gnu, e3sm]
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          show-progress: false
+          submodules: recursive
+      - name: Show action trigger
+        uses: e3sm-project/automation/show-trigger@v1
+      - name: Run test
+        run: |
+          cd components/eamxx
+          if [ "${{ env.submit }}" == "true" ]; then
+            ./scripts/scripts-ctest-driver -s -m ghci-gnu
+          else
+            ./scripts/scripts-ctest-driver -m ghci-gnu
+          fi

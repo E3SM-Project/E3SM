@@ -1,0 +1,95 @@
+[submodule "fates"]
+	path = components/elm/src/external_models/fates
+	url = git@github.com:NGEET/fates.git
+[submodule "rrtmgp"]
+	path = components/eam/src/physics/rrtmgp/external
+	url = git@github.com:E3SM-Project/rte-rrtmgp.git
+	branch = master
+[submodule "externals/scorpio"]
+	path = externals/scorpio
+	url = git@github.com:E3SM-Project/scorpio.git
+	branch = master
+[submodule "externals/scorpio_classic"]
+	path = externals/scorpio_classic
+	url = git@github.com:E3SM-Project/scorpio.git
+	branch = scorpio_classic
+[submodule "cosp2"]
+	path = components/eam/src/physics/cosp2/external
+	url = git@github.com:e3sm-project/COSPv2.0.git
+	branch = e3sm-master
+[submodule "cime"]
+	path = cime
+	url = git@github.com:ESMCI/cime.git
+	branch = master
+[submodule "externals/ekat"]
+        path = externals/ekat
+        url = git@github.com:E3SM-Project/EKAT.git
+[submodule "externals/YAKL"]
+	path = externals/YAKL
+	url = git@github.com:mrnorman/YAKL.git
+[submodule "externals/cub"]
+	path = externals/cub
+	url = git@github.com:NVlabs/cub.git
+[submodule "Submod"]
+	branch = rljacob/e3smconfig/elm-name
+[submodule "components/mpas-ocean/src/cvmix"]
+	path = components/mpas-ocean/src/cvmix
+	url = git@github.com:CVMix/CVMix-src.git
+[submodule "components/mpas-ocean/src/BGC"]
+	path = components/mpas-ocean/src/BGC
+	url = git@github.com:E3SM-Project/Ocean-BGC.git
+[submodule "MARBL"]
+	path = components/mpas-ocean/src/MARBL
+	url = git@github.com:E3SM-Project/MARBL.git
+[submodule "components/mpas-ocean/src/gotm"]
+	path = components/mpas-ocean/src/gotm
+	url = git@github.com:E3SM-Project/GOTMcode.git
+[submodule "externals/mct"]
+	path = externals/mct
+	url = git@github.com:MCSclimate/MCT.git
+[submodule "components/mpas-albany-landice/src/SeaLevelModel"]
+	path = components/mpas-albany-landice/src/SeaLevelModel
+	url = git@github.com:MALI-Dev/1DSeaLevelModel_FWTW.git
+[submodule "components/mpas-ocean/src/SHTNS"]
+	path = components/mpas-ocean/src/SHTNS
+	url = https://bitbucket.org/nschaeff/shtns.git
+[submodule "components/mpas-ocean/src/FFTW"]
+	path = components/mpas-ocean/src/FFTW
+	url = https://github.com/knbarton/fftw-3.3.8.git
+[submodule "components/mpas-ocean/src/ppr"]
+	path = components/mpas-ocean/src/ppr
+	url = https://github.com/dengwirda/PPR.git
+[submodule "components/ww3/src/source/WW3"]
+	path = components/ww3/src/WW3
+	url = git@github.com:E3SM-Project/WW3.git
+	branch = e3sm
+[submodule "components/mpas-seaice/src/icepack"]
+	path = components/mpas-seaice/src/icepack
+	url = git@github.com:E3SM-Project/Icepack.git
+[submodule "gcam"]
+	path = components/gcam/src
+	url = git@github.com:E3SM-Project/giac
+	branch = master 
+
+[submodule "externals/mam4xx"]
+	path = externals/mam4xx
+	url = git@github.com:E3SM-Project/mam4xx.git
+
+[submodule "components/omega/external/yaml-cpp"]
+	path = components/omega/external/yaml-cpp
+	url = https://github.com/jbeder/yaml-cpp.git
+[submodule "components/omega/external/GSW-C"]
+	path = components/omega/external/GSW-C
+	url = git@github.com:E3SM-Project/GSW-C.git
+[submodule "components/omega/external/cpptrace"]
+	path = components/omega/external/cpptrace
+	url = https://github.com/jeremy-rifkin/cpptrace.git
+[submodule "components/omega/external/spdlog"]
+	path = components/omega/external/spdlog
+	url = git@github.com:gabime/spdlog.git
+[submodule "components/mpas-albany-landice/src/FastIsostasy"]
+	path = components/mpas-albany-landice/src/FastIsostasy
+	url = git@github.com:palma-ice/FastIsostasy.git
+[submodule "components/mpas-albany-landice/src/fesm-utils"]
+	path = components/mpas-albany-landice/src/fesm-utils
+	url = https://github.com/fesmc/fesm-utils

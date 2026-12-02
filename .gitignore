@@ -1,0 +1,69 @@
+# Object files
+*.lo
+*.o
+
+# Fortran module files
+*.mod
+
+# Static libraries
+*.la
+*.a
+
+# Shared libraries
+*.so
+*.so.*
+
+# Executables
+*.exe
+
+# Logs
+*.log
+
+# Ignore netCDF files.
+*.nc
+
+# Ignore python bytecode files
+*.pyc
+buildnmlc
+buildlibc
+buildlib_cmakec
+
+#the site directory
+site
+
+# Ignore emacs backup files
+*~
+
+#Ignore Mac folder files
+.DS_Store
+
+# Ignore compiled output files
+a.out
+
+#Ignore vscode dir
+.vscode
+
+# Fortran LSP
+.fortls.json
+
+# Ignore mkdocs site-generated files in eamxx
+components/eamxx/site/*
+# Ignore auto-generated eamxx_params.md file
+components/eamxx/docs/user/eamxx_params.md
+# Ignore EAMxx standalone build directories
+components/eamxx/ctest-build/
+components/eamxx/ctest-build-scripts/
+# Ignore html generated for presentations in the source code
+components/eamxx/docs/_presentations_html/
+
+# Python packaging
+*.egg-info
+components/eamxx/src/python/build
+components/eamxx/src/python/build_src
+components/eamxx/src/python/dist
+
+# Emulator Components
+components/emulators/build
+**/Testing/**
+**/.cache/**
+**/.cmake-deps/**

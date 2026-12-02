@@ -1,0 +1,97 @@
+<?xml version="1.0"?>
+
+<?xml-stylesheet type="text/xsl" href="namelist_defaults.xsl"?>
+
+<namelist_defaults>
+
+<!--
+Values to use by default for creation of MOSART model namelists.
+The element names are the same as the corresponding namelist
+variables.  Values that depend on the model configuration use
+attributes to express the dependency.  
+
+The default filenames are given relative to the root directory
+for the CLM data in the CESM distribution 
+-->
+
+<!-- Default mosart namelist -->
+
+<delt_mosart>3600</delt_mosart> 
+<ice_runoff>.true.</ice_runoff>
+<wrmflag>.false.</wrmflag>
+<inundflag>.false.</inundflag>
+<sediflag>.false.</sediflag>
+<heatflag>.false.</heatflag>
+<do_budget>0</do_budget>
+<data_bgc_fluxes_to_ocean_flag>.false.</data_bgc_fluxes_to_ocean_flag>
+<redirect_negative_qgwl>.false.</redirect_negative_qgwl>
+<rstraflag>.false.</rstraflag>
+<rinittemp>283.15</rinittemp>
+<ngeom>50</ngeom>
+<nlayers>30</nlayers>
+<barrier_timers>.false.</barrier_timers>
+<RoutingMethod>1</RoutingMethod>
+<DLevelH2R>5</DLevelH2R>
+<DLevelR>3</DLevelR>
+
+<decomp_option>'roundrobin'</decomp_option> 
+<smat_option>'Xonly'</smat_option> 
+<rtmhist_mfilt>30</rtmhist_mfilt> 
+<rtmhist_nhtfrq>0</rtmhist_nhtfrq> 
+<rtmhist_ndens>2</rtmhist_ndens>
+
+<!-- River Transport Model river routing file (relative to {csmdata}) -->
+
+<frivinp_rtm rof_grid="r0125" >rof/mosart/MOSART_global_8th_20180211c.nc</frivinp_rtm>
+<frivinp_rtm rof_grid="r025" >rof/mosart/MOSART_global_qd_20240212.v3.nc</frivinp_rtm>
+<frivinp_rtm rof_grid="r05" >rof/mosart/MOSART_global_half_20180721a.nc</frivinp_rtm>
+<frivinp_rtm rof_grid="r2" >rof/mosart/MOSART_Global_2deg_antarctica_flowing_to_north_c09162020.nc</frivinp_rtm>
+<frivinp_rtm rof_grid="NLDAS" >rof/mosart/MOSART_NLDAS_8th_20160426.nc</frivinp_rtm>
+<frivinp_rtm rof_grid="u01-lr6to10" >rof/mosart/MOSART_u01-oi6to18-lr6to10_20260811.nc</frivinp_rtm>
+<frivinp_rtm rof_grid="u02-lr10"    >rof/mosart/MOSART_u02-oi30-lr10_20260811.nc</frivinp_rtm>
+<frivinp_rtm rof_grid="u03-lr240"   >rof/mosart/MOSART_u03-oi240-lr240_20260811.nc</frivinp_rtm>
+<frivinp_rtm rof_grid="u04-lr12p5"  >rof/mosart/MOSART_u04-oi6to18-lr12p5.nc</frivinp_rtm>
+<frivinp_rtm rof_grid="u05-lr25"    >rof/mosart/MOSART_u05-oi6to18-lr25.nc</frivinp_rtm>
+
+<!-- River Transport Model mesh file (relative to DIN_LOC_ROOT) -->
+<frivinp_mesh rof_grid="r0125" >share/meshes/rof/MOSART_global_8th.scrip.20180211c.nc</frivinp_mesh>
+<frivinp_mesh rof_grid="r025" >share/meshes/rof/SCRIPgrid_0.25x0.25_nomask_c200309.nc</frivinp_mesh>
+<frivinp_mesh rof_grid="r05" >share/meshes/rof/SCRIPgrid_0.5x0.5_nomask_c110308.nc</frivinp_mesh>
+<frivinp_mesh rof_grid="r2" >share/meshes/rof/SCRIPgrid_2x2_nomask_c210211.nc</frivinp_mesh>
+<frivinp_mesh rof_grid="u01-lr6to10" >share/meshes/mpas/unified/u01/u01-oi6to18-lr6to10.land.scrip.20260811.nc</frivinp_mesh>
+<frivinp_mesh rof_grid="u02-lr10"    >share/meshes/mpas/unified/u02/u02-oi30-lr10.land.scrip.20260811.nc</frivinp_mesh>
+<frivinp_mesh rof_grid="u03-lr240"   >share/meshes/mpas/unified/u03/u03-oi240-lr240.land.scrip.20260811.nc</frivinp_mesh>
+<frivinp_mesh rof_grid="u04-lr12p5"  >share/meshes/mpas/unified/u04/u04-oi6to18-lr12p5.land.scrip.20261020.nc</frivinp_mesh>
+<frivinp_mesh rof_grid="u05-lr25"    >share/meshes/mpas/unified/u05/u05-oi6to18-lr25.land.scrip.20261020.nc</frivinp_mesh>
+
+<!-- WRM -->
+<paraFile rof_grid="NLDAS" >rof/mosart/US_reservoir_8th_NLDAS3_c20161220_updated_20170314.nc</paraFile>
+<demandPath rof_grid="NLDAS" >rof/mosart/NLDAS2_GCAM_water_demand_</demandPath> 
+<ExtractionFlag>1</ExtractionFlag>
+<ExtractionMainChannelFlag>1</ExtractionMainChannelFlag>
+<RegulationFlag>1</RegulationFlag>
+<ReturnFlowFlag>0</ReturnFlowFlag>
+<TotalDemandFlag>1</TotalDemandFlag>
+<GroundWaterFlag>0</GroundWaterFlag>
+<ExternalDemandFlag>0</ExternalDemandFlag>
+<DemandVariableName>cons_total</DemandVariableName>
+<DamConstructionFlag>0</DamConstructionFlag>
+
+<!-- inund -->
+<OPT_inund>1</OPT_inund>
+<OPT_trueDW>2</OPT_trueDW>
+<OPT_calcNr>1</OPT_calcNr>
+<nr_max>0.05</nr_max>
+<nr_min>0.03</nr_min>
+<nr_uniform>0.04</nr_uniform>
+<rdepth_max>50.0</rdepth_max>
+<rdepth_min>1.0</rdepth_min>
+<rwidth_max>5000.0</rwidth_max>
+<rwidth_min>20.0</rwidth_min>
+<rslp_assume>0.00001</rslp_assume>
+<minL_tribRouting>10.0</minL_tribRouting>
+<OPT_elevProf>2</OPT_elevProf>
+<npt_elevProf>11</npt_elevProf>
+<threshold_slpRatio>10.0</threshold_slpRatio>
+
+</namelist_defaults>

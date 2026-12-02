@@ -1,0 +1,16 @@
+# NOTE: if you have baseline-type tests, add the subdirectory OUTSIDE the following if statement
+if (NOT SCREAM_ONLY_GENERATE_BASELINES)
+  include (ScreamUtils)
+
+  # Get or create the dynamics lib
+  #                 HOMME_TARGET   NP PLEV QSIZE_D
+  CreateDynamicsLib("theta-l_kokkos"  4   72   10)
+
+  # Test that the dynamics grid and the physics GLL grid are related correctly (unique grid)
+  CreateUnitTest(homme_unique_grid
+    SOURCES homme_unique_grid_tests.cpp test_helper_mod.F90
+    LIBS ${dynLibName}
+    MPI_RANKS 1 ${SCREAM_TEST_MAX_RANKS}
+    LABELS dynamics
+  )
+endif()

@@ -1,0 +1,63 @@
+name: eamxx-sa-sanitizer
+
+on:
+  workflow_dispatch:
+    inputs:
+      submit:
+        description: 'Force cdash submission'
+        required: true
+        type: boolean
+
+  # Add schedule trigger for nightly runs at midnight MT (Standard Time)
+  schedule:
+    - cron: '0 7 * * *'  # Runs at 7 AM UTC, which is midnight MT during Standard Time
+
+concurrency:
+  # Two runs are in the same group if they have the same trigger and test the same git ref
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
+  # Only PR pushes supersede older runs. Cancelling scheduled/dispatched runs would let
+  # e.g. the nightly cron kill a manual (possibly bless) run on master.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  # Submit to cdash only for nightlies or if the user explicitly forced a submission via workflow dispatch
+  submit: ${{ github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.submit) }}
+
+defaults:
+  run:
+    shell: bash -leo pipefail {0}
+
+jobs:
+  sanitizer:
+    runs-on: [self-hosted, e3sm, '${{ matrix.runner }}']
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {name: gnu-openmp, runner: gnu, build_type: valg, cmake_configs: 'Kokkos_ENABLE_OPENMP=ON'}
+          - {name: gnu-cuda, runner: cuda, build_type: csm, cmake_configs: 'SCREAM_SMALL_KERNELS=ON'}
+          - {name: gnu-cuda, runner: cuda, build_type: csr, cmake_configs: 'SCREAM_SMALL_KERNELS=ON'}
+          - {name: gnu-cuda, runner: cuda, build_type: csi, cmake_configs: 'SCREAM_SMALL_KERNELS=ON'}
+          - {name: gnu-cuda, runner: cuda, build_type: css, cmake_configs: 'SCREAM_SMALL_KERNELS=ON'}
+    name: ${{ matrix.name }} / ${{ matrix.build_type }}
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          show-progress: false
+          submodules: recursive
+      - name: Show action trigger
+        uses: e3sm-project/automation/show-trigger@v1
+      - name: Get CUDA Arch
+        id: gpu
+        if: ${{ matrix.runner == 'cuda' }}
+        uses: e3sm-project/automation/gpu-arch@v1
+      - name: Run tests
+        uses: ./.github/actions/test-all-eamxx
+        with:
+          build_type: ${{ matrix.build_type }}
+          machine: ghci-${{ matrix.runner }}
+          generate: false
+          submit: ${{ env.submit }}
+          cmake-configs: ${{ matrix.cmake_configs }};${{ steps.gpu.outputs.cmake-configs }}
