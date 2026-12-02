@@ -88,18 +88,20 @@ contains
       write(iulog,*) ' '
     endif
     
-    if ( shr_fire_emis_mechcomps_n < 1) return
+    ! modified by LXu@11/2026: species (aerosol/gas) emissions need &fire_emis_nl; the carbon
+    ! diagnostics (FireEmis_TOT, _Crop, _NCrop, classes) are computed in every run, also No fire.
+    if ( shr_fire_emis_mechcomps_n > 0) then
+       call fire_emis_factors_init( shr_fire_emis_factors_file )
 
-    call fire_emis_factors_init( shr_fire_emis_factors_file )
-
-    emis_cmp => shr_fire_emis_linkedlist
-    do while(associated(emis_cmp))
-       allocate(emis_cmp%emis_factors(numpft))
-       call fire_emis_factors_get( trim(emis_cmp%name), factors, molec_wght )
-       emis_cmp%emis_factors = factors*1.e-3_r8 ! convert g/kg dry fuel to kg/kg
-       emis_cmp%molec_weight = molec_wght
-       emis_cmp => emis_cmp%next_emiscomp
-    enddo
+       emis_cmp => shr_fire_emis_linkedlist
+       do while(associated(emis_cmp))
+          allocate(emis_cmp%emis_factors(numpft))
+          call fire_emis_factors_get( trim(emis_cmp%name), factors, molec_wght )
+          emis_cmp%emis_factors = factors*1.e-3_r8 ! convert g/kg dry fuel to kg/kg
+          emis_cmp%molec_weight = molec_wght
+          emis_cmp => emis_cmp%next_emiscomp
+       enddo
+    endif
 
     call this%InitAllocate(bounds) 
     call this%InitHistory(bounds)
@@ -138,22 +140,19 @@ contains
     allocate(this%fire_savanna%emis(begp:endp));    this%fire_savanna%emis(:) = nan
     allocate(this%cpool_other%emis(begp:endp));    this%cpool_other%emis(:) = nan
 
-    if (shr_fire_emis_mechcomps_n>0) then
-       allocate(this%fireflx_patch(begp:endp,1:shr_fire_emis_mechcomps_n)); this%fireflx_patch(:,:) = nan
-       allocate(this%ztop_patch(begp:endp)); this%ztop_patch(:) = nan
- 
-       allocate(this%mech(shr_fire_emis_mechcomps_n))
-       do i = 1, shr_fire_emis_mechcomps_n
-          allocate(this%mech(i)%emis(begp:endp)); this%mech(i)%emis(:) = nan
-       enddo
-    endif
+    ! allocated in every run (zero-size species dimension without &fire_emis_nl)
+    allocate(this%fireflx_patch(begp:endp,1:max(0,shr_fire_emis_mechcomps_n))); this%fireflx_patch(:,:) = nan
+    allocate(this%ztop_patch(begp:endp)); this%ztop_patch(:) = nan
 
-    if (shr_fire_emis_comps_n>0) then
-       allocate(this%comp(shr_fire_emis_comps_n))
-       do i = 1, shr_fire_emis_comps_n
-          allocate(this%comp(i)%emis(begp:endp)); this%comp(i)%emis(:) = nan
-       enddo
-    endif
+    allocate(this%mech(max(0,shr_fire_emis_mechcomps_n)))
+    do i = 1, shr_fire_emis_mechcomps_n
+       allocate(this%mech(i)%emis(begp:endp)); this%mech(i)%emis(:) = nan
+    enddo
+
+    allocate(this%comp(max(0,shr_fire_emis_comps_n)))
+    do i = 1, shr_fire_emis_comps_n
+       allocate(this%comp(i)%emis(begp:endp)); this%comp(i)%emis(:) = nan
+    enddo
 
   end subroutine InitAllocate
 
@@ -202,13 +201,15 @@ contains
                ptr_patch=this%mech(imech)%emis)
 
        enddo
+    endif   ! species history fields
 
+    ! carbon diagnostics: registered in every run (also No fire)
        this%totfire%emis(begp:endp) = spval
        call hist_addfld1d (fname='FireEmis_TOT', units='gC/m2/sec', &
-            avgflag='A', long_name='Total fire emissions flux ', &
+            avgflag='A', long_name='Total fire emissions flux (= NCrop + Crop + Deforest) ', &
             ptr_patch=this%totfire%emis)
 
-!LXu@01/2026+++
+! modified by LXu@01/2026+++
        this%fire_crop%emis(begp:endp) = spval
        call hist_addfld1d (fname='FireEmis_Crop', units='gC/m2/sec', &
             avgflag='A', long_name='Fire emissions flux from agriculture burnings ', &
@@ -216,7 +217,7 @@ contains
 
        this%fire_ncrop%emis(begp:endp) = spval
        call hist_addfld1d (fname='FireEmis_NCrop', units='gC/m2/sec', &
-            avgflag='A', long_name='Fire emissions flux from vegetation fires ', &
+            avgflag='A', long_name='Fire emissions flux from non-crop fires, excluding deforestation fires ', &
             ptr_patch=this%fire_ncrop%emis)
 
        this%fire_deforest%emis(begp:endp) = spval
@@ -258,8 +259,9 @@ contains
        call hist_addfld1d (fname='Cpool_other', units='gC/m2', &
             avgflag='A', long_name='Carbon in other pools except leaf, livestem and deadstem ', &
             ptr_patch=this%cpool_other%emis)
-!LXu@01/2026---
+! modified by LXu@01/2026---
 
+    if (shr_fire_emis_mechcomps_n>0) then
        this%ztop_patch(begp:endp) = spval
        call hist_addfld1d (fname='FireEmis_ZTOP', units='m', &
             avgflag='A', long_name='Top of vertical fire emissions distribution ', &
@@ -270,12 +272,12 @@ contains
   end subroutine InitHistory
 
   !-----------------------------------------------------------------------
-!LXu@02/20+++++
+! modified by LXu@02/2020+++++
 !  subroutine CNFireEmisUpdate(bounds, num_soilp, filter_soilp, cnveg_cf_vars, cnveg_cs_inst, fireemis_inst )
 !  subroutine CNFireEmisUpdate(bounds, num_soilp, filter_soilp, cnveg_cf_vars, cnveg_cs_vars, fireemis_vars )
   subroutine CNFireEmisUpdate(bounds, num_soilp, filter_soilp, cnstate_vars, fireemis_vars )
 !  subroutine CNFireEmisUpdate(bounds, num_soilp, filter_soilp, col_cf, veg_cf, veg_cs, fireemis_vars )
-!LXu@02/20-----
+! modified by LXu@02/2020-----
 
 !    use CNVegcarbonfluxType,  only : cnveg_carbonflux_type
 !    use CNVegCarbonStateType, only : cnveg_carbonstate_type 
@@ -319,22 +321,23 @@ contains
     real(r8) :: epsilon                 ! emission factor [ug m-2 h-1]
     integer  :: i, ii, icomp, imech, n_emis_comps, l, j
     logical           :: transient_landcover  ! whether this run has any prescribed transient landcover
+    logical           :: is_defo_col          ! patch is in a deforestation-fire column (exclusive fire type)
     integer  :: kyr, kmo, kda, mcsec, nstep
 
-!LXu@05/20+++++
+! modified by LXu@05/2020+++++
     real(r8)              :: dmr                    ! the ratio of DM/Carbon_flux from fire emissions [kg/kg]
     real(r8), parameter   :: eqas_latS = -10.0_r8   ! Latitude for Equatorial Asia peat fires
     real(r8), parameter   :: eqas_latN =   8.0_r8   ! Latitude for Equatorial Asia peat fires
     real(r8), parameter   :: eqas_lonL =  95.0_r8   ! Longitude for Equatorial Asia peat fires
     real(r8), parameter   :: eqas_lonR = 160.0_r8   ! Longitude for Equatorial Asia peat fires
-!LXu@05/20 derived from GFED4 emission factors
+! modified by LXu@05/2020 derived from GFED4 emission factors
 !    real(r8), parameter   :: ef_peat(6) = (/0.10_r8, 14.2_r8, 0.1075_r8, 4.3_r8, 3.88_r8, 335.4_r8/)   ! BC,OC,SO4,SO2,SOAG,CO g/kg(DM)
 !    real(r8), parameter   :: ef_peat(8) = (/0.10_r8, 14.2_r8, 0.1075_r8, 4.3_r8, 3.88_r8, 335.4_r8, 0.0104_r8, 0.0337_r8/)   ! BC,OC,SO4,SO2,SOAG,CO,PO4_a4,PO4_a3 g/kg(DM)
 !    real(r8), parameter   :: dmr_peat   = 0.57_r8   ! C/DM ratio
 !    real(r8), parameter   :: dm_ratio(16) = &     
 !        				 (/ 0.50_r8, 0.49_r8, 0.49_r8, 0.50_r8, 0.50_r8, 0.50_r8, 0.50_r8, 0.49_r8,  &
 !        				    0.50_r8, 0.50_r8, 0.49_r8, 0.49_r8, 0.49_r8, 0.49_r8, 0.44_r8, 0.44_r8 /)
-!LXu@03/2025 derived from GFED5 emission factors , unit is g/kg(DM)
+! modified by LXu@03/2025 derived from GFED5 emission factors , unit is g/kg(DM)
 ! BC,OC,SO4,SO2,SOAG (using OC)
 ! CO, C2H4,C2H6, C3H8, CH2O,  
 ! CH3CHO, CH3COCH3, ISOP, C10H16, NO
@@ -345,9 +348,11 @@ contains
     real(r8), parameter   :: dm_ratio(16) = &     
         				 (/ 0.48_r8, 0.49_r8, 0.49_r8, 0.50_r8, 0.48_r8, 0.50_r8, 0.48_r8, 0.49_r8,  &
         				    0.48_r8, 0.48_r8, 0.49_r8, 0.48_r8, 0.48_r8, 0.48_r8, 0.42_r8, 0.42_r8 /)
-!LXu@05/20-----
+! modified by LXu@05/2020-----
 
-    if ( shr_fire_emis_mechcomps_n < 1) return
+    ! no early return: carbon diagnostics are computed in every run; the species loops below
+    ! have zero iterations when &fire_emis_nl is absent, and lnd2atm only sends species when
+    ! shr_fire_emis_mechcomps_n > 0, so nothing reaches EAM in the No fire run.
 
     associate( & 
          cropf_col                   => cnstate_vars%cropf_col            , & ! Input:  [real(r8) (:)     ]  cropland fraction in veg column
@@ -429,6 +434,13 @@ contains
          epsilon=0._r8
          emis_flux(:) = 0._r8
 	 dmr = 0.5_r8
+         ! bug fix (2026-11): reset all per-patch fluxes, otherwise crop patches inherit the
+         ! non-crop and class fluxes of the previous natural patch
+         fire_flux = 0._r8;            fire_flux_lf = 0._r8;          fire_flux_lf1 = 0._r8
+         fire_flux_crop = 0._r8;       fire_flux_ncrop = 0._r8;       fire_flux_deforest = 0._r8
+         fire_flux_brl_forest = 0._r8; fire_flux_tmp_forest = 0._r8;  fire_flux_trp_forest = 0._r8
+         fire_flux_tmp_shrub = 0._r8;  fire_flux_tmp_grass = 0._r8;   fire_flux_savanna = 0._r8
+         flux_cpool_other = 0._r8
 
 
          ! calculate fire emissions for non-bare ground PFTs
@@ -666,7 +678,7 @@ contains
 		   fire_flux_savanna = 0._r8
 	       end if
 !temperate grass
-               if (veg_pp%itype(p) == nc3_arctic_grass ) then    !forest
+               if (veg_pp%itype(p) == nc3_nonarctic_grass ) then    ! C3 grass: temperate grass or savanna (bug fix 2026-11)
                   if(grc_pp%latdeg(g) < -23._r8 .or. grc_pp%latdeg(g) > 23._r8 )then
         	   fire_flux_tmp_grass = fire_flux_lf &
                     + veg_cf%m_leafc_to_fire                     (p) & ! (gC/m2/s) fire C emissions from leafc
@@ -736,11 +748,26 @@ contains
                     + veg_cf%m_deadcrootc_storage_to_fire        (p) & ! (gC/m2/s) fire C emissions from deadcrootc_storage
                     + veg_cf%m_deadcrootc_xfer_to_fire           (p) & ! (gC/m2/s) fire C emissions from deadcrootc_xfer
                     + veg_cf%m_gresp_storage_to_fire             (p) & ! (gC/m2/s) fire C emissions from gresp_storage
-                    + veg_cf%m_gresp_xfer_to_fire                (p) 
+                    + veg_cf%m_gresp_xfer_to_fire                (p)
 	   end if
 
+           ! Exclusive deforestation fires (2026-11): in deforestation columns (transient land cover,
+           ! BET+BDT tropical share > 0.6, decreasing tropical-tree cover) natural fires are switched off
+           ! in FireArea, so all natural-patch emissions there are deforestation-fire emissions. Remove
+           ! them from the non-crop total and the ecosystem classes, consistent with burned area
+           ! (BAF_NCROPF excludes BAF_DEFORESTF), so that TOT = NCrop + Crop + Deforest.
+           is_defo_col = transient_landcover .and. veg_pp%itype(p) < nc3crop .and. cropf_col(c) < 1.0_r8
+           if (is_defo_col) is_defo_col = (trotr1_col(c)+trotr2_col(c) > 0.6_r8 .and. dtrotr_col(c) > 0._r8)
+           if (is_defo_col) then
+              fire_flux_ncrop      = 0._r8
+              fire_flux_brl_forest = 0._r8; fire_flux_tmp_forest = 0._r8; fire_flux_trp_forest = 0._r8
+              fire_flux_tmp_shrub  = 0._r8; fire_flux_tmp_grass  = 0._r8; fire_flux_savanna    = 0._r8
+           else
+              fire_flux_deforest   = 0._r8
+           end if
 
-!LXu@01/26, diagnose fire c flux 
+
+! modified by LXu@01/2026, diagnose fire c flux
            fire_deforest%emis(p) = fire_flux_deforest  !  gC/m2/sec
            fire_ncrop%emis(p) = fire_flux_ncrop        !  gC/m2/sec
            fire_crop%emis(p) = fire_flux_crop          !  gC/m2/sec
@@ -759,15 +786,17 @@ contains
 !                 fire_flux_peat =  0._r8
 !	      end if
 !            fire_peat%emis(p) = 0._r8!  gC/m2/sec
-!LXu@01/26, add the peat fire flux---
-	    fire_flux = fire_flux_ncrop + fire_flux_crop  
+! modified by LXu@01/2026, add the peat fire flux---
+	    fire_flux = fire_flux_ncrop + fire_flux_crop + fire_flux_deforest   ! exclusive fire types (2026-11)
 
             ! for diagnostics
             totfire%emis(p) = fire_flux !  gC/m2/sec
 
 
-            ! loop over fire components
-            emis_cmp => shr_fire_emis_linkedlist
+            ! loop over fire components (none without &fire_emis_nl; the list pointer is then
+            ! never initialised, so do not touch it)
+            nullify(emis_cmp)
+            if (shr_fire_emis_mechcomps_n > 0) emis_cmp => shr_fire_emis_linkedlist
             emis_cmp_loop: do while(associated(emis_cmp))
 
                icomp = emis_cmp%index

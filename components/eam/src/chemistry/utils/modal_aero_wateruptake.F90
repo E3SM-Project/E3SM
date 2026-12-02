@@ -274,6 +274,7 @@ subroutine modal_aero_wateruptake_dr(state, pbuf, list_idx_in, dgnumdry_m, dgnum
 !LXu@07/2025
    real(r8) :: pm25(pcols,pver)      ! PM2.5 diagnostics     
    real(r8) :: rhoair(pcols,pver) 
+   real(r8) :: dvol, frac25          ! mass (volume) median dry diameter (m), PM2.5 mass fraction of a mode
    real(r8), allocatable :: alnsg_nmodes(:)
 
    logical :: history_aerosol      ! Output the MAM aerosol variables and tendencies
@@ -543,12 +544,19 @@ subroutine modal_aero_wateruptake_dr(state, pbuf, list_idx_in, dgnumdry_m, dgnum
                rh(i,k) = (rh(i,k) - cldn(i,k)) / (1.0_r8 - cldn(i,k))  ! RH of clear portion
             end if
             rh(i,k) = max(rh(i,k), 0.0_r8)
-!LXu@07/2025
-            rhoair(i,k) = pmid(i,k)/(rair*t(i,k))	    
          end do ! i = 1, ncol
       end do ! k = top_lev, pver
 
    end if ! if present(clear_rh_in)
+
+   ! air density for the PM2.5 diagnostic, needed in both RH branches (2026-11 fix: was set only when
+   ! clear_rh_in is absent, i.e. undefined otherwise)
+   rhoair(:,:) = 0._r8
+   do k = top_lev, pver
+      do i = 1, ncol
+         rhoair(i,k) = state%pmid(i,k)/(rair*state%t(i,k))
+      end do
+   end do
 
    !----------------------------------------------------------------------------
    ! compute aerosol wet radius and aerosol water
@@ -605,10 +613,18 @@ subroutine modal_aero_wateruptake_dr(state, pbuf, list_idx_in, dgnumdry_m, dgnum
 
 !LXu@07/2025
          ! calculate PM2.5 diagnostics -- dgncur_a is zero above top_lev
+         ! 2026-11 fix: a MASS cut at 2.5 um needs the mass (volume) median diameter of the lognormal mode,
+         ! D_v = D_g exp(3 ln^2 sigma_g); dgncur_a is the NUMBER median diameter. Using D_g counted ~65% of
+         ! coarse-mode (dust, sea salt) mass as PM2.5 instead of ~8% (D_g = 2 um, sigma_g = 1.8).
          do k = top_lev, pver
             do i=1,ncol
-               pm25(i,k) = pm25(i,k)+maer(i,k,m)*(1._r8-(0.5_r8 - 0.5_r8*erf(log(2.5e-6_r8/dgncur_a(i,k,m))/ &
-                                                 (2._r8**0.5_r8*alnsg_nmodes(m)))))*rhoair(i,k)
+               dvol = dgncur_a(i,k,m)*exp(3._r8*alnsg_nmodes(m)**2)
+               if (dvol > 0._r8) then
+                  frac25 = 0.5_r8 + 0.5_r8*erf( log(2.5e-6_r8/dvol) / (sqrt(2._r8)*alnsg_nmodes(m)) )
+               else
+                  frac25 = 1._r8
+               end if
+               pm25(i,k) = pm25(i,k) + maer(i,k,m)*frac25*rhoair(i,k)
             end do
          end do
 
@@ -616,8 +632,12 @@ subroutine modal_aero_wateruptake_dr(state, pbuf, list_idx_in, dgnumdry_m, dgnum
          aerosol_water(:ncol,:) = aerosol_water(:ncol,:) + qaerwat(:ncol,:,m)
       end do ! m = 1, nmodes
 
-      call outfld('PM25',     pm25(:,:),    pcols, lchnk)
-      call outfld('PM25_SRF', pm25(:,pver), pcols, lchnk)
+      ! 2026-11 fix: write only from the prognostic call (aero_model_wetdep); the radiation calls
+      ! (climate and diagnostic lists, list_idx_in present) would add extra samples to the history average
+      if (.not. present(list_idx_in)) then
+         call outfld('PM25',     pm25(:,:),    pcols, lchnk)
+         call outfld('PM25_SRF', pm25(:,pver), pcols, lchnk)
+      end if
 
       if (history_aerosol .and. .not. history_verbose) &
          call outfld( 'aero_water',  aerosol_water(:ncol,:),    ncol, lchnk)

@@ -16,6 +16,7 @@ module PrecisionControlMod
   use VegetationType      , only : veg_pp
   use VegetationDataType  , only : veg_cs, c13_veg_cs, c14_veg_cs
   use VegetationDataType  , only : veg_ns, veg_ps
+  use GridcellType        , only : grc_pp          ! [lix011 2026-11 safeguard] lat/lon for log messages
 
   !
   implicit none
@@ -24,6 +25,17 @@ module PrecisionControlMod
   !
   ! !PUBLIC MEMBER FUNCTIONS:
   public:: PrecisionControl
+  !
+  ! [lix011 2026-11 safeguard] daily per-column record of the negative litter/CWD pool safeguard.
+  ! For every column where the safeguard acted, one line per model day is written to the log:
+  !   LITFIX_DAY yyyy-mm-dd  lat lon  col  nsteps  Nadd(gN/m2)  Cadd(gC/m2)  minN(gN/m3)
+  ! nsteps = time steps in that day with an intervention; Nadd/Cadd = column-integrated N/C added that day;
+  ! minN = most negative litter/CWD N value found before the fix. No history fields or namelist changes.
+  integer , parameter   :: max_litfix_lines = 20000   ! safety cap on log lines per task
+  integer               :: n_litfix_lines   = 0
+  integer , allocatable :: lf_nstep(:)                ! (begc:endc) steps with an intervention today
+  real(r8), allocatable :: lf_nadd(:), lf_cadd(:)     ! (begc:endc) N, C added today (per m2)
+  real(r8), allocatable :: lf_minn(:)                 ! (begc:endc) most negative N value today (per m3)
   !-----------------------------------------------------------------------
 
 contains
@@ -42,6 +54,8 @@ contains
     use pftvarcon  , only : nc3crop
     use tracer_varcon          , only : is_active_betr_bgc
     use CNDecompCascadeConType , only : decomp_cascade_con
+    use elm_varcon             , only : dzsoi_decomp                       ! [lix011 2026-11 safeguard]
+    use elm_time_manager       , only : get_prev_date, get_curr_date       ! [lix011 2026-11 safeguard]
     !
     ! !ARGUMENTS:
     integer                  , intent(in)    :: num_soilc       ! number of soil columns in filter
@@ -64,9 +78,15 @@ contains
     real(r8):: cc_eca
     real(r8):: cn_eca
     real(r8):: cp_eca
+    real(r8):: nfix, cfix  ! [lix011 2026-11 safeguard] N and C added to a pool by the litter/CWD safeguard
+    real(r8), parameter :: cn_floor_litfix = 1000._r8   ! [lix011 2026-11 safeguard] C:N used to floor negative litter/CWD N
+    logical  :: acted                                    ! [lix011 2026-11 safeguard]
+    integer  :: yr_lf, mon_lf, day_lf, tod_lf, yr_e, mon_e, day_e, tod_e, lb, ub   ! [lix011 2026-11 safeguard]
     !-----------------------------------------------------------------------
 
     associate(&
+         is_litter                        =>    decomp_cascade_con%is_litter                      , & ! [lix011 2026-11 safeguard]
+         is_cwd                           =>    decomp_cascade_con%is_cwd                         , & ! [lix011 2026-11 safeguard]
          floating_cn_ratio_decomp_pools   =>    decomp_cascade_con%floating_cn_ratio_decomp_pools , &
          floating_cp_ratio_decomp_pools   =>    decomp_cascade_con%floating_cp_ratio_decomp_pools , &
          initial_cn_ratio                 =>    decomp_cascade_con%initial_cn_ratio                 &
@@ -746,6 +766,71 @@ contains
          endif
 
        endif  !if ECA
+
+
+         ! ------------------------------------------------------------------------------------------
+         ! [lix011 2026-11 safeguard] Negative litter / CWD pools.
+         ! With nu_com = 'RD' nothing stops a litter or CWD N pool from going negative, and once it is
+         ! <= 0 SoilLittDecompMod keeps the pool's previous C:N, so decomposition keeps removing N from a
+         ! pool that has none and the pool runs away (member-1 No fire crash, 10.75N 20.75E, 2016-2018).
+         ! Here, every time step: a negative litter/CWD C pool is set to 0 and a negative N pool is
+         ! raised to C/cn_floor_litfix (0 if the pool has no C). The C and N added are booked into the
+         ! existing truncation pools ctrunc_vr / ntrunc_vr, which are part of totcolc / totcoln, so the
+         ! column C and N balance checks still close exactly. Pools that are not negative are untouched,
+         ! so results are bit-for-bit identical wherever no pool goes negative.
+         ! ------------------------------------------------------------------------------------------
+         if ( .not. allocated(lf_nstep) ) then
+            lb = lbound(col_pp%gridcell, 1); ub = ubound(col_pp%gridcell, 1)
+            allocate( lf_nstep(lb:ub), lf_nadd(lb:ub), lf_cadd(lb:ub), lf_minn(lb:ub) )
+            lf_nstep(:) = 0; lf_nadd(:) = 0._r8; lf_cadd(:) = 0._r8; lf_minn(:) = 0._r8
+         end if
+         do fc = 1,num_soilc
+            c = filter_soilc(fc)
+            acted = .false.
+            do j = 1,nlevdecomp_full
+               do k = 1, ndecomp_pools
+                  if ( .not. (is_litter(k) .or. is_cwd(k)) ) cycle
+                  cfix = 0._r8
+                  nfix = 0._r8
+                  if ( col_cs%decomp_cpools_vr(c,j,k) < 0._r8 ) then
+                     cfix = -col_cs%decomp_cpools_vr(c,j,k)
+                     col_cs%decomp_cpools_vr(c,j,k) = 0._r8
+                     col_cs%ctrunc_vr(c,j) = col_cs%ctrunc_vr(c,j) - cfix
+                     lf_cadd(c) = lf_cadd(c) + cfix * dzsoi_decomp(j)
+                     acted = .true.
+                  end if
+                  if ( col_ns%decomp_npools_vr(c,j,k) < 0._r8 ) then
+                     lf_minn(c) = min(lf_minn(c), col_ns%decomp_npools_vr(c,j,k))
+                     nfix = col_cs%decomp_cpools_vr(c,j,k) / cn_floor_litfix - col_ns%decomp_npools_vr(c,j,k)
+                     col_ns%decomp_npools_vr(c,j,k) = col_cs%decomp_cpools_vr(c,j,k) / cn_floor_litfix
+                     col_ns%ntrunc_vr(c,j) = col_ns%ntrunc_vr(c,j) - nfix
+                     lf_nadd(c) = lf_nadd(c) + nfix * dzsoi_decomp(j)
+                     acted = .true.
+                  end if
+               end do
+            end do
+            if ( acted ) lf_nstep(c) = lf_nstep(c) + 1
+         end do
+#ifndef _OPENACC
+         ! at the end of each model day, write one line per column where the safeguard acted that day
+         call get_curr_date(yr_e, mon_e, day_e, tod_e)
+         if ( tod_e == 0 ) then
+            call get_prev_date(yr_lf, mon_lf, day_lf, tod_lf)      ! the day that just ended
+            do fc = 1,num_soilc
+               c = filter_soilc(fc)
+               if ( lf_nstep(c) > 0 ) then
+                  if ( n_litfix_lines < max_litfix_lines ) then
+                     n_litfix_lines = n_litfix_lines + 1
+                     write(iulog,'(a,i5.4,"-",i2.2,"-",i2.2,2f9.3,i9,i5,3es12.4)') ' LITFIX_DAY ', &
+                          yr_lf, mon_lf, day_lf, grc_pp%latdeg(col_pp%gridcell(c)), grc_pp%londeg(col_pp%gridcell(c)), &
+                          c, lf_nstep(c), lf_nadd(c), lf_cadd(c), lf_minn(c)
+                     if ( n_litfix_lines == max_litfix_lines ) write(iulog,*) ' LITFIX_DAY: line limit reached on this task'
+                  end if
+                  lf_nstep(c) = 0; lf_nadd(c) = 0._r8; lf_cadd(c) = 0._r8; lf_minn(c) = 0._r8
+               end if
+            end do
+         end if
+#endif
 
       endif ! if (.not. is_active_betr_bgc)
 

@@ -239,22 +239,26 @@
         <command name="load">cray-libsci/23.02.1.1</command>
       </modules>
 
-      <modules>
+      <modules compiler="!nvidia">
         <command name="load">craype-accel-host</command>
-        <command name="load">craype/2.7.35</command>
-        <command name="load">cray-mpich/9.0.1</command>
-        <command name="load">cmake/3.30.2</command>
       </modules>
 
-      <modules DEBUG="TRUE"> <!-- https://github.com/E3SM-Project/E3SM/issues/8062 -->
-        <command name="load">cray-hdf5-parallel/1.12.2.9</command>
-        <command name="load">cray-netcdf-hdf5parallel/4.9.0.9</command>
-        <command name="load">cray-parallel-netcdf/1.12.3.13</command>
-      </modules>
-      <modules DEBUG="FALSE">
+      <modules mpilib="mpich">
+        <command name="load">craype/2.7.35</command>
+        <command name="load">cray-mpich/9.0.1</command>
         <command name="load">cray-hdf5-parallel/1.14.3.7</command>
         <command name="load">cray-netcdf-hdf5parallel/4.9.2.1</command>
         <command name="load">cray-parallel-netcdf/1.12.3.19</command>
+        <command name="load">cmake/3.30.2</command>
+      </modules>
+      <modules mpilib="openmpi">
+        <command name="load">craype/2.7.35</command>
+        <command name="load">openmpi/5.0.7</command>
+        <command name="load">cmake/3.30.2</command>
+      </modules>
+      <modules compiler="gnu" mpilib="openmpi">
+        <command name="unload">cray-libsci</command>
+        <command name="load">cray-libsci/25.09.0</command>
       </modules>
     </module_system>
 

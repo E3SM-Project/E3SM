@@ -299,6 +299,12 @@ contains
          avgflag='A', long_name='transpiration beta factor', &
          ptr_patch=this%btran_patch, set_lake=spval, set_urb=spval)
 
+    ! added 2026-11: root-zone wetness used by the fire model (FireMod spread_m)
+    this%btran2_patch(begp:endp) = spval
+    call hist_addfld1d (fname='BTRAN2', units='1',  &
+         avgflag='A', long_name='root zone soil wetness factor used by the fire model', &
+         ptr_patch=this%btran2_patch, set_lake=spval, set_urb=spval, default='inactive')
+
     if (use_cn) then
        this%rresis_patch(begp:endp,:) = spval
        call hist_addfld2d (fname='RRESIS', units='proportion', type2d='levgrnd', &

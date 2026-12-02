@@ -17,7 +17,7 @@ module fire_emissions
   use mo_chem_utls,      only : get_spc_ndx, get_extfrc_ndx
   use chem_mods,         only : adv_mass ! g/mole
   use infnan,            only : nan, assignment(=)
-!LXu@05/20
+! modified by LXu@05/2020
   use spmd_utils,        only : masterproc
 
   implicit none
@@ -165,7 +165,7 @@ contains
                trim(shr_fire_emis_mechcomps(n)%name)//' Fire emissions flux')
           call add_default ('FireSF_'//trim(shr_fire_emis_mechcomps(n)%name), 1, ' ')
 
-!added by LXu@05/26/20
+! modified by LXu@05/26/2020
           name = shr_fire_emis_mechcomps(n)%name
           found = rad_cnst_num_name(0, name, num_name, mode_out=mode, spec_out=spec )
 !          if (masterproc) write(iulog,*) 'find fire aerosol number indices: ', name, num_name, found
@@ -182,7 +182,7 @@ contains
 
        end do
 
-!added by LXu@05/21+++++      
+! modified by LXu@05/2021+++++      
 !      call cnst_get_ind ('num_a4',  fire_emis_indices_map(shr_fire_emis_mechcomps_n+1), abort=.false. )
 !      ii = get_spc_ndx('num_a4')
 !      if (ii<1) then
@@ -212,7 +212,7 @@ contains
 
     ! local vars
     integer :: i, n
-!added by LXu@05/20
+! modified by LXu@05/2020
     real(r8) :: x_mass_factor, x_mton
 !    real(r8), parameter :: spec_density(6) = (/ 1.7e3_r8,  1.0e3_r8,     1.77e3_r8, 1.77e3_r8,  1.0e3_r8,  1.0e3_r8/) !kg/m3, BC/OC/SO4/SO2/SOAG/CO
 !    real(r8), parameter :: spec_mweight(6) = (/12.011_r8, 12.011_r8, 115.107340_r8, 64.066_r8, 12.011_r8,   28.0_r8/)
@@ -228,7 +228,8 @@ contains
     real(r8), parameter :: x_numfact_2 = 6.0_r8 / (pi*(demis_acc_2**3))   ! m-3
 
     
-    if (masterproc) write(iulog,*) 'Fire Aerosol indices and number: ',index_x2a_Fall_flxfire, shr_fire_emis_mechcomps_n
+    ! modified by LXu@11/30/2026: debug print removed (called every chunk and time step)
+!   if (masterproc) write(iulog,*) 'Fire Aerosol indices and number: ',index_x2a_Fall_flxfire, shr_fire_emis_mechcomps_n
     ! fire surface emissions if not elevated forcing
     if ((.not.shr_fire_emis_elevated) .and. index_x2a_Fall_flxfire>0 .and. shr_fire_emis_mechcomps_n>0 ) then
 
@@ -238,7 +239,7 @@ contains
              sflx(i,fire_emis_indices_map(n)) &
                   = sflx(i,fire_emis_indices_map(n)) + fireflx(i,n) 
 
-!added by LXu@03/20+++++
+! modified by LXu@03/2020+++++
 !adjust number emission from bc and pom, so4
              ! fire species number emission (molecules/cm2/s)
 !       sflx(:ncol) = sflx(:ncol) * 1.e4_r8 * adv_mass(chm_spc_map(n))/avogad ! molecules/cm2/sec --> kg/m2/sec
@@ -259,15 +260,16 @@ contains
 !                       = sflx(i,fire_emis_indices_map(shr_fire_emis_mechcomps_n+2)) + fireflx(i,n) * x_numfact_2 / spec_density(n)
 !		  end if
 !	     end if	  
-!added by LXu@03/20-----
-!added by LXu@05/26/20+++++
+! modified by LXu@03/2020-----
+! modified by LXu@05/26/2020+++++
 !          frcing(:ncol,:,frc_num_map(n)) = frcing(:ncol,:,frc_num_map(n)) + fire_frc(:ncol,:)
-             if (masterproc) write(iulog,*) 'Aerosol spc and number indices: ',fire_emis_indices_map(n), fire_emis_num_map(n)
+             ! modified by LXu@11/30/2026: debug print removed (inside the column and species loop; ~20 million lines per run)
+!            if (masterproc) write(iulog,*) 'Aerosol spc and number indices: ',fire_emis_indices_map(n), fire_emis_num_map(n)
 	     if (fire_emis_num_map(n)>0) then
                   sflx(i,fire_emis_num_map(n)) &
                        = sflx(i,fire_emis_num_map(n)) + fireflx(i,n) * x_numfact_2 / spec_density(n)
 	     end if
-!added by LXu@05/26/20-----
+! modified by LXu@05/26/2020-----
           end do
        end do
 

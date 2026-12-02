@@ -153,10 +153,10 @@ contains
 
     !
     ! !LOCAL VARIABLES:
-    real(r8), parameter  :: lfuel=75._r8    ! lower threshold of fuel mass (gC/m2) for ignition, Li et al.(2014)
+    real(r8), parameter  :: lfuel=83.4_r8  ! tuned to GFED5.1 2026-11 (was 75)    ! lower threshold of fuel mass (gC/m2) for ignition, Li et al.(2014)
 !    real(r8), parameter  :: ufuel=1050._r8  ! upper threshold of fuel mass(gC/m2) for ignition
 !LXu@03/26
-    real(r8), parameter  :: ufuel=650._r8  ! upper threshold of fuel mass(gC/m2) for ignition LXu@05/04/26
+    real(r8), parameter  :: ufuel=454.4_r8  ! tuned to GFED5.1 2026-11 (was 650)  ! upper threshold of fuel mass(gC/m2) for ignition LXu@05/04/26
     real(r8), parameter  :: g0=0.05_r8      ! g(W) when W=0 m/s
 !    real(r8), parameter  :: g0=0.1_r8      ! g(W) when W=0 m/s, LXu@01/26
     !
@@ -166,7 +166,7 @@ contains
 !    real(r8), parameter :: cropfire_a1 = 0.6_r8 !LXu@03/26
 !    real(r8), parameter :: cropfire_a1 =  1.2_r8 !LXu@03/26
 !    real(r8), parameter :: cropfire_a1 = 3._r8 !LXu@05/01/26
-    real(r8), parameter :: cropfire_a1 = 1.95_r8 !LXu@05/06/26
+    real(r8), parameter :: cropfire_a1 = 2.409_r8 ! tuned 2026-11 (was 1.95) !LXu@05/06/26
     !
     ! c parameter for peatland fire in Li et. al. (2013)
     ! boreal peat fires (was different in paper),changed from /timestep to /hr
@@ -178,8 +178,12 @@ contains
     integer  :: g,t,l,c,p,pi,j,fc,fp  ! index variables
     real(r8) :: m        ! top-layer soil moisture (proportion)
     real(r8) :: cli      ! effect of climate on deforestation fires (0-1)
-    real(r8), parameter ::cli_scale = 0.035_r8   !global constant for deforestation fires (/d)
+    real(r8), parameter ::cli_scale = 0.0265_r8 ! tuned 2026-11 (was 0.035)   !global constant for deforestation fires (/d)
 !    real(r8), parameter ::cli_scale = 0.0175_r8   !global constant for deforestation fires (/d)
+    real(r8), parameter :: fsr_ext_shrub = 0.973_r8 ! extratropical (|lat|>23) fsr multiplier, PFT 9-10 (tuned 2026-11)
+    real(r8), parameter :: fsr_ext_c3 = 0.456_r8    ! extratropical fsr multiplier, C3 non-arctic grass
+    real(r8), parameter :: fsr_ext_c4 = 0.499_r8    ! extratropical fsr multiplier, C4 grass
+    real(r8) :: fsr_mult
     real(r8) :: cri      ! thresholds used for cli, (mm/d), see Eq.(7) in Li et al.(2013)
     real(r8) :: fb       ! availability of fuel for regs A and C
     real(r8) :: fhd      ! impact of hd on agricultural fire
@@ -436,7 +440,13 @@ contains
                       livecrootc(p)+livecrootc_storage(p) +           &
                       livecrootc_xfer(p))*veg_pp%wtcol(p)
 
-                 fsr_col(c) = fsr_col(c) + fsr_pft(veg_pp%itype(p))*veg_pp%wtcol(p)/(1.0_r8-cropf_col(c))
+                 fsr_mult = 1._r8
+                 if (abs(grc_pp%latdeg(g)) > 23._r8) then
+                    if (veg_pp%itype(p) == nbrdlf_evr_shrub .or. veg_pp%itype(p) == nbrdlf_dcd_tmp_shrub) fsr_mult = fsr_ext_shrub
+                    if (veg_pp%itype(p) == nc3_nonarctic_grass) fsr_mult = fsr_ext_c3
+                    if (veg_pp%itype(p) == nc4_grass) fsr_mult = fsr_ext_c4
+                 end if
+                 fsr_col(c) = fsr_col(c) + fsr_mult*fsr_pft(veg_pp%itype(p))*veg_pp%wtcol(p)/(1.0_r8-cropf_col(c))
 
                  if( lfwt(c)  /=  0.0_r8 )then
                     hdmlf=forc_hdm(g)
@@ -670,12 +680,12 @@ contains
            else
              !trotr1_col(c)+trotr2_col(c)<=0.6_r8
               m        = max(0._r8,wf(c)) !wf is soil water related to soil moisture
-              fire_m   = exp(-SHR_CONST_PI *(m/0.69_r8)**2)*(1.0_r8 - max(0._r8, &
-                   min(1._r8,(forc_rh(t)-30._r8)/(80._r8-30._r8))))*  &
+              fire_m   = exp(-SHR_CONST_PI *(m/0.934_r8)**2)*(1.0_r8 - max(0._r8, &
+                   min(1._r8,(forc_rh(t)-23.7_r8)/(76.5_r8-23.7_r8))))*  &
                    min(1._r8,exp(SHR_CONST_PI*(forc_t(t)-SHR_CONST_TKFRZ)/10._r8))
 
 !              afuel  =min(1._r8,max(0._r8,(fuelc(c)-2500._r8)/(5000._r8-2500._r8)))
-!              arh=1._r8-max(0._r8, min(1._r8,(forc_rh(t)-30._r8)/(80._r8-30._r8)))
+!              arh=1._r8-max(0._r8, min(1._r8,(forc_rh(t)-23.7_r8)/(76.5_r8-23.7_r8)))
 !              arh30=1._r8-max(0.7_r8, min(1._r8,rh30(t)/90._r8))
 !              if (forc_rh(t) < 80._r8.and. wtlf(c) > 0._r8 .and. tsoi17(c)> SHR_CONST_TKFRZ)then
 !                fire_m   = max(0._r8,((afuel*arh30+(1._r8-afuel)*arh)**1.5_r8) &
@@ -697,7 +707,7 @@ contains
               if ( wtlf(c) > 0.0_r8 )then
                  spread_m = (1.0_r8 - max(0._r8,min(1._r8,(btran_col(c)/wtlf(c)-0.3_r8)/ &
                       (0.7_r8-0.3_r8))))*(1.0_r8-max(0._r8, &
-                      min(1._r8,(forc_rh(t)-30._r8)/(80._r8-30._r8))))
+                      min(1._r8,(forc_rh(t)-23.7_r8)/(76.5_r8-23.7_r8))))
               else
                  spread_m = 0.0_r8
               end if
@@ -1574,11 +1584,11 @@ contains
            do l = 1, ndecomp_pools
               m_decomp_cpools_to_fire_vr(c,j,l) = 0._r8 
               if ( is_litter(l) ) then
-                 m_decomp_cpools_to_fire_vr(c,j,l) = decomp_cpools_vr(c,j,l) * f * 0.5_r8
+                 m_decomp_cpools_to_fire_vr(c,j,l) = decomp_cpools_vr(c,j,l) * f * 0.434_r8
               end if
               if ( is_cwd(l) ) then
                  m_decomp_cpools_to_fire_vr(c,j,l) = decomp_cpools_vr(c,j,l) * &
-                      (f-baf_crop_sc) * 0.25_r8
+                      (f-baf_crop_sc) * 0.600_r8
 
                  if (spinup_state == 1) then
                    m_decomp_cpools_to_fire_vr(c,j,l) = m_decomp_cpools_to_fire_vr(c,j,l) * &
@@ -1593,11 +1603,11 @@ contains
            do l = 1, ndecomp_pools
               m_decomp_npools_to_fire_vr(c,j,l) = 0.0_r8 
               if ( is_litter(l) ) then
-                 m_decomp_npools_to_fire_vr(c,j,l) = decomp_npools_vr(c,j,l) * f * 0.5_r8
+                 m_decomp_npools_to_fire_vr(c,j,l) = decomp_npools_vr(c,j,l) * f * 0.434_r8
               end if
               if ( is_cwd(l) ) then
                  m_decomp_npools_to_fire_vr(c,j,l) = decomp_npools_vr(c,j,l) * &
-                      (f-baf_crop_sc) * 0.25_r8
+                      (f-baf_crop_sc) * 0.600_r8
                  if (spinup_state == 1) then
                    m_decomp_npools_to_fire_vr(c,j,l) = m_decomp_npools_to_fire_vr(c,j,l) * &
                      decomp_cascade_con%spinup_factor(l)
@@ -1611,11 +1621,11 @@ contains
            do l = 1, ndecomp_pools
               m_decomp_ppools_to_fire_vr(c,j,l) = 0._r8  
               if ( is_litter(l) ) then
-                 m_decomp_ppools_to_fire_vr(c,j,l) = decomp_ppools_vr(c,j,l) * f * 0.5_r8
+                 m_decomp_ppools_to_fire_vr(c,j,l) = decomp_ppools_vr(c,j,l) * f * 0.434_r8
               end if
               if ( is_cwd(l) ) then
                  m_decomp_ppools_to_fire_vr(c,j,l) = decomp_ppools_vr(c,j,l) * &
-                      (f-baf_crop_sc) * 0.25_r8
+                      (f-baf_crop_sc) * 0.600_r8
               end if
            end do
 
