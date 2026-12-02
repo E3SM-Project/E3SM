@@ -346,7 +346,8 @@ contains
     ! limits dictionary, or an entry for another component. Fields in
     ! exempt (user-defined fields, e.g. cplflds_custom) are skipped. Writes
     ! each missing field, and a summary per component, to logunit if
-    ! write_log.
+    ! write_log. The abort message itself names the missing fields, since
+    ! every task aborts and may stop the root before its log is flushed.
 
     character(len=*), intent(in) :: comps(:)       ! component types, e.g. 'lnd'
     character(len=*), intent(in) :: fieldlists(:)  ! colon-separated fields each component sends
@@ -355,11 +356,16 @@ contains
     logical         , intent(in) :: write_log
 
     integer :: i, k, n, nfld, nlimited, nunbounded, nunreviewed, nexempt, nmissing, ntotal
+    integer :: nlisted                             ! missing fields named in the abort message
     character(len=CS) :: name
     character(len=CL) :: msg
+    character(len=CL) :: missing                   ! 'comp field' list for the abort message
+    character(len=16) :: cnt
     character(len=*), parameter :: subname = '(shr_bounds_require) '
 
     ntotal = 0
+    nlisted = 0
+    missing = ''
     do n = 1, size(comps)
        nfld = shr_string_listGetNum(fieldlists(n))
        nlimited = 0
@@ -386,8 +392,14 @@ contains
           else
              nunreviewed = nunreviewed + 1
           end if
-          if (write_log .and. len_trim(msg) > 0) &
-               write(logunit,'(a,a,a,a)') subname, trim(comps(n)), ' sends ', trim(msg)
+          if (len_trim(msg) > 0) then
+             if (write_log) write(logunit,'(a,a,a,a)') subname, trim(comps(n)), ' sends ', trim(msg)
+             if (len_trim(missing) + len_trim(comps(n)) + len_trim(name) + 3 <= len(missing) - 40) then
+                if (nlisted > 0) missing = trim(missing)//','
+                missing = trim(missing)//' '//trim(comps(n))//' '//trim(name)
+                nlisted = nlisted + 1
+             end if
+          end if
        end do
        ntotal = ntotal + nmissing
        if (write_log .and. nfld > 0) then
@@ -399,9 +411,13 @@ contains
     if (write_log) call shr_sys_flush(logunit)
 
     if (ntotal > 0) then
+       if (nlisted < ntotal) then
+          write(cnt,'(i0)') ntotal
+          missing = trim(missing)//', ... ('//trim(cnt)//' in all, see log)'
+       end if
        call shr_sys_abort(subname//'fields sent to the coupler are missing from the limits '// &
-            'dictionary (see log). Add each to share/field_limits.yaml with min/max or '// &
-            '"unbounded: <reason>", then run share/gen_field_limits.py.')
+            'dictionary:'//trim(missing)//'. Add each to share/field_limits.yaml with min/max '// &
+            'or "unbounded: <reason>", then run share/gen_field_limits.py.')
     end if
 
   end subroutine shr_bounds_require
