@@ -205,7 +205,7 @@
             possible_values="Any file name string"
         />
 		<nml_option name="config_fastisostasy_coupling_interval" type="integer" default_value="2" units="years"
-			description="Time interval at which FastIsostasy is called by MALI. Only integer years are currently supported. The user needs to set config_adaptive_timestep_force_interval to divide evenly into config_fastisostasy_coupling_interval."
+			description="Time interval at which FastIsostasy is called by MALI. Only integer years are currently supported. The user needs to set config_adaptive_timestep_force_interval to divide evenly into config_fastisostasy_coupling_interval. MALI also sets FastIsostasy's dt_diagnostics (elastic and sea-surface update interval) to this value, overriding the parameter file."
 			possible_values="Any positive integer"
 		/>
 		<nml_option name="config_MALI_to_FASTISOSTASY_weights_file" type="character" default_value="mpas_to_fastisostasy.nc" units="unitless"
