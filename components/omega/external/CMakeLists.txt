@@ -16,9 +16,11 @@ ExternalProject_Add(
 		${OMEGA_BUILD_DIR}/external/GSW-C/gsw_check
 )
 
-add_library(gswteos-10 SHARED IMPORTED)
+add_library(gswteos-10 SHARED IMPORTED GLOBAL)
+add_dependencies(gswteos-10 gswteos)
 set_target_properties(gswteos-10 PROPERTIES
     IMPORTED_LOCATION ${OMEGA_BUILD_DIR}/external/GSW-C/libgswteos-10.so
+    IMPORTED_NO_SONAME TRUE
 )
 
 # Add the spdlog library
