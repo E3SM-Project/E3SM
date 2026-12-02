@@ -59,19 +59,24 @@ void SplitExplicitRK2Stepper::finalizeInit() {
        SplitExplicitBarotropicStepperType::PredictorCorrector)
       LOG_CRITICAL("Invalid split-explicit barotropic time stepper");
 
-   // Create barotropic decomp
+   // Reuse the default decomposition and halo when their widths match.
    auto *DefMachEnv             = MachEnv::getDefault();
    auto *DefDecomp              = Decomp::getDefault();
    const I4 BarotropicHaloWidth = SEConfig.BarotropicHaloWidth;
-   std::string DecompName       = "BarotropicDecomp";
-   BarotropicDecomp =
-       Decomp::create(Name + DecompName, DefMachEnv, DefMachEnv->getNumTasks(),
-                      DefDecomp->getPartMethod(), DefDecomp->getReorderMethod(),
-                      BarotropicHaloWidth, DefDecomp->getMeshFileName());
+   if (BarotropicHaloWidth == DefDecomp->HaloWidth) {
+      BarotropicDecomp = DefDecomp;
+      BarotropicHalo   = MeshHalo;
+   } else {
+      std::string DecompName = "BarotropicDecomp";
+      BarotropicDecomp       = Decomp::create(
+          Name + DecompName, DefMachEnv, DefMachEnv->getNumTasks(),
+          DefDecomp->getPartMethod(), DefDecomp->getReorderMethod(),
+          BarotropicHaloWidth, DefDecomp->getMeshFileName());
 
-   std::string HaloName = "BarotropicHalo";
-   // Create barotropic halo exchange
-   BarotropicHalo = Halo::create(Name + HaloName, DefMachEnv, BarotropicDecomp);
+      std::string HaloName = "BarotropicHalo";
+      BarotropicHalo =
+          Halo::create(Name + HaloName, DefMachEnv, BarotropicDecomp);
+   }
 
    SplitExplicitInit::allocateScratch(SEScratch, DefDecomp, BarotropicDecomp,
                                       VCoord, Name);

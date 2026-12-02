@@ -194,23 +194,27 @@ void SplitExplicitInit::allocateScratch(SplitExplicitScratch &Scratch,
    Scratch.TransportVelocityAdd =
        Array2DReal("TransportVelocityAdd" + Name, DefDecomp->NEdgesSize,
                    VCoord->NVertLayers);
-   Scratch.AreaCell =
-       Array1DReal("AreaCell" + Name, BarotropicDecomp->NCellsSize);
-   Scratch.EdgeSignOnCell =
-       Array2DReal("EdgeSignOnCell" + Name, BarotropicDecomp->NCellsSize,
-                   BarotropicDecomp->MaxEdges);
-   Scratch.DcEdge = Array1DReal("DcEdge" + Name, BarotropicDecomp->NEdgesSize);
-   Scratch.DvEdge = Array1DReal("DvEdge" + Name, BarotropicDecomp->NEdgesSize);
-   Scratch.FEdge  = Array1DReal("FEdge" + Name, BarotropicDecomp->NEdgesSize);
-   Scratch.EdgeMask = Array2DReal(
-       "EdgeMask" + Name, BarotropicDecomp->NEdgesSize, VCoord->NVertLayers);
-   Scratch.WeightsOnEdge =
-       Array2DReal("WeightsOnEdge" + Name, BarotropicDecomp->NEdgesSize,
-                   BarotropicDecomp->MaxEdges2);
-   Scratch.MinLayerEdgeBot =
-       Array1DI4("MinLayerEdgeBot" + Name, BarotropicDecomp->NEdgesSize);
-   Scratch.MaxLayerEdgeTop =
-       Array1DI4("MaxLayerEdgeTop" + Name, BarotropicDecomp->NEdgesSize);
+   if (DefDecomp != BarotropicDecomp) {
+      Scratch.AreaCell =
+          Array1DReal("AreaCell" + Name, BarotropicDecomp->NCellsSize);
+      Scratch.EdgeSignOnCell =
+          Array2DReal("EdgeSignOnCell" + Name, BarotropicDecomp->NCellsSize,
+                      BarotropicDecomp->MaxEdges);
+      Scratch.DcEdge =
+          Array1DReal("DcEdge" + Name, BarotropicDecomp->NEdgesSize);
+      Scratch.DvEdge =
+          Array1DReal("DvEdge" + Name, BarotropicDecomp->NEdgesSize);
+      Scratch.FEdge = Array1DReal("FEdge" + Name, BarotropicDecomp->NEdgesSize);
+      Scratch.EdgeMask = Array2DReal(
+          "EdgeMask" + Name, BarotropicDecomp->NEdgesSize, VCoord->NVertLayers);
+      Scratch.WeightsOnEdge =
+          Array2DReal("WeightsOnEdge" + Name, BarotropicDecomp->NEdgesSize,
+                      BarotropicDecomp->MaxEdges2);
+      Scratch.MinLayerEdgeBot =
+          Array1DI4("MinLayerEdgeBot" + Name, BarotropicDecomp->NEdgesSize);
+      Scratch.MaxLayerEdgeTop =
+          Array1DI4("MaxLayerEdgeTop" + Name, BarotropicDecomp->NEdgesSize);
+   }
 
    parallelFor(
        "initializeCell1D", {BarotropicDecomp->NCellsAll},
@@ -250,6 +254,19 @@ void SplitExplicitInit::transferMeshArrays(SplitExplicitScratch &Scratch,
       LOG_CRITICAL("Invalid barotropic decomposition");
    if (!BarotropicHalo)
       LOG_CRITICAL("Invalid barotropic halo");
+
+   if (BarotropicDecomp == Mesh->MeshDecomp) {
+      Scratch.AreaCell        = Mesh->AreaCell;
+      Scratch.EdgeSignOnCell  = Mesh->EdgeSignOnCell;
+      Scratch.DcEdge          = Mesh->DcEdge;
+      Scratch.DvEdge          = Mesh->DvEdge;
+      Scratch.FEdge           = Mesh->FEdge;
+      Scratch.EdgeMask        = VCoord->EdgeMask;
+      Scratch.WeightsOnEdge   = Mesh->WeightsOnEdge;
+      Scratch.MinLayerEdgeBot = VCoord->MinLayerEdgeBot;
+      Scratch.MaxLayerEdgeTop = VCoord->MaxLayerEdgeTop;
+      return;
+   }
 
    const auto OwnedCellRange = std::make_pair(0, BarotropicDecomp->NCellsOwned);
    const auto OwnedEdgeRange = std::make_pair(0, BarotropicDecomp->NEdgesOwned);
