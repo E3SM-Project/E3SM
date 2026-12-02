@@ -231,6 +231,11 @@ read_fields (const std::string& filename,
              const strmap_t<std::string>& tag_rename,
              const bool use_iop)
 {
+  if (m_logger) {
+    m_logger->info("    [EAMxx] Reading " + std::to_string(fields.size()) + " field(s) on grid '"
+                   + grid->name() + "' from file: " + filename);
+  }
+
   if (m_iop_data_manager and use_iop) {
     // For IOP enabled, we load from file and copy data from the closest
     // lat/lon column to every other column.
