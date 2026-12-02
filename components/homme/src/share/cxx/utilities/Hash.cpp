@@ -96,6 +96,29 @@ void hash (const int tl, const ExecViewManaged<Real****>& v,
       Homme::hash(v(i0,tl,i2,i3), accum);
     }, HashReducer<>(accum));
   hash(accum, accum_out);
+
+  // TEMP debug (do not merge): DBG_DUMMY=A..E reduces a never-touched dummy rank-4 view, to find
+  // which property of the original ps_v policy matters (singleton dim? small inner extent? rank?)
+  if (const char* e = std::getenv("DBG_DUMMY")) {
+    const char c = e[0];
+    const int n = v.extent_int(0);
+    // shapes: A (n,3,4,4) range dim1=[1,2) [orig]; B (n,4,4,4) full; C (n,4,4,72) full;
+    //         D (n,3,4,72) range dim1=[1,2); E (n,3,4,4) range dim1=[0,3)
+    int d1 = 3, d3 = 4, lo1 = 1, hi1 = 2;
+    if (c=='B') { d1 = 4; lo1 = 0; hi1 = 4; }
+    if (c=='C') { d1 = 4; d3 = 72; lo1 = 0; hi1 = 4; }
+    if (c=='D') { d3 = 72; }
+    if (c=='E') { lo1 = 0; hi1 = 3; }
+    static ExecViewManaged<Real****> d("dbg_dummy", n, d1, 4, d3);
+    auto dd = d; // a static is not captured by the device lambda
+    HashType dacc;
+    Kokkos::parallel_reduce(
+      MDRangePolicy<ExecSpace, 4>({0, lo1, 0, 0}, {n, hi1, 4, d3}),
+      KOKKOS_LAMBDA(int i0, int i1, int i2, int i3, HashType& a) {
+        Homme::hash(dd(i0,i1,i2,i3), a);
+      }, HashReducer<>(dacc));
+    (void)dacc;
+  }
 }
 
 } // Homme

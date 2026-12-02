@@ -111,10 +111,12 @@ jobs:
             for lf in $(ls -tr run/e3sm.log.* 2>/dev/null); do echo "   LOG $lf"; zcat -f "$lf" | grep -aE "DBGICE|DBGSTR|DBGCLK|DBGCICE" | head -40 | sed 's/^/   DBG: /'; done
             if [ -n "$log" ]; then zcat -f "$log" | grep -a "dbgcuda>" | sort | uniq -c | sed 's/^/   CUDA: /' | head -12; fi
           }
-          run_variant base_nodrop      DBG_CLK=0 DBG_SCALAR_DROP=0
-          run_variant drop5_rank4      DBG_CLK=0 DBG_SCALAR_DROP=1
-          run_variant drop6_rank5      DBG_CLK=0 DBG_SCALAR_DROP=2
-          run_variant drop_both        DBG_CLK=0 DBG_SCALAR_DROP=3
+          run_variant control_nodummy
+          run_variant dummyA_orig_shape  DBG_DUMMY=A
+          run_variant dummyB_norank1_sing DBG_DUMMY=B
+          run_variant dummyC_inner72     DBG_DUMMY=C
+          run_variant dummyD_sing_inner72 DBG_DUMMY=D
+          run_variant dummyE_dim1_3      DBG_DUMMY=E
           exit 0
       - name: Print TestStatus.log
         if: ${{ always() && steps.run-tests.outcome == 'failure' }}
