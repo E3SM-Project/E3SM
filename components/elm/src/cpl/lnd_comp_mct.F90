@@ -331,7 +331,7 @@ contains
 
     call lnd_domain_mct( bounds, lsz, gsMap_lnd, dom_l )
 
-    call lnd_bounds_init( bounds, mpicom_lnd )
+    call lnd_bounds_init( bounds, mpicom_lnd, atm_present )
 #ifdef HAVE_MOAB
     if (iac_present) then
       call endrun(msg=sub//'ERROR: EHC not supported with MOAB yet: '//errMsg(__FILE__, __LINE__))
@@ -796,11 +796,13 @@ contains
 
   !====================================================================================
 
-  subroutine lnd_bounds_init( bounds, mpicom_lnd )
+  subroutine lnd_bounds_init( bounds, mpicom_lnd, atm_present )
     !
     ! !DESCRIPTION:
     ! Set up the bounds checks on the fields elm receives from and sends to
-    ! the coupler (limits in share/field_limits.yaml)
+    ! the coupler (limits in share/field_limits.yaml). The import check is
+    ! skipped when the atmospheric forcing does not come from the coupler
+    ! (CPL_BYPASS, or no atmosphere): the atm fields in x2l are then unset.
     !
     ! !USES:
     use shr_bounds_mod , only : shr_bounds_init
@@ -808,24 +810,38 @@ contains
     use seq_flds_mod   , only : bounds_check_component_fields
     use domainMod      , only : ldomain
     use elm_varctl     , only : iulog
+    use spmdMod        , only : masterproc
     !
     ! !ARGUMENTS:
-    type(bounds_type) , intent(in) :: bounds     ! bounds
-    integer           , intent(in) :: mpicom_lnd ! MPI communicator for the elm land model
+    type(bounds_type) , intent(in) :: bounds      ! bounds
+    integer           , intent(in) :: mpicom_lnd  ! MPI communicator for the elm land model
+    logical           , intent(in) :: atm_present ! atmosphere model present
     !
     ! !LOCAL VARIABLES:
     integer  :: gindex(bounds%begg:bounds%endg) ! global index of each local grid cell
     integer  :: g
+    logical  :: check_import                    ! atm forcing comes through x2l
     !---------------------------------------------------------------------------
 
     if (trim(bounds_check_component_fields) == 'off') return
 
+#ifdef CPL_BYPASS
+    check_import = .false.
+#else
+    check_import = atm_present
+#endif
+
     do g = bounds%begg, bounds%endg
        gindex(g) = ldecomp%gdc2glo(g)
     end do
-    call shr_bounds_init(bnd_x2l, 'lnd', 'import', seq_flds_x2l_fields, gindex, &
-         ldomain%latc(bounds%begg:bounds%endg), ldomain%lonc(bounds%begg:bounds%endg), &
-         mpicom_lnd, iulog)
+    if (check_import) then
+       call shr_bounds_init(bnd_x2l, 'lnd', 'import', seq_flds_x2l_fields, gindex, &
+            ldomain%latc(bounds%begg:bounds%endg), ldomain%lonc(bounds%begg:bounds%endg), &
+            mpicom_lnd, iulog)
+    else if (masterproc) then
+       write(iulog,'(a)') 'lnd_bounds_init: import bounds check skipped, '// &
+            'atmospheric forcing does not come from the coupler (CPL_BYPASS or no atm)'
+    end if
     call shr_bounds_init(bnd_l2x, 'lnd', 'export', seq_flds_l2x_fields, gindex, &
          ldomain%latc(bounds%begg:bounds%endg), ldomain%lonc(bounds%begg:bounds%endg), &
          mpicom_lnd, iulog)
@@ -850,6 +866,7 @@ contains
     !---------------------------------------------------------------------------
 
     if (trim(bounds_check_component_fields) == 'off') return
+    if (.not. bnd%initialized) return  ! check skipped in lnd_bounds_init
 
     call t_startf('lc_bounds_check')
     call shr_bounds_check(bnd, values, field_major=.true., &
