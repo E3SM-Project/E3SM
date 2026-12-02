@@ -252,27 +252,31 @@ field_limits:
     'PFioi_swpen_ifrac_*': {component: ice, units: W m-2, owner: ice, status: unreviewed}  # penetrating shortwave times ice fraction per thickness category
 
     # ocn
-    So_t:           {component: ocn, units: K, min: 0.0, min_inclusive: false, owner: ocn}
+    So_t:           {component: ocn, units: K, min: 270.15, max: 313.15, owner: ocn}
     So_frac_h2oocn: {component: ocn, units: '-', min: 0.0, max: 1.0, owner: ocn}
+    Faoo_h2otemp: {component: ocn, units: W m-2, min: -100.0, max: 2000.0, owner: ocn}
+    Fioo_frazil: {component: ocn, units: kg m-2 s-1, min: 0.0, max: 1.0e-1, owner: ocn}
+    Foxo_q_li: {component: ocn, units: W m-2, min: 0.0, max: 2000.0, owner: ocn}
+    Foxo_frazil_li: {component: ocn, units: kg m-2 s-1, min: 0.0, max: 1.0e-1, owner: ocn}
+    Foxo_ismw: {component: ocn, units: kg m-2 s-1, min: -1.0e-3, max: 1.0e-3, owner: ocn}
+    Foxo_ismh: {component: ocn, units: W m-2, min: -1000.0, max: 1000.0, owner: ocn}
+    Foxo_rrofi: {component: ocn, units: kg m-2 s-1, min: 0.0, max: 1.0e-1, owner: ocn}
+    Foxo_rrofih: {component: ocn, units: W m-2, min: 0.0, max: 1000.0, owner: ocn}
+    So_s: {component: ocn, units: g kg-1, min: -1.0e-10, max: 50.0, owner: ocn}
+    So_u: {component: ocn, units: m s-1, min: -20.0, max: 20.0, owner: ocn}
+    So_v: {component: ocn, units: m s-1, min: -20.0, max: 20.0, owner: ocn}
+    So_dhdx: {component: ocn, units: m m-1, min: -1.0e-3, max: 1.0e-3, owner: ocn}
+    So_dhdy: {component: ocn, units: m m-1, min: -1.0e-3, max: 1.0e-3, owner: ocn}
+    So_ssh: {component: ocn, units: m, min: -2200.0, max: 30.0, owner: ocn}  # min allows ice-shelf cavities
+    So_blt: {component: ocn, units: C, min: -3.0, max: 40.0, owner: ocn}
+    So_bls: {component: ocn, units: psu, min: -1.0e-10, max: 50.0, owner: ocn}
+    So_htv: {component: ocn, units: m/s, min: 0.0, max: 1.0e-2, owner: ocn}
+    So_stv: {component: ocn, units: m/s, min: 0.0, max: 1.0e-2, owner: ocn}
 
     # ocn: not yet reviewed
-    Faoo_h2otemp: {component: ocn, units: W m-2, owner: ocn, status: unreviewed}
-    Fioo_q: {component: ocn, units: W m-2, owner: ocn, status: unreviewed}
-    Fioo_frazil: {component: ocn, units: kg m-2 s-1, owner: ocn, status: unreviewed}
-    Foxo_q_li: {component: ocn, units: W m-2, owner: ocn, status: unreviewed}
-    Foxo_frazil_li: {component: ocn, units: kg m-2 s-1, owner: ocn, status: unreviewed}
-    Foxo_ismw: {component: ocn, units: kg m-2 s-1, owner: ocn, status: unreviewed}
-    Foxo_ismh: {component: ocn, units: W m-2, owner: ocn, status: unreviewed}
+    Fioo_q: {component: ocn, units: W m-2, owner: ocn, status: unreviewed}  # proposed [-2.0e5, 2.0e3]; min seen -1.7e5 (v3.3 SORRM), -1.1e6 (v3.LR); under review
     Foxo_rrofl: {component: ocn, units: kg m-2 s-1, owner: ocn, status: unreviewed}
-    Foxo_rrofi: {component: ocn, units: kg m-2 s-1, owner: ocn, status: unreviewed}
-    Foxo_rrofih: {component: ocn, units: W m-2, owner: ocn, status: unreviewed}
-    So_s: {component: ocn, units: g kg-1, owner: ocn, status: unreviewed}
-    So_u: {component: ocn, units: m s-1, owner: ocn, status: unreviewed}
-    So_v: {component: ocn, units: m s-1, owner: ocn, status: unreviewed}
-    So_dhdx: {component: ocn, units: m m-1, owner: ocn, status: unreviewed}
-    So_ssh: {component: ocn, units: m, owner: ocn, status: unreviewed}
-    So_dhdy: {component: ocn, units: m m-1, owner: ocn, status: unreviewed}
-    So_bldepth: {component: ocn, units: m, owner: ocn, status: unreviewed}
+    So_bldepth: {component: ocn, units: m, owner: ocn, status: unreviewed}  # proposed [-1.0e-10, 50.0]; used only by the wave model, under review
     So_fswpen: {component: ocn, units: '1', owner: ocn, status: unreviewed}
     So_algae1: {component: ocn, units: mmol C m-3, owner: ocn, status: unreviewed}
     So_algae2: {component: ocn, units: mmol C m-3, owner: ocn, status: unreviewed}
@@ -298,11 +302,7 @@ field_limits:
     So_zaer4: {component: ocn, units: kg m-3, owner: ocn, status: unreviewed}
     So_zaer5: {component: ocn, units: kg m-3, owner: ocn, status: unreviewed}
     So_zaer6: {component: ocn, units: kg m-3, owner: ocn, status: unreviewed}
-    So_blt: {component: ocn, units: C, owner: ocn, status: unreviewed}
-    So_bls: {component: ocn, units: psu, owner: ocn, status: unreviewed}
-    So_htv: {component: ocn, units: m/s, owner: ocn, status: unreviewed}
-    So_stv: {component: ocn, units: m/s, owner: ocn, status: unreviewed}
-    So_rhoeff: {component: ocn, units: Pa, owner: ocn, status: unreviewed}
+    So_rhoeff: {component: ocn, units: Pa, owner: ocn, status: unreviewed}  # being deprecated; remove this entry with the field
     Faoo_fco2_ocn: {component: ocn, units: moles m-2 s-1, owner: ocn, status: unreviewed}
     Faoo_fdms_ocn: {component: ocn, units: moles m-2 s-1, owner: ocn, status: unreviewed}
     So_roce_16O: {component: ocn, units: '', owner: ocn, status: unreviewed}
