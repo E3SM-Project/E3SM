@@ -262,7 +262,7 @@ field_limits:
     Foxo_ismh: {component: ocn, units: W m-2, min: -1000.0, max: 1000.0, owner: ocn}
     Foxo_rrofi: {component: ocn, units: kg m-2 s-1, min: 0.0, max: 1.0e-1, owner: ocn}
     Foxo_rrofih: {component: ocn, units: W m-2, min: 0.0, max: 1000.0, owner: ocn}
-    So_s: {component: ocn, units: g kg-1, min: -1.0e-10, max: 50.0, owner: ocn}
+    So_s: {component: ocn, units: g kg-1, min: -1.0e-10, max: 60.0, owner: ocn}
     So_u: {component: ocn, units: m s-1, min: -20.0, max: 20.0, owner: ocn}
     So_v: {component: ocn, units: m s-1, min: -20.0, max: 20.0, owner: ocn}
     So_dhdx: {component: ocn, units: m m-1, min: -1.0e-3, max: 1.0e-3, owner: ocn}
