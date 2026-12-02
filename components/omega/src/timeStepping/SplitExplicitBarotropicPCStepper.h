@@ -36,6 +36,10 @@ class SplitExplicitBarotropicPCStepper {
    ) const;
 
  private:
+   void transferDepthMeanSpecificVolume(
+       const Array1DReal &DepthMeanSpecificVolume ///< [in] source array
+   ) const;
+
    const AuxiliaryState *AuxState      = nullptr;
    SplitExplicitScratch *Scratch       = nullptr;
    const SplitExplicitConfig *SEConfig = nullptr;

@@ -187,14 +187,14 @@ void SplitExplicitInit::allocateScratch(SplitExplicitScratch &Scratch,
        Array1DReal("BarotropicFlux" + Name, BarotropicDecomp->NEdgesSize);
    Scratch.BaroclinicPseudoThicknessEdge = Array1DReal(
        "BaroclinicPseudoThicknessEdge" + Name, BarotropicDecomp->NEdgesSize);
-   Scratch.DepthMeanSpecificVolume = Array1DReal(
-       "DepthMeanSpecificVolume" + Name, BarotropicDecomp->NCellsSize);
    Scratch.IterVelocityTend = Array2DReal(
        "IterVelocityTend" + Name, DefDecomp->NEdgesSize, VCoord->NVertLayers);
    Scratch.TransportVelocityAdd =
        Array2DReal("TransportVelocityAdd" + Name, DefDecomp->NEdgesSize,
                    VCoord->NVertLayers);
    if (DefDecomp != BarotropicDecomp) {
+      Scratch.DepthMeanSpecificVolume = Array1DReal(
+          "DepthMeanSpecificVolume" + Name, BarotropicDecomp->NCellsSize);
       Scratch.AreaCell =
           Array1DReal("AreaCell" + Name, BarotropicDecomp->NCellsSize);
       Scratch.EdgeSignOnCell =

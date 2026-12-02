@@ -43,6 +43,22 @@ KOKKOS_INLINE_FUNCTION Real deltaBtrPressureEdge(Real Delta0, Real Delta1,
 } // anonymous namespace
 
 //------------------------------------------------------------------------------
+void SplitExplicitBarotropicPCStepper::transferDepthMeanSpecificVolume(
+    const Array1DReal &DepthMeanSpecificVolume) const {
+
+   if (BarotropicDecomp == Decomp::getDefault()) {
+      Scratch->DepthMeanSpecificVolume = DepthMeanSpecificVolume;
+      return;
+   }
+
+   const auto OwnedCellRange = std::make_pair(0, BarotropicDecomp->NCellsOwned);
+   deepCopy(Kokkos::subview(Scratch->DepthMeanSpecificVolume, OwnedCellRange),
+            Kokkos::subview(DepthMeanSpecificVolume, OwnedCellRange));
+   BarotropicHalo->exchangeFullArrayHalo(Scratch->DepthMeanSpecificVolume,
+                                         OnCell);
+}
+
+//------------------------------------------------------------------------------
 void SplitExplicitBarotropicPCStepper::init(const AuxiliaryState *InAuxState,
                                             SplitExplicitScratch *InScratch,
                                             const SplitExplicitConfig *InConfig,
@@ -153,12 +169,8 @@ void SplitExplicitBarotropicPCStepper::doBarotropicVelocityUpdate(
    deepCopy(NormalBtrVelNext, NormalBtrVelSubcycleCur);
    deepCopy(BtrFlux, 0._Real);
 
-   // Intitialize DepthMeanSpecVol
+   transferDepthMeanSpecificVolume(EqState->DepthMeanSpecificVolume);
    OMEGA_SCOPE(DepthMeanSpecVol, Scratch->DepthMeanSpecificVolume);
-   const auto OwnedCellRange = std::make_pair(0, BarotropicDecomp->NCellsOwned);
-   deepCopy(Kokkos::subview(DepthMeanSpecVol, OwnedCellRange),
-            Kokkos::subview(EqState->DepthMeanSpecificVolume, OwnedCellRange));
-   BarotropicHalo->exchangeFullArrayHalo(DepthMeanSpecVol, OnCell);
 
    // Compute the baroclinic pseudo thickness on edges
    parallelForOuter(
