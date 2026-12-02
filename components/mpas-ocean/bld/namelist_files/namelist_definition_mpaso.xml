@@ -1410,6 +1410,30 @@ Valid values: Any positive real number
 Default: Defined in namelist_defaults.xml
 </entry>
 
+<entry id="config_use_atmospheric_forcing_ramp" type="logical"
+	category="forcing" group="forcing">
+If true, smoothly ramp atmospheric forcing fields from reference values toward coupler values.
+
+Valid values: .true. or .false.
+Default: Defined in namelist_defaults.xml
+</entry>
+
+<entry id="config_atmospheric_forcing_ramp" type="real"
+	category="forcing" group="forcing">
+Number of days to ramp up forcing.
+
+Valid values: Any positive real number
+Default: Defined in namelist_defaults.xml
+</entry>
+
+<entry id="config_atmospheric_forcing_ramp_delay" type="real"
+	category="forcing" group="forcing">
+Number of days to delay ramp forcing.
+
+Valid values: Any positive real number
+Default: Defined in namelist_defaults.xml
+</entry>
+
 
 <!-- precip_scaling -->
 
@@ -1509,6 +1533,14 @@ Default: Defined in namelist_defaults.xml
 If and how MPAS-Ocean sends thermal forcing to GLC (MALI) in E3SM.  This is used for ocean coupling with a melt parameterization for grounded marine ice-cliffs in MALI.  This is primarily relevant to the Greenland Ice Sheet, but also relevant to the Antarctic Ice Sheet. 'none' means no coupling of thermal forcing. '3d' means thermal forcing is passed at multiple z-levels.
 
 Valid values: 'off', '3d'
+Default: Defined in namelist_defaults.xml
+</entry>
+
+<entry id="config_use_sea_ice_coupling" type="logical"
+	category="coupling" group="coupling">
+Flag for sea ice coupling. Controls allocation of sea ice coupling arrays. Set to .false. when using stub sea ice (SICE).
+
+Valid values: .true. or .false.
 Default: Defined in namelist_defaults.xml
 </entry>
 
@@ -2283,6 +2315,97 @@ Default: Defined in namelist_defaults.xml
 Vegetation drag coefficient
 
 Valid values: O(1)
+Default: Defined in namelist_defaults.xml
+</entry>
+
+
+<!-- wetting_drying -->
+
+<entry id="config_use_wetting_drying" type="logical"
+	category="wetting_drying" group="wetting_drying">
+If true, use wetting and drying algorithm to allow for dry cells to config_drying_min_cell_height.
+
+Valid values: .true. or .false.
+Default: Defined in namelist_defaults.xml
+</entry>
+
+<entry id="config_prevent_drying" type="logical"
+	category="wetting_drying" group="wetting_drying">
+If true, prevent cells from drying past config_drying_min_cell_height.
+
+Valid values: .true. or .false.
+Default: Defined in namelist_defaults.xml
+</entry>
+
+<entry id="config_drying_min_cell_height" type="real"
+	category="wetting_drying" group="wetting_drying">
+Minimum allowable cell height under drying. Cell to be kept wet to at least this thickness. When ramp is applied this is the min edge height.
+
+Valid values: Any positive real, typically 1.0e-3
+Default: Defined in namelist_defaults.xml
+</entry>
+
+<entry id="config_zero_drying_velocity" type="logical"
+	category="wetting_drying" group="wetting_drying">
+If true, zero out velocity that is contributing to drying for a cell that is drying. This option can be used to estimate acceptable minimum thicknesses for a run.
+
+Valid values: .true. or .false.
+Default: Defined in namelist_defaults.xml
+</entry>
+
+<entry id="config_zero_drying_velocity_ramp" type="logical"
+	category="wetting_drying" group="wetting_drying">
+If true, ramp velocities and tendencies to zero rather than applying a simple on/off switch.
+
+Valid values: .true. or .false.
+Default: Defined in namelist_defaults.xml
+</entry>
+
+<entry id="config_zero_drying_velocity_ramp_hmin" type="real"
+	category="wetting_drying" group="wetting_drying">
+Minimum layer thickness at which velocities and tendencies are ramped toward zero. Recommended value equal to config_drying_min_cell_height.
+
+Valid values: Any positive real
+Default: Defined in namelist_defaults.xml
+</entry>
+
+<entry id="config_zero_drying_velocity_ramp_hmax" type="real"
+	category="wetting_drying" group="wetting_drying">
+Maximum layer thickness at which velocities and tendencies are ramped toward zero. Recommended value between 2x and 10x config_drying_min_cell_height.
+
+Valid values: Any positive real
+Default: Defined in namelist_defaults.xml
+</entry>
+
+<entry id="config_verify_not_dry" type="logical"
+	category="wetting_drying" group="wetting_drying">
+If true, verify that cells are at least config_drying_min_cell_height thick.
+
+Valid values: .true. or .false.
+Default: Defined in namelist_defaults.xml
+</entry>
+
+<entry id="config_drying_safety_height" type="real"
+	category="wetting_drying" group="wetting_drying">
+Safety factor on minimum cell height to ensure the minimum height is not violated due to round-off.
+
+Valid values: Real value greater than or equal to 0.
+Default: Defined in namelist_defaults.xml
+</entry>
+
+<entry id="config_use_subgrid_wetting_drying" type="logical"
+	category="wetting_drying" group="wetting_drying">
+If true, use subgrid wetting and drying algorithm.
+
+Valid values: .true. or .false.
+Default: Defined in namelist_defaults.xml
+</entry>
+
+<entry id="config_use_ssh_gradient_wetting_drying" type="logical"
+	category="wetting_drying" group="wetting_drying">
+If true, take into account the ssh gradient across previously flux-limited edges in the wetting and drying algorithm.
+
+Valid values: .true. or .false.
 Default: Defined in namelist_defaults.xml
 </entry>
 

@@ -118,6 +118,8 @@ contains
 
       real (kind=RKIND), dimension(:), pointer :: ssh
 
+      real (kind=RKIND), dimension(:), pointer :: sshResting
+
       real (kind=RKIND), dimension(:,:,:), pointer :: activeTracers
 
       type (mpas_pool_iterator_type) :: groupItr
@@ -144,6 +146,7 @@ contains
       call mpas_pool_get_array(forcingPool, 'seaIcePressure', seaIcePressure)
       call mpas_pool_get_array(forcingPool, 'atmosphericPressure', atmosphericPressure)
       call mpas_pool_get_array(forcingPool, 'frazilSurfacePressure', frazilSurfacePressure)
+      call mpas_pool_get_array(forcingPool, 'sshResting', sshResting)
 
       call mpas_pool_get_array(tracersPool, 'activeTracers', activeTracers, 1)
 
@@ -210,6 +213,15 @@ contains
       endif
       !$acc exit data delete(layerThickness, normalVelocity)
 #endif
+
+      ! Set the SAL/tidal-potential reference ssh from the diagnosed initial
+      ! ssh, so it is consistent with layerThickness (including the subgrid
+      ! wetting-and-drying lookup) rather than relying on ssh from the input file
+      if (.not. config_do_restart) then
+         if (associated(sshResting)) then
+            sshResting(:) = ssh(:)
+         end if
+      end if
 
       layerThickness(:, nCells+1) = 0.0_RKIND
 

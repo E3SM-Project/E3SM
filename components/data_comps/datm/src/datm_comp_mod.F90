@@ -1217,6 +1217,22 @@ CONTAINS
 
        enddo
 
+    case('CFSv2','CFSR')
+       if (firstcall) then
+          if (sprec < 1) then
+             write(logunit,F00) 'ERROR: prec must be in streams for CFSv2/CFSR'
+             call shr_sys_abort(trim(subname)//'ERROR: prec must be in streams for CFSv2/CFSR')
+          endif
+       endif
+       lsize = mct_avect_lsize(a2x)
+       do n = 1,lsize
+          a2x%rAttr(kz,n)    = 10.0_R8                ! 10m reference height
+          a2x%rAttr(krl,n)   = avstrm%rAttr(sprec,n)  ! all precip as large-scale rain
+          a2x%rAttr(krc,n)   = 0.0_R8                 ! no convective rain
+          a2x%rAttr(ksc,n)   = 0.0_R8                 ! no convective snow
+          a2x%rAttr(ksl,n)   = 0.0_R8                 ! no large-scale snow
+       end do
+
     end select
 
     call t_stopf('datm_datamode')

@@ -818,6 +818,18 @@
 					description="Prescribed subglacial runoff salinity value, applied when config_use_sgr_opt_salt_prescribed = .true."
 					possible_values="Any positive real number"
 		/>
+		<nml_option name="config_use_atmospheric_forcing_ramp" type="logical" default_value=".false."
+					description="If true, smoothly ramp atmospheric forcing fields from reference values toward coupler values."
+					possible_values=".true. or .false."
+		/>
+		<nml_option name="config_atmospheric_forcing_ramp" type="real" default_value="10.0" units="days"
+					description="Number of days to ramp up forcing"
+					possible_values="Any positive real number"
+		/>
+		<nml_option name="config_atmospheric_forcing_ramp_delay" type="real" default_value="0.0" units="days"
+					description="Number of days to delay ramp forcing"
+					possible_values="Any positive real number"
+		/>
 	</nml_record>
 	<nml_record name="precip_scaling" mode="init;forward">
 		<nml_option name="config_use_precip_scaling" type="logical" default_value=".false."
@@ -931,6 +943,10 @@
 		<nml_option name="config_glc_thermal_forcing_coupling_mode" type="character" default_value="off"
 					description="If and how MPAS-Ocean sends thermal forcing to GLC (MALI) in E3SM.  This is used for ocean coupling with a melt parameterization for grounded marine ice-cliffs in MALI.  This is primarily relevant to the Greenland Ice Sheet, but also relevant to the Antarctic Ice Sheet. 'none' means no coupling of thermal forcing. '3d' means thermal forcing is passed at multiple z-levels."
 					possible_values="'off', '3d'"
+		/>
+		<nml_option name="config_use_sea_ice_coupling" type="logical" default_value=".true."
+					description="Flag for sea ice coupling. Controls allocation of sea ice coupling arrays. Set to .false. when using stub sea ice (SICE)."
+					possible_values=".true. or .false."
 		/>
 	</nml_record>
 	<nml_record name="shortwaveRadiation" mode="init;forward">
@@ -1967,6 +1983,7 @@
 		<package name="landIceFluxesPKG" description="This package includes varibles required for land ice thickness, momentum and tracer fluxes."/>
 		<package name="dataSubglacialRunoffFluxPKG" description="This package includes variables required for prescribed subglacial runoff flux at the grounding line into the ocean."/>
 		<package name="landIceCouplingPKG" description="This package includes varibles required for land ice coupling but not land ice fluxes in standalone mode."/>
+		<package name="seaIceCouplingPKG" description="This package includes variables required for sea ice coupling."/>
 		<package name="landIceThermalForcing3DPKG" description="This package includes varibles required for passing a 3D thermal forcing field interpolated to z-levels to glc."/>
 		<package name="dataLandIceFluxesPKG" description="This package includes varibles related to prescribed freshwater and heat fluxes from land ice."/>
 		<package name="frazilIce" description="This package includes variables required for frazil ice formation."/>
@@ -2321,6 +2338,7 @@
 			<var name="gotmDissTopOfCell"/>
 			<var name="gotmLengthTopOfCell"/>
 			<var name="pgf_sal"/>
+			<var name="sshResting" packages="tidalPotentialForcingPKG"/>
 	 		<var name="nAccumulatedRemovedIceRunoff" packages="scaledDISMFPKG"/>
 			<var name="avgRemovedIceRunoff" packages="scaledDISMFPKG"/>
 			<var name="totalRemovedIceRunoffHistory" packages="scaledDISMFPKG"/>
@@ -4064,6 +4082,7 @@
 			 ********************************************************************* -->
 		<var name="seaIcePressure" type="real" dimensions="nCells Time" units="Pa"
 			 description="Pressure at the sea surface due to sea ice."
+			 packages="seaIceCouplingPKG"
 		/>
 		<var name="atmosphericPressure" type="real" dimensions="nCells Time" units="Pa"
 			 description="Pressure at the sea surface due to the atmosphere."
@@ -4147,9 +4166,11 @@
 		/>
 		<var name="seaIceFreshWaterFlux" type="real" dimensions="nCells Time" units="kg m^-2 s^-1"
 			 description="Fresh water flux from sea ice at cell centers from coupler. Positive into the ocean."
+			 packages="seaIceCouplingPKG"
 		/>
 		<var name="icebergFreshWaterFlux" type="real" dimensions="nCells Time" units="kg m^-2 s^-1"
 			 description="Fresh water flux from iceberg melt at cell centers from coupler. Positive into the ocean."
+			 packages="seaIceCouplingPKG"
 		/>
 		<var name="riverRunoffFlux" type="real" dimensions="nCells Time" units="kg m^-2 s^-1"
 			 description="Fresh water flux from river runoff at cell centers from coupler. Positive into the ocean."
@@ -4243,6 +4264,7 @@
 		<!-- Misc. coupling fields -->
 		<var name="iceFraction" type="real" dimensions="nCells Time" units="fractional"
 			 description="Fraction of sea ice coverage at cell centers from coupler. Positive into the ocean."
+			 packages="seaIceCouplingPKG"
 		/>
 		<var name="windSpeed10m" type="real" dimensions="nCells Time" units="m s^-1"
 			 description="Wind speed at 10 meter."
@@ -4588,6 +4610,10 @@
 		/>
 		<var name="coastalSmoothingFactor" type="real" dimensions="nCells" units="1"
 			 description="Multiplication factors to smooth ssh at coastlines for SAL caculation"
+			 packages="tidalPotentialForcingPKG"
+		/>
+		<var name="sshResting" type="real" dimensions="nCells" units="m"
+			 description="Sea surface height from initial conditions, used as a static reference for tidal potential forcing."
 			 packages="tidalPotentialForcingPKG"
 		/>
 		<var name="forcingTimeIncrement" type="real" dimensions="" units="s"
