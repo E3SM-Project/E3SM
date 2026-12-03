@@ -50,7 +50,7 @@ contains
     call qsort(a_ptr, c_s, r_s*c_sizeof(c_int), cmp_ints)
   end subroutine sortints_impl
 
-  function cmp_ints(a, b) result(o) bind(c, name='')
+  function cmp_ints(a, b) result(o) bind(c)
     use iso_c_binding, only: c_int
 
     integer (kind=c_int), intent(in) :: a, b
