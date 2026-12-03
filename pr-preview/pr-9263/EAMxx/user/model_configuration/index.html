@@ -5769,24 +5769,25 @@ I/O interface of EAMxx. There are two types of diagnostic outputs:</p>
 <ul>
 <li>These are hyperslices of an existing field or of another diagnostic output.</li>
 <li>These are requested as <a href="../diags/expressions/">expressions</a>, which must be
-  named with <code>:=</code> when written, e.g. <code>T_500 := T_mid.interp(p=500,units='hPa')</code>.
+  named with <code>:=</code> when written, e.g. <code>T_500 := T_mid.interp(p_mid=500,units='hPa')</code>.
   Given a field <code>X</code>, the available options are:<ul>
 <li><code>X.isel(lev=N)</code>: slice the field <code>X</code> at the <code>N</code>-th vertical level index.<ul>
 <li>Recall that in EAMxx <code>N = 0</code> corresponds to the model top,
   and <code>N = -1</code> to the model bottom.</li>
 </ul>
 </li>
-<li><code>X.interp(p=Y,units='U')</code>:
+<li><code>X.interp(p_mid=Y,units='U')</code>:
   interpolates the field <code>X</code> at a vertical position specified by the
   given pressure <code>Y</code>.<ul>
 <li>Available units are <code>mb</code> (millibar), <code>Pa</code> (default), and <code>hPa</code>.</li>
 </ul>
 </li>
-<li><code>X.interp(z=Y)</code> and <code>X.interp(height=Y)</code>:
+<li><code>X.interp(z_mid=Y)</code> and <code>X.interp(height_mid=Y)</code>:
   interpolate the field <code>X</code> at a vertical height of <code>Y</code> meters above
-  the sea level (<code>z</code>) or above the surface (<code>height</code>).</li>
-<li>The vertical layer is not part of the request: the midpoints
-  are used if <code>X</code> is defined on them, and the interfaces otherwise.</li>
+  the sea level (<code>z_mid</code>) or above the surface (<code>height_mid</code>).</li>
+<li>The coordinate is a field the model provides, and it must be on the layout of
+  <code>X</code>: <code>p_mid</code>, <code>z_mid</code> and <code>height_mid</code> for a field on the midpoints, and
+  <code>p_int</code>, <code>z_int</code> and <code>height_int</code> for a field on the interfaces.</li>
 </ul>
 </li>
 </ul>

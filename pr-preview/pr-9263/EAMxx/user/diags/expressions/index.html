@@ -5261,15 +5261,19 @@ is an honest analogue.</p>
 <td><code>X</code> at the lowest level</td>
 </tr>
 <tr>
-<td><code>X.interp(p=500, units='hPa')</code></td>
-<td><code>X</code> interpolated to 500 hPa</td>
+<td><code>X.interp(p_mid=500, units='hPa')</code></td>
+<td>midpoint field <code>X</code> interpolated to 500 hPa</td>
 </tr>
 <tr>
-<td><code>X.interp(height=10)</code></td>
+<td><code>Xi.interp(p_int=500, units='hPa')</code></td>
+<td>interface field <code>Xi</code> interpolated to 500 hPa</td>
+</tr>
+<tr>
+<td><code>X.interp(height_mid=10)</code></td>
 <td><code>X</code> interpolated to 10 m above the surface</td>
 </tr>
 <tr>
-<td><code>X.interp(z=1000)</code></td>
+<td><code>X.interp(z_mid=1000)</code></td>
 <td><code>X</code> interpolated to 1000 m above sea level</td>
 </tr>
 <tr>
@@ -5359,23 +5363,25 @@ is an honest analogue.</p>
 <li><code>isel</code> indexes levels the way xarray does: <code>lev=0</code> is the model top and
   <code>lev=-1</code> the bottom. Other negative indices are rejected, since they cannot
   be resolved without knowing the level count.</li>
-<li><code>interp</code> takes exactly one of <code>p</code> (the pressure), <code>z</code> (the height above sea level) or
-  <code>height</code> (the height above the surface). The vertical layer is not part of the request:
-  the midpoint coordinate (<code>p_mid</code>, <code>z_mid</code> or <code>height_mid</code>) is used if the field is
-  defined on midpoints, and the interface one otherwise. <code>units</code> defaults to <code>Pa</code> for
-  <code>p</code>, and to <code>m</code> for the heights.</li>
+<li><code>interp</code> takes exactly one coordinate, named after the field that holds it: <code>p_mid</code> or
+  <code>p_int</code> (the pressure), <code>z_mid</code> or <code>z_int</code> (the height above sea level), or <code>height_mid</code>
+  or <code>height_int</code> (the height above the surface). These are the fields the model provides,
+  which can also be written to the output. The coordinate must be on the layout of the field
+  that is interpolated: <code>_mid</code> for a field on the midpoints, and <code>_int</code> for one on the
+  interfaces; anything else is an error. <code>units</code> defaults to <code>Pa</code> for the pressure, and to
+  <code>m</code> for the heights.</li>
 <li><strong>A target outside a column's data range is filled with the missing-value
-  marker, except near the surface with <code>height</code>.</strong> <code>interp(p=..)</code>
+  marker, except near the surface with <code>height_mid</code>/<code>height_int</code>.</strong> <code>interp(p_mid=..)</code>
   fills at either end: there is no meaningful way to extrapolate past the model
-  top or below the surface in pressure space. <code>interp(z=..)</code>
+  top or below the surface in pressure space. <code>interp(z_mid=..)</code>
   does the same at both ends, since a target elevation can legitimately sit
   below a mountain's surface, where the quantity is not defined. But
-  <code>interp(height=..)</code> is expected to always be well formed
-  close to the ground -- <code>wind_speed.interp(height=2)</code> should mean something
+  <code>interp(height_mid=..)</code> is expected to always be well formed
+  close to the ground -- <code>wind_speed.interp(height_mid=2)</code> should mean something
   even when the lowest model level sits well above 2m -- so it <em>extrapolates</em>
   using the nearest level instead of filling when the target is below the
   bottom entry. That exception is for the near-surface end only: above the
-  model top, <code>height</code> fills too, exactly like the other two cases.</li>
+  model top, <code>height_mid</code> fills too, exactly like the other two cases.</li>
 <li><strong><code>shift</code> looks BACK in time</strong>, following xarray's sign convention: a positive
   shift moves data forward, so <code>shift(time=1)</code> is the value from the <em>previous</em>
   step. <code>shift(time=-1)</code> would be the value from a step <em>ahead</em>, which a running

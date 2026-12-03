@@ -5204,7 +5204,7 @@ in <code>src/share/diagnostics/abstract_diagnostic.hpp</code>.</p>
 <p>Output streams map a requested name to a diagnostic in <code>create_diagnostic</code>
 (<code>src/share/io/eamxx_io_utils.cpp</code>):</p>
 <ul>
-<li>an expression, such as <code>T_mid.interp(p=500,units='hPa')</code>, is lowered
+<li>an expression, such as <code>T_mid.interp(p_mid=500,units='hPa')</code>, is lowered
   onto one of the diagnostics above (see <code>src/share/io/eamxx_dexpr_diags.cpp</code>);</li>
 <li>a name in the <code>named_variants</code> table selects a class, and possibly a parameter
   (e.g., <code>LiqWaterPath</code> is <code>WaterPath</code> with <code>water_kind=Liq</code>);</li>
