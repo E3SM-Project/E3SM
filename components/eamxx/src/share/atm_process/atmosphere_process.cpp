@@ -14,6 +14,7 @@ namespace py = pybind11;
 
 #include <ekat_assert.hpp>
 
+#include <cmath>
 #include <set>
 #include <stdexcept>
 #include <string>
@@ -171,13 +172,17 @@ void AtmosphereProcess::run (const double dt) {
       ts_sub += dt_sub;
     }
     ts_ref += dt;
-    EKAT_REQUIRE_MSG (ts_sub==ts_ref,
+    // TimeStamp::operator== only compares whole seconds, so also compare the
+    // fractional part, allowing for roundoff only. Snapping drift is O(1ms).
+    const double frac_diff = std::abs(ts_sub.get_sec_fraction()-ts_ref.get_sec_fraction());
+    EKAT_REQUIRE_MSG (ts_sub==ts_ref && frac_diff<1e-6,
         "Error! Unsupported subcycling configuration for " + name() + ".\n"
         "  Accumulating the substeps does not reproduce the full time step,\n"
         "  due to TimeStamp rounding to 1ms. Choose a different number of subcycles.\n"
         "  - dt            : " + std::to_string(dt) + "\n"
         "  - num subcycles : " + std::to_string(m_num_subcycles) + "\n"
-        "  - dt_sub        : " + std::to_string(dt_sub) + "\n");
+        "  - dt_sub        : " + std::to_string(dt_sub) + "\n"
+        "  - frac. sec diff: " + std::to_string(frac_diff) + "\n");
   }
 
   // Init single step tendencies (if any) with current value of output field
