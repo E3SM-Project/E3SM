@@ -86,9 +86,10 @@ saying how to write them.
 | `X.isel(lev=10)` | `X` at level 10 |
 | `X.isel(lev=0)` | `X` at the model top |
 | `X.isel(lev=-1)` | `X` at the lowest level |
-| `X.interp(p_mid=500, units='hPa')` | `X` interpolated to 500 hPa |
-| `X.interp(z_mid=10, reference='surface')` | `X` interpolated to 10 m above the surface |
-| `X.interp(z_mid=1000, reference='sealevel')` | `X` interpolated to 1000 m above sea level |
+| `X.interp(p_mid=500, units='hPa')` | midpoint field `X` interpolated to 500 hPa |
+| `Xi.interp(p_int=500, units='hPa')` | interface field `Xi` interpolated to 500 hPa |
+| `X.interp(height_mid=10)` | `X` interpolated to 10 m above the surface |
+| `X.interp(z_mid=1000)` | `X` interpolated to 1000 m above sea level |
 | `X.mean('col')` | horizontal (area-weighted) mean |
 | `X.mean('lev')` | vertical mean |
 | `X.sum('lev')` | vertical sum |
@@ -115,21 +116,25 @@ Notes:
 - `isel` indexes levels the way xarray does: `lev=0` is the model top and
   `lev=-1` the bottom. Other negative indices are rejected, since they cannot
   be resolved without knowing the level count.
-- `interp` takes exactly one of `p_mid` or `z_mid`, named after the coordinate
-  as in xarray. `units` defaults to `Pa` and `m` respectively; `reference`
-  (`'surface'` or `'sealevel'`, default `'sealevel'`) applies to `z_mid` only.
+- `interp` takes exactly one coordinate, named after the field that holds it: `p_mid` or
+  `p_int` (the pressure), `z_mid` or `z_int` (the height above sea level), or `height_mid`
+  or `height_int` (the height above the surface). These are the fields the model provides,
+  which can also be written to the output. The coordinate must be on the layout of the field
+  that is interpolated: `_mid` for a field on the midpoints, and `_int` for one on the
+  interfaces; anything else is an error. `units` defaults to `Pa` for the pressure, and to
+  `m` for the heights.
 - **A target outside a column's data range is filled with the missing-value
-  marker, except near the surface with `reference='surface'`.** `interp(p_mid=..)`
+  marker, except near the surface with `height_mid`/`height_int`.** `interp(p_mid=..)`
   fills at either end: there is no meaningful way to extrapolate past the model
-  top or below the surface in pressure space. `interp(z_mid=.., reference='sealevel')`
+  top or below the surface in pressure space. `interp(z_mid=..)`
   does the same at both ends, since a target elevation can legitimately sit
   below a mountain's surface, where the quantity is not defined. But
-  `interp(z_mid=.., reference='surface')` is expected to always be well formed
-  close to the ground -- `wind_speed.interp(z_mid=2,reference='surface')` should mean something
+  `interp(height_mid=..)` is expected to always be well formed
+  close to the ground -- `wind_speed.interp(height_mid=2)` should mean something
   even when the lowest model level sits well above 2m -- so it *extrapolates*
   using the nearest level instead of filling when the target is below the
   bottom entry. That exception is for the near-surface end only: above the
-  model top, `reference='surface'` fills too, exactly like the other two cases.
+  model top, `height_mid` fills too, exactly like the other two cases.
 - **`shift` looks BACK in time**, following xarray's sign convention: a positive
   shift moves data forward, so `shift(time=1)` is the value from the *previous*
   step. `shift(time=-1)` would be the value from a step *ahead*, which a running
