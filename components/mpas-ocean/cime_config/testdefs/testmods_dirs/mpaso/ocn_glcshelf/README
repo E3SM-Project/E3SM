@@ -3,5 +3,9 @@ This testdef is used in tests that couple MPAS-Ocean with MALI. It sets
 so that MPAS-Ocean computes ice-shelf melt fluxes itself, and it turns off
 the SSH consistency check with
     config_check_ssh_consistency = .false.
+and it includes only latent heat in the frazil energy with
+    config_include_sensible_heat_frazil = .false.
+because the coupler's budgets count frazil formed under land ice, which
+MPAS-Ocean sends to glc, as latent heat alone.
 
 It also aligns the DATM and DROF forcing years with a 2000-01-01 start date.

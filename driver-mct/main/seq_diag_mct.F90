@@ -1451,7 +1451,8 @@ contains
              ! The enthalpy, at the interface temperature relative to 0 C, that the
              ! ocean applied with the water it melted or froze at the ice-ocean
              ! interface, as the ocean averaged it, so the two sides agree.  Frazil
-             ! leaves the ocean at 0 C, so it carries latent heat alone.
+             ! carries latent heat alone, as it does in the ocean with
+             ! config_include_sensible_heat_frazil = .false.
              if (index_x2g_Foxo_ismf_h /= 0) then
                 hEnthalpy = hEnthalpy - ca_g*x2g_g%rAttr(index_x2g_Foxo_ismf_h,n)
              end if
