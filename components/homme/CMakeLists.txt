@@ -445,6 +445,12 @@ IF (HOMME_USE_KOKKOS)
     include (EkatBuildKokkos)
   endif()
 
+  # E3SM does not support Kokkos being compiled as a cmake language (CUDA/HIP sources are compiled as CXX)
+  if (Kokkos_ENABLE_COMPILE_AS_CMAKE_LANGUAGE OR Kokkos_ENABLE_MULTIPLE_CMAKE_LANGUAGES)
+    message (FATAL_ERROR "Kokkos_ENABLE_COMPILE_AS_CMAKE_LANGUAGE and Kokkos_ENABLE_MULTIPLE_CMAKE_LANGUAGES "
+                         "must be OFF: E3SM only supports Kokkos' default compile mode.")
+  endif()
+
   # Add --fmad=false for BFB and CUDA
   # NOTE: add the flag to the kokkos target, so it is propagated to all targets linking
   #       to kokkos (and only to those, since other targets may use the host compiler).

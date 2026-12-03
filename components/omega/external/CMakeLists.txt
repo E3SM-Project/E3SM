@@ -81,6 +81,12 @@ if (NOT TARGET Kokkos::kokkos)
 	add_library(Kokkos::kokkos ALIAS kokkos)
 endif()
 
+# E3SM does not support Kokkos being compiled as a cmake language (CUDA/HIP sources are compiled as CXX)
+if (Kokkos_ENABLE_COMPILE_AS_CMAKE_LANGUAGE OR Kokkos_ENABLE_MULTIPLE_CMAKE_LANGUAGES)
+  message (FATAL_ERROR "Kokkos_ENABLE_COMPILE_AS_CMAKE_LANGUAGE and Kokkos_ENABLE_MULTIPLE_CMAKE_LANGUAGES "
+                       "must be OFF: E3SM only supports Kokkos' default compile mode.")
+endif()
+
 # Link the case's own Scorpio and GPTL in a coupled build.
 # E3SM has already built both into the case's shared libraries, and
 # components/cmake/modules/FindPIO.cmake wraps them in one interface target,
