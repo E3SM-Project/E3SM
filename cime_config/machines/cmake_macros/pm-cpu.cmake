@@ -1,1 +1,6 @@
-set(KOKKOS_USE_EKAT_MACH_FILE "TRUE")
+# Kokkos settings: zen3 arch, OpenMP backend (Serial is always enabled)
+set(Kokkos_ARCH_ZEN3 ON)
+set(Kokkos_ENABLE_OPENMP ON)
+set(Kokkos_ENABLE_AGGRESSIVE_VECTORIZATION ON)
+set(Kokkos_ENABLE_DEPRECATED_CODE_4 OFF)
+set(Kokkos_ENABLE_EXPLICIT_INSTANTIATION OFF)
