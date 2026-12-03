@@ -43,6 +43,7 @@ module ocn_constants
    real (kind=RKIND), public ::      &
       rho_fw                ,&! density of fresh water (kg/m^3)
       rho_sw                ,&! density of salt water (kg/m^3)
+      rho_sw_floatation     ,&! density of seawater used to determine land ice floatation (kg/m^3)
       cp_sw                 ,&! specific heat salt water (J/kg/K)
       cp_ice                ,&! specific heat fresh ice (J/kg/K)
       vonkar                ,&! von Karman constant
@@ -96,6 +97,7 @@ contains
        T0_Kelvin = real(SHR_CONST_TKFRZ, RKIND)   ! zero point for Celsius
        pi        = real(SHR_CONST_PI, RKIND)      ! pi
        rho_sw    = real(SHR_CONST_RHOSW, RKIND)   ! density of salt water (kg/m^3)
+       rho_sw_floatation = real(SHR_CONST_RHOSW_ICE_SHELF, RKIND) ! kg/m^3
        rho_fw    = real(SHR_CONST_RHOFW, RKIND)   ! density of fresh water (kg/m^3)
        cp_sw     = real(SHR_CONST_CPSW, RKIND)    ! specific heat salt water (J/kg/K)
        cp_ice    = real(SHR_CONST_CPICE, RKIND)   ! specific heat fresh ice (J/kg/K)
