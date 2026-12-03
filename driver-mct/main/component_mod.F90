@@ -1,4 +1,7 @@
 module component_mod
+  use, intrinsic :: iso_c_binding, only: c_int64_t
+  use driver_trace_mod, only: driver_trace_register, driver_trace_begin, driver_trace_end, &
+       driver_trace_init, driver_trace_run, driver_trace_final
 
   !----------------------------------------------------------------------------
   ! share code & libs
@@ -123,6 +126,7 @@ contains
        comp(eci)%suffix             =  seq_comm_suffix(comp(eci)%compid)
        comp(eci)%name               =  seq_comm_name  (comp(eci)%compid)
        comp(eci)%ntype              =  ntype(1:3)
+       call driver_trace_register(comp(eci)%trace, ntype, eci, comp(eci)%compid)
 
        select case(ntype)
        case ('atm','cpl','ocn','wav','glc','ice','rof','lnd','esp')
@@ -217,6 +221,7 @@ contains
     integer :: k1, k2
     integer :: eci
     character(*), parameter :: subname = '(component_init_cc:mct)'
+    integer(c_int64_t) :: trace_token
     character(*), parameter :: F00 = "('"//subname//" : ', 4A )"
     !---------------------------------------------------------------
 
@@ -254,8 +259,10 @@ contains
           end if
 
           call t_startf('comp_init')
+          call driver_trace_begin(comp(eci)%trace, driver_trace_init, trace_token)
           call comp_init( EClock, comp(eci)%cdata_cc, comp(eci)%x2c_cc, comp(eci)%c2x_cc, &
                NLFilename=NLFilename )
+          call driver_trace_end(trace_token)
           call t_stopf('comp_init')
           if(nan_check_component_fields) then
              call t_drvstartf ('check_fields')
@@ -751,6 +758,7 @@ contains
     logical  :: seq_multi_inst    ! a special case of running multiinstances on the same pes.
     integer  :: phase, phasemin, phasemax  ! phase support
     logical  :: firstloop         ! first time around phase loop
+    integer(c_int64_t) :: trace_token
     character(*), parameter :: subname = '(component_run:mct)'
     !---------------------------------------------------------------
 
@@ -810,7 +818,9 @@ contains
              end if
 
              call t_set_prefixf(comp(1)%oneletterid//":")
+             call driver_trace_begin(comp(eci)%trace, driver_trace_run, trace_token, callback_phase=phase)
              call comp_run(EClock, comp(eci)%cdata_cc, comp(eci)%x2c_cc, comp(eci)%c2x_cc)
+             call driver_trace_end(trace_token)
              if(nan_check_component_fields) then
                 call t_drvstartf ('check_fields')
                 call check_fields(comp(eci), eci)
@@ -882,6 +892,7 @@ contains
     integer :: eci
     integer :: num_inst
     character(*), parameter :: subname = '(component_final:mct)'
+    integer(c_int64_t) :: trace_token
     !---------------------------------------------------------------
 
     num_inst = size(comp)
@@ -889,7 +900,9 @@ contains
        if (comp(eci)%iamin_compid) then
           if (drv_threading) call seq_comm_setnthreads(comp(1)%nthreads_compid)
           call t_set_prefixf(comp(1)%oneletterid//"_f:")
+          call driver_trace_begin(comp(eci)%trace, driver_trace_final, trace_token)
           call comp_final(EClock, comp(eci)%cdata_cc, comp(eci)%x2c_cc, comp(eci)%c2x_cc)
+          call driver_trace_end(trace_token)
           call t_unset_prefixf()
           if (drv_threading) call seq_comm_setnthreads(nthreads_GLOID)
        end if

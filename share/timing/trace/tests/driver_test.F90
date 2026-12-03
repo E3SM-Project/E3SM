@@ -1,0 +1,70 @@
+program driver_test
+  use, intrinsic :: iso_c_binding, only: c_int64_t
+  use mpi
+  use perf_mod, only: t_initf, t_finalizef
+  use driver_trace_mod
+  implicit none
+  type(driver_trace_component) :: atm1, atm2, ocn
+  integer :: rank, ierr, instance, step, communicator, local_rank
+  integer(c_int64_t) :: token
+  character(len=2048) :: filename
+  character(len=16) :: argument, mode
+
+  call MPI_Init(ierr)
+  call MPI_Comm_rank(MPI_COMM_WORLD, rank, ierr)
+  call get_command_argument(1, filename)
+  call get_command_argument(2, argument)
+  call get_command_argument(3, mode)
+  read(argument, *) instance
+  communicator = MPI_COMM_WORLD
+  if (trim(mode) == 'split') then
+    call MPI_Comm_split(MPI_COMM_WORLD, rank, 0, communicator, ierr)
+    instance = rank + 1
+  endif
+  call MPI_Comm_rank(communicator, local_rank, ierr)
+  if (local_rank /= 0) filename = 'non-root-does-not-read-input'
+  call t_initf(trim(filename), mpicom=communicator, MasterTask=(local_rank==0), &
+               MaxThreads=1, LogPrint=.false.)
+  call driver_trace_initialize(trim(filename), communicator, instance, 6)
+  if (trim(mode) == 'repeat') call driver_trace_initialize(trim(filename), communicator, instance, 6)
+  call driver_trace_register(atm1, 'atm', 1, 11)
+  call driver_trace_register(atm2, 'atm', 2, 12)
+  call driver_trace_register(ocn, 'ocn', 1, 13)
+  call driver_trace_clock(20000101, 0)
+
+  call driver_trace_begin(atm1, driver_trace_init, token)
+  call driver_trace_end(token)
+  call driver_trace_begin(atm2, driver_trace_init, token)
+  call driver_trace_end(token)
+  call driver_trace_begin(ocn, driver_trace_init, token)
+  call driver_trace_end(token)
+  do step = 1, 4
+    call driver_trace_step(20000101, step*60)
+    ! Mimic participating-rank guards: atmosphere and ocean use disjoint ranks.
+    if (rank == 0) then
+      call driver_trace_begin(atm1, driver_trace_run, token, callback_phase=0)
+      call driver_trace_end(token)
+      call driver_trace_begin(atm1, driver_trace_run, token, callback_phase=1)
+      call driver_trace_end(token)
+      call driver_trace_begin(atm2, driver_trace_run, token)
+      call driver_trace_end(token)
+    else
+      call driver_trace_begin(ocn, driver_trace_run, token)
+      call driver_trace_end(token)
+    endif
+  enddo
+  ! Terminal step marker, after the final loop and before finalization work.
+  call driver_trace_step(20000101, 240)
+  call driver_trace_begin(atm1, driver_trace_final, token)
+  call driver_trace_end(token)
+  call driver_trace_begin(atm2, driver_trace_final, token)
+  call driver_trace_end(token)
+  call driver_trace_begin(ocn, driver_trace_final, token)
+  call driver_trace_end(token)
+  call driver_trace_finalize()
+  call driver_trace_finalize()
+  if (trim(mode) == 'collision') call driver_trace_initialize(trim(filename), communicator, instance, 6)
+  call t_finalizef()
+  write(*, '(a,i0)') 'DRIVER_FINISHED ', rank
+  call MPI_Finalize(ierr)
+end program

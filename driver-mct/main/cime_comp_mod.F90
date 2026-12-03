@@ -1,4 +1,6 @@
 module cime_comp_mod
+  use driver_trace_mod, only: driver_trace_initialize, driver_trace_finalize, driver_trace_step, driver_trace_clock
+  use driver_trace_mod, only: driver_trace_enabled
 
   !-------------------------------------------------------------------------------
   !
@@ -1080,6 +1082,7 @@ contains
 
     type(file_desc_t) :: pioid
     integer :: maxthreads
+    integer :: trace_driver_instance
 
     character(CS) :: wv_sat_scheme
     real(r8) :: wv_sat_transition_start
@@ -1109,6 +1112,9 @@ contains
          pethreads_GLOID )
     call t_initf(NLFileName, LogPrint=.true., mpicom=mpicom_GLOID, &
          MasterTask=iamroot_GLOID,MaxThreads=maxthreads)
+    trace_driver_instance = 1
+    if (num_inst_driver > 1) trace_driver_instance = driver_id
+    call driver_trace_initialize(NLFileName, mpicom_GLOID, trace_driver_instance, logunit)
 
     !----------------------------------------------------------
     !| Record timer parent/child relationships for what has
@@ -1341,6 +1347,10 @@ contains
          EClock_i, Eclock_g, Eclock_r, Eclock_w, Eclock_e, &
          EClock_z)
     call t_stopf('CPL:seq_timemgr_clockInit')
+    if (driver_trace_enabled()) then
+       call seq_timemgr_EClockGetData(EClock_d, curr_ymd=ymd, curr_tod=tod)
+       call driver_trace_clock(ymd, tod)
+    endif
 
     if (iamroot_CPLID) then
        call seq_timemgr_clockPrint(seq_SyncClock)
@@ -2843,6 +2853,7 @@ contains
 
        call seq_timemgr_clockAdvance( seq_SyncClock, force_stop, force_stop_ymd, force_stop_tod)
        call seq_timemgr_EClockGetData( EClock_d, curr_ymd=ymd, curr_tod=tod)
+       call driver_trace_step(ymd, tod)
        call shr_cal_date2ymd(ymd,year,month,day)
        stop_alarm    = seq_timemgr_alarmIsOn(EClock_d,seq_timemgr_alarm_stop)
        atmrun_alarm  = seq_timemgr_alarmIsOn(EClock_d,seq_timemgr_alarm_atmrun)
@@ -3662,6 +3673,8 @@ contains
        endif
 
     enddo   ! driver run loop
+    ! A terminal boundary closes the last observed coupling-step interval.
+    call driver_trace_step(ymd, tod)
 
     !|----------------------------------------------------------
     !| End of driver time step loop
@@ -3778,6 +3791,7 @@ contains
 
     call t_unset_prefixf()
 
+    call driver_trace_finalize()
     call t_finalizef()
 
   end subroutine cime_final

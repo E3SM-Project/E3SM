@@ -1,4 +1,5 @@
 module component_type_mod
+  use driver_trace_mod, only: driver_trace_component
 
   !----------------------------------------------------------------------------
   ! share code & libs
@@ -100,6 +101,7 @@ module component_type_mod
      character(len=1)                :: oneletterid
      character(len=3)                :: ntype
      character(len=seq_comm_namelen) :: name
+     type(driver_trace_component)   :: trace
   end type component_type
 
   public :: component_type

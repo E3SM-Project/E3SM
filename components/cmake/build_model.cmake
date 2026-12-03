@@ -263,6 +263,13 @@ macro(build_model COMP_CLASS COMP_NAME)
     add_executable(${TARGET_NAME})
     target_sources(${TARGET_NAME} PRIVATE ${REAL_SOURCES})
 
+    # Component libraries link csm_share privately, so its compile definitions
+    # need not reach the driver. Apply the verified collector capability directly
+    # without adding a link edge that changes static library ordering.
+    if(TARGET spio AND COMMAND e3sm_configure_trace_driver)
+      e3sm_configure_trace_driver(${TARGET_NAME} spio)
+    endif()
+
     foreach(ITEM IN LISTS COMP_CLASSES)
       if (NOT ITEM STREQUAL "cpl")
         target_link_libraries(${TARGET_NAME} ${ITEM})

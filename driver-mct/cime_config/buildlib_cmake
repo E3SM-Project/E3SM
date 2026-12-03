@@ -29,6 +29,7 @@ def buildlib(bldroot, installpath, case): # pylint: disable=unused-argument
     with open(os.path.join(casebuild, "cplconf", "Filepath"), "w") as out:
         out.write(os.path.join(caseroot, "SourceMods", "src.drv") + "\n")
         out.write(os.path.join(srcroot, "driver-mct", "main") + "\n")
+        out.write(os.path.join(srcroot, "share", "timing", "driver") + "\n")
 
     with open(os.path.join(casebuild, "cplconf", "CIME_cppdefs"), "w") as out:
         out.write("")
