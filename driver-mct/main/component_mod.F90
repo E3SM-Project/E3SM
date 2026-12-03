@@ -427,7 +427,7 @@ contains
 
   !===============================================================================
 
-  subroutine component_init_aream(infodata, rof_c2_ocn, glc_c2_ocn, glcshelf_c2_ocn, samegrid_ao, samegrid_al, &
+  subroutine component_init_aream(infodata, rof_c2_ocn, glcshelf_c2_ocn, samegrid_ao, samegrid_al, &
        samegrid_ro, samegrid_lg, samegrid_og, samegrid_az)
 
     !---------------------------------------------------------------
@@ -445,7 +445,6 @@ contains
     ! Arguments
     type (seq_infodata_type) , intent(inout) :: infodata
     logical                  , intent(in)    :: rof_c2_ocn
-    logical                  , intent(in)    :: glc_c2_ocn
     logical                  , intent(in)    :: glcshelf_c2_ocn
     logical                  , intent(in)    :: samegrid_ao
     logical                  , intent(in)    :: samegrid_al
@@ -517,10 +516,9 @@ contains
        endif
     end if
 
-    if (ocn_present .and. .not. atm_present .and. (glc_c2_ocn .or. glcshelf_c2_ocn) &
-        .and. .not. samegrid_og) then
+    if (ocn_present .and. .not. atm_present .and. glcshelf_c2_ocn .and. .not. samegrid_og) then
        ! Without an atm, read the ocn's aream from the glc->ocn map, as glc's is
-       ! read below, so that glc<->ocn fluxes are conservative on the map's areas
+       ! read below, so that ice-shelf fluxes are conservative on the map's areas
        gsmap_d => component_get_gsmap_cx(ocn(1)) ! gsmap_ox
        dom_d   => component_get_dom_cx(ocn(1))   ! dom_ox
 
@@ -597,10 +595,12 @@ contains
           call t_stopf('CPL:seq_map_readdata-lnd2glc')
 
        endif
-    else if ((glc_c2_ocn .or. glcshelf_c2_ocn) .and. .not. samegrid_og) then
-       ! Without lnd, read glc aream from the glc->ocn map so the area
-       ! corrections make glc<->ocn fluxes conservative even when glc's model
-       ! areas differ from the mapping areas (e.g., a planar ice-sheet mesh)
+    else if (glcshelf_c2_ocn .and. .not. samegrid_og) then
+       ! Without lnd and with ice-shelf coupling, read glc aream from the glc->ocn
+       ! map so the area corrections make the ice-shelf fluxes conservative even
+       ! when glc's model areas differ from the mapping areas (e.g., a planar
+       ! ice-sheet mesh).  Otherwise glc's aream stays its model area, which the
+       ! glc->ocn runoff maps for planar meshes also use.
        gsmap_s => component_get_gsmap_cx(glc(1)) ! gsmap_gx
        dom_s   => component_get_dom_cx(glc(1))   ! dom_gx
 
