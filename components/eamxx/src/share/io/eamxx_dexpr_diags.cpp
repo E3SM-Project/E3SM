@@ -277,9 +277,10 @@ const dexpr::FunctionRegistry& eamxx_registry ()
            .keywords = {{"lev",true}},
            .example = "T_mid.isel(lev=10)"});
     r.add({.name = "interp",
-           .desc = "value interpolated to a pressure or height coordinate",
+           .desc = "value interpolated to a pressure, or to a height above sea level or above the surface",
            .min_positional = 0, .max_positional = 0,
-           .keywords = {{"p_mid",false},{"z_mid",false},{"units",false},{"reference",false}},
+           .keywords = {{"p_mid",false},{"p_int",false},{"z_mid",false},{"z_int",false},
+                        {"height_mid",false},{"height_int",false},{"units",false}},
            .example = "T_mid.interp(p_mid=500,units='hPa')"});
     r.add({.name = "mean",
            .desc = "average over 'col' (area weighted) or 'lev'; over 'lev', optionally weighted by a field",
@@ -378,35 +379,34 @@ void translate_call (const Call& call, const ast::Expression& self,
   }
 
   if (call.name=="interp") {
-    const auto* plev = keyword(call,"p_mid");
-    const auto* z    = keyword(call,"z_mid");
-    EKAT_REQUIRE_MSG ((plev!=nullptr) != (z!=nullptr),
-        "Error! interp() takes exactly one of 'p_mid' or 'z_mid'.\n"
+    // The coordinate is named after the field that holds it, and it must have the layout of the
+    // interpolated field: midpoints (_mid) for a LEV field, interfaces (_int) for an ILEV one.
+    // FieldVerticalInterp checks that.
+    const ast::Expression* target = nullptr;
+    std::string coord, layer;
+    int ntargets = 0;
+    for (const std::string c : {"p","z","height"}) {
+      for (const std::string l : {"mid","int"}) {
+        if (const auto* kw = keyword(call,c+"_"+l)) {
+          target = kw;
+          coord = c;
+          layer = l;
+          ++ntargets;
+        }
+      }
+    }
+    EKAT_REQUIRE_MSG (ntargets==1,
+        "Error! interp() takes exactly one coordinate: p_mid or p_int (the pressure), z_mid or z_int\n"
+        "       (the height above sea level), or height_mid or height_int (the height above the surface).\n"
         " - expression: " + ast::to_string(self) + "\n");
 
-    diag_name = "FieldVerticalInterp";
     const auto* units = keyword(call,"units");
-    if (plev!=nullptr) {
-      EKAT_REQUIRE_MSG (keyword(call,"reference")==nullptr,
-          "Error! 'reference' applies to interp(z_mid=..), not interp(p_mid=..).\n"
-          " - expression: " + ast::to_string(self) + "\n");
-      params.set<std::string>("vertical_coordinate","p");
-      params.set<std::string>("value",literal_str(*plev));
-      params.set<std::string>("units",
-          units==nullptr ? std::string("Pa") : string_arg(*units,"'units'"));
-    } else {
-      const auto* ref = keyword(call,"reference");
-      const auto reference = ref==nullptr ? std::string("sealevel") : string_arg(*ref,"'reference'");
-      EKAT_REQUIRE_MSG (reference=="sealevel" or reference=="surface",
-          "Error! Invalid reference in interp(z_mid=..).\n"
-          " - expression: " + ast::to_string(self) + "\n"
-          " - reference: " + reference + "\n"
-          " - valid options: sealevel, surface\n");
-      params.set<std::string>("vertical_coordinate",reference=="sealevel" ? "z" : "height");
-      params.set<std::string>("value",literal_str(*z));
-      params.set<std::string>("units",
-          units==nullptr ? std::string("m") : string_arg(*units,"'units'"));
-    }
+    diag_name = "FieldVerticalInterp";
+    params.set<std::string>("vertical_coordinate",coord);
+    params.set<std::string>("vertical_layer",layer);
+    params.set<std::string>("value",literal_str(*target));
+    params.set<std::string>("units",
+        units==nullptr ? std::string(coord=="p" ? "Pa" : "m") : string_arg(*units,"'units'"));
     return;
   }
 
