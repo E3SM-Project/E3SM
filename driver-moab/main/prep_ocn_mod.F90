@@ -13,6 +13,7 @@ module prep_ocn_mod
   use seq_comm_mct,     only: seq_comm_getData=>seq_comm_setptrs
 
   use seq_comm_mct,     only: mboxid ! iMOAB id for mpas ocean migrated mesh to coupler pes
+  use seq_comm_mct,     only: mbgxid ! iMOAB id for the glc mesh on coupler pes
   use seq_comm_mct,     only: mbrxid   ! iMOAB id of moab rof migrated to couple pes
   use seq_comm_mct,     only: mbintxro ! iMOAB id for map read from rof2ocn map file
   use seq_comm_mct,     only : atm_pg_active  ! whether the atm uses FV mesh or not ; made true if fv_nphys > 0
@@ -114,6 +115,14 @@ module prep_ocn_mod
   type(seq_map), pointer :: mapper_Rg2o_ice
   type(seq_map), pointer :: mapper_Fg2o
   type(seq_map), pointer :: mapper_Sg2o
+  integer :: mbintxgo = -1          ! iMOAB app holding the glc->ocn read maps
+  logical :: glc_c2_ocn_saved = .false.  ! glc runoff to the ocean (merge)
+  ! glc fields the ocean takes as is (ice-shelf fields shared by g2x and x2o): their latest
+  ! values mapped to the ocean mesh, kept apart from the x2o tags (which the ocean
+  ! accumulator overwrites with its average), as driver-mct keeps them in g2x_ox
+  character(CXX) :: shared_fields_g2x_x2o = ''
+  integer :: nflds_g2x_x2o = 0
+  real(r8), allocatable :: g2x_x2o_om(:,:)
   type(seq_map), pointer :: mapper_Sw2o
 
   ! attribute vectors
@@ -200,6 +209,7 @@ contains
   subroutine prep_ocn_init(infodata, atm_c2_ocn, atm_c2_ice, ice_c2_ocn, rof_c2_ocn, &
        wav_c2_ocn, glc_c2_ocn, glcshelf_c2_ocn)
 
+    use shr_string_mod, only: shr_string_listGetNum, shr_string_listGetName
     use iMOAB, only: iMOAB_ComputeMeshIntersectionOnSphere, iMOAB_RegisterApplication, &
       iMOAB_WriteMesh, iMOAB_DefineTagStorage, iMOAB_ComputeCommGraph, iMOAB_ComputeScalarProjectionWeights, &
       iMOAB_MigrateMapMesh, iMOAB_WriteLocalMesh, iMOAB_GetMeshInfo, iMOAB_SetDoubleTagStorage, &
@@ -256,6 +266,8 @@ contains
    integer                  :: type1, type2 ! type for computing graph; should be the same type for ocean, 3 (FV)
    integer                  :: tagtype, numco, tagindex
    character(CXX)           :: tagName
+   integer                  :: kg            ! g2x field index
+   character(CL)            :: fldname_g     ! g2x field name
 
     integer                  :: rmapid, rmapid2  ! external id to identify the moab app ; 2 is for rof in ocean context (coverage)
     integer                  :: type_grid !
@@ -965,40 +977,73 @@ contains
        endif ! endif for rof_c2_ocn
        call shr_sys_flush(logunit)
 
-       if (glc_c2_ocn) then
-          if (iamroot_CPLID) then
-             write(logunit,*) ' '
-             write(logunit,F00) 'Initializing mapper_Rg2o_liq'
-          end if
-          call seq_map_init_rcfile( mapper_Rg2o_liq, glc(1), ocn(1), &
-               'seq_maps.rc', 'glc2ocn_liq_rmapname:', 'glc2ocn_liq_rmaptype:',samegrid_og, &
-               'mapper_Rg2o_liq initialization', esmf_map_flag, no_match )
-
-          if (iamroot_CPLID) then
-             write(logunit,*) ' '
-             write(logunit,F00) 'Initializing mapper_Rg2o_ice'
-          end if
-          call seq_map_init_rcfile( mapper_Rg2o_ice, glc(1), ocn(1), &
-               'seq_maps.rc', 'glc2ocn_ice_rmapname:', 'glc2ocn_ice_rmaptype:',samegrid_og, &
-               'mapper_Rg2o_ice initialization', esmf_map_flag, no_match )
-       endif
-       call shr_sys_flush(logunit)
-
-       if (glcshelf_c2_ocn) then !ice shelf coupled properties
-          if (iamroot_CPLID) then
-             write(logunit,*) ' '
-             write(logunit,F00) 'Initializing mapper_Sg2o'
-          end if
-          call seq_map_init_rcfile(mapper_Sg2o, glc(1), ocn(1), &
-               'seq_maps.rc', 'glc2ocn_smapname:', 'glc2ocn_smaptype:',samegrid_og, &
-               'mapper_Sg2o initialization', esmf_map_flag, no_match )
-          if (iamroot_CPLID) then
-             write(logunit,*) ' '
-             write(logunit,F00) 'Initializing mapper_Fg2o'
-          end if
-          call seq_map_init_rcfile(mapper_Fg2o, glc(1), ocn(1), &
-               'seq_maps.rc', 'glc2ocn_fmapname:', 'glc2ocn_fmaptype:',samegrid_og, &
-               'mapper_Fg2o initialization', esmf_map_flag, no_match )
+       ! glc -> ocn maps (runoff and ice-shelf fields). The mct sparse-matrix init is not
+       ! usable in the moab driver (coupler-side gsmaps are not populated): the mappers get
+       ! moab context, with every glc->ocn map file loaded into one map application
+       ! (GLC_OCN_COU) and one coverage migration / comm graph for all of them.
+       glc_c2_ocn_saved = glc_c2_ocn
+       if (glc_c2_ocn .or. glcshelf_c2_ocn) then
+          call seq_map_mapinit(mapper_Rg2o_liq, mpicom_CPLID)
+          call seq_map_mapinit(mapper_Rg2o_ice, mpicom_CPLID)
+          call seq_map_mapinit(mapper_Sg2o, mpicom_CPLID)
+          call seq_map_mapinit(mapper_Fg2o, mpicom_CPLID)
+          if ((mbgxid >= 0) .and. (mboxid >= 0)) then
+             if (iamroot_CPLID) then
+                write(logunit,*) ' '
+                write(logunit,F00) 'Initializing MOAB glc->ocn maps (GLC_OCN_COU)'
+             end if
+             call moab_map_app_register('GLC_OCN_COU', glc(1)%cplcompid, ocn(1)%cplcompid, mbintxgo)
+             if (glc_c2_ocn) then
+                call moab_map_read_pair(mapper_Rg2o_liq, mbgxid, mboxid, mbintxgo, &
+                     glc(1)%cplcompid, ocn(1)%cplcompid, 'glc2ocn_liq_rmapname:', 'glc2ocn_liq_rmaptype:', &
+                     'runoff_liq_g2o', 'mapper_Rg2o_liq', samegrid_og, esmf_map_flag)
+                call moab_map_read_pair(mapper_Rg2o_ice, mbgxid, mboxid, mbintxgo, &
+                     glc(1)%cplcompid, ocn(1)%cplcompid, 'glc2ocn_ice_rmapname:', 'glc2ocn_ice_rmaptype:', &
+                     'runoff_ice_g2o', 'mapper_Rg2o_ice', samegrid_og, esmf_map_flag)
+             endif
+             if (glcshelf_c2_ocn) then !ice shelf coupled properties
+                call moab_map_read_pair(mapper_Sg2o, mbgxid, mboxid, mbintxgo, &
+                     glc(1)%cplcompid, ocn(1)%cplcompid, 'glc2ocn_smapname:', 'glc2ocn_smaptype:', &
+                     'scalar_g2o', 'mapper_Sg2o', samegrid_og, esmf_map_flag)
+                call moab_map_read_pair(mapper_Fg2o, mbgxid, mboxid, mbintxgo, &
+                     glc(1)%cplcompid, ocn(1)%cplcompid, 'glc2ocn_fmapname:', 'glc2ocn_fmaptype:', &
+                     'flux_g2o', 'mapper_Fg2o', samegrid_og, esmf_map_flag)
+             endif
+             call moab_map_app_finalize(mbgxid, mbintxgo, glc(1)%cplcompid, ocn(1)%cplcompid, 'GLC_OCN_COU')
+             ! the glc fields mapped to the ocean coupler mesh (shared names with x2o where
+             ! the ocean takes them as is); zeroed, since iMOAB's default double value is
+             ! not zero and the merge reads Fogg_rofl/rofi before the first glc->ocn map
+             tagname = trim(seq_flds_g2x_fields)//C_NULL_CHAR
+             tagtype = 1 ! dense, double
+             numco = 1 ! one value per cell
+             ierr = iMOAB_DefineTagStorage(mboxid, tagname, tagtype, numco, tagindex)
+             if (ierr .ne. 0) call shr_sys_abort(subname//' ERROR defining g2x tags on the ocn coupler mesh')
+             mlsize = mbGetnCells(mboxid)
+             ent_type = mbGetEntityType(mboxid)
+             arrsize = shr_string_listGetNum(trim(seq_flds_g2x_fields))*mlsize
+             allocate(tmparray(arrsize))
+             tmparray = 0._r8
+             ierr = iMOAB_SetDoubleTagStorage(mboxid, tagname, arrsize, ent_type, tmparray)
+             if (ierr .ne. 0) call shr_sys_abort(subname//' ERROR zeroing g2x tags on the ocn coupler mesh')
+             deallocate(tmparray)
+             if (glcshelf_c2_ocn) then
+                do kg = 1, shr_string_listGetNum(trim(seq_flds_g2x_fields))
+                   call shr_string_listGetName(trim(seq_flds_g2x_fields), kg, fldname_g)
+                   if (index(':'//trim(seq_flds_x2o_fields)//':', ':'//trim(fldname_g)//':') > 0) then
+                      if (len_trim(shared_fields_g2x_x2o) > 0) &
+                           shared_fields_g2x_x2o = trim(shared_fields_g2x_x2o)//':'
+                      shared_fields_g2x_x2o = trim(shared_fields_g2x_x2o)//trim(fldname_g)
+                   endif
+                enddo
+                nflds_g2x_x2o = shr_string_listGetNum(trim(shared_fields_g2x_x2o))
+                if (nflds_g2x_x2o > 0) then
+                   allocate(g2x_x2o_om(mlsize, nflds_g2x_x2o))
+                   g2x_x2o_om = 0._r8
+                endif
+                if (iamroot_CPLID) write(logunit,'(A)') subname//' fields shared between g2x and x2o '// &
+                     trim(shared_fields_g2x_x2o)
+             endif
+          endif
        endif
        call shr_sys_flush(logunit)
 
@@ -1276,6 +1321,7 @@ subroutine prep_ocn_mrg_moab(infodata, xao_ox, timer_mrg)
 
     character(CXX) ::tagname
     integer :: ent_type, ierr
+    real(r8), allocatable, save :: g2o_om(:,:)   ! glc runoff (Fogg_rofl, Fogg_rofi) on the ocean mesh
 #ifdef MOABDEBUG
     character*32             :: outfile, wopts, lnum
 #endif
@@ -1796,6 +1842,15 @@ subroutine prep_ocn_mrg_moab(infodata, xao_ox, timer_mrg)
         call shr_sys_abort(subname//' error in getting r2x_om array ')
       endif
     endif
+    ! glc runoff mapped to the ocean mesh (mapper_Rg2o_liq / _ice)
+    if (glc_c2_ocn_saved) then
+      if (.not. allocated(g2o_om)) allocate(g2o_om(lsize, 2))
+      tagname = 'Fogg_rofl:Fogg_rofi'//C_NULL_CHAR
+      ierr = iMOAB_GetDoubleTagStorage ( mboxid, tagname, 2*lsize, ent_type, g2o_om)
+      if (ierr .ne. 0) then
+        call shr_sys_abort(subname//' error in getting glc runoff on the ocean mesh ')
+      endif
+    endif
     tagname = trim(seq_flds_xao_fields)//C_NULL_CHAR
     arrsize = nxflds * lsize !        allocate (xao_om (lsize, nxflds))
     ierr = iMOAB_GetDoubleTagStorage ( mbofxid, tagname, arrsize , ent_type, xao_om)
@@ -1894,12 +1949,23 @@ subroutine prep_ocn_mrg_moab(infodata, xao_ox, timer_mrg)
        x2o_om(n,index_x2o_Faxa_prec ) = x2o_om(n,index_x2o_Faxa_rain ) + &
             x2o_om(n,index_x2o_Faxa_snow )
 
+       ! runoff: rof + glc (same order of operations as driver-mct)
+       if (rof_c2_ocn_saved .and. glc_c2_ocn_saved) then
+         x2o_om(n,index_x2o_Foxx_rofl) = (r2x_om(n,index_r2x_Forr_rofl ) + &
+            r2x_om(n,index_r2x_Flrr_flood) + &
+            g2o_om(n,1)) * flux_epbalfact
+         x2o_om(n,index_x2o_Foxx_rofi) = (r2x_om(n,index_r2x_Forr_rofi ) + &
+            g2o_om(n,2)) * flux_epbalfact
+       else if (glc_c2_ocn_saved) then
+         x2o_om(n,index_x2o_Foxx_rofl) = g2o_om(n,1) * flux_epbalfact
+         x2o_om(n,index_x2o_Foxx_rofi) = g2o_om(n,2) * flux_epbalfact
+       endif
        if (rof_c2_ocn_saved) then
+         if (.not. glc_c2_ocn_saved) then
          x2o_om(n,index_x2o_Foxx_rofl) = (r2x_om(n,index_r2x_Forr_rofl ) + &
             r2x_om(n,index_r2x_Flrr_flood) ) * flux_epbalfact
-           ! g2x_om(n,index_g2x_Fogg_rofl )) * flux_epbalfact
          x2o_om(n,index_x2o_Foxx_rofi) = (r2x_om(n,index_r2x_Forr_rofi ) ) * flux_epbalfact
-          !  g2x_om(n,index_g2x_Fogg_rofi )) * flux_epbalfact
+         endif
 
          if (rof2ocn_nutrients) then
             x2o_om(n,index_x2o_Foxx_rofDIN) = r2x_om(n,index_r2x_Forr_rofDIN)
@@ -1917,21 +1983,33 @@ subroutine prep_ocn_mrg_moab(infodata, xao_ox, timer_mrg)
        endif
 
        if ( index_x2o_Foxx_rofl_16O /= 0 .and. rof_c2_ocn_saved ) then
+        if (glc_c2_ocn_saved) then   ! with glc runoff (driver-mct order)
+          x2o_om(n,index_x2o_Foxx_rofl_16O) = (r2x_om(n,index_r2x_Forr_rofl_16O) + &
+               r2x_om(n,index_r2x_Flrr_flood) + &
+               g2o_om(n,1))  * flux_epbalfact
+          x2o_om(n,index_x2o_Foxx_rofi_16O) = (r2x_om(n,index_r2x_Forr_rofi_16O ) + &
+               g2o_om(n,2))  * flux_epbalfact
+          x2o_om(n,index_x2o_Foxx_rofl_18O) = (r2x_om(n,index_r2x_Forr_rofl_18O) + &
+               r2x_om(n,index_r2x_Flrr_flood) + &
+               g2o_om(n,1))  * flux_epbalfact
+          x2o_om(n,index_x2o_Foxx_rofi_18O) = (r2x_om(n,index_r2x_Forr_rofi_18O ) + &
+               g2o_om(n,2))  * flux_epbalfact
+          x2o_om(n,index_x2o_Foxx_rofl_HDO) = (r2x_om(n,index_r2x_Forr_rofl_HDO) + &
+               r2x_om(n,index_r2x_Flrr_flood) + &
+               g2o_om(n,1))  * flux_epbalfact
+          x2o_om(n,index_x2o_Foxx_rofi_HDO) = (r2x_om(n,index_r2x_Forr_rofi_HDO ) + &
+               g2o_om(n,2))  * flux_epbalfact
+        else
           x2o_om(n,index_x2o_Foxx_rofl_16O) = (r2x_om(n,index_r2x_Forr_rofl_16O) + &
                r2x_om(n,index_r2x_Flrr_flood) ) * flux_epbalfact
-             !  g2x_om(n,index_g2x_Fogg_rofl )) * flux_epbalfact
           x2o_om(n,index_x2o_Foxx_rofi_16O) = (r2x_om(n,index_r2x_Forr_rofi_16O ) ) * flux_epbalfact
-             !  g2x_om(n,index_g2x_Fogg_rofi )) * flux_epbalfact
           x2o_om(n,index_x2o_Foxx_rofl_18O) = (r2x_om(n,index_r2x_Forr_rofl_18O) + &
                r2x_om(n,index_r2x_Flrr_flood) ) * flux_epbalfact
-              ! g2x_om(n,index_g2x_Fogg_rofl )) * flux_epbalfact
           x2o_om(n,index_x2o_Foxx_rofi_18O) = (r2x_om(n,index_r2x_Forr_rofi_18O ) ) * flux_epbalfact
-               !g2x_om(n,index_g2x_Fogg_rofi )) * flux_epbalfact
           x2o_om(n,index_x2o_Foxx_rofl_HDO) = (r2x_om(n,index_r2x_Forr_rofl_HDO) + &
                r2x_om(n,index_r2x_Flrr_flood) ) * flux_epbalfact
-               !g2x_om(n,index_g2x_Fogg_rofl )) * flux_epbalfact
           x2o_om(n,index_x2o_Foxx_rofi_HDO) = (r2x_om(n,index_r2x_Forr_rofi_HDO ) ) * flux_epbalfact
-              ! g2x_om(n,index_g2x_Fogg_rofi )) * flux_epbalfact
+        endif
        end if
 
        ! Derived: water isotopes total preciptiation and scaling
@@ -2052,6 +2130,16 @@ subroutine prep_ocn_mrg_moab(infodata, xao_ox, timer_mrg)
     ierr = iMOAB_SetDoubleTagStorage ( mboxid, tagname, size_of_shared_values , ent_type, shared_values)
     if (ierr .ne. 0) then
       call shr_sys_abort(subname//' error in setting shared_values array on ocean instance')
+    endif
+
+    ! the glc fields that the ocean takes as is (ice-shelf fields), from their latest mapped
+    ! values; driver-mct copies them from g2x_ox (shared indices) at every merge
+    if (allocated(g2x_x2o_om)) then
+      tagname = trim(shared_fields_g2x_x2o)//C_NULL_CHAR
+      ierr = iMOAB_SetDoubleTagStorage ( mboxid, tagname, nflds_g2x_x2o*size(g2x_x2o_om,1), ent_type, g2x_x2o_om)
+      if (ierr .ne. 0) then
+        call shr_sys_abort(subname//' error in setting the glc shelf fields on the ocean instance')
+      endif
     endif
 
 
@@ -2232,6 +2320,7 @@ subroutine prep_ocn_mrg_moab(infodata, xao_ox, timer_mrg)
   !================================================================================================
 
   subroutine prep_ocn_shelf_calc_g2x_ox(timer)
+    use iMOAB, only : iMOAB_GetDoubleTagStorage
     !---------------------------------------------------------------
     ! Description
     ! Create g2x_ox (note that g2x_ox is a local module variable)
@@ -2240,7 +2329,7 @@ subroutine prep_ocn_mrg_moab(infodata, xao_ox, timer_mrg)
     character(len=*), intent(in) :: timer
     !
     ! Local Variables
-    integer :: egi
+    integer :: egi, ierr
     type(mct_avect), pointer :: g2x_gx
     character(*),  parameter :: subname = '(prep_ocn_calc_g2x_ox)'
     !---------------------------------------------------------------
@@ -2255,6 +2344,13 @@ subroutine prep_ocn_mrg_moab(infodata, xao_ox, timer_mrg)
 
 
     enddo
+    ! keep the mapped fields that the ocean takes as is; prep_ocn_mrg_moab copies them
+    ! into x2o at every merge, as driver-mct copies g2x_ox (shared indices)
+    if (allocated(g2x_x2o_om)) then
+       ierr = iMOAB_GetDoubleTagStorage(mboxid, trim(shared_fields_g2x_x2o)//C_NULL_CHAR, &
+            nflds_g2x_x2o*size(g2x_x2o_om,1), mbGetEntityType(mboxid), g2x_x2o_om)
+       if (ierr /= 0) call shr_sys_abort(subname//' ERROR getting the glc shelf fields on the ocean mesh')
+    endif
     call t_drvstopf  (trim(timer))
   end subroutine prep_ocn_shelf_calc_g2x_ox
 
