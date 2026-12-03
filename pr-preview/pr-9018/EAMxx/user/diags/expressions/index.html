@@ -19,7 +19,7 @@
       
       
       <link rel="icon" href="../../../../assets/images/favicon.png">
-      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.0">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.2">
     
     
       
@@ -3238,6 +3238,8 @@
       
         
       
+        
+      
     
     
     
@@ -3407,6 +3409,34 @@
     
   
     Input/Output
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../developer/diagnostics/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Diagnostics
   
 
     
@@ -5132,21 +5162,13 @@
 
 
 <h1 id="diagnostic-expressions">Diagnostic expressions</h1>
-<p>As the underscore-based system is being deprecated, EAMxx can now
-build diagnostics from <strong>expressions</strong>:</p>
+<p>EAMxx builds derived diagnostics from <strong>expressions</strong>:</p>
 <div class="highlight"><pre><span></span><code><span class="nt">field_names</span><span class="p">:</span>
 <span class="w">  </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">q_flux := (qc+qv)*p_mid</span>
 <span class="w">  </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">cold_T  := T_mid.where(T_mid&lt;273.15).mean('lev')</span>
 </code></pre></div>
 <p>Expressions are parsed by <a href="https://github.com/E3SM-Project/E3SM/tree/master/share/dexpr"><code>dexpr</code></a>,
-the expression parser shared across E3SM components. They exist because the
-underscore syntax cannot express grouping: <code>qc_plus_qv_times_p_mid</code> is grouped
-by regex greediness, not by operator precedence (see
-<a href="../binary_ops/">Binary arithmetics</a> and <a href="../parsing_precedence/">Parsing precedence</a>).
-Written as an expression, it means what it looks like.</p>
-<p>Both syntaxes work, and they are resolved independently: a name is matched
-against the underscore patterns first, and only names that match none of them
-are read as an expression. Nothing you write today changes meaning.</p>
+the expression parser shared across E3SM components.</p>
 <h2 id="expressions-must-be-given-a-name">Expressions must be given a name</h2>
 <p>An expression is not a usable NetCDF variable name, and <code>field_names</code> entries
 are written to file verbatim. So any expression you want written must be given
@@ -5198,17 +5220,22 @@ vertical pressure velocity field.</p>
 <span class="w">  </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">dry_air    := p_mid - qv*p_mid</span>
 <span class="w">  </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">p_ratio    := p_mid / P0</span>
 </code></pre></div>
-<p>A numeric literal has no units. Multiplying or dividing by one keeps the
-units of the field, so <code>p_mid/100</code> holds the pressure in hPa, but is written
-with the units of <code>p_mid</code>, which are Pa; nothing converts units for you.
-Adding a number to, or subtracting it from, a field with units is rejected when
-the stream is set up, since <code>+</code> and <code>-</code> need operands with the same units:
-<code>T_mid - 273.15</code> is an error.</p>
-<p>Precedence is the usual one, so <code>qc+qv*p_mid</code> is <code>qc+(qv*p_mid)</code>. Note this
-differs from the underscore spelling <code>qc_plus_qv_times_p_mid</code>, which means
-<code>(qc+qv)*p_mid</code>. When in doubt, parenthesize. (That pair only illustrates
-grouping: <code>qc+(qv*p_mid)</code> adds a mixing ratio to a pressure, and is rejected at
-run time for incompatible units, while <code>(qc+qv)*p_mid</code> is fine.)</p>
+<p>A numeric literal has no units of its own. Added to or subtracted from a
+field, it takes the field's units, so <code>T_mid - 273.15</code> is in K (and holds the
+temperature in degrees Celsius). Multiplying or dividing by one keeps the units
+of the field, so <code>p_mid/100</code> holds the pressure in hPa, but is written with the
+units of <code>p_mid</code>, which are Pa; nothing converts units for you. A named
+constant keeps its units: <code>T_mid - Tmelt</code> is in K, while <code>qv + Tmelt</code> is
+rejected when the stream is set up, since <code>+</code> and <code>-</code> need operands with the
+same units.</p>
+<p>An operation on constants alone is a constant too: <code>T_mid*(Rair/Cpair)</code> works, and
+so does <code>T_mid*kappa</code> with <code>kappa := Rair/Cpair</code> in <code>aliases:</code>. Literals alone stay
+literals, so <code>T_mid+(2+3)</code> is in K. Other rank-0 fields, like <code>ps.mean('col')</code>, are
+not scalars: use <code>ps - ps.mean('col').broadcast_like(ps)</code>.</p>
+<p>Precedence is the usual one, so <code>qc+qv*p_mid</code> is <code>qc+(qv*p_mid)</code>. When in
+doubt, parenthesize. (That example only illustrates grouping: <code>qc+(qv*p_mid)</code>
+adds a mixing ratio to a pressure, and is rejected at run time for incompatible
+units, while <code>(qc+qv)*p_mid</code> is fine.)</p>
 <h2 id="functions">Functions</h2>
 <p>Functions are written as methods on the field they act on, <code>X.f(..)</code>, and are
 named after their <a href="https://docs.xarray.dev">xarray</a> counterparts wherever there
@@ -5217,81 +5244,113 @@ is an honest analogue.</p>
 <thead>
 <tr>
 <th>Expression</th>
-<th>Equivalent underscore name</th>
+<th>Meaning</th>
 </tr>
 </thead>
 <tbody>
 <tr>
 <td><code>X.isel(lev=10)</code></td>
-<td><code>X_at_lev_10</code></td>
+<td><code>X</code> at level 10</td>
 </tr>
 <tr>
 <td><code>X.isel(lev=0)</code></td>
-<td><code>X_at_model_top</code></td>
+<td><code>X</code> at the model top</td>
 </tr>
 <tr>
 <td><code>X.isel(lev=-1)</code></td>
-<td><code>X_at_model_bot</code></td>
+<td><code>X</code> at the lowest level</td>
 </tr>
 <tr>
 <td><code>X.interp(p_mid=500, units='hPa')</code></td>
-<td><code>X_at_500hPa</code></td>
+<td><code>X</code> interpolated to 500 hPa</td>
 </tr>
 <tr>
 <td><code>X.interp(z_mid=10, reference='surface')</code></td>
-<td><code>X_at_10m_above_surface</code></td>
+<td><code>X</code> interpolated to 10 m above the surface</td>
 </tr>
 <tr>
 <td><code>X.interp(z_mid=1000, reference='sealevel')</code></td>
-<td><code>X_at_1000m_above_sealevel</code></td>
+<td><code>X</code> interpolated to 1000 m above sea level</td>
 </tr>
 <tr>
 <td><code>X.mean('col')</code></td>
-<td><code>X_horiz_avg</code></td>
+<td>horizontal (area-weighted) mean</td>
 </tr>
 <tr>
 <td><code>X.mean('lev')</code></td>
-<td><code>X_vert_avg</code></td>
+<td>vertical mean</td>
 </tr>
 <tr>
 <td><code>X.sum('lev')</code></td>
-<td><code>X_vert_sum</code></td>
+<td>vertical sum</td>
 </tr>
 <tr>
 <td><code>X.mean('lev', weights='dp')</code></td>
-<td><code>X_vert_avg_dp_weighted</code></td>
+<td>vertical mean weighted by <code>dp</code></td>
+</tr>
+<tr>
+<td><code>X.sum('lev', weights=W)</code></td>
+<td>vertical sum weighted by the field <code>W</code></td>
 </tr>
 <tr>
 <td><code>X.where(qv&gt;0.01)</code></td>
-<td><code>X_where_qv_gt_0.01</code></td>
+<td><code>X</code> where <code>qv&gt;0.01</code>, missing elsewhere</td>
 </tr>
 <tr>
 <td><code>X.derivative('p_mid')</code></td>
-<td><code>X_pvert_derivative</code></td>
+<td>vertical derivative with respect to <code>p_mid</code></td>
 </tr>
 <tr>
 <td><code>X.histogram(bins=[0,1,2])</code></td>
-<td><code>X_histogram_0_1_2</code></td>
+<td>counts of <code>X</code> in the bins <code>[0,1)</code> and <code>[1,2]</code></td>
 </tr>
 <tr>
 <td><code>X.zonal_mean(bins=20)</code></td>
-<td><code>X_zonal_avg_20_bins</code></td>
+<td>zonal mean in 20 latitude bins</td>
 </tr>
 <tr>
 <td><code>X.shift(time=1)</code></td>
-<td><code>X_prev</code></td>
+<td><code>X</code> at the previous step</td>
 </tr>
 <tr>
 <td><code>X.over_dt()</code></td>
-<td><code>X_over_dt</code></td>
+<td><code>X</code> divided by the timestep</td>
 </tr>
 <tr>
 <td><code>X.tend()</code></td>
-<td><code>X_atm_backtend</code></td>
+<td>tendency of <code>X</code> over the last step</td>
 </tr>
 <tr>
 <td><code>X.broadcast_like(Y)</code></td>
-<td>(none)</td>
+<td><code>X</code> broadcast to the layout of <code>Y</code></td>
+</tr>
+<tr>
+<td><code>p_mid.searchsorted(500, units='hPa')</code></td>
+<td>index of the first level with pressure above 500 hPa</td>
+</tr>
+<tr>
+<td><code>z_mid.searchsorted(1000)</code></td>
+<td>index of the first level below 1000 m above sea level</td>
+</tr>
+<tr>
+<td><code>height_mid.searchsorted(100)</code></td>
+<td>index of the first level below 100 m above the surface</td>
+</tr>
+<tr>
+<td><code>cldfrac_tot.aerocom_weights('top')</code></td>
+<td>per level, the probability that it is the cloud top (<code>'bot'</code>: bottom)</td>
+</tr>
+<tr>
+<td><code>X.sum('lev', weights=cldfrac_tot.aerocom_weights('top'))</code></td>
+<td><code>X</code> at cloud top</td>
+</tr>
+<tr>
+<td><code>X.sum('lev', weights=cldfrac_tot.aerocom_weights('top', phase='liq'))</code></td>
+<td><code>X</code> at liquid cloud top (<code>'ice'</code>: at ice cloud top)</td>
+</tr>
+<tr>
+<td><code>cldfrac_tot.aerocom_weights('top').sum('lev')</code></td>
+<td>the cloud fraction seen from above</td>
 </tr>
 </tbody>
 </table>
@@ -5310,7 +5369,7 @@ is an honest analogue.</p>
   does the same at both ends, since a target elevation can legitimately sit
   below a mountain's surface, where the quantity is not defined. But
   <code>interp(z_mid=.., reference='surface')</code> is expected to always be well formed
-  close to the ground -- <code>wind_speed_at_2m_above_surface</code> should mean something
+  close to the ground -- <code>wind_speed.interp(z_mid=2,reference='surface')</code> should mean something
   even when the lowest model level sits well above 2m -- so it <em>extrapolates</em>
   using the nearest level instead of filling when the target is below the
   bottom entry. That exception is for the near-surface end only: above the
@@ -5325,21 +5384,22 @@ is an honest analogue.</p>
   one step back, not two: a shift copies its operand at the start of each step,
   and an operand that is itself a shift has already been updated by then. So it
   is rejected at setup, and so are the same through an alias
-  (<code>l1 := X.shift(time=1)</code>, then <code>l1.shift(time=1)</code>), <code>X.shift(time=1).tend()</code>,
-  and the underscore <code>X_prev_prev</code>. For two steps back, put an operation between
-  the shifts: <code>(X.shift(time=1)*1.0).shift(time=1)</code>. The shift of any other
+  (<code>l1 := X.shift(time=1)</code>, then <code>l1.shift(time=1)</code>) and
+  <code>X.shift(time=1).tend()</code>. For two steps back, put an operation between
+  the shifts: <code>(X.shift(time=1)*1.0).shift(time=1)</code> (on the first step of a
+  run, see <a href="../field_prev/#the-first-step">the first step</a>). The shift of any other
   expression is one step back, e.g. <code>bt1.shift(time=1)</code> with
   <code>bt1 := X - X.shift(time=1)</code>.</li>
 <li><strong><code>shift(time=1)</code> of a diagnostic needs a stream that evaluates every step.</strong>
   An instant stream evaluates diagnostics on output steps only, so the value
   one <em>model step</em> back does not exist there unless the stream writes every
   step (<code>frequency_units: nsteps</code> with <code>frequency: 1</code>). In any other instant
-  stream, <code>(qv*T_mid).shift(time=1)</code> is rejected at setup, and so are
-  <code>(qv*T_mid).tend()</code> and the underscore <code>X_prev</code> and <code>X_atm_backtend</code> of a
-  diagnostic <code>X</code>; use an averaged stream. The shift of a model field
+  stream, <code>(qv*T_mid).shift(time=1)</code> is rejected at setup, and so is
+  <code>(qv*T_mid).tend()</code>; use an averaged stream. The shift of a model field
   (<code>T_mid.shift(time=1)</code>) is one model step in any stream.</li>
 <li><code>mean('col')</code> is always area weighted, so <code>weights</code> does not apply to it.
-  <code>weights</code> for <code>'lev'</code> is <code>'dp'</code> or <code>'dz'</code>.</li>
+  <code>weights</code> for <code>'lev'</code> is <code>'dp'</code>, <code>'dz'</code>, or a field or expression <code>W</code>, such
+  as <code>cldfrac_tot</code>. <code>W</code> must not be masked.</li>
 <li><code>broadcast_like</code> repeats <code>X</code> along the dimensions of <code>Y</code> that <code>X</code> lacks, so that
   <code>X</code> can be combined with <code>Y</code>. E.g., <code>dp.broadcast_like(horiz_winds)</code> would produce
   a version of <code>dp</code> (call it <code>dp_bcast</code>) with layout <code>(ncol,2,lev)</code>, where
@@ -5353,7 +5413,8 @@ is an honest analogue.</p>
   levels are skipped, and a column with none left has no sum; it is written as
   missing rather than as 0. <code>mean('lev')</code> behaves the same way. This is
   xarray's <code>sum('lev', min_count=1)</code>, not its default <code>sum('lev')</code>, which
-  would give 0.</li>
+  would give 0. A sum weighted by a field, <code>X.sum('lev', weights=W)</code>, gives 0,
+  as xarray's weighted sum does.</li>
 <li><strong>A scalar threshold is in the field's own units, as the model stores them.</strong>
   <code>T_mid.where(T_mid&lt;273.15)</code> is in kelvin, and <code>p_mid.where(p_mid&gt;85000)</code> in
   pascals, not hectopascals. A comparison between two <em>fields</em> is checked when
@@ -5368,8 +5429,7 @@ is an honest analogue.</p>
   <code>mask.mean('lev')</code> and <code>lev&gt;5</code> are not: each of those leaves <code>mask</code> or <code>lev</code>
   as an operand to be resolved on its own, and the run aborts with
   <code>The key 'mask' is not associated to any registered product</code>, since it is
-  neither a field nor a diagnostic. Both names are inherited from the underscore
-  syntax (<code>mask_where_lev_gt_5</code>), not from xarray.</li>
+  neither a field nor a diagnostic. Neither name comes from xarray.</li>
 <li>A negative number is written as it reads, as a threshold or as a factor:
   <code>omega.where(omega&lt;=-0.1)</code>, <code>-2*T_mid</code>, <code>T_mid*(-2)</code>. In a <code>where</code>
   condition, the field goes on the left of the comparison.</li>
@@ -5377,20 +5437,57 @@ is an honest analogue.</p>
   takes a snapshot at <code>t0</code>, before any step has run, and <code>dt</code> is zero there, so
   the diagnostic aborts with "dt must be positive". Write them to an averaged
   stream (<code>averaging_type: average</code>, <code>max</code>, <code>min</code>) instead. This is a property
-  of the diagnostic, not of the syntax: the underscore spellings <code>X_over_dt</code> and
-  <code>X_atm_backtend</code> behave the same way.</li>
+  of the diagnostic, not of the syntax.</li>
 <li><strong>A <code>mask.where(..)</code> result cannot be written to file as is.</strong> Its output
   has <code>int</code> data type and every variable is written as a real, so listing
-  <code>mask.where(..)</code> (or the underscore <code>mask_where_..</code>) in <code>field_names</code> is
-  rejected when the stream is set up. Multiplying by 1 promotes it to <code>Real</code>,
-  and <code>mask.where(ps&gt;100000)*1.0</code> writes fine. Note the <code>*1.0</code> applies to the
-  field that <code>where</code> produced, which is a perfectly ordinary field; it is not an
-  operation on <code>mask</code>, which per the bullet above cannot be multiplied.</li>
+  <code>mask.where(..)</code> in <code>field_names</code> is rejected when the stream is set up.
+  Multiplying by 1 promotes it to <code>Real</code>, and <code>mask.where(ps&gt;100000)*1.0</code>
+  writes fine. Note the <code>*1.0</code> applies to the field that <code>where</code> produced,
+  which is a perfectly ordinary field; it is not an operation on <code>mask</code>, which
+  per the bullet above cannot be multiplied.</li>
 <li><code>X.tend()</code> is shorthand for <code>(X - X.shift(time=1)).over_dt()</code>, and inherits
   the <code>over_dt</code> restriction above.</li>
-<li>Histogram bin edges are numbers in increasing order. They may be negative,
-  and may be written with an exponent (<code>bins=[-1,0,1e-5,1e-4]</code>).</li>
+<li><code>searchsorted</code> gives, per column, the index of the first level whose pressure is
+  above the target pressure (for a height, which decreases with the level index,
+  the first level below the target); the index is <code>nlevs</code> if there is none. That is
+  numpy's <code>searchsorted(side='right')</code> along the level dimension. Its receiver picks
+  the coordinate: <code>p_mid</code>/<code>p_int</code> for a pressure (<code>units</code> defaults to <code>Pa</code>),
+  <code>z_mid</code>/<code>z_int</code> for a height above sea level, and <code>height_mid</code>/<code>height_int</code> for a
+  height above the surface (<code>units</code> defaults to <code>m</code>). <code>interp(..)</code> is built on it, so
+  fields interpolated to the same target share one search. Its output has <code>int</code> data
+  type, so like <code>mask.where(..)</code> it cannot be written as is.</li>
+<li><code>histogram</code> bins the way numpy's <code>histogram</code> and xhistogram do: n edges make
+  n-1 bins, each bin includes its lower edge, the last bin also includes its
+  upper edge, and values outside the edges are not counted. To count the tails,
+  add edges beyond any value the field takes, e.g.
+  <code>bins=[-1e30,0,1e-5,1e-4,1e30]</code>. Bin edges are numbers in increasing order;
+  they may be negative, and may be written with an exponent
+  (<code>bins=[-1,0,1e-5,1e-4]</code>). The counts are over every entry of <code>X</code> on every
+  rank, as with xhistogram's default <code>dim=None</code>.</li>
+<li><code>aerocom_weights</code> gives, per level, the AeroCom cloud-top (<code>'top'</code>) or
+  cloud-bottom (<code>'bot'</code>) weights: the probability that the level is the first
+  cloudy level seen from above (or below), under the maximum-random overlap
+  assumption, times, with <code>phase='liq'</code> (<code>'ice'</code>), the share of liquid (ice) in
+  its condensate. Its receiver must be <code>cldfrac_tot</code>. A field at cloud top is
+  the sum weighted by them, <code>X.sum('lev', weights=cldfrac_tot.aerocom_weights('top'))</code>
+  (a sum, not a mean), and their sum, <code>cldfrac_tot.aerocom_weights('top').sum('lev')</code>,
+  is the cloud fraction seen from above. <code>X</code> must be finite at every level,
+  including those with zero weight, since 0 times NaN is NaN. The in-cloud
+  droplet number per volume at liquid cloud top is
+  <code>(nc*pseudo_density/dz/gravit/cldfrac_tot.where(cldfrac_tot&gt;0)).sum('lev', weights=cldfrac_tot.aerocom_weights('top', phase='liq'))</code>,
+  where the <code>where(..)</code> masks the levels with no cloud, which the sum skips.
+  Fields sampled at the same position and phase share one computation of the
+  weights. See <a href="../../../technical/aerocom_cldtop/">the AeroCom algorithm</a>.
+  In an output yaml, the <code>aliases:</code> section saves typing the weights in full
+  for every field:</li>
 </ul>
+<div class="highlight"><pre><span></span><code><span class="nt">aliases</span><span class="p">:</span>
+<span class="w">  </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">liqtop := cldfrac_tot.aerocom_weights('top', phase='liq')</span>
+<span class="w">  </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">icetop := cldfrac_tot.aerocom_weights('top', phase='ice')</span>
+<span class="nt">field_names</span><span class="p">:</span>
+<span class="w">  </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">rel_liqtop := eff_radius_qc.sum('lev', weights=liqtop)</span>
+<span class="w">  </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">rei_icetop := eff_radius_qi.sum('lev', weights=icetop)</span>
+</code></pre></div>
 <p>Named quantities are not operations, and stay plain names in an expression:
 <code>LiqWaterPath</code>, <code>RelativeHumidity</code>, <code>z_mid</code>, <code>dz</code>, <code>precip_liq_surf_mass_flux</code>,
 and so on.</p>
@@ -5407,7 +5504,11 @@ xarray, on the same arguments. The rest have no xarray spelling we could adopt:<
 <tbody>
 <tr>
 <td><code>histogram</code></td>
-<td>not in xarray; the keyword follows <a href="https://xhistogram.readthedocs.io">xhistogram</a></td>
+<td>not in xarray; it is <a href="https://xhistogram.readthedocs.io">xhistogram</a>'s <code>histogram(X, bins=..)</code>, with the same binning, and always reduces over every dimension</td>
+</tr>
+<tr>
+<td><code>derivative</code></td>
+<td>deliberately not xarray's <code>differentiate</code> (numpy's <code>gradient</code>): it is a finite-volume layer mean, built on the model's own layer thicknesses (see <a href="../vert_derivative/">Vertical derivative</a>), so that, weighted by the layer thickness (<code>dp</code> or <code>dz</code>), the levels sum to the difference between the bottom and top values</td>
 </tr>
 <tr>
 <td><code>zonal_mean</code></td>
@@ -5419,15 +5520,22 @@ xarray, on the same arguments. The rest have no xarray spelling we could adopt:<
 </tr>
 <tr>
 <td><code>mean('lev', weights=..)</code></td>
-<td>xarray would be <code>weighted(dp).mean('lev')</code>, again a chain</td>
+<td>xarray would be <code>weighted(W).mean('lev')</code>, again a chain</td>
+</tr>
+<tr>
+<td><code>searchsorted</code></td>
+<td>named after numpy's (<code>side='right'</code>), but takes <code>units</code>, and for heights, which decrease with the level index, it looks for the first level below the target</td>
+</tr>
+<tr>
+<td><code>aerocom_weights</code></td>
+<td>not in xarray; named after the AeroCom recommendation it follows</td>
 </tr>
 </tbody>
 </table>
-<p><code>X.mean('lev', weights='dp')</code> is <code>(X*dp).sum('lev')/dp.sum('lev')</code>, expressed as
-one diagnostic rather than as a graph of three.</p>
+<p><code>X.mean('lev', weights=W)</code> is <code>(X*W).sum('lev')/W.sum('lev')</code> over the valid
+entries of <code>X</code>, computed as one diagnostic rather than as a graph of three.</p>
 <p>Two operand names have no xarray analogue at all, because they are not fields:
-<code>mask</code> and <code>lev</code>, both inherited from the underscore syntax and both legal only
-inside <code>where(..)</code>. See the note above for what they mean and where they may
+<code>mask</code> and <code>lev</code>, both legal only inside <code>where(..)</code>. See the note above for what they mean and where they may
 appear.</p>
 <h2 id="errors">Errors</h2>
 <p>An expression that does not parse, calls a function that does not exist, or
@@ -5541,7 +5649,7 @@ them in step with this page: an example added here belongs in one of those.</p>
       <script id="__config" type="application/json">{"annotate": null, "base": "../../../..", "features": ["navigation.indexes", "navigation.instant", "navigation.instant.prefetch", "navigation.sections", "navigation.path", "navigation.tracking", "navigation.top", "search.suggest", "search.highlight", "search.share", "content.code.select", "content.code.copy", "content.action.view", "content.tooltips"], "search": "../../../../assets/javascripts/workers/search.a7633da7.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": null}</script>
     
     
-      <script src="../../../../assets/javascripts/bundle.c21346df.min.js"></script>
+      <script src="../../../../assets/javascripts/bundle.a5f9d56c.min.js"></script>
       
         <script src="../../../../javascript/mathjax.js"></script>
       
