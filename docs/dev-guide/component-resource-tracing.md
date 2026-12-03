@@ -280,9 +280,12 @@ validated only after testing the corresponding hardware and backend.
 
 ## Using the collector interface
 
-Collector configuration is currently supplied through the C or Fortran API.
-Namelist controls will be added with startup integration. `trace_config_default`
-provides these values:
+Collector configuration can be supplied through the C or Fortran API.
+Both coupled drivers now generate `trace_inparm`, and repository-built
+`perf_mod` reads and distributes it during startup. Collector initialization
+and component callback instrumentation are the next checkpoint; these settings
+currently prepare configuration without producing a coupled-run timeline.
+`trace_config_default` provides these values:
 
 | Field | Default |
 | --- | --- |
@@ -293,6 +296,56 @@ provides these values:
 | `max_threads` | 1; caller supplies the participating thread limit |
 | `output_dir` | `timing/trace`; caller can substitute the case timing directory |
 | `components`, `ranks`, `nodes` | `*` |
+
+### Namelist settings
+
+Set these controls in the case's `user_nl_cpl`, without a namelist group wrapper:
+
+```fortran
+trace_enable = .true.
+trace_step_start = 1
+trace_step_count = 5
+trace_capture_init = .false.
+trace_capture_final = .false.
+trace_buffer_bytes = 67108864
+trace_components = '*'
+trace_ranks = '*'
+trace_nodes = '*'
+```
+
+The generated `drv_in` contains a separate `trace_inparm` group. The default
+`trace_output_dir` is the `trace` subdirectory of the configured `timing_dir`.
+An explicit `trace_output_dir` in `user_nl_cpl` takes precedence, including
+relative paths (resolved against the run working directory).
+
+`trace_enable` defaults to false. Startup reads the settings on communicator
+rank zero and distributes the enable flag and read status. Enabled capture also
+distributes the remaining settings and validates its step window, buffer budget,
+directory, and filters. Disabled settings skip trace range validation and
+produce no trace output or additional trace logging. Namelist syntax must still
+be valid. A missing input file or missing group retains disabled defaults, as
+with the existing profiling input path.
+
+`profile_disable` controls GPTL summaries independently. It does not bypass
+trace configuration or enabled validation. The existing `t_initf` `MaxThreads`
+argument supplies the collector's thread capacity; no separate thread control
+is exposed yet. Initialization and finalization capture default to false.
+Step numbers start at one for each executable invocation; a count of zero
+disables run-step capture while still allowing initialization/finalization.
+Paths and filters accept at most 1023 and 511 UTF-8 bytes, respectively.
+
+Namelist generation rejects enabled tracing when `GPTL_ROOT` selects a
+preinstalled timing library. Unset it and rebuild with repository-owned shared
+GPTL before enabling capture. Disabled configurations continue to support the
+existing preinstalled-library path.
+
+The installed `trace_config_mod` exposes `trace_read_config` and
+`trace_get_config`. Reading returns status and an error message to its caller;
+`t_initf` uses the existing fatal startup handler on failure. It performs this
+read before the GPTL summary-disable return. The driver will retrieve the saved
+configuration and initialize the collector with world rank, driver identity,
+and run identity in the next checkpoint. Configuration reading itself does not
+allocate event buffers, access collector clocks, or initialize output files.
 
 Component filters are comma-separated patterns matching a registered component
 type, such as `atm`, or a type/instance pair, such as `ocn:2`. Coupler spans with
@@ -416,6 +469,56 @@ ctest --test-dir /tmp/e3sm-trace-tests --output-on-failure
 
 To exercise the tests against the shared timing target, configure that library
 through its normal build path with `GPTL_BUILD_TRACE_TESTS=ON`. Installation adds
-`trace.h` and `trace_mod.mod` alongside the existing GPTL interfaces. Installed
+`trace.h`, `trace_mod.mod`, and `trace_config_mod.mod` alongside the existing GPTL interfaces. Installed
 consumers need the POSIX thread link dependency; the E3SM `spio` import includes
 it when the installed trace header is present.
+
+### Startup configuration tests on an interactive node
+
+These tests build the shared timing library and small test executables, without
+creating a CIME case or running model components. The example below requires
+GNU MPI compiler modules (`mpicc`, `mpifort`), CMake, and Python. Run it from the
+E3SM source directory on a node where the allocation supports two MPI ranks:
+
+```bash
+trace_source_dir="$PWD"
+trace_test_dir=$(mktemp -d /tmp/e3sm-trace-startup.XXXXXX)
+
+cat > "$trace_test_dir/Macros.cmake" <<'EOF'
+set(CMAKE_C_COMPILER mpicc)
+set(CMAKE_Fortran_COMPILER mpifort)
+set(CMAKE_CXX_COMPILER g++)
+set(CMAKE_Fortran_FLAGS "-fallow-argument-mismatch -fcheck=all")
+set(CPPDEFS "-DFORTRANUNDERSCORE")
+EOF
+
+cmake -S share/timing -B "$trace_test_dir/build" \
+  -DCASEROOT="$trace_test_dir" \
+  -DGPTL_DIR="$trace_source_dir/share/timing" \
+  -DINSTALL_SHAREDPATH="$trace_test_dir/install" \
+  -DMPILIB=mpich -Dcompile_threaded=OFF \
+  -DGPTL_BUILD_TRACE_TESTS=ON
+cmake --build "$trace_test_dir/build" --parallel 4
+ctest --test-dir "$trace_test_dir/build" --output-on-failure
+
+python3 share/timing/trace/tests/test_config.py \
+  "$trace_test_dir/build/trace/tests/trace_config_test" \
+  "$(command -v mpiexec)"
+```
+
+Use `srun` instead of `mpiexec` when required by the allocation. The optional
+launcher argument must name a launcher that accepts `-n 2`; the test submits
+four short two-rank executions. It checks enabled and disabled distribution,
+distribution of namelist read errors, and startup with GPTL summaries disabled.
+Only rank zero has the input-file path, so a successful test establishes that
+non-root ranks received their configuration rather than reading it themselves.
+
+The final command should report `Ran 9 tests` and `OK` with no skipped tests.
+CTest runs the same configuration tests with the multi-rank test skipped, plus
+the collector and both drivers' namelist-generation checks. No timeline or
+viewer output is expected at this checkpoint. The tests create temporary input
+files and verify that configuration reading creates no trace output.
+
+If MVAPICH reports a hardware-topology cache error during `MPI_Init`, retry with
+`MV2_BCAST_HWLOC_TOPOLOGY=0` in the test environment. This affects the MPI test
+processes only; it is not an E3SM tracing setting.
