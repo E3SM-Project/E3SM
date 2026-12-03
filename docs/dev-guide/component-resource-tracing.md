@@ -278,6 +278,12 @@ capture without a coupled case. Coupled build/run validation requires a supporte
 machine and a user-specified case name. CPU/GPU support must be reported as
 validated only after testing the corresponding hardware and backend.
 
+The collector and startup configuration have been checked with GNU builds of
+shared GPTL using MPI, serial MPI, and OpenMP, including an installed-module
+consumer. The interactive-node startup suite passed all nine tests, including
+two-rank configuration distribution and startup with GPTL summaries disabled.
+Coupled model builds/runs and CPU/GPU activity backends remain unvalidated.
+
 ## Using the collector interface
 
 Collector configuration can be supplied through the C or Fortran API.
