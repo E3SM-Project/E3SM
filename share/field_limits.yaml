@@ -214,6 +214,9 @@ field_limits:
     PFioi_bergh: {component: ice, units: W m-2, owner: ice, status: unreviewed}
     PFioi_bergw: {component: ice, units: kg m-2 s-1, owner: ice, status: unreviewed}
     Fioi_salt: {component: ice, units: kg m-2 s-1, owner: ice, status: unreviewed}
+    Fioi_frazilm: {component: ice, units: kg m-2 s-1, owner: ice, status: unreviewed}
+    Fioi_frazils: {component: ice, units: kg m-2 s-1, owner: ice, status: unreviewed}
+    Fioi_frazilh: {component: ice, units: W m-2, owner: ice, status: unreviewed}
     Fioi_bcphi: {component: ice, units: kg m-2 s-1, owner: ice, status: unreviewed}
     Fioi_bcpho: {component: ice, units: kg m-2 s-1, owner: ice, status: unreviewed}
     Fioi_flxdst: {component: ice, units: kg m-2 s-1, owner: ice, status: unreviewed}
@@ -255,7 +258,7 @@ field_limits:
     So_t:           {component: ocn, units: K, min: 270.15, max: 313.15, owner: ocn}
     So_frac_h2oocn: {component: ocn, units: '-', min: 0.0, max: 1.0, owner: ocn}
     Faoo_h2otemp: {component: ocn, units: W m-2, min: -100.0, max: 2000.0, owner: ocn}
-    Fioo_frazil: {component: ocn, units: kg m-2 s-1, min: 0.0, max: 1.0e-1, owner: ocn}
+    Fioo_frazilm: {component: ocn, units: kg m-2 s-1, min: 0.0, max: 1.0e-1, owner: ocn}
     Foxo_q_li: {component: ocn, units: W m-2, min: 0.0, max: 2000.0, owner: ocn}
     Foxo_frazil_li: {component: ocn, units: kg m-2 s-1, min: 0.0, max: 1.0e-1, owner: ocn}
     Foxo_ismw: {component: ocn, units: kg m-2 s-1, min: -1.0e-3, max: 1.0e-3, owner: ocn}
@@ -275,6 +278,8 @@ field_limits:
 
     # ocn: not yet reviewed
     Fioo_q: {component: ocn, units: W m-2, owner: ocn, status: unreviewed}  # proposed [-2.0e5, 2.0e3]; min seen -1.7e5 (v3.3 SORRM), -1.1e6 (v3.LR); under review
+    Fioo_frazils: {component: ocn, units: kg m-2 s-1, owner: ocn, status: unreviewed}
+    Fioo_frazilh: {component: ocn, units: W m-2, owner: ocn, status: unreviewed}
     Foxo_rrofl: {component: ocn, units: kg m-2 s-1, owner: ocn, status: unreviewed}
     So_bldepth: {component: ocn, units: m, owner: ocn, status: unreviewed}  # proposed [-1.0e-10, 50.0]; used only by the wave model, under review
     So_fswpen: {component: ocn, units: '1', owner: ocn, status: unreviewed}
