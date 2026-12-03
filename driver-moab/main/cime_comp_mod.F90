@@ -4631,7 +4631,7 @@ contains
        if (drv_threading) call seq_comm_setnthreads(nthreads_CPLID)
 
        ! NOTE - only create appropriate input to glc if the avg_alarm is on
-       if (lnd_c2_glc .or. ocn_c2_glcshelf) then
+       if (lnd_c2_glc .or. ocn_c2_glctf .or. ocn_c2_glcshelf) then
           if (glcrun_avg_alarm) then
              call prep_glc_accum_avg(timer='CPL:glcprep_avg', &
                   lnd2glc_averaged_now=lnd2glc_averaged_now)
@@ -4643,6 +4643,12 @@ contains
                 call prep_glc_calc_l2x_gx(fractions_lx, timer='CPL:glcprep_lnd2glc')
 
                 call prep_glc_mrg_lnd(infodata, timer_mrg='CPL:glcprep_mrgx2g')
+             endif
+
+             if (ocn_c2_glctf) then
+                ! the thermal forcing kept by prep_glc_calc_o2x_gx, called from
+                ! cime_run_ocnglc_coupling in this module
+                call prep_glc_mrg_ocn(infodata, fractions_gx, timer_mrg='CPL:glcprep_mrgocnx2g')
              endif
 
              call component_diag(infodata, glc, flow='x2c', comment='send glc', &
