@@ -7,6 +7,7 @@
 # via 'cmake -P'. Use 'ctest -R foo -V' to see the commands of foo and its checks.
 #
 # The functions below require homme_setup_testing() to have been called.
+# See test/reg_test/README for an overview of the system tests.
 
 set (HOMME_TESTING_SCRIPTS_DIR ${CMAKE_CURRENT_LIST_DIR}/testing)
 
@@ -133,6 +134,7 @@ endfunction()
 #     EXEC <exe-target>          # The Homme executable to run (must be a target)
 #     RANKS <n>                  # Number of MPI ranks (adjusted to the available ranks, see homme_resolve_test_ranks)
 #     NAMELISTS <files...>       # Namelists, run in the given order. They are configured (via configure_file) in the test dir.
+#                                # Relative paths (here and in the other file args) are relative to the current source dir.
 #     [MAX_RANKS <n>]            # Max number of ranks that the test supports
 #     [VCOORD_FILES <files...>]  # Copied in <test-dir>/vcoord
 #     [MESH_FILES <files...>]    # Copied in <test-dir>
@@ -141,7 +143,8 @@ endfunction()
 #     [OMP_NAMELISTS <files...>] # If ENABLE_HORIZ_OPENMP=ON, run these after NAMELISTS, with threads (test <name>_omp)
 #     [OMP_THREADS <n>]          # Number of threads per rank for OMP_NAMELISTS (the ranks are RANKS/OMP_THREADS)
 #     [REF_OUTPUTS <files...>]   # Compare these files in <test-dir>/movies against the CHECK_OUTPUTS (test <name>_ref_cmp)
-#     [CHECK_OUTPUTS <files...>]
+#     [CHECK_OUTPUTS <files...>] # If OMP_NAMELISTS are given, these are outputs of the OMP runs, so the
+#                                # comparison is only done if ENABLE_HORIZ_OPENMP=ON
 #     [REF_TOL <tol>]            # Tolerance on the normalized RMS difference for the REF/CHECK comparison (default: 0)
 #     [LABELS <labels...>]
 #     [TIMEOUT <seconds>])       # Default: HOMME_TESTING_TIMELIMIT
@@ -155,13 +158,13 @@ endfunction()
 #   <name>_baseline_gen : copies the OUTPUTS in the baselines dir (if HOMME_GENERATE_BASELINES is ON). Label: baseline_gen
 #   <name>_omp          : runs the OMP_NAMELISTS after the NAMELISTS (if given, and ENABLE_HORIZ_OPENMP is ON)
 #   <name>_ref_cmp      : compares CHECK_OUTPUTS against REF_OUTPUTS (if given)
+#   <name>_l2err        : checks error norms printed in the log (see homme_add_error_norms_test)
 # The tests that check the outputs of <name> require the fixture <name> (set up by all the runs of
 # NAMELISTS), so 'ctest -R <name>_baseline_cmp' also runs <name> (or <name>_run1, ..., <name>_runN) first.
+set (HOMME_SYSTEM_TEST_1V_ARGS EXEC RANKS MAX_RANKS OMP_THREADS REF_TOL TIMEOUT)
+set (HOMME_SYSTEM_TEST_MV_ARGS NAMELISTS VCOORD_FILES MESH_FILES NCL_FILES OUTPUTS OMP_NAMELISTS REF_OUTPUTS CHECK_OUTPUTS LABELS)
 function (homme_add_system_test name)
-  set (options)
-  set (oneValueArgs EXEC RANKS MAX_RANKS OMP_THREADS REF_TOL TIMEOUT)
-  set (multiValueArgs NAMELISTS VCOORD_FILES MESH_FILES NCL_FILES OUTPUTS OMP_NAMELISTS REF_OUTPUTS CHECK_OUTPUTS LABELS)
-  cmake_parse_arguments (PARSE_ARGV 1 hast "${options}" "${oneValueArgs}" "${multiValueArgs}")
+  cmake_parse_arguments (PARSE_ARGV 1 hast "" "${HOMME_SYSTEM_TEST_1V_ARGS}" "${HOMME_SYSTEM_TEST_MV_ARGS}")
   if (hast_UNPARSED_ARGUMENTS)
     message (FATAL_ERROR "homme_add_system_test(${name}): unrecognized arguments: ${hast_UNPARSED_ARGUMENTS}")
   endif()
@@ -189,6 +192,7 @@ function (homme_add_system_test name)
         file (GLOB expanded ${f})
         list (APPEND files ${expanded})
       else()
+        get_filename_component (f ${f} ABSOLUTE BASE_DIR ${CMAKE_CURRENT_SOURCE_DIR})
         list (APPEND files ${f})
       endif()
     endforeach()
@@ -294,7 +298,8 @@ function (homme_add_system_test name)
       "homme_copy_files(\"${test_dir}/movies\" \"${HOMME_TESTS_DIR}/baseline/${name}/movies\" \"${outputs}\")")
   endif()
 
-  if (hast_CHECK_OUTPUTS)
+  # If OMP_NAMELISTS are given, CHECK_OUTPUTS are assumed to be outputs of the OMP runs
+  if (hast_CHECK_OUTPUTS AND (NOT hast_OMP_NAMELISTS OR ENABLE_HORIZ_OPENMP))
     list (LENGTH hast_REF_OUTPUTS nref)
     list (LENGTH hast_CHECK_OUTPUTS nchk)
     if (nchk GREATER nref)
@@ -460,7 +465,12 @@ endfunction()
 # Check prescribed-wind tracer transport test error-norm output, which is available with
 # some tests. See cmake/testing/HommeCheckErrorNorms.cmake for details.
 #   homme_add_error_norms_test (<test-name> <anchor> <log-file> <upper-bounds>)
+# where <upper-bounds> is a comma-separated list. Nothing is done if test <test-name> does not exist.
 function (homme_add_error_norms_test test_name anchor filename upper_bounds)
+  if (NOT TEST ${test_name})
+    # The test was not created (e.g., its executable is not built)
+    return()
+  endif()
   add_test (NAME "${test_name}_l2err"
             COMMAND ${CMAKE_COMMAND} -DANCHOR=${anchor} -DFILENAME=${filename} -DUPPER_BOUNDS=${upper_bounds}
                     -P ${HOMME_TESTING_SCRIPTS_DIR}/HommeCheckErrorNorms.cmake
@@ -479,97 +489,70 @@ function (homme_write_copy_baselines_script)
   file (WRITE ${HOMME_COPY_BASELINES_SCRIPT} "${content}")
 endfunction()
 
-###############################################################################
-#  Support for the test description files in test/reg_test/run_tests/*.cmake  #
-###############################################################################
-
-# Read a test description file (which sets TEST_NAME, EXEC_NAME, NUM_CPUS, NAMELIST_FILES, ...),
-# and create the corresponding test(s). If PROFILE is set, the test is created for that
-# testing profile (see set_homme_tests_parameters), and its name is changed accordingly.
-macro (createTest testFile)
-  set (THIS_TEST_INPUT ${HOMME_SOURCE_DIR}/test/reg_test/run_tests/${testFile})
-
-  resetTestVariables()
-  set (HOMME_ROOT ${HOMME_SOURCE_DIR})
-
-  include (${THIS_TEST_INPUT})
-
-  set (THIS_TEST_LABELS)
-  if (DEFINED PROFILE)
-    set_homme_tests_parameters(${testFile} ${PROFILE})
-    if ("${TEST_NAME}" MATCHES "theta-f")
-      set (TEST_NAME "${TEST_NAME}-ne${HOMME_TEST_NE}-nu${HOMME_TEST_NU}-ndays${HOMME_TEST_NDAYS}")
-    elseif ("${TEST_NAME}" MATCHES "preqx-nlev")
-      set (TEST_NAME "${TEST_NAME}-ne${HOMME_TEST_NE}-ndays${HOMME_TEST_NDAYS}")
-    endif()
-    set (THIS_TEST_LABELS ${PROFILE})
-  endif ()
-
-  if ("${NUM_CPUS}" STREQUAL "")
-    message (FATAL_ERROR "In test ${TEST_NAME} NUM_CPUS not defined. Quitting")
-  endif ()
-
-  homme_add_system_test (${TEST_NAME}
-    EXEC          ${EXEC_NAME}
-    RANKS         ${NUM_CPUS}
-    MAX_RANKS     ${MAX_NUM_CPUS}
-    NAMELISTS     ${NAMELIST_FILES}
-    VCOORD_FILES  ${VCOORD_FILES}
-    MESH_FILES    ${MESH_FILES}
-    NCL_FILES     ${NCL_FILES}
-    OUTPUTS       ${NC_OUTPUT_FILES}
-    OMP_NAMELISTS ${OMP_NAMELIST_FILES}
-    OMP_THREADS   ${OMP_NUM_THREADS}
-    REF_OUTPUTS   ${NC_OUTPUT_REF}
-    CHECK_OUTPUTS ${NC_OUTPUT_CHECKREF}
-    REF_TOL       ${TESTCASE_REF_TOL}
-    LABELS        ${THIS_TEST_LABELS})
-
-  # Error norms checks requested by the test file (via check_transport_error_norms)
-  if (TARGET ${EXEC_NAME})
-    foreach (args IN LISTS THIS_TEST_ERROR_NORM_CHECKS)
-      string (REPLACE "|" ";" args "${args}")
-      homme_add_error_norms_test (${args})
-    endforeach()
+# Create the F90 and/or C++ versions of a system test, with the same inputs:
+#   homme_add_f90_cxx_system_tests (<name>
+#     EXEC <f90-exe>          # The F90 executable. The C++ one is <f90-exe>-kokkos
+#     [F90]                   # Create the F90 test <name><suffix>, using <f90-exe>
+#     [CXX]                   # Create the C++ test <name>-kokkos<suffix>, using <f90-exe>-kokkos
+#     [CXX_VS_F90]            # Create <name><suffix>_cxx_vs_f90, which checks that the OUTPUTS of the
+#                             # two tests are bit-for-bit identical. Only done in BFB builds
+#                             # (HOMMEXX_BFB_TESTING=ON), and if both tests are created
+#     [NAME_SUFFIX <suffix>]  # Append this to the test names
+#     <other args of homme_add_system_test>)
+# E.g., homme_add_f90_cxx_system_tests (foo EXEC theta-l-nlev10 F90 CXX CXX_VS_F90 ...) creates the tests
+# foo, foo-kokkos and (in BFB builds) foo_cxx_vs_f90. As usual, a test is not created if its executable
+# is not built in this configuration (e.g., the F90 executables on GPU).
+function (homme_add_f90_cxx_system_tests name)
+  cmake_parse_arguments (PARSE_ARGV 1 hafc "F90;CXX;CXX_VS_F90" "EXEC;NAME_SUFFIX" "")
+  if (NOT hafc_F90 AND NOT hafc_CXX)
+    message (FATAL_ERROR "homme_add_f90_cxx_system_tests(${name}): pass F90 and/or CXX")
   endif()
-endmacro()
+  set (args ${hafc_UNPARSED_ARGUMENTS})
+  set (f90_name ${name}${hafc_NAME_SUFFIX})
+  set (cxx_name ${name}-kokkos${hafc_NAME_SUFFIX})
+  if (hafc_F90)
+    homme_add_system_test (${f90_name} EXEC ${hafc_EXEC} ${args})
+  endif()
+  if (hafc_CXX)
+    homme_add_system_test (${cxx_name} EXEC ${hafc_EXEC}-kokkos ${args})
+  endif()
 
-# Called by test description files: check the error norms printed by the test
-macro (check_transport_error_norms TEST_NAME TCEN_ERROR_ANCHOR TCEN_FILENAME TCEN_UPPER_BOUNDS)
-  # The test may not be created (if its exec is not built), so just record the request
-  string (REPLACE ";" "," _bounds "${TCEN_UPPER_BOUNDS}")
-  list (APPEND THIS_TEST_ERROR_NORM_CHECKS "${TEST_NAME}|${TCEN_ERROR_ANCHOR}|${TCEN_FILENAME}|${_bounds}")
-endmacro()
+  if (hafc_CXX_VS_F90 AND HOMMEXX_BFB_TESTING AND TEST ${f90_name} AND TEST ${cxx_name})
+    cmake_parse_arguments (other "" "${HOMME_SYSTEM_TEST_1V_ARGS}" "${HOMME_SYSTEM_TEST_MV_ARGS}" ${args})
+    message (STATUS "Creating cxx-f90 comparison test ${f90_name}_cxx_vs_f90")
+    homme_add_cxx_vs_f90_test (${f90_name}_cxx_vs_f90
+      F90_TEST ${f90_name}
+      CXX_TEST ${cxx_name}
+      OUTPUTS  ${other_OUTPUTS}
+      LABELS   ${other_LABELS})
+  endif()
+endfunction()
 
-macro (createTests testList)
-  foreach (test ${${testList}})
-    createTest(${test})
-  endforeach ()
-endmacro ()
+# Testing profiles: some tests are created once for each testing profile no more intensive than
+# HOMME_TESTING_PROFILE (dev < short < nightly), with a different resolution/length.
+# Set out_var to the list of profiles no more intensive than the given profile.
+function (homme_get_profiles_up_to profile out_var)
+  string (TOLOWER "${profile}" profile_ci)
+  if ("${profile_ci}" STREQUAL "dev")
+    set (tmp dev)
+  elseif ("${profile_ci}" STREQUAL "short")
+    set (tmp dev short)
+  elseif ("${profile_ci}" STREQUAL "nightly")
+    set (tmp dev short nightly)
+  else ()
+    message (FATAL_ERROR "Testing profile '${profile}' not implemented.")
+  endif ()
+  set (${out_var} "${tmp}" PARENT_SCOPE)
+endfunction ()
 
-macro (createTestsWithProfile testList testsProfile)
-  set (PROFILE ${testsProfile})
-  foreach (test ${${testList}})
-    createTest(${test})
-  endforeach ()
-  unset (PROFILE)
-endmacro ()
-
-macro (resetTestVariables)
-  foreach (var IN ITEMS TEST_NAME EXEC_NAME NAMELIST_FILES VCOORD_FILES MESH_FILES NCL_FILES
-                        NC_OUTPUT_FILES NC_OUTPUT_REF NC_OUTPUT_CHECKREF TESTCASE_REF_TOL NUM_CPUS
-                        MAX_NUM_CPUS OMP_NAMELIST_FILES OMP_NUM_THREADS THIS_TEST_ERROR_NORM_CHECKS)
-    set (${var})
-  endforeach()
-endmacro ()
-
-# Customize tests lengths/resolution, depending on the testing profile
-macro (set_homme_tests_parameters testFile profile)
-  # theta tests for kokkos targets
-  # HV scaled at 3.0 rate:
-  # ne30 1e15, ne2 3.4e18, ne4 4.2e17
-  # ne6 1.25e17, ne13 1.23e16, ne1024 2.5e10
-  if ("${testFile}" MATCHES "theta-f")
+# Set the variables HOMME_TEST_NE, HOMME_TEST_NDAYS (and HOMME_TEST_NU) used by the namelists of a family
+# of tests (theta, preqx, preqx-tensorhv) for a testing profile, as well as HOMME_PROFILE_SUFFIX,
+# the suffix to append to the test names.
+macro (homme_set_profile_params family profile)
+  if ("${family}" STREQUAL "theta")
+    # HV scaled at 3.0 rate:
+    # ne30 1e15, ne2 3.4e18, ne4 4.2e17
+    # ne6 1.25e17, ne13 1.23e16, ne1024 2.5e10
     if ("${profile}" STREQUAL "dev")
       set (HOMME_TEST_NE 2)
       set (HOMME_TEST_NDAYS 1)
@@ -583,73 +566,34 @@ macro (set_homme_tests_parameters testFile profile)
       set (HOMME_TEST_NDAYS 1) #should be 9 but for GB reduce
       set (HOMME_TEST_NU 1.2e16)
     endif ()
-  # preqx tests for kokkos targets
-  elseif ("${testFile}" MATCHES "preqx-nlev")
-    if ("${testFile}" MATCHES ".*-tensorhv-*")
-      if ("${profile}" STREQUAL "dev")
-        set (HOMME_TEST_NE 2)
-        set (HOMME_TEST_NDAYS 1)
-      elseif ("${profile}" STREQUAL "short")
-        set (HOMME_TEST_NE 4)
-        set (HOMME_TEST_NDAYS 3)
-      else ()
-        set (HOMME_TEST_NE 12)
-        set (HOMME_TEST_NDAYS 3)
-      endif ()
+    set (HOMME_PROFILE_SUFFIX "-ne${HOMME_TEST_NE}-nu${HOMME_TEST_NU}-ndays${HOMME_TEST_NDAYS}")
+  elseif ("${family}" STREQUAL "preqx-tensorhv")
+    if ("${profile}" STREQUAL "dev")
+      set (HOMME_TEST_NE 2)
+      set (HOMME_TEST_NDAYS 1)
+    elseif ("${profile}" STREQUAL "short")
+      set (HOMME_TEST_NE 4)
+      set (HOMME_TEST_NDAYS 3)
     else ()
-      if ("${profile}" STREQUAL "dev")
-        set (HOMME_TEST_NE 2)
-        set (HOMME_TEST_NDAYS 1)
-      elseif ("${profile}" STREQUAL "short")
-        set (HOMME_TEST_NE 4)
-        set (HOMME_TEST_NDAYS 9)
-      else ()
-        set (HOMME_TEST_NE 12)
-        set (HOMME_TEST_NDAYS 9)
-      endif ()
-    endif()
-  endif ()
-endmacro ()
-
-# Make a list of all testing profiles no more intensive than the given profile.
-function (make_profiles_up_to profile profiles)
-  string (TOLOWER "${profile}" profile_ci)
-  if ("${profile_ci}" STREQUAL "dev")
-    set (tmp dev)
-  elseif ("${profile_ci}" STREQUAL "short")
-    set (tmp dev short)
-  elseif ("${profile_ci}" STREQUAL "nightly")
-    set (tmp dev short nightly)
-  else ()
-    message (FATAL_ERROR "Testing profile '${profile}' not implemented.")
-  endif ()
-  set (${profiles} "${tmp}" PARENT_SCOPE)
-endfunction ()
-
-# For each test X in the list, create a cxx-vs-f90 comparison test between X and X-kokkos
-macro (CREATE_CXX_VS_F90_TESTS_WITH_PROFILE TESTS_LIST testProfile)
-  foreach (TEST ${${TESTS_LIST}})
-    set_homme_tests_parameters(${TEST} ${testProfile})
-    set (PROFILE ${testProfile})
-    resetTestVariables()
-    set (HOMME_ROOT ${HOMME_SOURCE_DIR})
-    include (${HOMME_SOURCE_DIR}/test/reg_test/run_tests/${TEST}.cmake)
-
-    set (TEST_NAME_SUFFIX)
-    if ("${TEST}" MATCHES "theta-f")
-      set (TEST_NAME_SUFFIX "-ne${HOMME_TEST_NE}-nu${HOMME_TEST_NU}-ndays${HOMME_TEST_NDAYS}")
-    elseif ("${TEST}" MATCHES "preqx-nlev")
-      set (TEST_NAME_SUFFIX "-ne${HOMME_TEST_NE}-ndays${HOMME_TEST_NDAYS}")
+      set (HOMME_TEST_NE 12)
+      set (HOMME_TEST_NDAYS 3)
     endif ()
-
-    message (STATUS "Creating cxx-f90 comparison test ${TEST}${TEST_NAME_SUFFIX}_cxx_vs_f90")
-    homme_add_cxx_vs_f90_test ("${TEST}${TEST_NAME_SUFFIX}_cxx_vs_f90"
-      F90_TEST "${TEST}${TEST_NAME_SUFFIX}"
-      CXX_TEST "${TEST}-kokkos${TEST_NAME_SUFFIX}"
-      OUTPUTS  ${NC_OUTPUT_FILES}
-      LABELS   ${testProfile})
-  endforeach ()
-  unset (PROFILE)
+    set (HOMME_PROFILE_SUFFIX "-ne${HOMME_TEST_NE}-ndays${HOMME_TEST_NDAYS}")
+  elseif ("${family}" STREQUAL "preqx")
+    if ("${profile}" STREQUAL "dev")
+      set (HOMME_TEST_NE 2)
+      set (HOMME_TEST_NDAYS 1)
+    elseif ("${profile}" STREQUAL "short")
+      set (HOMME_TEST_NE 4)
+      set (HOMME_TEST_NDAYS 9)
+    else ()
+      set (HOMME_TEST_NE 12)
+      set (HOMME_TEST_NDAYS 9)
+    endif ()
+    set (HOMME_PROFILE_SUFFIX "-ne${HOMME_TEST_NE}-ndays${HOMME_TEST_NDAYS}")
+  else ()
+    message (FATAL_ERROR "homme_set_profile_params: unknown tests family '${family}'")
+  endif ()
 endmacro ()
 
 # Sets NUM_CPUS = min(USE_NUM_PROCS, MPI_MAX_PROCS), used by the unit tests.
