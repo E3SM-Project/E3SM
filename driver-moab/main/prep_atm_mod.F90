@@ -8,8 +8,8 @@ module prep_atm_mod
   use shr_sys_mod,      only: shr_sys_abort, shr_sys_flush
   use shr_moab_mod, only: mbInstLoop  ! ensemble: one mapping pass covers all members
   use seq_comm_mct,     only: num_inst_atm, num_inst_ocn, num_inst_ice, num_inst_lnd, num_inst_xao, &
-  use seq_comm_mct, only: nens   ! ensemble width of the coupler tags
        num_inst_frc, num_inst_max, CPLID, logunit
+  use seq_comm_mct, only: nens   ! ensemble width of the coupler tags
   use seq_comm_mct,     only: seq_comm_getData=>seq_comm_setptrs
   use seq_infodata_mod, only: seq_infodata_type, seq_infodata_getdata
   use seq_map_type_mod
