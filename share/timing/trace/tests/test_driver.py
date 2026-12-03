@@ -1,0 +1,157 @@
+"""Exercise the shared driver wrapper without model inputs or a CIME case."""
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+
+ENABLED = str(Path(sys.argv.pop(1)).resolve())
+DISABLED = str(Path(sys.argv.pop(1)).resolve())
+LAUNCHER = sys.argv.pop(1) if len(sys.argv) > 1 else None
+
+
+class DriverTraceTests(unittest.TestCase):
+    def capture(self, settings="", backend=ENABLED, lid="test-run", instance=1, ranks=1, mode="normal"):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            path = root / "drv_in"
+            output = root / "capture"
+            path.write_text("&prof_inparm profile_disable=.true. /\n&trace_inparm\n"
+                            f"trace_output_dir='{output}'\ntrace_buffer_bytes=65536\n{settings}\n/\n")
+            if mode == 'output-file':
+                output.write_text('existing output path is a file')
+            environment = dict(os.environ)
+            environment.pop("LID", None)
+            if lid is not None:
+                environment["LID"] = lid
+            command = [backend, str(path), str(instance), mode]
+            if ranks > 1:
+                command = [LAUNCHER, "-n", str(ranks)] + command
+            result = subprocess.run(command, cwd=root, env=environment,
+                                    text=True, capture_output=True, timeout=30)
+            manifests = [json.loads(p.read_text()) for p in sorted(output.glob("*.manifest.json"))]
+            shards = {p.name: [json.loads(line) for line in p.read_text().splitlines()]
+                      for p in output.glob("*.jsonl")}
+            # Restrict checks to collector output, but surface launcher failures.
+            self.assertEqual(sorted(p.name for p in root.iterdir()),
+                             ["capture", "drv_in"] if output.exists() else ["drv_in"],
+                             result.stdout + result.stderr)
+            return result, manifests, shards
+
+    def success(self, **kwargs):
+        result, manifests, shards = self.capture(**kwargs)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(result.stdout.count("DRIVER_FINISHED"), kwargs.get("ranks", 1), result.stdout)
+        for manifest in manifests:
+            self.assertTrue(manifest["finished"])
+        return manifests, shards
+
+    def begins(self, manifest, shards):
+        if not manifest["selected"]:
+            self.assertIsNone(manifest["shard"])
+            return []
+        records = shards[manifest["shard"]]
+        names = {r["name_id"]: r["value"] for r in records if r["kind"] == "name"}
+        starts = [r for r in records if r["kind"] == "span_begin"]
+        stops = [r for r in records if r["kind"] == "span_end"]
+        self.assertEqual({r["span_id"] for r in starts}, {r["span_id"] for r in stops})
+        for start in starts:
+            end = next(r for r in stops if r["span_id"] == start["span_id"])
+            self.assertGreaterEqual(end["timestamp_ns"], start["timestamp_ns"])
+            for field in ("component_id", "component_instance", "communicator_id", "phase", "step", "invocation"):
+                self.assertEqual(start[field], end[field])
+            start["region_name"] = names[start["name_id"]]
+            start["component_name"] = names[start["component_id"]]
+        return starts
+
+    def test_disabled(self):
+        for backend in (ENABLED, DISABLED):
+            with self.subTest(backend=backend):
+                manifests, shards = self.success(backend=backend)
+                self.assertEqual(manifests, [])
+                self.assertEqual(shards, {})
+                manifests, _ = self.success(backend=backend, settings="trace_step_start=-1")
+                self.assertEqual(manifests, [])
+
+    def test_host_callbacks(self):
+        manifests, shards = self.success(settings="trace_enable=.true.\ntrace_step_start=2\ntrace_step_count=2")
+        self.assertEqual(len(manifests), 1)
+        manifest = manifests[0]
+        self.assertTrue(manifest["complete"])
+        self.assertEqual(manifest["run_id"], "LID_test-run")
+        self.assertEqual(manifest["driver_instance"], 1)
+        starts = self.begins(manifest, shards)
+        self.assertEqual(len(starts), 6)
+        self.assertEqual({s["phase"] for s in starts}, {2})
+        self.assertEqual({s["step"] for s in starts}, {2, 3})
+        for step in (2, 3):
+            first = [s for s in starts if s["step"] == step and s["component_instance"] == 1]
+            self.assertEqual([s["invocation"] for s in first], [1, 2])
+            self.assertEqual([s["region_name"] for s in first], ["atm.run.phase0", "atm.run.phase1"])
+            self.assertEqual({s["communicator_id"] for s in first}, {11})
+            self.assertEqual({s["model_seconds"] for s in first}, {step*60})
+
+    def test_init_final_and_instance_filter(self):
+        manifests, shards = self.success(settings="trace_enable=.true.\ntrace_step_count=0\n"
+                                        "trace_capture_init=.true.\ntrace_capture_final=.true.\n"
+                                        "trace_components='atm:2'", instance=3)
+        self.assertEqual(manifests[0]["driver_instance"], 3)
+        starts = self.begins(manifests[0], shards)
+        self.assertEqual([s["phase"] for s in starts], [1, 3])
+        self.assertEqual({s["component_instance"] for s in starts}, {2})
+        self.assertEqual({s["component_name"] for s in starts}, {"atm"})
+
+    def test_rank_exclusion(self):
+        manifests, shards = self.success(settings="trace_enable=.true.\ntrace_ranks='1'")
+        self.assertFalse(manifests[0]["selected"])
+        self.assertEqual(shards, {})
+
+    def test_fallback_id_and_filename_encoding(self):
+        manifests, _ = self.success(settings="trace_enable=.true.", lid=None)
+        self.assertRegex(manifests[0]["run_id"], r"^direct_[0-9_]+$")
+        manifests, _ = self.success(settings="trace_enable=.true.", lid="test._run")
+        self.assertEqual(manifests[0]["run_id"], "LID_test_2E_5Frun")
+
+    def test_enabled_preinstalled_fallback(self):
+        result, manifests, _ = self.capture(backend=DISABLED, settings="trace_enable=.true.")
+        self.assertNotIn("DRIVER_FINISHED", result.stdout)
+        self.assertIn("requires repository-built shared GPTL", result.stdout + result.stderr)
+        self.assertEqual(manifests, [])
+
+    def test_repeated_initialization_and_long_lid(self):
+        for kwargs in ({"mode": "repeat"}, {"lid": "x" * 256}):
+            with self.subTest(kwargs=kwargs):
+                result, _, _ = self.capture(settings="trace_enable=.true.", **kwargs)
+                self.assertNotIn("DRIVER_FINISHED", result.stdout)
+        result, manifests, _ = self.capture(settings="trace_enable=.true.", mode="collision")
+        self.assertNotIn("DRIVER_FINISHED", result.stdout)
+        self.assertTrue(manifests[0]["finished"])
+        self.assertTrue(manifests[0]["complete"])
+        result, _, _ = self.capture(settings="trace_enable=.true.", mode="output-file")
+        self.assertNotIn("DRIVER_FINISHED", result.stdout)
+        self.assertIn("unable to initialize requested capture", result.stdout + result.stderr)
+
+    def test_overflow_is_nonfatal(self):
+        manifests, _ = self.success(settings="trace_enable=.true.\ntrace_buffer_bytes=120")
+        self.assertFalse(manifests[0]["complete"])
+        self.assertGreater(manifests[0]["statistics"]["dropped_records"], 0)
+
+    @unittest.skipUnless(LAUNCHER, "MPI launcher supplied for disjoint-rank tests")
+    def test_disjoint_ranks(self):
+        manifests, shards = self.success(settings="trace_enable=.true.", ranks=2)
+        self.assertEqual(len(manifests), 2)
+        self.assertEqual({m["run_id"] for m in manifests}, {"LID_test-run"})
+        for manifest in manifests:
+            starts = self.begins(manifest, shards)
+            component = "atm" if manifest["world_rank"] == 0 else "ocn"
+            self.assertEqual({s["component_name"] for s in starts}, {component})
+        manifests, shards = self.success(settings="trace_enable=.true.", ranks=2, mode="split")
+        self.assertEqual({m["driver_rank"] for m in manifests}, {0})
+        self.assertEqual({m["driver_instance"] for m in manifests}, {1, 2})
+        self.assertEqual({m["world_rank"] for m in manifests}, {0, 1})
+
+
+if __name__ == "__main__":
+    unittest.main()

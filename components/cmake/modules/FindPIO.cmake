@@ -121,3 +121,5 @@ endif()
 # Create the interface library, and set target properties
 add_library(spio INTERFACE)
 target_link_libraries(spio INTERFACE ${PIOLIBS})
+include(${CMAKE_CURRENT_LIST_DIR}/ComponentTrace.cmake)
+e3sm_configure_component_trace(spio "${PIO_GPTL_LIBRARY}")

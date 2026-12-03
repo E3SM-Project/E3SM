@@ -39,4 +39,28 @@ if(NOT CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
   add_test(NAME trace_config
     COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_config.py
             $<TARGET_FILE:trace_config_test>)
+
+  foreach(backend enabled disabled)
+    set(driver_module_dir "${CMAKE_CURRENT_BINARY_DIR}/driver_${backend}")
+    file(MAKE_DIRECTORY "${driver_module_dir}")
+    add_library(trace_driver_${backend} STATIC driver_support.F90 ../../driver/driver_trace_mod.F90)
+    set_target_properties(trace_driver_${backend} PROPERTIES Fortran_MODULE_DIRECTORY "${driver_module_dir}")
+    target_include_directories(trace_driver_${backend} PUBLIC "${driver_module_dir}")
+    target_include_directories(trace_driver_${backend} PRIVATE "${CMAKE_BINARY_DIR}")
+    target_link_libraries(trace_driver_${backend} PUBLIC gptl)
+    if(backend STREQUAL "enabled")
+      target_compile_definitions(trace_driver_${backend} PRIVATE E3SM_HAVE_COMPONENT_TRACE)
+    endif()
+    add_executable(trace_driver_test_${backend} driver_test.F90)
+    target_include_directories(trace_driver_test_${backend} PRIVATE "${CMAKE_BINARY_DIR}")
+    target_link_libraries(trace_driver_test_${backend} PRIVATE trace_driver_${backend})
+  endforeach()
+  add_test(NAME trace_driver
+    COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_driver.py
+            $<TARGET_FILE:trace_driver_test_enabled> $<TARGET_FILE:trace_driver_test_disabled>)
+  if(NOT MPILIB STREQUAL "mpi-serial")
+    add_test(NAME trace_driver_build
+      COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_driver_build.py
+              $<TARGET_FILE:gptl> "${CMAKE_BINARY_DIR}" "${CMAKE_C_COMPILER}" "${CMAKE_Fortran_COMPILER}")
+  endif()
 endif()

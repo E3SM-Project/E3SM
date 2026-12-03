@@ -1,0 +1,68 @@
+# Detect the collector selected by the model's actual GPTL link dependency.
+function(e3sm_configure_component_trace target gptl_library)
+  get_filename_component(gptl_libdir "${gptl_library}" DIRECTORY)
+  get_filename_component(gptl_prefix "${gptl_libdir}" DIRECTORY)
+  set(trace_include "${gptl_prefix}/include")
+  if(NOT EXISTS "${trace_include}/trace.h" OR
+     NOT EXISTS "${trace_include}/trace_mod.mod" OR
+     NOT EXISTS "${trace_include}/trace_config_mod.mod")
+    return()
+  endif()
+
+  find_package(Threads REQUIRED)
+  include(CMakePushCheckState)
+  include(CheckCSourceCompiles)
+  include(CheckFortranSourceCompiles)
+  cmake_push_check_state(RESET)
+  set(CMAKE_REQUIRED_INCLUDES "${trace_include}")
+  set(CMAKE_REQUIRED_LIBRARIES "${gptl_library}" Threads::Threads)
+  # Recheck on reconfiguration: an installed library can change at the same path.
+  unset(E3SM_COMPONENT_TRACE_LINKS CACHE)
+  check_c_source_compiles("#include <trace.h>
+int main(void) {
+  trace_config c; trace_process p = {0}; trace_statistics s; int id; int64_t token;
+  trace_config_default(&c);
+  trace_initialize(&c, &p);
+  trace_register_name(\"test\", 4, &id);
+  trace_span_begin(id, id, 1, 1, TRACE_PHASE_RUN, 1, &token);
+  trace_span_end(token);
+  trace_set_step(1, 20000101, 0);
+  trace_finalize();
+  return trace_get_statistics(&s);
+}" E3SM_COMPONENT_TRACE_LINKS)
+  unset(E3SM_COMPONENT_TRACE_FORTRAN_LINKS CACHE)
+  if(E3SM_COMPONENT_TRACE_LINKS)
+    if(TARGET MPI::MPI_Fortran)
+      list(APPEND CMAKE_REQUIRED_LIBRARIES MPI::MPI_Fortran)
+    elseif(PIO_MPI_SERIAL_LIBRARY)
+      list(APPEND CMAKE_REQUIRED_LIBRARIES "${PIO_MPI_SERIAL_LIBRARY}")
+    endif()
+    check_fortran_source_compiles("program trace_probe
+  use trace_mod, only: trace_config
+  use trace_config_mod, only: trace_get_config
+  type(trace_config) :: config
+  call trace_get_config(config)
+end program" E3SM_COMPONENT_TRACE_FORTRAN_LINKS SRC_EXT F90)
+  endif()
+  cmake_pop_check_state()
+  if(E3SM_COMPONENT_TRACE_LINKS AND E3SM_COMPONENT_TRACE_FORTRAN_LINKS)
+    set_property(TARGET ${target} PROPERTY E3SM_COMPONENT_TRACE_SUPPORTED TRUE)
+    set_property(TARGET ${target} PROPERTY E3SM_COMPONENT_TRACE_INCLUDE_DIR "${trace_include}")
+    target_compile_definitions(${target} INTERFACE E3SM_HAVE_COMPONENT_TRACE)
+    target_include_directories(${target} INTERFACE "${trace_include}")
+    target_link_libraries(${target} INTERFACE Threads::Threads)
+  else()
+    message(STATUS "Selected GPTL lacks usable component tracing; compile the disabled driver fallback")
+  endif()
+endfunction()
+
+# Usage requirements from a privately linked component library do not reach the
+# executable. Copy compile requirements only, preserving the model's link order.
+function(e3sm_configure_trace_driver target provider)
+  get_target_property(trace_supported ${provider} E3SM_COMPONENT_TRACE_SUPPORTED)
+  if(trace_supported)
+    get_target_property(trace_include ${provider} E3SM_COMPONENT_TRACE_INCLUDE_DIR)
+    target_compile_definitions(${target} PRIVATE E3SM_HAVE_COMPONENT_TRACE)
+    target_include_directories(${target} PRIVATE "${trace_include}")
+  endif()
+endfunction()

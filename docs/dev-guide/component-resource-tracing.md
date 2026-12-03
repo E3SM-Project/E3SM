@@ -284,13 +284,22 @@ consumer. The interactive-node startup suite passed all nine tests, including
 two-rank configuration distribution and startup with GPTL summaries disabled.
 Coupled model builds/runs and CPU/GPU activity backends remain unvalidated.
 
+The component callback wrapper has passed local synthetic tests with MPI,
+serial MPI, and OpenMP. Build probes verify the selected collector's C symbols
+and Fortran modules, and reject a library without collector symbols or modules.
+The wrapper's new two-rank tests for disjoint component ranks and multiple driver
+communicators are pending an interactive-node run.
+
 ## Using the collector interface
 
 Collector configuration can be supplied through the C or Fortran API.
 Both coupled drivers now generate `trace_inparm`, and repository-built
-`perf_mod` reads and distributes it during startup. Collector initialization
-and component callback instrumentation are the next checkpoint; these settings
-currently prepare configuration without producing a coupled-run timeline.
+`perf_mod` reads and distributes it during startup. Both drivers now initialize
+the collector and wrap component initialization, run, and finalization callbacks.
+The shared wrapper has synthetic test coverage; coupled model build/run
+validation is still pending. Component implementation metadata, the wider
+coupler phase coverage, and worker-thread context are the remaining parts of
+checkpoint 2. Viewer export follows in a later checkpoint.
 `trace_config_default` provides these values:
 
 | Field | Default |
@@ -348,10 +357,59 @@ existing preinstalled-library path.
 The installed `trace_config_mod` exposes `trace_read_config` and
 `trace_get_config`. Reading returns status and an error message to its caller;
 `t_initf` uses the existing fatal startup handler on failure. It performs this
-read before the GPTL summary-disable return. The driver will retrieve the saved
-configuration and initialize the collector with world rank, driver identity,
-and run identity in the next checkpoint. Configuration reading itself does not
+read before the GPTL summary-disable return. The driver retrieves the saved
+configuration and initializes the collector with world rank, driver identity,
+and run identity. Configuration reading itself does not
 allocate event buffers, access collector clocks, or initialize output files.
+
+### Component callback capture
+
+The common `share/timing/driver/driver_trace_mod.F90` wrapper is compiled once
+into the selected driver. It uses the collector in shared GPTL. Model build
+configuration checks both the C symbols and the installed Fortran interfaces
+against the selected GPTL library. When those interfaces are unavailable, the
+wrapper supports disabled runs and rejects requested tracing during startup.
+It does not import collector modules in that fallback configuration.
+
+Enabled startup occurs in `cime_pre_init2`, immediately after `t_initf`, before
+component callbacks. Run identity uses the driver communicator root's `LID`,
+with a `LID_` prefix and filename-safe escaping: punctuation and underscores
+become an underscore followed by the byte's hexadecimal value. For example,
+`test._run` becomes `LID_test_2E_5Frun`. This encoding preserves distinct input
+IDs. An overlong encoded ID is an error. Without `LID`, the root generates a
+`direct_` ID using date/time, a system-clock count, and its process ID, then
+distributes it within the driver communicator. Separate driver instances in a
+direct launch can therefore have different fallback IDs. Existing capture files
+are never overwritten; reuse of an ID with matching rank/driver paths fails.
+
+The callback spans use component slot names (`atm`, `lnd`, `ocn`, etc.), the
+instance index, and the logical component communicator ID. Regions are named
+`atm.init`, `atm.run.phase0`, `atm.run.phase1`, and `atm.final`, with equivalent
+names for the other slots. The run phase suffix preserves the driver's phase
+0/1 distinction; it is separate from the record's init/run/final capture phase.
+Invocation counters distinguish multiple callbacks per component in a coupling
+step and reset at the next step.
+
+Spans directly surround the callback, inside the existing instance and
+participating-rank guards. Existing barriers, conversions, field checks, GPTL
+timers, and callback ordering remain in place. Those surrounding operations
+are outside the component callback span. Stub/data/absent component behavior
+follows the original callback guards; no new callbacks are introduced.
+
+The driver seeds model date/time after clock initialization. Each coupling-loop
+clock advance increments the invocation-relative trace step and updates model
+date and seconds-of-day. A terminal step marker follows the last completed loop
+iteration; it marks the end boundary rather than an executed extra step.
+Finalization callbacks precede trace output, which finishes before GPTL and MPI
+teardown. Buffer overflow continues model execution and reports incomplete
+capture through the manifest and log. Requested startup/output failures use the
+driver's fatal error path.
+
+These are elapsed host callback spans. They can include CPU work, internal waits,
+and GPU launches. They do not measure scheduled CPU time or asynchronous GPU
+execution, and they do not assign worker-thread events to a component yet.
+Implementation names such as EAMxx and Omega will be added as explicit metadata;
+the slot name alone does not establish the implementation.
 
 Component filters are comma-separated patterns matching a registered component
 type, such as `atm`, or a type/instance pair, such as `ocn:2`. Coupler spans with
@@ -521,9 +579,27 @@ non-root ranks received their configuration rather than reading it themselves.
 
 The final command should report `Ran 9 tests` and `OK` with no skipped tests.
 CTest runs the same configuration tests with the multi-rank test skipped, plus
-the collector and both drivers' namelist-generation checks. No timeline or
-viewer output is expected at this checkpoint. The tests create temporary input
-files and verify that configuration reading creates no trace output.
+the collector, driver wrapper, build detection, and both drivers' namelist-generation
+checks. Configuration tests create temporary input files and verify that reading
+settings alone creates no trace output. Driver-wrapper tests create synthetic
+JSONL spans and verify their pairing, phases, window selection, instance filtering,
+run IDs, overflow handling, and the disabled fallback.
+
+After building, run the driver-wrapper suite with two ranks on an interactive
+node using the same launcher convention:
+
+```bash
+python3 share/timing/trace/tests/test_driver.py \
+  "$trace_test_dir/build/trace/tests/trace_driver_test_enabled" \
+  "$trace_test_dir/build/trace/tests/trace_driver_test_disabled" \
+  "$(command -v mpiexec)"
+```
+
+This suite should report `Ran 9 tests` and `OK` without skipped tests. It also
+checks disjoint component rank sets and split driver communicators, preserving
+world rank separately from driver-local rank. It does not run the coupled model
+or validate a GPU backend. Synthetic output is held in temporary directories and
+removed by the tests; viewer export is not available yet.
 
 If MVAPICH reports a hardware-topology cache error during `MPI_Init`, retry with
 `MV2_BCAST_HWLOC_TOPOLOGY=0` in the test environment. This affects the MPI test
