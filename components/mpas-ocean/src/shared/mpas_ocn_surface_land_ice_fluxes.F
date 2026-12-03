@@ -73,8 +73,6 @@ module ocn_surface_land_ice_fluxes
       useHollandJenkinsAdvDiff ! use Holland-Jenkins advection-diffusion
 
    real (kind=RKIND) :: &
-      cpLandIce,        &! specific heat for land ice
-      rhoLandIce,       &! density of land ice
       ISOMIPgammaT       ! parameter for ISOMIP formulation
 
 !***********************************************************************
@@ -837,8 +835,6 @@ contains
       jenkinsOn        = .false.
       hollandJenkinsOn = .false.
       landIcePressureOn = .false.
-      cpLandIce        = 0.0_RKIND
-      rhoLandIce       = 0.0_RKIND
       ISOMIPgammaT     = 0.0_RKIND
 
       !*** Determine whether land ice fluxes are on
@@ -886,8 +882,6 @@ contains
 
       !*** Set physical values
 
-      cpLandIce    = cp_ice
-      rhoLandIce   = config_land_ice_flux_rho_ice
       ISOMIPgammaT = config_land_ice_flux_ISOMIP_gammaT
 
    !--------------------------------------------------------------------
@@ -1028,7 +1022,7 @@ contains
       !      and the interface
       ! NB: sign convention is the same as outOceanHeatFlux, positive into the ocean
       if (outFreshwaterFlux(iCell) > 0) then ! melting
-         outIceHeatFlux(iCell) = cpLandIce*outInterfaceTemperature(iCell)*outFreshwaterFlux(iCell)
+         outIceHeatFlux(iCell) = cp_ice*outInterfaceTemperature(iCell)*outFreshwaterFlux(iCell)
       else
          outIceHeatFlux(iCell) = cp_sw*outInterfaceTemperature(iCell)*outFreshwaterFlux(iCell)
       endif
@@ -1141,7 +1135,7 @@ contains
         * (oceanSalinity(iCell)/outInterfaceSalinity(iCell) - 1.0_RKIND)
 
       if (outFreshwaterFlux(iCell) > 0) then ! melting
-         outAdvectiveHeatFlux(iCell) = cpLandIce*outInterfaceTemperature(iCell)*outFreshwaterFlux(iCell)
+         outAdvectiveHeatFlux(iCell) = cp_ice*outInterfaceTemperature(iCell)*outFreshwaterFlux(iCell)
       else
          outAdvectiveHeatFlux(iCell) = cp_sw*outInterfaceTemperature(iCell)*outFreshwaterFlux(iCell)
       endif
@@ -1263,7 +1257,7 @@ contains
     integer :: iCell
 
     err = 0
-    cpRatio = cpLandIce/cp_sw
+    cpRatio = cp_ice/cp_sw
     !$omp parallel
     !$omp do schedule(runtime) &
     !$omp private(T0, dTf_dS, transferVelocityRatio, Tlatent, eta, TlatentStar, a, b, c, err)
@@ -1306,7 +1300,7 @@ contains
       ! the ice loses heat simply by the loss of ice mass at the data
       ! (surface?) ice temperature
       ! NB: sign convention is the same as outOceanHeatFlux, positive into the ocean
-      outIceHeatFlux(iCell) = cpLandIce*outFreshwaterFlux(iCell)*iceTemperature(iCell)
+      outIceHeatFlux(iCell) = cp_ice*outFreshwaterFlux(iCell)*iceTemperature(iCell)
     end do
     !$omp end do
     !$omp end parallel
