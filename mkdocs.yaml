@@ -8,6 +8,7 @@ nav:
     - User Guide: 'user-guide/index.md'
     - Development:
       - Introduction: 'dev-guide/index.md'
+      - Component Resource Tracing: 'dev-guide/component-resource-tracing.md'
       - Adding Support for New Grids: 'dev-guide/adding-grid-support/index.md'
       - Testing on GitHub-hosted Runners: 'dev-guide/gh-hosted-testing.md'
   - Components: '*include ./components/*/mkdocs.yml'

@@ -14,6 +14,10 @@ More information on code development.
 + [Getting Started](https://acme-climate.atlassian.net/wiki/spaces/DOC/pages/1868455/Development+Getting+Started+Guide)
 + [Development Reference](https://acme-climate.atlassian.net/wiki/spaces/DOC/pages/2523163/Development+Reference)
 
+## Shared infrastructure
+
++ [Component Resource Tracing](component-resource-tracing.md)
+
 ## Creating new input
 
 E3SM's public input data directory contains initial and boundary conditions for many cases.
