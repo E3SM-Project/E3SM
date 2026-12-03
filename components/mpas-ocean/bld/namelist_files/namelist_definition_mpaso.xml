@@ -1835,7 +1835,7 @@ Default: Defined in namelist_defaults.xml
 	category="land_ice" group="land_ice">
 If .true. then applies landIcePressure field
 
-Valid values: .true. or .false.
+Valid values: .true. and .false.
 Default: Defined in namelist_defaults.xml
 </entry>
 
@@ -1847,11 +1847,12 @@ Valid values: 'data', 'pressure-dependent'
 Default: Defined in namelist_defaults.xml
 </entry>
 
+
 <!-- land_ice_fluxes -->
 
 <entry id="config_land_ice_flux_mode" type="char*1024"
 	category="land_ice_fluxes" group="land_ice_fluxes">
-Selects the mode in which land-ice fluxes are computed.
+Selects the mode in which land-ice fluxes are computed. 'active' means that MPAS-Ocean will use the approach specified in 'config_land_ice_flux_formulation'.
 
 Valid values: 'off', 'data', 'active'
 Default: Defined in namelist_defaults.xml
