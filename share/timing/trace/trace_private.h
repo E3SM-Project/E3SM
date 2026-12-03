@@ -1,0 +1,85 @@
+#ifndef E3SM_TRACE_PRIVATE_H
+#define E3SM_TRACE_PRIVATE_H
+
+#include "trace.h"
+#include <pthread.h>
+#include <stdatomic.h>
+#include <stdio.h>
+
+enum { TRACE_BEGIN = 1, TRACE_END = 2, TRACE_STEP = 3,
+       TRACE_CLIPPED_START = 1, TRACE_CLIPPED_END = 2,
+       TRACE_FILTERED_ANCESTRY = 4, TRACE_UNAVAILABLE_ANCESTRY = 8 };
+
+typedef struct {
+  int64_t timestamp;
+  int64_t span;
+  int64_t parent;
+  int64_t step;
+  int name;
+  int component;
+  int instance;
+  int communicator;
+  int phase;
+  int invocation;
+  int model_date;
+  int model_seconds;
+  int kind;
+  int flags;
+} trace_record;
+
+typedef struct {
+  trace_record begin;
+  int recorded;
+  int selected;
+  int overlapped;
+} trace_frame;
+
+typedef struct {
+  trace_record *records;
+  size_t count;
+  size_t capacity;
+  int id;
+  int64_t os_id;
+  pthread_t owner;
+  int depth;
+  trace_frame stack[TRACE_CONTEXT_DEPTH];
+  trace_statistics statistics;
+} trace_thread;
+
+typedef struct {
+  trace_config config;
+  trace_process process;
+  char hostname[TRACE_NAME_LENGTH];
+  char (*names)[TRACE_NAME_LENGTH];
+  atomic_int name_count;
+  trace_thread *threads;
+  int thread_count;
+  trace_record *records;
+  size_t record_count;
+  int64_t origin;
+  int64_t resolution;
+  int64_t finish;
+  int64_t metadata_bytes;
+  int selected;
+  uint64_t generation;
+  atomic_llong next_span;
+  atomic_llong step;
+  atomic_int model_date;
+  atomic_int model_seconds;
+  atomic_llong thread_limit_hits;
+  atomic_llong name_limit_hits;
+  atomic_llong clock_errors;
+  FILE *output;
+  int manifest_created;
+  int shard_created;
+  char shard_path[TRACE_PATH_LENGTH];
+  char manifest_path[TRACE_PATH_LENGTH];
+  trace_statistics final_statistics;
+} trace_collector;
+
+int trace_clock_now(int64_t *timestamp);
+int trace_writer_open(trace_collector *collector);
+int trace_writer_finish(trace_collector *collector);
+int trace_writer_manifest(trace_collector *collector, int finished);
+
+#endif

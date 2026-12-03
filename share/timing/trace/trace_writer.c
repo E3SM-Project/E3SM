@@ -1,0 +1,221 @@
+#define _POSIX_C_SOURCE 200809L
+#include "trace_private.h"
+
+#include <errno.h>
+#include <fcntl.h>
+#include <inttypes.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+static int make_directory(const char *path)
+{
+  char partial[TRACE_PATH_LENGTH];
+  char *cursor;
+  struct stat information;
+  strcpy(partial, path);
+  for (cursor = partial + 1; ; ++cursor) {
+    char saved = *cursor;
+    if (saved != '/' && saved != '\0')
+      continue;
+    *cursor = '\0';
+    if (mkdir(partial, 0775) != 0 && errno != EEXIST)
+      return TRACE_IO;
+    if (stat(partial, &information) != 0 || !S_ISDIR(information.st_mode))
+      return TRACE_IO;
+    *cursor = saved;
+    if (!saved)
+      return TRACE_SUCCESS;
+  }
+}
+
+static void write_string(FILE *output, const char *value)
+{
+  const unsigned char *cursor = (const unsigned char *)value;
+  fputc('"', output);
+  for (; *cursor; ++cursor) {
+    if (*cursor == '"' || *cursor == '\\') {
+      fputc('\\', output);
+      fputc(*cursor, output);
+    } else if (*cursor < 32) {
+      fprintf(output, "\\u%04x", (unsigned int)*cursor);
+    } else {
+      fputc(*cursor, output);
+    }
+  }
+  fputc('"', output);
+}
+
+static FILE *open_exclusive(const char *path)
+{
+  int descriptor = open(path, O_WRONLY | O_CREAT | O_EXCL, 0664);
+  FILE *output;
+  if (descriptor < 0)
+    return NULL;
+  output = fdopen(descriptor, "w");
+  if (!output) {
+    close(descriptor);
+    unlink(path);
+  }
+  return output;
+}
+
+static int output_close(FILE *output)
+{
+  int failed = ferror(output);
+  if (fclose(output) != 0)
+    failed = 1;
+  return failed ? TRACE_IO : TRACE_SUCCESS;
+}
+
+int trace_writer_manifest(trace_collector *collector, int finished)
+{
+  char temporary[TRACE_PATH_LENGTH];
+  FILE *output;
+  const trace_statistics *statistics = &collector->final_statistics;
+  int complete = finished && !statistics->dropped_records && !statistics->context_errors &&
+    !statistics->incomplete_spans && !statistics->thread_limit_hits &&
+    !statistics->name_limit_hits && !statistics->clock_errors;
+  int length = snprintf(temporary, sizeof(temporary), "%s.tmp", collector->manifest_path);
+  if (length < 0 || (size_t)length >= sizeof(temporary))
+    return TRACE_IO;
+  output = open_exclusive(finished ? temporary : collector->manifest_path);
+  if (!output)
+    return TRACE_IO;
+  if (!finished)
+    collector->manifest_created = 1;
+  fprintf(output, "{\"schema\":\"e3sm-resource-trace\",\"version\":%d,\"run_id\":", TRACE_SCHEMA_VERSION);
+  write_string(output, collector->process.run_id);
+  fprintf(output, ",\"world_rank\":%d,\"driver_rank\":%d,\"driver_instance\":%d,\"hostname\":",
+          collector->process.world_rank, collector->process.driver_rank, collector->process.driver_instance);
+  write_string(output, collector->hostname);
+  fprintf(output, ",\"selected\":%s,\"finished\":%s,\"complete\":%s,\"shard\":",
+          collector->selected ? "true" : "false", finished ? "true" : "false", complete ? "true" : "false");
+  if (collector->selected) {
+    const char *basename = strrchr(collector->shard_path, '/');
+    write_string(output, basename ? basename + 1 : collector->shard_path);
+  } else {
+    fputs("null", output);
+  }
+  fprintf(output, ",\"clock\":{\"domain\":\"host-monotonic\",\"units\":\"ns\","
+          "\"origin_ns\":%" PRId64 ",\"resolution_ns\":%" PRId64 ",\"cross_rank_calibrated\":false},"
+          "\"configuration\":{\"step_start\":%" PRId64 ",\"step_count\":%" PRId64 ","
+          "\"capture_init\":%s,\"capture_final\":%s,\"max_threads\":%d,"
+          "\"buffer_bytes\":%" PRId64 ",\"components\":",
+          collector->origin, collector->resolution, collector->config.step_start,
+          collector->config.step_count, collector->config.capture_init ? "true" : "false",
+          collector->config.capture_final ? "true" : "false", collector->config.max_threads,
+          collector->config.buffer_bytes);
+  write_string(output, collector->config.components);
+  fputs(",\"ranks\":", output);
+  write_string(output, collector->config.ranks);
+  fputs(",\"nodes\":", output);
+  write_string(output, collector->config.nodes);
+  fputs(",\"output_dir\":", output);
+  write_string(output, collector->config.output_dir);
+  fprintf(output, "},\"backends\":{\"gptl_observer\":\"unavailable\",\"cpu_sampler\":\"unavailable\","
+          "\"cupti\":\"unavailable\",\"rocprofiler\":\"unavailable\"},\"statistics\":{"
+          "\"records\":%" PRId64 ",\"dropped_records\":%" PRId64 ",\"context_errors\":%" PRId64 ","
+          "\"incomplete_spans\":%" PRId64 ",\"thread_limit_hits\":%" PRId64 ","
+          "\"name_limit_hits\":%" PRId64 ",\"clock_errors\":%" PRId64 ","
+          "\"event_bytes\":%" PRId64 ",\"metadata_bytes\":%" PRId64 "}}\n",
+          statistics->records, statistics->dropped_records, statistics->context_errors,
+          statistics->incomplete_spans, statistics->thread_limit_hits, statistics->name_limit_hits,
+          statistics->clock_errors, statistics->event_bytes, statistics->metadata_bytes);
+  if (output_close(output) != TRACE_SUCCESS)
+    return TRACE_IO;
+  if (finished && rename(temporary, collector->manifest_path) != 0)
+    return TRACE_IO;
+  return TRACE_SUCCESS;
+}
+
+int trace_writer_open(trace_collector *collector)
+{
+  int length;
+  int status;
+  length = snprintf(collector->manifest_path, sizeof(collector->manifest_path),
+                    "%s/%s.driver%d.rank%d.manifest.json", collector->config.output_dir,
+                    collector->process.run_id, collector->process.driver_instance, collector->process.world_rank);
+  if (length < 0 || (size_t)length >= sizeof(collector->manifest_path))
+    return TRACE_IO;
+  length = snprintf(collector->shard_path, sizeof(collector->shard_path),
+                    "%s/%s.driver%d.rank%d.jsonl", collector->config.output_dir,
+                    collector->process.run_id, collector->process.driver_instance, collector->process.world_rank);
+  if (length < 0 || (size_t)length >= sizeof(collector->shard_path))
+    return TRACE_IO;
+  status = make_directory(collector->config.output_dir);
+  if (status != TRACE_SUCCESS)
+    return status;
+  status = trace_writer_manifest(collector, 0);
+  if (status != TRACE_SUCCESS)
+    goto failed;
+  if (!collector->selected)
+    return TRACE_SUCCESS;
+  collector->output = open_exclusive(collector->shard_path);
+  if (!collector->output)
+    goto failed;
+  collector->shard_created = 1;
+  fprintf(collector->output, "{\"kind\":\"capture_start\",\"version\":%d,\"timestamp_ns\":0}\n",
+          TRACE_SCHEMA_VERSION);
+  if (fflush(collector->output) != 0 || ferror(collector->output)) {
+    goto failed;
+  }
+  return TRACE_SUCCESS;
+
+failed:
+  if (collector->output) {
+    output_close(collector->output);
+    collector->output = NULL;
+  }
+  if (collector->shard_created)
+    unlink(collector->shard_path);
+  if (collector->manifest_created)
+    unlink(collector->manifest_path);
+  return TRACE_IO;
+}
+
+static void write_record(FILE *output, const trace_record *record, int thread_id)
+{
+  fprintf(output, "{\"kind\":\"%s\",\"timestamp_ns\":%" PRId64 ",\"span_id\":%" PRId64 ","
+          "\"parent_id\":%" PRId64 ",\"thread_id\":%d,\"name_id\":%d,\"component_id\":%d,"
+          "\"component_instance\":%d,\"communicator_id\":%d,\"phase\":%d,\"invocation\":%d,"
+          "\"step\":%" PRId64 ",\"model_date\":%d,\"model_seconds\":%d,\"flags\":%d}\n",
+          record->kind == TRACE_BEGIN ? "span_begin" : record->kind == TRACE_END ? "span_end" : "step",
+          record->timestamp,
+          record->span, record->parent, thread_id, record->name, record->component,
+          record->instance, record->communicator, record->phase, record->invocation,
+          record->step, record->model_date, record->model_seconds, record->flags);
+}
+
+int trace_writer_finish(trace_collector *collector)
+{
+  int name_index;
+  int thread_index;
+  int status;
+  FILE *output = collector->output;
+  if (output) {
+    for (name_index = 0; name_index < collector->name_count; ++name_index) {
+      fprintf(output, "{\"kind\":\"name\",\"name_id\":%d,\"value\":", name_index + 1);
+      write_string(output, collector->names[name_index]);
+      fputs("}\n", output);
+    }
+    for (thread_index = 0; thread_index < collector->thread_count; ++thread_index) {
+      trace_thread *thread = &collector->threads[thread_index];
+      size_t record_index;
+      fprintf(output, "{\"kind\":\"thread\",\"thread_id\":%d,\"os_thread_id\":%" PRId64 "}\n",
+              thread->id, thread->os_id);
+      for (record_index = 0; record_index < thread->count; ++record_index)
+        write_record(output, &thread->records[record_index], thread->id);
+    }
+    fprintf(output, "{\"kind\":\"capture_end\",\"timestamp_ns\":%" PRId64 ","
+            "\"dropped_records\":%" PRId64 ",\"incomplete_spans\":%" PRId64 ","
+            "\"context_errors\":%" PRId64 "}\n", collector->finish - collector->origin,
+            collector->final_statistics.dropped_records, collector->final_statistics.incomplete_spans,
+            collector->final_statistics.context_errors);
+    status = output_close(output);
+    collector->output = NULL;
+    if (status != TRACE_SUCCESS)
+      return status;
+  }
+  return trace_writer_manifest(collector, 1);
+}

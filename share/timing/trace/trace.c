@@ -1,0 +1,616 @@
+#define _GNU_SOURCE
+#include "trace_private.h"
+
+#include <ctype.h>
+#include <errno.h>
+#include <fnmatch.h>
+#include <limits.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+#include <unistd.h>
+#ifdef __linux__
+#include <sys/syscall.h>
+#endif
+
+static trace_collector collector;
+static pthread_mutex_t registration_lock = PTHREAD_MUTEX_INITIALIZER;
+static atomic_int enabled;
+static int initialized;
+static uint64_t generation;
+static _Thread_local uint64_t local_generation;
+static _Thread_local trace_thread *local_thread;
+
+static int valid_string(const char *value, size_t capacity)
+{
+  return memchr(value, '\0', capacity) != NULL;
+}
+
+static int valid_utf8(const char *value, size_t length)
+{
+  size_t index = 0;
+  while (index < length) {
+    unsigned char first = (unsigned char)value[index++];
+    unsigned int codepoint;
+    unsigned int minimum;
+    int remaining;
+    if (first < 128)
+      continue;
+    if (first >= 194 && first <= 223) {
+      codepoint = first & 31;
+      minimum = 128;
+      remaining = 1;
+    } else if (first >= 224 && first <= 239) {
+      codepoint = first & 15;
+      minimum = 2048;
+      remaining = 2;
+    } else if (first >= 240 && first <= 244) {
+      codepoint = first & 7;
+      minimum = 65536;
+      remaining = 3;
+    } else {
+      return 0;
+    }
+    while (remaining--) {
+      unsigned char continuation;
+      if (index == length)
+        return 0;
+      continuation = (unsigned char)value[index++];
+      if ((continuation & 192) != 128)
+        return 0;
+      codepoint = (codepoint << 6) | (continuation & 63);
+    }
+    if (codepoint < minimum || codepoint > 1114111 || (codepoint >= 55296 && codepoint <= 57343))
+      return 0;
+  }
+  return 1;
+}
+
+void trace_config_default(trace_config *config)
+{
+  if (!config)
+    return;
+  memset(config, 0, sizeof(*config));
+  config->max_threads = 1;
+  config->step_start = 1;
+  config->step_count = 5;
+  config->buffer_bytes = 64 * 1024 * 1024;
+  strcpy(config->output_dir, "timing/trace");
+  strcpy(config->components, "*");
+  strcpy(config->ranks, "*");
+  strcpy(config->nodes, "*");
+}
+
+static int next_pattern(const char **cursor, char *pattern, size_t capacity)
+{
+  const char *start = *cursor;
+  const char *end;
+  size_t length;
+  while (*start == ' ')
+    ++start;
+  end = strchr(start, ',');
+  if (!end)
+    end = start + strlen(start);
+  *cursor = *end ? end + 1 : end;
+  while (end > start && end[-1] == ' ')
+    --end;
+  length = (size_t)(end - start);
+  if (!length || length >= capacity)
+    return TRACE_INVALID;
+  memcpy(pattern, start, length);
+  pattern[length] = '\0';
+  return TRACE_SUCCESS;
+}
+
+static int rank_pattern(const char *pattern, int rank, int *matches)
+{
+  char *end;
+  long first;
+  long last;
+  *matches = 0;
+  if (!strcmp(pattern, "*")) {
+    *matches = 1;
+    return TRACE_SUCCESS;
+  }
+  if (!isdigit((unsigned char)pattern[0]))
+    return TRACE_INVALID;
+  errno = 0;
+  first = strtol(pattern, &end, 10);
+  if (errno || first > INT_MAX)
+    return TRACE_INVALID;
+  last = first;
+  if (*end == '-') {
+    const char *start = end + 1;
+    if (!isdigit((unsigned char)*start))
+      return TRACE_INVALID;
+    last = strtol(start, &end, 10);
+    if (errno || last > INT_MAX || last < first)
+      return TRACE_INVALID;
+  }
+  if (*end)
+    return TRACE_INVALID;
+  *matches = rank >= first && rank <= last;
+  return TRACE_SUCCESS;
+}
+
+static int filter_matches(const char *filter, const char *value)
+{
+  const char *cursor = filter;
+  char pattern[TRACE_FILTER_LENGTH];
+  do {
+    if (next_pattern(&cursor, pattern, sizeof(pattern)) != TRACE_SUCCESS)
+      return 0;
+    if (fnmatch(pattern, value, 0) == 0)
+      return 1;
+  } while (*cursor);
+  return 0;
+}
+
+static int rank_selected(const char *filter, int rank)
+{
+  const char *cursor = filter;
+  char pattern[TRACE_FILTER_LENGTH];
+  int matches;
+  do {
+    if (next_pattern(&cursor, pattern, sizeof(pattern)) != TRACE_SUCCESS ||
+        rank_pattern(pattern, rank, &matches) != TRACE_SUCCESS)
+      return 0;
+    if (matches)
+      return 1;
+  } while (*cursor);
+  return 0;
+}
+
+int trace_validate_config(const trace_config *config)
+{
+  const char *filters[3];
+  int filter_index;
+  if (!config)
+    return TRACE_INVALID;
+  if (!config->enabled)
+    return TRACE_SUCCESS;
+  if (config->enabled != 1 || config->capture_init < 0 || config->capture_init > 1 ||
+      config->capture_final < 0 || config->capture_final > 1 || config->max_threads < 1 ||
+      config->max_threads > 65536 || config->step_start < 1 || config->step_count < 0 ||
+      config->step_count > INT64_MAX - config->step_start ||
+      config->buffer_bytes < (int64_t)sizeof(trace_record) * config->max_threads ||
+      (uint64_t)config->buffer_bytes > SIZE_MAX ||
+      !valid_string(config->output_dir, sizeof(config->output_dir)) || !config->output_dir[0] ||
+      !valid_string(config->components, sizeof(config->components)) ||
+      !valid_string(config->ranks, sizeof(config->ranks)) ||
+      !valid_string(config->nodes, sizeof(config->nodes)))
+    return TRACE_INVALID;
+  if (!valid_utf8(config->output_dir, strlen(config->output_dir)))
+    return TRACE_INVALID;
+  filters[0] = config->components;
+  filters[1] = config->ranks;
+  filters[2] = config->nodes;
+  for (filter_index = 0; filter_index < 3; ++filter_index) {
+    const char *cursor = filters[filter_index];
+    char pattern[TRACE_FILTER_LENGTH];
+    int matches;
+    if (!valid_utf8(filters[filter_index], strlen(filters[filter_index])))
+      return TRACE_INVALID;
+    if (!*cursor || cursor[strlen(cursor) - 1] == ',')
+      return TRACE_INVALID;
+    do {
+      if (next_pattern(&cursor, pattern, sizeof(pattern)) != TRACE_SUCCESS)
+        return TRACE_INVALID;
+      if (filter_index == 1 && rank_pattern(pattern, 0, &matches) != TRACE_SUCCESS)
+        return TRACE_INVALID;
+    } while (*cursor);
+  }
+  return TRACE_SUCCESS;
+}
+
+int trace_clock_now(int64_t *timestamp)
+{
+  struct timespec value;
+  if (clock_gettime(CLOCK_MONOTONIC, &value) != 0 ||
+      value.tv_sec > INT64_MAX / INT64_C(1000000000))
+    return TRACE_CLOCK;
+  *timestamp = (int64_t)value.tv_sec * INT64_C(1000000000) + value.tv_nsec;
+  return TRACE_SUCCESS;
+}
+
+static void release_storage(void)
+{
+  free(collector.records);
+  free(collector.threads);
+  free(collector.names);
+  collector.records = NULL;
+  collector.threads = NULL;
+  collector.names = NULL;
+}
+
+int trace_initialize(const trace_config *config, const trace_process *process)
+{
+  struct timespec resolution;
+  size_t per_thread;
+  int status;
+  int thread_index;
+  size_t run_index;
+  if (initialized)
+    return TRACE_STATE;
+  status = trace_validate_config(config);
+  if (status != TRACE_SUCCESS)
+    return status;
+  memset(&collector, 0, sizeof(collector));
+  collector.generation = ++generation;
+  atomic_init(&collector.next_span, 1);
+  atomic_init(&collector.step, 0);
+  atomic_init(&collector.model_date, 0);
+  atomic_init(&collector.model_seconds, 0);
+  atomic_init(&collector.thread_limit_hits, 0);
+  atomic_init(&collector.name_limit_hits, 0);
+  atomic_init(&collector.clock_errors, 0);
+  atomic_init(&collector.name_count, 0);
+  if (!config->enabled) {
+    initialized = 1;
+    return TRACE_SUCCESS;
+  }
+  if (!process || process->world_rank < 0 || process->driver_rank < 0 ||
+      process->driver_instance < 1 || !valid_string(process->run_id, sizeof(process->run_id)) ||
+      !process->run_id[0])
+    return TRACE_INVALID;
+  for (run_index = 0; process->run_id[run_index]; ++run_index)
+    if (!(process->run_id[run_index] >= 'a' && process->run_id[run_index] <= 'z') &&
+        !(process->run_id[run_index] >= 'A' && process->run_id[run_index] <= 'Z') &&
+        !(process->run_id[run_index] >= '0' && process->run_id[run_index] <= '9') &&
+        process->run_id[run_index] != '_' && process->run_id[run_index] != '-')
+      return TRACE_INVALID;
+  collector.config = *config;
+  collector.process = *process;
+  if (gethostname(collector.hostname, sizeof(collector.hostname)) != 0)
+    return TRACE_IO;
+  collector.hostname[sizeof(collector.hostname) - 1] = '\0';
+  if (!valid_utf8(collector.hostname, strlen(collector.hostname)))
+    return TRACE_INVALID;
+  collector.selected = rank_selected(config->ranks, process->world_rank) &&
+                       filter_matches(config->nodes, collector.hostname);
+  status = trace_clock_now(&collector.origin);
+  if (status != TRACE_SUCCESS || clock_getres(CLOCK_MONOTONIC, &resolution) != 0)
+    return TRACE_CLOCK;
+  collector.resolution = (int64_t)resolution.tv_sec * INT64_C(1000000000) + resolution.tv_nsec;
+  if (collector.selected) {
+    per_thread = (size_t)(config->buffer_bytes / sizeof(trace_record)) / config->max_threads;
+    collector.record_count = per_thread * config->max_threads;
+    collector.records = calloc(collector.record_count, sizeof(trace_record));
+    collector.threads = calloc((size_t)config->max_threads, sizeof(trace_thread));
+    collector.names = calloc(TRACE_NAME_CAPACITY, TRACE_NAME_LENGTH);
+    if (!collector.records || !collector.threads || !collector.names) {
+      release_storage();
+      return TRACE_MEMORY;
+    }
+    collector.metadata_bytes = (int64_t)sizeof(trace_collector) +
+      (int64_t)config->max_threads * sizeof(trace_thread) +
+      TRACE_NAME_CAPACITY * TRACE_NAME_LENGTH;
+    for (thread_index = 0; thread_index < config->max_threads; ++thread_index) {
+      collector.threads[thread_index].records = collector.records + per_thread * thread_index;
+      collector.threads[thread_index].capacity = per_thread;
+      collector.threads[thread_index].id = thread_index + 1;
+    }
+  } else {
+    collector.metadata_bytes = sizeof(trace_collector);
+  }
+  collector.final_statistics.event_bytes = (int64_t)(collector.record_count * sizeof(trace_record));
+  collector.final_statistics.metadata_bytes = collector.metadata_bytes;
+  status = trace_writer_open(&collector);
+  if (status != TRACE_SUCCESS) {
+    release_storage();
+    return status;
+  }
+  initialized = 1;
+  atomic_store(&enabled, 1);
+  return TRACE_SUCCESS;
+}
+
+int trace_is_enabled(void)
+{
+  return atomic_load_explicit(&enabled, memory_order_acquire);
+}
+
+static trace_thread *get_thread(void)
+{
+  if (local_generation == collector.generation && local_thread)
+    return local_thread;
+  pthread_mutex_lock(&registration_lock);
+  if (collector.thread_count == collector.config.max_threads) {
+    atomic_fetch_add(&collector.thread_limit_hits, 1);
+    pthread_mutex_unlock(&registration_lock);
+    return NULL;
+  }
+  local_thread = &collector.threads[collector.thread_count++];
+  local_thread->owner = pthread_self();
+#ifdef __linux__
+  local_thread->os_id = (int64_t)syscall(SYS_gettid);
+#else
+  local_thread->os_id = 0;
+#endif
+  local_generation = collector.generation;
+  pthread_mutex_unlock(&registration_lock);
+  return local_thread;
+}
+
+int trace_register_name(const char *name, int length, int *name_id)
+{
+  int name_index;
+  if (!name_id)
+    return TRACE_INVALID;
+  *name_id = 0;
+  if (!trace_is_enabled() || !collector.selected)
+    return TRACE_SUCCESS;
+  if (!name || length < 1 || length >= TRACE_NAME_LENGTH || memchr(name, '\0', (size_t)length) ||
+      !valid_utf8(name, (size_t)length))
+    return TRACE_INVALID;
+  pthread_mutex_lock(&registration_lock);
+  for (name_index = 0; name_index < collector.name_count; ++name_index)
+    if ((int)strlen(collector.names[name_index]) == length &&
+        memcmp(collector.names[name_index], name, (size_t)length) == 0) {
+      *name_id = name_index + 1;
+      pthread_mutex_unlock(&registration_lock);
+      return TRACE_SUCCESS;
+    }
+  if (collector.name_count == TRACE_NAME_CAPACITY) {
+    atomic_fetch_add(&collector.name_limit_hits, 1);
+    pthread_mutex_unlock(&registration_lock);
+    return TRACE_LIMIT;
+  }
+  memcpy(collector.names[collector.name_count], name, (size_t)length);
+  *name_id = ++collector.name_count;
+  pthread_mutex_unlock(&registration_lock);
+  return TRACE_SUCCESS;
+}
+
+static int capture_active(int phase, int64_t step)
+{
+  if (phase == TRACE_PHASE_INIT)
+    return collector.config.capture_init;
+  if (phase == TRACE_PHASE_FINAL)
+    return collector.config.capture_final;
+  return step >= collector.config.step_start &&
+         step - collector.config.step_start < collector.config.step_count;
+}
+
+static int append_record(trace_thread *thread, const trace_record *record)
+{
+  if (thread->count == thread->capacity) {
+    ++thread->statistics.dropped_records;
+    return TRACE_LIMIT;
+  }
+  thread->records[thread->count++] = *record;
+  return TRACE_SUCCESS;
+}
+
+static void assign_parent(trace_thread *thread, int depth, trace_record *record)
+{
+  int frame_index;
+  record->parent = 0;
+  record->flags &= ~(TRACE_FILTERED_ANCESTRY | TRACE_UNAVAILABLE_ANCESTRY);
+  for (frame_index = depth - 1; frame_index >= 0; --frame_index) {
+    trace_frame *ancestor = &thread->stack[frame_index];
+    if (ancestor->recorded) {
+      record->parent = ancestor->begin.span;
+      return;
+    }
+    record->flags |= ancestor->selected ? TRACE_UNAVAILABLE_ANCESTRY : TRACE_FILTERED_ANCESTRY;
+  }
+}
+
+int trace_span_begin(int name_id, int component_id, int component_instance,
+                     int communicator_id, int phase, int invocation, int64_t *span_id)
+{
+  trace_thread *thread;
+  trace_frame *frame;
+  char component[TRACE_NAME_LENGTH + 32];
+  int64_t timestamp;
+  int status = TRACE_SUCCESS;
+  if (!span_id)
+    return TRACE_INVALID;
+  *span_id = 0;
+  if (!trace_is_enabled() || !collector.selected)
+    return TRACE_SUCCESS;
+  if (name_id < 1 || name_id > collector.name_count || component_id < 0 ||
+      component_id > collector.name_count || component_instance < 0 || communicator_id < 0 ||
+      phase < TRACE_PHASE_INIT || phase > TRACE_PHASE_FINAL || invocation < 0)
+    return TRACE_INVALID;
+  thread = get_thread();
+  if (!thread)
+    return TRACE_LIMIT;
+  if (thread->depth == TRACE_CONTEXT_DEPTH) {
+    ++thread->statistics.context_errors;
+    return TRACE_LIMIT;
+  }
+  if (trace_clock_now(&timestamp) != TRACE_SUCCESS) {
+    atomic_fetch_add(&collector.clock_errors, 1);
+    return TRACE_CLOCK;
+  }
+  frame = &thread->stack[thread->depth];
+  memset(frame, 0, sizeof(*frame));
+  frame->begin.timestamp = timestamp - collector.origin;
+  frame->begin.span = atomic_fetch_add(&collector.next_span, 1);
+  frame->begin.parent = thread->depth ? thread->stack[thread->depth - 1].begin.span : 0;
+  frame->begin.name = name_id;
+  frame->begin.component = component_id;
+  frame->begin.instance = component_instance;
+  frame->begin.communicator = communicator_id;
+  frame->begin.phase = phase;
+  frame->begin.invocation = invocation;
+  frame->begin.step = atomic_load(&collector.step);
+  frame->begin.model_date = atomic_load(&collector.model_date);
+  frame->begin.model_seconds = atomic_load(&collector.model_seconds);
+  frame->begin.kind = TRACE_BEGIN;
+  if (component_id) {
+    snprintf(component, sizeof(component), "%s:%d", collector.names[component_id - 1], component_instance);
+    frame->selected = filter_matches(collector.config.components, component) ||
+                      filter_matches(collector.config.components, collector.names[component_id - 1]);
+  } else {
+    frame->selected = filter_matches(collector.config.components, "cpl");
+  }
+  frame->overlapped = frame->selected && capture_active(phase, frame->begin.step);
+  if (frame->overlapped) {
+    assign_parent(thread, thread->depth, &frame->begin);
+    status = append_record(thread, &frame->begin);
+    frame->recorded = status == TRACE_SUCCESS;
+  }
+  ++thread->depth;
+  *span_id = frame->begin.span;
+  return status;
+}
+
+int trace_span_end(int64_t span_id)
+{
+  trace_thread *thread;
+  trace_frame *frame;
+  trace_record end;
+  int64_t timestamp;
+  int status = TRACE_SUCCESS;
+  if (!span_id || !trace_is_enabled() || !collector.selected)
+    return TRACE_SUCCESS;
+  thread = get_thread();
+  if (!thread)
+    return TRACE_LIMIT;
+  if (!thread->depth || thread->stack[thread->depth - 1].begin.span != span_id) {
+    ++thread->statistics.context_errors;
+    return TRACE_STATE;
+  }
+  frame = &thread->stack[--thread->depth];
+  if (trace_clock_now(&timestamp) != TRACE_SUCCESS) {
+    atomic_fetch_add(&collector.clock_errors, 1);
+    return TRACE_CLOCK;
+  }
+  end = frame->begin;
+  end.timestamp = timestamp - collector.origin;
+  end.kind = TRACE_END;
+  if (frame->recorded) {
+    if (!capture_active(frame->begin.phase, atomic_load(&collector.step)))
+      end.flags |= TRACE_CLIPPED_END;
+    status = append_record(thread, &end);
+    if (status != TRACE_SUCCESS)
+      ++thread->statistics.incomplete_spans;
+  }
+  return status;
+}
+
+int trace_set_step(int64_t step, int model_date, int model_seconds)
+{
+  int64_t previous;
+  trace_record record;
+  trace_thread *thread;
+  int status = TRACE_SUCCESS;
+  int thread_index;
+  if (!trace_is_enabled())
+    return TRACE_SUCCESS;
+  if (step < 0 || model_date < 0 || model_seconds < 0 || model_seconds >= 86400)
+    return TRACE_INVALID;
+  previous = atomic_load(&collector.step);
+  atomic_store(&collector.model_date, model_date);
+  atomic_store(&collector.model_seconds, model_seconds);
+  atomic_store(&collector.step, step);
+  if (collector.selected && (capture_active(TRACE_PHASE_RUN, previous) || capture_active(TRACE_PHASE_RUN, step))) {
+    thread = get_thread();
+    if (!thread)
+      return TRACE_LIMIT;
+    memset(&record, 0, sizeof(record));
+    if (trace_clock_now(&record.timestamp) != TRACE_SUCCESS) {
+      atomic_fetch_add(&collector.clock_errors, 1);
+      return TRACE_CLOCK;
+    }
+    record.timestamp -= collector.origin;
+    record.kind = TRACE_STEP;
+    record.step = step;
+    record.model_date = model_date;
+    record.model_seconds = model_seconds;
+    status = append_record(thread, &record);
+  }
+  if (collector.selected && capture_active(TRACE_PHASE_RUN, step)) {
+    for (thread_index = 0; thread_index < collector.thread_count; ++thread_index) {
+      int frame_index;
+      thread = &collector.threads[thread_index];
+      for (frame_index = 0; frame_index < thread->depth; ++frame_index) {
+        trace_frame *frame = &thread->stack[frame_index];
+        if (!frame->selected || frame->overlapped || frame->begin.phase != TRACE_PHASE_RUN)
+          continue;
+        frame->overlapped = 1;
+        frame->begin.flags |= TRACE_CLIPPED_START;
+        assign_parent(thread, frame_index, &frame->begin);
+        frame->recorded = append_record(thread, &frame->begin) == TRACE_SUCCESS;
+        if (!frame->recorded)
+          status = TRACE_LIMIT;
+      }
+    }
+  }
+  return status;
+}
+
+static void collect_statistics(trace_statistics *statistics)
+{
+  int thread_index;
+  memset(statistics, 0, sizeof(*statistics));
+  statistics->event_bytes = (int64_t)(collector.record_count * sizeof(trace_record));
+  statistics->metadata_bytes = collector.metadata_bytes;
+  statistics->thread_limit_hits = atomic_load(&collector.thread_limit_hits);
+  statistics->name_limit_hits = atomic_load(&collector.name_limit_hits);
+  statistics->clock_errors = atomic_load(&collector.clock_errors);
+  for (thread_index = 0; thread_index < collector.thread_count; ++thread_index) {
+    trace_thread *thread = &collector.threads[thread_index];
+    statistics->records += (int64_t)thread->count;
+    statistics->dropped_records += thread->statistics.dropped_records;
+    statistics->context_errors += thread->statistics.context_errors;
+    statistics->incomplete_spans += thread->statistics.incomplete_spans;
+  }
+}
+
+int trace_get_statistics(trace_statistics *statistics)
+{
+  if (!statistics)
+    return TRACE_INVALID;
+  if (trace_is_enabled())
+    collect_statistics(statistics);
+  else
+    *statistics = collector.final_statistics;
+  return TRACE_SUCCESS;
+}
+
+int trace_finalize(void)
+{
+  int status;
+  int thread_index;
+  if (!initialized)
+    return TRACE_SUCCESS;
+  atomic_store(&enabled, 0);
+  initialized = 0;
+  if (!collector.config.enabled)
+    return TRACE_SUCCESS;
+  status = trace_clock_now(&collector.finish);
+  if (status != TRACE_SUCCESS) {
+    atomic_fetch_add(&collector.clock_errors, 1);
+    collector.finish = collector.origin;
+  }
+  for (thread_index = 0; thread_index < collector.thread_count; ++thread_index) {
+    trace_thread *thread = &collector.threads[thread_index];
+    int frame_index;
+    for (frame_index = 0; frame_index < thread->depth; ++frame_index)
+      if (thread->stack[frame_index].recorded)
+        ++thread->statistics.incomplete_spans;
+  }
+  collect_statistics(&collector.final_statistics);
+  if (trace_writer_finish(&collector) != TRACE_SUCCESS)
+    status = TRACE_IO;
+  release_storage();
+  return status;
+}
+
+const char *trace_status_string(int status)
+{
+  switch (status) {
+  case TRACE_SUCCESS: return "success";
+  case TRACE_LIMIT: return "capture storage or context limit reached";
+  case TRACE_INVALID: return "invalid trace configuration or event";
+  case TRACE_STATE: return "invalid collector lifecycle or span nesting";
+  case TRACE_MEMORY: return "trace allocation failed";
+  case TRACE_IO: return "trace output failed";
+  case TRACE_CLOCK: return "monotonic clock unavailable";
+  default: return "unknown trace status";
+  }
+}

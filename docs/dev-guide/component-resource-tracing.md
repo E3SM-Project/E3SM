@@ -6,17 +6,18 @@ intervals. Existing GPTL summaries will continue to report aggregate timing.
 
 ## Implementation status
 
-This page documents the build audit and integration contract for a feature under
-development. The collector, runtime controls, exporters, and resource backends
-have not been implemented. API names below describe the intended interface and
-are not available functions yet.
+The bounded collector, JSONL writer, C interface, and Fortran bindings are
+implemented. Namelist/startup integration, driver callback instrumentation,
+GPTL observer hooks, exporters, and CPU/GPU activity backends remain under
+development. A coupled run does not produce component traces yet.
 
 The initial implementation targets coupled MCT and MOAB runs using
 repository-built GPTL. Standalone tracing and support for unmodified preinstalled
 GPTL are deferred. Component callback spans are the first timing deliverable;
 actual GPU kernel and transfer intervals will be added by the vendor activity
 backends in a later stage. The build facts below describe the current source
-tree; they have not been verified against a newly built executable.
+tree. The shared timing library and collector tests have been built separately;
+the integration has not yet been validated in a coupled model executable.
 
 ## Portable output
 
@@ -151,26 +152,27 @@ API rather than a cast.
 
 ### Interface responsibilities
 
-The following names specify responsibilities; exact signatures will be defined
-with the collector implementation.
+The installed `trace.h` and `trace_mod` module define the implemented interfaces.
+Thread registration is automatic on the first span or captured step event.
+The snapshot/activity and GPTL observer interfaces below are future work.
 
-| Proposed operation | Responsibility |
+| Operation | Responsibility |
 | --- | --- |
 | `trace_initialize` | Accept validated configuration and process/run identity; establish bounded storage and capture state |
 | `trace_finalize` | Stop producers, drain available records, write completion status, and release collector resources |
-| `trace_register_thread` | Assign a collector-local thread ID and record available OS/OpenMP/placement metadata |
-| `trace_register_component` | Associate type, implementation, instance, and communicator metadata |
+| `trace_register_name` | Intern a region or component type name and return a process-local ID |
+| Automatic thread registration | Assign a collector-local thread ID and record available OS thread identity; OpenMP/placement metadata follows later |
 | `trace_set_step` | Update invocation-relative coupling step, model date/time, and window state |
 | `trace_span_begin` / `trace_span_end` | Record callback or phase intervals using a stable span token and parent context |
 | `trace_context_snapshot` | Preserve immutable launch context for later asynchronous activity attribution |
 | `trace_submit_activity` | Accept backend-timestamped CPU/GPU records, clock-domain identity, and correlation context |
 | GPTL observer registration | Attach one collector observer without changing GPTL summary accounting |
 
-Disabled capture must have a cheap event path and produce no trace files.
-Initialization/finalization ownership errors, buffer loss, and invalid span
-tokens must be diagnosable. Configuration and write failures require an explicit
-policy before implementation; callbacks must not silently convert capture failure
-into apparent resource idleness.
+Disabled capture has a cheap event path and produces no trace files. Invalid
+capture configuration and output errors return negative status codes when tracing
+is enabled; the driver integration will stop the run on those errors. Event or
+metadata storage limits return `TRACE_LIMIT` and preserve loss statistics so the
+model can continue. Extra capture validation is skipped when capture is disabled.
 
 ### Record identity and timestamps
 
@@ -275,3 +277,145 @@ Collector tests can exercise bounded records, nesting, filtering, and partial
 capture without a coupled case. Coupled build/run validation requires a supported
 machine and a user-specified case name. CPU/GPU support must be reported as
 validated only after testing the corresponding hardware and backend.
+
+## Using the collector interface
+
+Collector configuration is currently supplied through the C or Fortran API.
+Namelist controls will be added with startup integration. `trace_config_default`
+provides these values:
+
+| Field | Default |
+| --- | --- |
+| `enabled` | 0 |
+| `step_start`, `step_count` | 1, 5 |
+| `capture_init`, `capture_final` | 0, 0 |
+| `buffer_bytes` | 67108864 bytes per process |
+| `max_threads` | 1; caller supplies the participating thread limit |
+| `output_dir` | `timing/trace`; caller can substitute the case timing directory |
+| `components`, `ranks`, `nodes` | `*` |
+
+Component filters are comma-separated patterns matching a registered component
+type, such as `atm`, or a type/instance pair, such as `ocn:2`. Coupler spans with
+component ID zero match `cpl`. Component and node patterns support POSIX shell
+wildcards. Rank filters accept `*`, nonnegative world-rank numbers, and inclusive
+ranges, for example `0,4-7`. Filters describe capture selection, not utilization.
+
+The driver owns these calls in the following order:
+
+1. Populate configuration and `trace_process`, then call `trace_initialize`.
+   The process descriptor supplies world rank, driver-local rank, driver instance,
+   and a run ID containing letters, digits, underscores, or hyphens. Use a new run
+   ID for a new invocation; existing output files are never overwritten.
+2. Register region and component type names using `trace_register_name` and retain
+   the returned IDs. Names are length-delimited and limited to 255 bytes. The
+   collector holds at most 4096 distinct names per process.
+3. Call `trace_set_step` at coupling-loop boundaries. Steps are relative to the
+   invocation. Model date and seconds-of-day are separate fields.
+4. Call `trace_span_begin` with region/component IDs, instance, logical
+   communicator ID, phase, and invocation index. End the returned token on the
+   same thread using `trace_span_end`. Token zero is a no-op.
+5. After producers have stopped, call `trace_finalize`. Statistics remain
+   available through `trace_get_statistics` after finalization.
+
+Use `TRACE_PHASE_INIT`, `TRACE_PHASE_RUN`, and `TRACE_PHASE_FINAL` to select
+initialization, run-window, and finalization policy. Region and component IDs,
+span tokens, and thread identities are scoped to one collector initialization.
+The Fortran `trace_set_string` helper copies strings into the interoperable
+configuration/process arrays and returns an error instead of truncating them.
+
+Initialization, step changes, finalization, and statistics queries are control
+operations performed while producers are quiescent. Event collection supports
+concurrent host threads; it does not create background workers or make MPI calls.
+Repeated initialization returns `TRACE_STATE`; repeated finalization succeeds.
+The caller must not finalize while another thread submits an event.
+
+### Storage and overflow
+
+Event storage is allocated once at initialization and divided equally among the
+configured thread slots. Its actual allocation is rounded down to whole records
+and does not exceed `buffer_bytes`. An inactive thread slot does not donate its
+capacity to another slot. Context depth is bounded at 128 spans per thread.
+Registration, name storage, and context stacks are separately bounded and their
+collector-owned storage is reported as `metadata_bytes`. This figure is not a
+measurement of total process memory usage.
+
+The thread limit includes the control thread and all producer thread lifetimes
+registered during the capture. Thread slots are not reused within an
+initialization; a new thread consumes a new slot even after an earlier thread
+exits. Exceeding that bound records a thread-limit gap rather than merging
+unrelated thread identities.
+
+Normal span calls do not allocate memory or write files. New thread/name
+registration uses a mutex; registered threads append to their own buffers.
+Overflow drops new records rather than blocking model execution or flushing
+from the event path. A dropped stop, unclosed captured span, invalid nesting,
+thread/name limit, or clock failure makes the manifest incomplete.
+
+Buffers are written during finalization. An interrupted process can therefore
+lose all buffered intervals. The initial manifest remains `finished: false`,
+so the remaining files cannot be interpreted as a complete capture.
+
+Failed initialization removes only files it created, preserving preexisting
+output. Initialization can be retried after resolving the error. Once initialized,
+the unfinished manifest is retained if capture is interrupted or final output
+fails.
+
+### JSONL and manifest schema
+
+Each enabled rank writes a manifest named
+`RUN.driverINSTANCE.rankWORLD.manifest.json`. Selected ranks also write the
+corresponding `.jsonl` shard. An excluded rank writes a manifest with
+`selected: false` and `shard: null`, recording the deliberate coverage exclusion.
+The manifest version is 1 and its schema name is `e3sm-resource-trace`.
+
+The manifest records configuration, process identity, local clock origin and
+resolution, backend availability, storage sizes, and capture statistics.
+`finished` means final output succeeded; `complete` means no known collector loss
+or context errors occurred within the requested selection. It does not imply
+CPU/GPU utilization coverage or cross-rank clock calibration. Final status is
+written through a temporary file and atomic rename after the shard closes.
+
+The shard is UTF-8 JSONL with one JSON object per line:
+
+| Record kind | Contents |
+| --- | --- |
+| `capture_start` | Schema version and local timestamp zero |
+| `name` | Process-local `name_id` and its string value |
+| `thread` | Collector thread ID and available OS thread ID |
+| `step` | Timestamp, coupling step, model date, and seconds-of-day |
+| `span_begin`, `span_end` | Timestamp, span/parent IDs, thread, region/component IDs, instance, communicator, phase, invocation, step/model time, and flags |
+| `capture_end` | Final timestamp and loss/context counters |
+
+Timestamps are integer nanoseconds relative to the process's monotonic clock
+origin. Records are grouped by thread rather than globally timestamp-sorted;
+metadata must be interpreted before resolving names. Each end record retains
+its beginning's step and identity fields. Span tokens remain paired across a
+capture boundary: flag bit 1 marks a span whose start precedes the run window,
+and bit 2 marks a span whose end follows the run window. Endpoints retain their
+observed times; `step` records supply boundaries for later clipping/analysis.
+Open spans that cover an entire window are retained when that window begins.
+Parent IDs point to the nearest exported ancestor. Bit 4 identifies ancestry
+omitted by component filtering; bit 8 identifies unavailable ancestry due to
+window selection or capture loss. Missing start/stop records are capture loss,
+not invented intervals.
+
+Readers must report a missing shard, unfinished manifest, unsupported version,
+or truncated final JSONL line explicitly. Viewer export and the summarized
+resource metrics will be implemented in later checkpoints.
+
+### Running collector tests
+
+The isolated tests need C11 and Fortran compilers, POSIX threads, CMake, and Python.
+They do not create a CIME case or require model input data:
+
+```bash
+cmake -S share/timing/trace/tests -B /tmp/e3sm-trace-tests
+cmake --build /tmp/e3sm-trace-tests --parallel 4
+ctest --test-dir /tmp/e3sm-trace-tests --output-on-failure
+```
+
+To exercise the tests against the shared timing target, configure that library
+through its normal build path with `GPTL_BUILD_TRACE_TESTS=ON`. Installation adds
+`trace.h` and `trace_mod.mod` alongside the existing GPTL interfaces. Installed
+consumers need the POSIX thread link dependency; the E3SM `spio` import includes
+it when the installed trace header is present.
