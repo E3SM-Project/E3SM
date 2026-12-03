@@ -1513,6 +1513,7 @@ contains
     character(CL)    :: itemc       ! string converted to char
     logical :: exists
     type(io_desc_t) :: iodesc
+    logical :: have_iodesc   ! iodesc is built at the first field found on the file
 
     integer, allocatable         :: indx(:) !  this will be ordered
     integer, allocatable         :: Dof(:)  ! will be filled with global ids from cells
@@ -1533,6 +1534,7 @@ contains
 
 
     lpre = trim(dname)
+    have_iodesc = .false.
 
     call seq_comm_setptrs(CPLID,iam=iam,mpicom=mpicom)
 
@@ -1611,7 +1613,7 @@ contains
        call pio_seterrorhandling(pioid, PIO_BCAST_ERROR)
        rcode = pio_inq_varid(pioid,trim(name1),varid)
        if (rcode == pio_noerr) then
-          if (index_list==1) then
+          if (.not. have_iodesc) then
              rcode = pio_inq_varndims(pioid, varid, ndims)
              rcode = pio_inq_vardimid(pioid, varid, dimid(1:ndims))
              rcode = pio_inq_dimlen(pioid, dimid(1), lnx)
@@ -1627,6 +1629,8 @@ contains
 !             end if
 
              call pio_initdecomp(cpl_io_subsystem, pio_double, (/lnx,lny/), dof_reorder, iodesc)
+
+             have_iodesc = .true.
 
              deallocate(dof_reorder)
           end if
@@ -1698,7 +1702,7 @@ contains
    !     enddo
    !  enddo
 
-    call pio_freedecomp(pioid, iodesc)
+    if (have_iodesc) call pio_freedecomp(pioid, iodesc)
     call pio_closefile(pioid)
 
     call mct_list_clean(temp_list)
