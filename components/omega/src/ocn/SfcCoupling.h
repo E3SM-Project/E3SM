@@ -236,6 +236,8 @@ class SfcCoupling {
 
    // Number of ocn timesteps acccumulated over the coupling interval
    I4 NAccumSteps;
+   // Number of completed coupling intervals
+   I8 NIntervals;
    // Length of coupling timestep in second. Follows Omegas convention of
    // storing timestep length as a double (cf. Real) to maintain precision
    R8 CouplingTimeStepSeconds;
@@ -308,9 +310,8 @@ class SfcCoupling {
    /// Get a surface coupling object by name
    static SfcCoupling *get(const std::string name);
 
-   /// Getter for the number of ocean timesteps accumulated over the coupling
-   /// interval
-   I4 getNAccumSteps() const;
+   // Return the number of completed coupling intervals
+   I8 getNIntervals() const;
 
    /// Get a pointer to the coupling alarm
    Alarm *getCouplingAlarm();

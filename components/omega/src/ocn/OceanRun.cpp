@@ -148,9 +148,9 @@ int ocnRun(TimeInstant &CurrTime, ///< [inout] current sim time
                SimTime.getString(4, 4, "-"));
    }
 
-   // Minus 1 because we want to print completed coupling interval
-   const I8 CoupledIntervalCount =
-       DefTimeStepper->getStepCount() / DefSfcCoupling->getNAccumSteps() - 1;
+   // TODO: For zero-based counting, this call must happen before export. If we
+   // switch to one-based, getter can be called directly in LOG_INFO
+   const I8 CoupledIntervalCount = DefSfcCoupling->getNIntervals();
 
    // export o2x fields to coupler at endof coupling interval
    DefSfcCoupling->exportToCoupler();

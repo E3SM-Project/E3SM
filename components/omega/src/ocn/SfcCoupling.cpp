@@ -91,6 +91,10 @@ SfcCoupling::SfcCoupling(const std::string &Name_, const HorzMesh *Mesh,
    NEdgesAll   = Mesh->NEdgesAll;
 
    NAccumSteps = 0;
+   // Initialized to -1 so the initial call to exportToCoupler in ocnInit2
+   // sets it to 0 and only the subsequent full coupling intervals are counted.
+   NIntervals = -1;
+
    CouplingTimeStep.get(CouplingTimeStepSeconds, TimeUnits::Seconds);
 
    // Allocate variables on stack for creating the CouplingAlarm
@@ -179,8 +183,8 @@ void SfcCoupling::clear() {
    DefaultSfcCoupling = nullptr; // prevent dangling pointer
 }
 
-// Getter for private member NAccumSteps
-I4 SfcCoupling::getNAccumSteps() const { return NAccumSteps; }
+// Return the number of completed coupling intervals
+I8 SfcCoupling::getNIntervals() const { return NIntervals; }
 
 // Getter for private member CouplingAlarm
 Alarm *SfcCoupling::getCouplingAlarm() { return &CouplingAlarm; }
@@ -327,6 +331,7 @@ void SfcCoupling::exportToCoupler() {
 
    OcnToCpl.resetFields(); // Reset fields to 0 for the next coupling interval
    NAccumSteps = 0;        // Reset step counter for the next coupling interval
+   NIntervals++;           // Increment the completed coupling interval counter
 }
 void SfcCoupling::applyImportFields(Forcing *Forcing, VertCoord *VertCoord) {
 
