@@ -126,6 +126,11 @@ macro(createTestExec execName execType macroNP macroNC
     TARGET_COMPILE_DEFINITIONS(${execName} PUBLIC HOMMEXX_BENCHMARK_NOFORCING)
   ENDIF()
 
+  # Some functors in preqx targets have issues on CUDA with large teams.
+  if ("${execType}" STREQUAL "preqx_kokkos")
+    target_compile_definitions (${execName} PUBLIC HOMMEXX_CUDA_MAX_WARP_PER_TEAM=8)
+  endif()
+
   target_link_libraries(${execName} csm_share)
 
   IF (CXXLIB_SUPPORTED_CACHE)
