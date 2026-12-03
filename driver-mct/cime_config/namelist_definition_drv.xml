@@ -3538,6 +3538,103 @@
     </values>
   </entry>
 
+  <entry id="trace_enable">
+    <type>logical</type>
+    <category>performance</category>
+    <group>trace_inparm</group>
+    <desc>Enable component resource tracing (repository-built shared GPTL required).</desc>
+    <values>
+      <value>.false.</value>
+    </values>
+  </entry>
+
+  <entry id="trace_output_dir" skip_default_entry="true">
+    <type>char</type>
+    <category>performance</category>
+    <group>trace_inparm</group>
+    <desc>Trace output directory; defaults to the trace subdirectory of timing_dir.</desc>
+  </entry>
+
+  <entry id="trace_step_start">
+    <type>integer</type>
+    <category>performance</category>
+    <group>trace_inparm</group>
+    <desc>First coupling-loop step to capture, numbered from one in this executable invocation.</desc>
+    <values>
+      <value>1</value>
+    </values>
+  </entry>
+
+  <entry id="trace_step_count">
+    <type>integer</type>
+    <category>performance</category>
+    <group>trace_inparm</group>
+    <desc>Number of coupling-loop steps to capture.</desc>
+    <values>
+      <value>5</value>
+    </values>
+  </entry>
+
+  <entry id="trace_capture_init">
+    <type>logical</type>
+    <category>performance</category>
+    <group>trace_inparm</group>
+    <desc>Capture component initialization in addition to the selected run steps.</desc>
+    <values>
+      <value>.false.</value>
+    </values>
+  </entry>
+
+  <entry id="trace_capture_final">
+    <type>logical</type>
+    <category>performance</category>
+    <group>trace_inparm</group>
+    <desc>Capture component finalization in addition to the selected run steps.</desc>
+    <values>
+      <value>.false.</value>
+    </values>
+  </entry>
+
+  <entry id="trace_components">
+    <type>char</type>
+    <category>performance</category>
+    <group>trace_inparm</group>
+    <desc>Comma-separated component type or type:instance patterns; * selects all.</desc>
+    <values>
+      <value>*</value>
+    </values>
+  </entry>
+
+  <entry id="trace_ranks">
+    <type>char</type>
+    <category>performance</category>
+    <group>trace_inparm</group>
+    <desc>Comma-separated world ranks or inclusive ranges, for example 0,4-7; * selects all.</desc>
+    <values>
+      <value>*</value>
+    </values>
+  </entry>
+
+  <entry id="trace_nodes">
+    <type>char</type>
+    <category>performance</category>
+    <group>trace_inparm</group>
+    <desc>Comma-separated hostname patterns; * selects all.</desc>
+    <values>
+      <value>*</value>
+    </values>
+  </entry>
+
+  <entry id="trace_buffer_bytes">
+    <type>integer</type>
+    <category>performance</category>
+    <group>trace_inparm</group>
+    <desc>Per-rank event-buffer budget in bytes; metadata storage is separately bounded.</desc>
+    <values>
+      <value>67108864</value>
+    </values>
+  </entry>
+
   <entry id="profile_disable">
     <type>logical</type>
     <category>performance</category>

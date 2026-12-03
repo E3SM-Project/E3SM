@@ -34,6 +34,8 @@ module perf_mod
    use namelist_utils,    only: find_group_name
 #endif
    use mpi
+   use trace_config_mod, only: trace_read_config, trace_get_config
+   use trace_mod, only: trace_config
 #if ( defined _OPENMP )
    use omp_lib, only :  omp_in_parallel
 #endif
@@ -1438,6 +1440,9 @@ contains
    integer  papi_ctr2_id          ! PAPI counter id
    integer  papi_ctr3_id          ! PAPI counter id
    integer  papi_ctr4_id          ! PAPI counter id
+   integer  trace_status
+   character(len=512) trace_message
+   type(trace_config) trace_options
 !
 !---------------------------Namelists ----------------------------------
 !
@@ -1522,6 +1527,21 @@ contains
     endif
 
     ! Set PERF defaults, then override with user-specified input
+    ! Trace configuration is independent of GPTL summary enable/disable settings.
+    ! Preserve this routine's existing optional communicator/MasterTask contract.
+    if (present(MasterTask) .and. present(mpicom)) then
+       call trace_read_config(NLFilename, num_threads, trace_status, trace_message, mpicom)
+    else
+       call trace_read_config(NLFilename, num_threads, trace_status, trace_message)
+    endif
+    if (trace_status /= 0) call shr_sys_abort(subname//trim(trace_message))
+    call trace_get_config(trace_options)
+    if (trace_options%enabled /= 0 .and. MasterTask2 .and. LogPrint2) then
+       write(p_logunit,*) '(t_initf) Component trace settings enabled; steps ', &
+            trace_options%step_start, ' count ', trace_options%step_count, &
+            ' buffer bytes/rank ', trace_options%buffer_bytes
+    endif
+
     call perf_defaultopts(timing_disable_out=profile_disable, &
                           perf_timer_out=profile_timer, &
                           timer_depth_limit_out=profile_depth_limit, &

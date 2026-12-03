@@ -23,6 +23,15 @@ from CIME.XML.grids import Grids
 
 logger = logging.getLogger(__name__)
 
+def _set_trace_defaults(nmlgen):
+    """Inherit the case timing directory while preserving explicit trace settings."""
+    nmlgen.add_default('trace_output_dir',
+                       value=os.path.join(nmlgen.get_value('timing_dir'), 'trace'))
+    if nmlgen.get_value('trace_enable').lower() in ('.true.', 'true', 't', '.t.'):
+        expect('GPTL_ROOT' not in os.environ,
+               'trace_enable requires repository-built shared GPTL; unset GPTL_ROOT '
+               'and rebuild the case before enabling tracing.')
+
 ###############################################################################
 def _create_drv_namelists(case, infile, confdir, nmlgen, files):
 ###############################################################################
@@ -97,6 +106,7 @@ def _create_drv_namelists(case, infile, confdir, nmlgen, files):
     # Initialize namelist defaults
     #----------------------------------------------------
     nmlgen.init_defaults(infile, config)
+    _set_trace_defaults(nmlgen)
 
     #--------------------------------
     # Overwrite: set brnch_retain_casename

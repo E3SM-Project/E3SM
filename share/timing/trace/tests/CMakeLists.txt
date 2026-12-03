@@ -24,3 +24,19 @@ target_include_directories(trace_fortran_test PRIVATE ${CMAKE_BINARY_DIR})
 add_test(NAME trace_collector
   COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_collector.py
           $<TARGET_FILE:trace_collector_test> $<TARGET_FILE:trace_fortran_test>)
+
+if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../../../../cime/CIME/nmlgen.py")
+  add_test(NAME trace_namelist
+    COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_namelist.py)
+endif()
+
+# The startup module uses the same MPI implementation as perf_mod. The isolated
+# collector tests deliberately remain independent of MPI.
+if(NOT CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
+  add_executable(trace_config_test config_test.F90)
+  target_link_libraries(trace_config_test PRIVATE gptl)
+  target_include_directories(trace_config_test PRIVATE ${CMAKE_BINARY_DIR})
+  add_test(NAME trace_config
+    COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_config.py
+            $<TARGET_FILE:trace_config_test>)
+endif()
