@@ -25,6 +25,11 @@
 #include "VertCoord.h"
 #include "mpi.h"
 
+#include <algorithm>
+#include <cmath>
+#include <gswteos-10.h>
+#include <limits>
+
 using namespace OMEGA;
 
 constexpr int NVertLayers = 60;
@@ -621,6 +626,93 @@ void testFrazilMeltMassLimit() {
             ExpectedFraction, HTend, TTend, STend);
 }
 
+// Compare device melt tendencies and reservoirs with GSW near freezing.
+void testFrazilMeltNearFreezing() {
+   constexpr int N         = 4;
+   const Real Sa           = 35.0_Real;
+   const Real Pressure     = 1.0e6_Real;
+   const Real Thickness    = 1.0_Real;
+   const Real MassLimit    = 0.1_Real;
+   const Real Ice          = 0.01_Real;
+   const Real Liquid       = 0.03_Real;
+   const Real Salt         = 1.0_Real;
+   const Real LiquidEnergy = -200.0_Real;
+   const Real IceEnergy    = Ice * gsw_pot_enthalpy_from_pt_ice_poly(-2.0);
+   const double Pdbar      = static_cast<double>(Pressure * Pa2Db);
+   const Real CtFreeze     = gsw_ct_freezing_poly(Sa, Pdbar, 0.0);
+   const Real CtExact      = gsw_ct_freezing(Sa, Pdbar, 0.0);
+   const Real Offsets[N]   = {1e-8_Real, 1e-4_Real, 1e-3_Real, 0.5_Real};
+   Kokkos::View<Real *> Temperatures("FrazilNearFreezingTemperature", N);
+   auto TemperaturesHost = Kokkos::create_mirror_view(Temperatures);
+   for (int I = 0; I < N; ++I)
+      TemperaturesHost(I) = std::max(CtFreeze, CtExact) + Offsets[I];
+   Kokkos::deep_copy(Temperatures, TemperaturesHost);
+
+   FrazilMelt Melt;
+   Melt.LayerMassFracMax = MassLimit;
+   Array2DReal Results("FrazilNearFreezingResults", N, 8);
+   Kokkos::parallel_for(
+       "FrazilMeltNearFreezing", N, KOKKOS_LAMBDA(int I) {
+          Real MIce  = Ice;
+          Real MLiq  = Liquid;
+          Real MSalt = Salt;
+          Real ELiq  = LiquidEnergy;
+          Real EIce  = IceEnergy;
+          Real HTend = 0.0_Real;
+          Real TTend = 0.0_Real;
+          Real STend = 0.0_Real;
+          Melt(Sa, Temperatures(I), Pressure, Thickness, MIce, MLiq, MSalt,
+               ELiq, EIce, HTend, TTend, STend, CtFreeze);
+          Results(I, 0) = MIce;
+          Results(I, 1) = MLiq;
+          Results(I, 2) = MSalt;
+          Results(I, 3) = ELiq;
+          Results(I, 4) = EIce;
+          Results(I, 5) = HTend;
+          Results(I, 6) = TTend;
+          Results(I, 7) = STend;
+       });
+   auto ResultsHost       = createHostMirrorCopy(Results);
+   const Real IceFraction = Ice / (Thickness + Ice);
+   const double PtIce     = gsw_pt_from_pot_enthalpy_ice_poly(IceEnergy / Ice);
+   const double TIce      = gsw_t_from_pt0_ice(PtIce, Pdbar);
+   const double Tol =
+       std::max(1e-9, 32.0 * std::numeric_limits<Real>::epsilon());
+   for (int I = 0; I < N; ++I) {
+      double SaOut, CtOut, IceFractionOut;
+      gsw_melting_ice_into_seawater(Sa, TemperaturesHost(I), Pdbar, IceFraction,
+                                    TIce, &SaOut, &CtOut, &IceFractionOut);
+      if (IceFractionOut > GSW_ERROR_LIMIT)
+         ABORT_ERROR("FrazilMeltNearFreezing: GSW returned invalid state {}",
+                     I);
+      const Real Melted =
+          std::max(0.0_Real,
+                   Ice - static_cast<Real>(IceFractionOut) * (Thickness + Ice));
+      const Real Fraction =
+          std::min(Melted / Ice, Thickness * MassLimit / (Ice + Liquid));
+      const Real Left       = 1.0_Real - Fraction;
+      const Real Expected[] = {Left * Ice,
+                               Left * Liquid,
+                               Left * Salt,
+                               Left * LiquidEnergy,
+                               Left * IceEnergy,
+                               Fraction * (Liquid + Ice),
+                               Fraction * (LiquidEnergy + IceEnergy) / Cp0Sw,
+                               Fraction * Salt};
+      for (int J = 0; J < 8; ++J) {
+         const double Actual    = ResultsHost(I, J);
+         const double Reference = Expected[J];
+         if (!std::isfinite(Actual) ||
+             std::abs(Actual - Reference) >
+                 Tol * std::max(1.0, std::abs(Reference))) {
+            ABORT_ERROR("FrazilMeltNearFreezing: state {}, output {}: "
+                        "{} expected {}",
+                        I, J, Actual, Reference);
+         }
+      }
+   }
+}
+
 // this test exercises the frazil melt mass limiter in the fixed-property path
 void testFixedPropertyFrazilMeltMassLimit() {
    const Real AbsSalinityIn     = 32.0_Real;
@@ -947,6 +1039,7 @@ void frazilTest(const std::string &MeshFile = "OmegaMesh.nc") {
    testFrazilFormationMassLimit();
    testFrazilFormationPhi();
    testFrazilMeltMassLimit();
+   testFrazilMeltNearFreezing();
    testFixedPropertyFrazilFormationCold();
    testFixedPropertyFrazilFormationWarm();
    testFixedPropertyFrazilFormationMassLimit();

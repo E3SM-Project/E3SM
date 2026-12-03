@@ -36,6 +36,18 @@ class Teos10Eos {
    /// constructor declaration
    Teos10Eos(const VertCoord *VCoord);
 
+   /// GSW sentinel for invalid outputs and the threshold used to detect it
+   static constexpr double GswInvalidValue = 9e15;
+   static constexpr double GswErrorLimit   = 1e10;
+
+   /// TEOS-10 constants for the double-precision GSW ports below
+   static constexpr double GswCp0 = pcd::seawater_specific_heat_capacity_teos10;
+   static constexpr double GswT0 =
+       pcd::pure_water_freezing_temperature_reference;
+   static constexpr double GswSso  = pcd::ocean_reference_salinity_teos10;
+   static constexpr double GswUps  = GswSso / 35.0;
+   static constexpr double GswSfac = 0.0248826675584615; // 1 / (40 * GswUps)
+
    /// Normalization used by the Roquet et al. 2015 75-term polynomial. The
    /// polynomial is written in the normalized variables
    ///    Ss = sqrt((Sa + DeltaS) / SaNorm), Tt = Ct / CtNorm,
@@ -556,19 +568,20 @@ class Teos10Eos {
    /// Calculate 2nd derivative of Gibbs wrt pot temp at ref P for TEOS-10,
    /// from Absolute Salinity Sa [g/kg] and potential temperature Pt [degC]
    /// (as in GSW's gsw_gibbs_pt0_pt0)
-   KOKKOS_FUNCTION Real calcGibbsDerivPt0Pt0(Real Sa, Real Pt) const {
-      Real x2 = Sfac * Sa;
-      Real x  = Math::sqrt(x2);
-      Real y  = Pt * 0.025;
+   template <typename Scalar>
+   static KOKKOS_FUNCTION Scalar calcGibbsDerivPt0Pt0(Scalar Sa, Scalar Pt) {
+      Scalar x2 = Scalar(GswSfac) * Sa;
+      Scalar x  = Kokkos::sqrt(x2);
+      Scalar y  = Pt * 0.025;
 
-      Real g03 =
+      Scalar g03 =
           -24715.571866078 +
           y * (4420.4472249096725 +
                y * (-1778.231237203896 +
                     y * (1160.5182516851419 +
                          y * (-569.531539542516 + y * 128.13429152494615))));
 
-      Real g08 =
+      Scalar g08 =
           x2 *
           (1760.062705994408 +
            x * (-86.1329351956084 +
@@ -584,24 +597,25 @@ class Teos10Eos {
    }
 
    /// Calculate Pot Temmperature from Conservative Temp
-   KOKKOS_FUNCTION Real calcPtFromCt(Real Sa, Real Ct) const {
-      constexpr Real a0 = -1.446013646344788e-2;
-      constexpr Real a1 = -3.305308995852924e-3;
-      constexpr Real a2 = 1.062415929128982e-4;
-      constexpr Real a3 = 9.477566673794488e-1;
-      constexpr Real a4 = 2.166591947736613e-3;
-      constexpr Real a5 = 3.828842955039902e-3;
-      constexpr Real b0 = 1.000000000000000e0;
-      constexpr Real b1 = 6.506097115635800e-4;
-      constexpr Real b2 = 3.830289486850898e-3;
-      constexpr Real b3 = 1.247811760368034e-6;
-      Real a5ct, b3ct, ct_factor, pt_num, pt_recden, ct_diff;
-      Real pt, pt_old, ptm, dpt_dct, s1;
+   template <typename Scalar>
+   static KOKKOS_FUNCTION Scalar calcPtFromCt(Scalar Sa, Scalar Ct) {
+      constexpr Scalar a0 = -1.446013646344788e-2;
+      constexpr Scalar a1 = -3.305308995852924e-3;
+      constexpr Scalar a2 = 1.062415929128982e-4;
+      constexpr Scalar a3 = 9.477566673794488e-1;
+      constexpr Scalar a4 = 2.166591947736613e-3;
+      constexpr Scalar a5 = 3.828842955039902e-3;
+      constexpr Scalar b0 = 1.000000000000000e0;
+      constexpr Scalar b1 = 6.506097115635800e-4;
+      constexpr Scalar b2 = 3.830289486850898e-3;
+      constexpr Scalar b3 = 1.247811760368034e-6;
+      Scalar a5ct, b3ct, ct_factor, pt_num, pt_recden, ct_diff;
+      Scalar pt, pt_old, ptm, dpt_dct, s1;
 
       // Negative salinity would give NaN in sqrt(Sa) below
-      Sa = Math::max(Sa, 0.0_Real);
+      Sa = Kokkos::max(Sa, Scalar(0.0));
 
-      s1 = Sa / Psu2Gpkg;
+      s1 = Sa / Scalar(GswUps);
 
       a5ct = a5 * Ct;
       b3ct = b3 * Ct;
@@ -618,7 +632,8 @@ class Teos10Eos {
       pt      = pt_old - ct_diff * dpt_dct;
       ptm     = 0.5 * (pt + pt_old);
 
-      dpt_dct = -Cp0Sw / ((ptm + TkFrz) * calcGibbsDerivPt0Pt0(Sa, ptm));
+      dpt_dct = -Scalar(GswCp0) /
+                ((ptm + Scalar(GswT0)) * calcGibbsDerivPt0Pt0(Sa, ptm));
 
       pt      = pt_old - ct_diff * dpt_dct;
       ct_diff = calcCtFromPt(Sa, pt) - Ct;
@@ -627,14 +642,15 @@ class Teos10Eos {
    }
 
    /// Calculate Conservative Temmperature from Potential Temp
-   KOKKOS_FUNCTION Real calcCtFromPt(Real Sa, Real Pt) const {
-      Real x2, x, y, pot_enthalpy;
+   template <typename Scalar>
+   static KOKKOS_FUNCTION Scalar calcCtFromPt(Scalar Sa, Scalar Pt) {
+      Scalar x2, x, y, pot_enthalpy;
 
       // Negative salinity would give NaN in sqrt(x2) below
-      Sa = Math::max(Sa, 0.0_Real);
+      Sa = Kokkos::max(Sa, Scalar(0.0));
 
-      x2 = Sfac * Sa;
-      x  = Math::sqrt(x2);
+      x2 = Scalar(GswSfac) * Sa;
+      x  = Kokkos::sqrt(x2);
       y  = Pt * 0.025e0; /*! normalize for F03 and F08 */
       pot_enthalpy =
           61.01362420681071e0 +
@@ -671,7 +687,7 @@ class Teos10Eos {
                                          9.987880382780322e0 * y) *
                                             y))))));
 
-      return (pot_enthalpy / Cp0Sw);
+      return (pot_enthalpy / Scalar(GswCp0));
    }
 
    /// Calculates freezing Conservative Temperature [degC] using the TEOS-10
@@ -685,29 +701,6 @@ class Teos10Eos {
    static KOKKOS_FUNCTION Real calcCtFreezingTeos10(
        const Real Sa, const Real P, const Real SaturationFract) {
       constexpr Real Sso = 35.16504;
-      constexpr Real C0  = 0.017947064327968736;
-      constexpr Real C1  = -6.076099099929818;
-      constexpr Real C2  = 4.883198653547851;
-      constexpr Real C3  = -11.88081601230542;
-      constexpr Real C4  = 13.34658511480257;
-      constexpr Real C5  = -8.722761043208607;
-      constexpr Real C6  = 2.082038908808201;
-      constexpr Real C7  = -7.389420998107497;
-      constexpr Real C8  = -2.110913185058476;
-      constexpr Real C9  = 0.2295491578006229;
-      constexpr Real C10 = -0.9891538123307282;
-      constexpr Real C11 = -0.08987150128406496;
-      constexpr Real C12 = 0.3831132432071728;
-      constexpr Real C13 = 1.054318231187074;
-      constexpr Real C14 = 1.065556599652796;
-      constexpr Real C15 = -0.7997496801694032;
-      constexpr Real C16 = 0.3850133554097069;
-      constexpr Real C17 = -2.078616693017569;
-      constexpr Real C18 = 0.8756340772729538;
-      constexpr Real C19 = -2.079022768390933;
-      constexpr Real C20 = 1.596435439942262;
-      constexpr Real C21 = 0.1338002171109174;
-      constexpr Real C22 = 1.242891021876471;
 
       // Note: a = 0.502500117621 / Sso
       constexpr Real A = 0.014289763856964;
@@ -722,14 +715,7 @@ class Teos10Eos {
       // pressure of the 75-term polynomial
       const Real Pr = calcNormPressure(P);
 
-      Real CtFreez =
-          C0 + Sar * (C1 + X * (C2 + X * (C3 + X * (C4 + X * (C5 + C6 * X))))) +
-          Pr * (C7 + Pr * (C8 + C9 * Pr)) +
-          Sar * Pr *
-              (C10 + Pr * (C12 + Pr * (C15 + C21 * Sar)) +
-               Sar * (C13 + C17 * Pr + C19 * Sar) +
-               X * (C11 + Pr * (C14 + C18 * Pr) +
-                    Sar * (C16 + C20 * Pr + C22 * Sar)));
+      Real CtFreez = calcFreezingPoly<FreezingPolyCt>(Sar, X, Pr);
 
       /* Adjust for the effects of dissolved air */
       CtFreez = CtFreez - SaturationFract * (1e-3) * (2.4 - A * SaPos) *
@@ -801,8 +787,8 @@ class Teos10Eos {
          const double Old = H;
          const double F   = calcPtFromPotEnthalpyIcePoly(Old) - Pt;
          H                = Old - F / Deriv;
-         Deriv = calcPtFromPotEnthalpyIcePolyDeriv(0.5 * (H + Old));
-         H     = Old - F / Deriv;
+         Deriv            = calcPtFromPotEnthalpyIcePolyDeriv(0.5 * (H + Old));
+         H                = Old - F / Deriv;
       }
       return H;
    }
@@ -811,13 +797,14 @@ class Teos10Eos {
    /// pressure [degC] and gauge pressure [Pa].
    static KOKKOS_FUNCTION double calcTFromPt0Ice(double Pt, double P) {
       const double Pr = P * 1.0e-4;
-      double T = Pt - Pr * (-2.259745637898635e-4 +
-                            Pr * (1.486236778150360e-9 +
-                                  6.257869607978536e-12 * Pt) +
-                            Pt * (-5.253795281359302e-7 +
-                                  Pt * (6.752596995671330e-9 +
-                                        2.082992190070936e-11 * Pt)));
-      T = Kokkos::max(T, -273.15);
+      double T =
+          Pt -
+          Pr *
+              (-2.259745637898635e-4 +
+               Pr * (1.486236778150360e-9 + 6.257869607978536e-12 * Pt) +
+               Pt * (-5.253795281359302e-7 +
+                     Pt * (6.752596995671330e-9 + 2.082992190070936e-11 * Pt)));
+      T = Kokkos::max(T, -GswT0);
       if (T < -273.0)
          T += 0.05;
 
@@ -825,19 +812,19 @@ class Teos10Eos {
       double Deriv         = -calcGibbsIceTemperature(T, Pr, true);
       for (int I = 0; I < 3; ++I) {
          const double Old = T;
-         const double F = -calcGibbsIceTemperature(Old, Pr, false) - Entropy;
-         T              = Old - F / Deriv;
-         Deriv = -calcGibbsIceTemperature(0.5 * (T + Old), Pr, true);
-         T     = Old - F / Deriv;
+         const double F   = -calcGibbsIceTemperature(Old, Pr, false) - Entropy;
+         T                = Old - F / Deriv;
+         Deriv            = -calcGibbsIceTemperature(0.5 * (T + Old), Pr, true);
+         T                = Old - F / Deriv;
       }
 
       if (T < -273.0) {
-         T = Pt - Pr * (-5.849191185294459e-15 +
-                        Pr * (9.330347971181604e-11 +
-                              3.415888886921213e-13 * Pt) +
-                        Pt * (1.064901553161811e-12 +
-                              Pt * (-1.454060359158787e-10 -
-                                    5.323461372791532e-13 * Pt)));
+         T = Pt -
+             Pr * (-5.849191185294459e-15 +
+                   Pr * (9.330347971181604e-11 + 3.415888886921213e-13 * Pt) +
+                   Pt * (1.064901553161811e-12 +
+                         Pt * (-1.454060359158787e-10 -
+                               5.323461372791532e-13 * Pt)));
          Deriv = -calcGibbsIceTemperature(T + 0.01, Pr, true);
          for (int I = 0; I < 3; ++I) {
             const double Old = T;
@@ -852,27 +839,13 @@ class Teos10Eos {
 
    /// In-situ ice enthalpy [J/kg] from temperature [degC] and pressure [Pa].
    static KOKKOS_FUNCTION double calcEnthalpyIce(double T, double P) {
-      using Complex = Kokkos::complex<double>;
-      const Complex T1(3.68017112855051e-2, 5.10878114959572e-2);
-      const Complex T2(3.37315741065416e-1, 3.35449415919309e-1);
-      const Complex R1(4.47050716285388e1, 6.56876847463481e1);
-      const Complex R20(-7.25974574329220e1, -7.81008427112870e1);
-      const Complex R21(-5.57107698030123e-5, 4.64578634580806e-5);
-      const Complex R22(2.34801409215913e-11, -2.85651142904972e-11);
-      const double Tau = (T + 273.15) * 3.660858105139845e-3;
-      const double Dzi = P * 1.634903221903779e-3;
-      const double G0 =
-          -6.32020233335886e5 +
-          Dzi * (6.55022213658955e-1 +
-                 Dzi * (-1.89369929326131e-8 +
-                        Dzi * (3.3974612327105304e-15 -
-                               5.564648690589909e-22 * Dzi)));
-      const Complex R2      = R20 + Dzi * (R21 + R22 * Dzi);
+      double Tau, G0;
+      Complex T1, T2, R1, R2;
+      calcIceGibbsTerms(T, P * IceRecPt, Tau, G0, T1, T2, R1, R2);
       const Complex SqTauT1 = (Tau * Tau) / (T1 * T1);
       const Complex SqTauT2 = (Tau * Tau) / (T2 * T2);
-      const Complex G =
-          R1 * T1 * (Kokkos::log(1.0 - SqTauT1) + SqTauT1) +
-          R2 * T2 * (Kokkos::log(1.0 - SqTauT2) + SqTauT2);
+      const Complex G       = R1 * T1 * (Kokkos::log(1.0 - SqTauT1) + SqTauT1) +
+                              R2 * T2 * (Kokkos::log(1.0 - SqTauT2) + SqTauT2);
       return G0 + 273.16 * G.real();
    }
 
@@ -884,59 +857,22 @@ class Teos10Eos {
    }
 
    static KOKKOS_FUNCTION double calcCpIce(double T, double P) {
-      return -(T + 273.15) * calcGibbsIceTemperature(T, P * 1.0e-4, true);
-   }
-
-   /// In-situ ice specific volume [m^3/kg], with pressure in Pa.
-   static KOKKOS_FUNCTION double calcSpecVolIce(double T, double P) {
-      using Complex = Kokkos::complex<double>;
-      const Complex T2(3.37315741065416e-1, 3.35449415919309e-1);
-      const Complex R21(-5.57107698030123e-5, 4.64578634580806e-5);
-      const Complex R22(2.34801409215913e-11, -2.85651142904972e-11);
-      constexpr double RecPt = 1.634903221903779e-3;
-      const double Tau       = (T + 273.15) * 3.660858105139845e-3;
-      const double Dzi       = P * RecPt;
-      const double G0P =
-          RecPt * (6.55022213658955e-1 +
-                   Dzi * (-2.0 * 1.89369929326131e-8 +
-                          Dzi * (3.0 * 3.3974612327105304e-15 -
-                                 4.0 * 5.564648690589909e-22 * Dzi)));
-      const Complex TauT2   = Tau / T2;
-      const Complex SqTauT2 = TauT2 * TauT2;
-      const Complex R2P     = RecPt * (R21 + 2.0 * R22 * Dzi);
-      const Complex G =
-          R2P * (Tau * Kokkos::log((1.0 + TauT2) / (1.0 - TauT2)) +
-                 T2 * (Kokkos::log(1.0 - SqTauT2) - SqTauT2));
-      return G0P + 273.16 * G.real();
+      return -(T + GswT0) * calcGibbsIceTemperature(T, P * 1.0e-4, true);
    }
 
    /// In-situ ice Gibbs energy [J/kg], with pressure in Pa.
    static KOKKOS_FUNCTION double calcGibbsIce(double T, double P) {
-      using Complex = Kokkos::complex<double>;
-      const Complex T1(3.68017112855051e-2, 5.10878114959572e-2);
-      const Complex T2(3.37315741065416e-1, 3.35449415919309e-1);
-      const Complex R1(4.47050716285388e1, 6.56876847463481e1);
-      const Complex R20(-7.25974574329220e1, -7.81008427112870e1);
-      const Complex R21(-5.57107698030123e-5, 4.64578634580806e-5);
-      const Complex R22(2.34801409215913e-11, -2.85651142904972e-11);
-      const double Tau = (T + 273.15) * 3.660858105139845e-3;
-      const double Dzi = P * 1.634903221903779e-3;
-      const double G0 =
-          -6.32020233335886e5 +
-          Dzi * (6.55022213658955e-1 +
-                 Dzi * (-1.89369929326131e-8 +
-                        Dzi * (3.3974612327105304e-15 -
-                               5.564648690589909e-22 * Dzi)));
-      const Complex R2    = R20 + Dzi * (R21 + R22 * Dzi);
-      const Complex TauT1 = Tau / T1;
-      const Complex TauT2 = Tau / T2;
+      double Tau, G0;
+      Complex T1, T2, R1, R2;
+      calcIceGibbsTerms(T, P * IceRecPt, Tau, G0, T1, T2, R1, R2);
+      const Complex TauT1   = Tau / T1;
+      const Complex TauT2   = Tau / T2;
       const Complex SqTauT1 = TauT1 * TauT1;
       const Complex SqTauT2 = TauT2 * TauT2;
-      const Complex G =
-          R1 * (Tau * Kokkos::log((1.0 + TauT1) / (1.0 - TauT1)) +
-                T1 * (Kokkos::log(1.0 - SqTauT1) - SqTauT1)) +
-          R2 * (Tau * Kokkos::log((1.0 + TauT2) / (1.0 - TauT2)) +
-                T2 * (Kokkos::log(1.0 - SqTauT2) - SqTauT2));
+      const Complex G = R1 * (Tau * Kokkos::log((1.0 + TauT1) / (1.0 - TauT1)) +
+                              T1 * (Kokkos::log(1.0 - SqTauT1) - SqTauT1)) +
+                        R2 * (Tau * Kokkos::log((1.0 + TauT2) / (1.0 - TauT2)) +
+                              T2 * (Kokkos::log(1.0 - SqTauT2) - SqTauT2));
       return G0 - 273.16 * (-3.32733756492168e3 * Tau - G.real());
    }
 
@@ -944,67 +880,51 @@ class Teos10Eos {
    /// Sa is in g/kg, P is gauge pressure in Pa, and Air is the saturation
    /// fraction of dissolved air.
    static KOKKOS_FUNCTION double calcTFreezingExact(double Sa, double P,
-                                                      double Air) {
-      constexpr double C[] = {
-          0.002519, -5.946302841607319, 4.136051661346983,
-          -1.115150523403847e1, 1.476878746184548e1, -1.088873263630961e1,
-          2.961018839640730, -7.433320943962606, -1.561578562479883,
-          4.073774363480365e-2, 1.158414435887717e-2, -4.122639292422863e-1,
-          -1.123186915628260e-1, 5.715012685553502e-1, 2.021682115652684e-1,
-          4.140574258089767e-2, -6.034228641903586e-1, -1.205825928146808e-2,
-          -2.812172968619369e-1, 1.877244474023750e-2, -1.204395563789007e-1,
-          2.349147739749606e-1, 2.748444541144219e-3};
-      const double S = Sa * 1.0e-2;
-      const double X = Kokkos::sqrt(S);
-      const double Z = P * 1.0e-8;
-      const double AirCorrection = Air * 1.0e-3 * (2.4 - Sa / (2.0 * 35.16504));
-      double T =
-          C[0] + S * (C[1] + X * (C[2] + X * (C[3] + X * (C[4] + X * (C[5] + C[6] * X))))) +
-          Z * (C[7] + Z * (C[8] + C[9] * Z)) +
-          S * Z * (C[10] + Z * (C[12] + Z * (C[15] + C[21] * S)) +
-                   S * (C[13] + C[17] * Z + C[19] * S) +
-                   X * (C[11] + Z * (C[14] + C[18] * Z) +
-                        S * (C[16] + C[20] * Z + C[22] * S))) -
-          AirCorrection;
-      double Deriv = 1.0e3 * calcChemPotentialWaterTDeriv(Sa, T, P) +
-                     calcEntropyIce(T, P);
+                                                    double Air) {
+      const double S             = Sa * 1.0e-2;
+      const double X             = Kokkos::sqrt(S);
+      const double Z             = P * 1.0e-8;
+      const double AirCorrection = Air * 1.0e-3 * (2.4 - Sa / (2.0 * GswSso));
+      double T = calcFreezingPoly<FreezingPolyT>(S, X, Z) - AirCorrection;
+      double Deriv =
+          1.0e3 * calcChemPotentialWaterTDeriv(Sa, T, P) + calcEntropyIce(T, P);
       double Old = T;
-      double F = 1.0e3 * calcChemPotentialWater(Sa, Old, P) -
-                 calcGibbsIce(Old, P);
-      T = Old - F / Deriv;
+      double F =
+          1.0e3 * calcChemPotentialWater(Sa, Old, P) - calcGibbsIce(Old, P);
+      T                = Old - F / Deriv;
       const double Mid = 0.5 * (T + Old);
-      Deriv = 1.0e3 * calcChemPotentialWaterTDeriv(Sa, Mid, P) +
-              calcEntropyIce(Mid, P);
-      T = Old - F / Deriv;
-      Old = T;
-      F = 1.0e3 * calcChemPotentialWater(Sa, Old, P) -
-          calcGibbsIce(Old, P);
+      Deriv            = 1.0e3 * calcChemPotentialWaterTDeriv(Sa, Mid, P) +
+                         calcEntropyIce(Mid, P);
+      T                = Old - F / Deriv;
+      Old              = T;
+      F = 1.0e3 * calcChemPotentialWater(Sa, Old, P) - calcGibbsIce(Old, P);
       return Old - F / Deriv - AirCorrection;
    }
 
    /// Exact seawater dilution coefficient [J/g], with Sa in g/kg,
    /// temperature in degC and gauge pressure in Pa.
-   static KOKKOS_FUNCTION double calcDilutionCoefficientExact(double Sa,
-                                                                 double T,
-                                                                 double P) {
-      constexpr double Sfac = 0.0248826675584615;
-      const double X2 = Sfac * Sa;
+   static KOKKOS_FUNCTION double
+   calcDilutionCoefficientExact(double Sa, double T, double P) {
+      const double X2 = GswSfac * Sa;
       const double X  = Kokkos::sqrt(X2);
       const double Y  = T * 0.025;
       const double Z  = P * 1.0e-8;
       double G =
-          2.0 * (8103.20462414788 +
-                 Y * (2175.341332000392 +
-                      Y * (-274.2290036817964 +
-                           Y * (197.4670779425016 +
-                                Y * (-68.5590309679152 + 9.98788038278032 * Y))) -
-                 90.6734234051316 * Z) +
-          1.5 * X * (-5458.34205214835 - 980.14153344888 * Y +
-                     (4.0 / 3.0) * X * (2247.60742726704 -
-                     340.1237483177863 * 1.25 * X + 220.542973797483 * Y) +
-                     180.142097805543 * Z) +
-          Z * (-219.1676534131548 +
-               (-16.32775915649044 - 120.7020447884644 * Z) * Z));
+          2.0 *
+          (8103.20462414788 +
+           Y * (2175.341332000392 +
+                Y * (-274.2290036817964 +
+                     Y * (197.4670779425016 +
+                          Y * (-68.5590309679152 + 9.98788038278032 * Y))) -
+                90.6734234051316 * Z) +
+           1.5 * X *
+               (-5458.34205214835 - 980.14153344888 * Y +
+                (4.0 / 3.0) * X *
+                    (2247.60742726704 - 340.1237483177863 * 1.25 * X +
+                     220.542973797483 * Y) +
+                180.142097805543 * Z) +
+           Z * (-219.1676534131548 +
+                (-16.32775915649044 - 120.7020447884644 * Z) * Z));
       G = X2 * G +
           X * (-7296.43987145382 +
                Z * (598.378809221703 +
@@ -1017,60 +937,60 @@ class Teos10Eos {
                          Z * (1149.174198007428 +
                               Z * (-162.5751787551336 + 76.9195462169742 * Z)) +
                          Y * (-30.0682112585625 - 1380.9597954037708 * Z +
-                              Y * (2.626801985426835 + 703.695562834065 * Z))))) +
+                              Y * (2.626801985426835 +
+                                   703.695562834065 * Z))))) +
           11625.62913253464 + 1702.453469893412 * Y;
-      return 0.25 * Sfac * G;
+      return 0.25 * GswSfac * G;
    }
 
    /// Salinity derivative of exact freezing temperature [K/(g/kg)].
    static KOKKOS_FUNCTION double calcTFreezingSaExact(double Sa, double P,
-                                                        double Air) {
+                                                      double Air) {
       const double T = calcTFreezingExact(Sa, P, Air);
-      const double Denom = 1.0e3 * calcChemPotentialWaterTDeriv(Sa, T, P) +
-                           calcEntropyIce(T, P);
+      const double Denom =
+          1.0e3 * calcChemPotentialWaterTDeriv(Sa, T, P) + calcEntropyIce(T, P);
       return calcDilutionCoefficientExact(Sa, T, P) / Denom +
-             Air * 1.0e-3 / (2.0 * 35.16504);
+             Air * 1.0e-3 / (2.0 * GswSso);
    }
 
    /// Equilibrium salinity, conservative temperature and ice mass fraction
    /// from bulk salinity [g/kg], potential enthalpy [J/kg] and pressure [Pa].
-   static KOKKOS_FUNCTION void calcFrazilPropertiesPotentialPoly(
-       double SaBulk, double HBulk, double P, double &SaFinal, double &CtFinal,
-       double &WIceFinal) {
-      constexpr double Cp = 3991.86795711963;
-      constexpr double Invalid = 9e15;
+   static KOKKOS_FUNCTION void
+   calcFrazilPropertiesPotentialPoly(double SaBulk, double HBulk, double P,
+                                     double &SaFinal, double &CtFinal,
+                                     double &WIceFinal) {
       constexpr double F[] = {
-          -9.041191886754806e-1, 4.169608567309818e-2, -9.325971761333677e-3,
-          4.699055851002199e-2, -3.086923404061666e-2, 1.057761186019000e-2,
-          -7.349302346007727e-2, 1.444842576424337e-1, -1.408425967872030e-1,
-          1.070981398567760e-1, -1.768451760854797e-2, -4.013688314067293e-1,
-          7.209753205388577e-1, -1.807444462285120e-1, 1.362305015808993e-1,
-          -9.500974920072897e-1, 1.192134856624248, -9.191161283559850e-2,
-          -1.008594411490973, 8.020279271484482e-1, -3.930534388853466e-1,
+          -9.041191886754806e-1, 4.169608567309818e-2,  -9.325971761333677e-3,
+          4.699055851002199e-2,  -3.086923404061666e-2, 1.057761186019000e-2,
+          -7.349302346007727e-2, 1.444842576424337e-1,  -1.408425967872030e-1,
+          1.070981398567760e-1,  -1.768451760854797e-2, -4.013688314067293e-1,
+          7.209753205388577e-1,  -1.807444462285120e-1, 1.362305015808993e-1,
+          -9.500974920072897e-1, 1.192134856624248,     -9.191161283559850e-2,
+          -1.008594411490973,    8.020279271484482e-1,  -3.930534388853466e-1,
           -2.026853316399942e-2, -2.722731069001690e-2, 5.032098120548072e-2,
           -2.354888890484222e-2, -2.454090179215001e-2, 4.125987229048937e-2,
-          -3.533404753585094e-2, 3.766063025852511e-2, -3.358409746243470e-2,
-          -2.242158862056258e-2, 2.102254738058931e-2, -3.048635435546108e-2,
-          -1.996293091714222e-2, 2.577703068234217e-2, -1.292053030649309e-2};
+          -3.533404753585094e-2, 3.766063025852511e-2,  -3.358409746243470e-2,
+          -2.242158862056258e-2, 2.102254738058931e-2,  -3.048635435546108e-2,
+          -1.996293091714222e-2, 2.577703068234217e-2,  -1.292053030649309e-2};
       constexpr double G[] = {
-          3.332286683867741e5, 1.416532517833479e4, -1.021129089258645e4,
-          2.356370992641009e4, -8.483432350173174e3, 2.279927781684362e4,
-          1.506238790315354e4, 4.194030718568807e3, -3.146939594885272e5,
-          -7.549939721380912e4, 2.790535212869292e6, 1.078851928118102e5,
-          -1.062493860205067e7, 2.082909703458225e7, -2.046810820868635e7,
-          8.039606992745191e6, -2.023984705844567e4, 2.871769638352535e4,
-          -1.444841553038544e4, 2.261532522236573e4, -2.090579366221046e4,
-          -1.128417003723530e4, 3.222965226084112e3, -1.226388046175992e4,
-          1.506847628109789e4, -4.584670946447444e4, 1.596119496322347e4,
+          3.332286683867741e5,  1.416532517833479e4,  -1.021129089258645e4,
+          2.356370992641009e4,  -8.483432350173174e3, 2.279927781684362e4,
+          1.506238790315354e4,  4.194030718568807e3,  -3.146939594885272e5,
+          -7.549939721380912e4, 2.790535212869292e6,  1.078851928118102e5,
+          -1.062493860205067e7, 2.082909703458225e7,  -2.046810820868635e7,
+          8.039606992745191e6,  -2.023984705844567e4, 2.871769638352535e4,
+          -1.444841553038544e4, 2.261532522236573e4,  -2.090579366221046e4,
+          -1.128417003723530e4, 3.222965226084112e3,  -1.226388046175992e4,
+          1.506847628109789e4,  -4.584670946447444e4, 1.596119496322347e4,
           -6.338852410446789e4, 8.951570926106525e4};
 
       const double Pdbar = P * 1.0e-4;
       double CtFreezing, CtSa, HIce, HIceSa;
       calcFrazilFreezingPoly(SaBulk, Pdbar, false, CtFreezing, CtSa);
-      const double Func0 = HBulk - Cp * CtFreezing;
+      const double Func0 = HBulk - GswCp0 * CtFreezing;
       if (Func0 >= 0.0) {
          SaFinal   = SaBulk;
-         CtFinal   = HBulk / Cp;
+         CtFinal   = HBulk / GswCp0;
          WIceFinal = 0.0;
          return;
       }
@@ -1079,31 +999,34 @@ class Teos10Eos {
       const double Y = Func0 / 3e5;
       const double Z = Pdbar * 1e-4;
       double W =
-          Y * (F[0] + X * (F[1] + X * (F[2] + X * (F[3] + X * (F[4] + F[5] * X)))) +
-               Y * (F[6] + X * (F[7] + X * (F[8] + X * (F[9] + F[10] * X))) +
-                    Y * (F[11] + X * (F[12] + X * (F[13] + F[14] * X)) +
-                         Y * (F[15] + X * (F[16] + F[17] * X) +
-                              Y * (F[18] + F[19] * X + F[20] * Y)))) +
-               Z * (F[21] + X * (F[22] + X * (F[23] + F[24] * X)) +
-                    Y * (X * (F[25] + F[26] * X) +
-                         Y * (F[27] + F[28] * X + F[29] * Y)) +
-                    Z * (F[30] + X * (F[31] + F[32] * X) +
-                         Y * (F[33] + F[34] * X + F[35] * Y))));
+          Y *
+          (F[0] + X * (F[1] + X * (F[2] + X * (F[3] + X * (F[4] + F[5] * X)))) +
+           Y * (F[6] + X * (F[7] + X * (F[8] + X * (F[9] + F[10] * X))) +
+                Y * (F[11] + X * (F[12] + X * (F[13] + F[14] * X)) +
+                     Y * (F[15] + X * (F[16] + F[17] * X) +
+                          Y * (F[18] + F[19] * X + F[20] * Y)))) +
+           Z * (F[21] + X * (F[22] + X * (F[23] + F[24] * X)) +
+                Y * (X * (F[25] + F[26] * X) +
+                     Y * (F[27] + F[28] * X + F[29] * Y)) +
+                Z * (F[30] + X * (F[31] + F[32] * X) +
+                     Y * (F[33] + F[34] * X + F[35] * Y))));
       if (W > 0.9) {
-         SaFinal = CtFinal = WIceFinal = Invalid;
+         SaFinal = CtFinal = WIceFinal = GswInvalidValue;
          return;
       }
       double Sa = SaBulk / (1.0 - W);
       calcFrazilFreezingPoly(Sa, Pdbar, false, CtFreezing, CtSa);
       calcFrazilFreezingPoly(Sa, Pdbar, true, HIce, HIceSa);
-      double Func = HBulk - (1.0 - W) * Cp * CtFreezing - W * HIce;
+      double Func     = HBulk - (1.0 - W) * GswCp0 * CtFreezing - W * HIce;
       const double Xa = Sa * 1e-2;
       const double MeanDeriv =
           G[0] + Xa * (G[1] + Xa * (G[2] + Xa * (G[3] + G[4] * Xa))) +
           W * (Xa * (G[5] + Xa * (G[6] + G[7] * Xa)) +
                W * (Xa * (G[8] + G[9] * Xa) +
-                    W * Xa * (G[10] + G[11] * Xa +
-                              W * (G[12] + W * (G[13] + W * (G[14] + G[15] * W)))))) +
+                    W * Xa *
+                        (G[10] + G[11] * Xa +
+                         W * (G[12] +
+                              W * (G[13] + W * (G[14] + G[15] * W)))))) +
           Z * (G[16] + Xa * (G[17] + G[18] * Xa) +
                W * (G[19] + W * (G[20] + G[21] * W) +
                     Xa * (G[22] + G[23] * Xa * W)) +
@@ -1113,9 +1036,9 @@ class Teos10Eos {
       Sa = SaBulk / (1.0 - W);
       calcFrazilFreezingPoly(Sa, Pdbar, false, CtFreezing, CtSa);
       calcFrazilFreezingPoly(Sa, Pdbar, true, HIce, HIceSa);
-      const double Deriv =
-          Cp * CtFreezing - HIce - Sa * (Cp * CtSa + W * HIceSa / (1.0 - W));
-      int Iterations = 3;
+      const double Deriv = GswCp0 * CtFreezing - HIce -
+                           Sa * (GswCp0 * CtSa + W * HIceSa / (1.0 - W));
+      int Iterations     = 3;
       if (W >= 0.0 && W <= 0.20 && Sa > 15.0 && Sa < 60.0 && Pdbar <= 3000.0)
          Iterations = 1;
       else if (W >= 0.0 && W <= 0.85 && Sa > 0.0 && Sa < 120.0 &&
@@ -1126,17 +1049,17 @@ class Teos10Eos {
             calcFrazilFreezingPoly(Sa, Pdbar, false, CtFreezing, CtSa);
             calcFrazilFreezingPoly(Sa, Pdbar, true, HIce, HIceSa);
          }
-         Func = HBulk - (1.0 - W) * Cp * CtFreezing - W * HIce;
+         Func = HBulk - (1.0 - W) * GswCp0 * CtFreezing - W * HIce;
          W -= Func / Deriv;
          if (W > 0.9) {
-            SaFinal = CtFinal = WIceFinal = Invalid;
+            SaFinal = CtFinal = WIceFinal = GswInvalidValue;
             return;
          }
          Sa = SaBulk / (1.0 - W);
       }
       if (W < 0.0) {
          SaFinal   = SaBulk;
-         CtFinal   = HBulk / Cp;
+         CtFinal   = HBulk / GswCp0;
          WIceFinal = 0.0;
       } else {
          SaFinal = Sa;
@@ -1145,182 +1068,935 @@ class Teos10Eos {
       }
    }
 
+   /// Potential temperature [degC] from in-situ temperature and pressure [Pa].
+   static KOKKOS_FUNCTION double calcPt0FromTExact(double Sa, double T,
+                                                   double P) {
+      const double Pdbar = P * 1.0e-4;
+      const double S1    = Sa / GswUps;
+      double Pt          = T + Pdbar * calcPtShiftPoly(S1, T, Pdbar);
+      double Deriv =
+          GswCp0 / ((GswT0 + Pt) * (1.0 - 0.05 * (1.0 - Sa / GswSso)));
+      const double Entropy = calcEntropyPart(Sa, T, P);
+      for (int I = 0; I < 2; ++I) {
+         const double Old = Pt;
+         const double F   = calcEntropyPartZero(Sa, Old) - Entropy;
+         Pt               = Old - F / Deriv;
+         Deriv            = -calcGibbsDerivPt0Pt0(Sa, 0.5 * (Pt + Old));
+         Pt               = Old - F / Deriv;
+      }
+      return Pt;
+   }
+
+   /// In-situ temperature [degC] from conservative temperature and pressure
+   /// [Pa].
+   static KOKKOS_FUNCTION double calcTFromCtExact(double Sa, double Ct,
+                                                  double P) {
+      const double Pt    = calcPtFromCt(Sa, Ct);
+      const double Pdbar = P * 1.0e-4;
+      const double S1    = Sa / GswUps;
+      double T           = Pt - Pdbar * calcPtShiftPoly(S1, Pt, Pdbar);
+      double Deriv =
+          GswCp0 / ((GswT0 + T) * (1.0 - 0.05 * (1.0 - Sa / GswSso)));
+      const double Entropy = calcEntropyPart(Sa, Pt, 0.0);
+      for (int I = 0; I < 2; ++I) {
+         const double Old = T;
+         const double F   = calcEntropyPart(Sa, Old, P) - Entropy;
+         T                = Old - F / Deriv;
+         Deriv            = -calcGibbsTemperature2(Sa, 0.5 * (T + Old), P);
+         T                = Old - F / Deriv;
+      }
+      return T;
+   }
+
+   /// Conservative temperature [degC] from in-situ temperature and pressure
+   /// [Pa].
+   static KOKKOS_FUNCTION double calcCtFromTExact(double Sa, double T,
+                                                  double P) {
+      return calcCtFromPt(Sa, calcPt0FromTExact(Sa, T, P));
+   }
+
+   /// Conservative freezing temperature [degC], with gauge pressure in Pa.
+   static KOKKOS_FUNCTION double calcCtFreezingExact(double Sa, double P,
+                                                     double Air) {
+      return calcCtFromTExact(Sa, calcTFreezingExact(Sa, P, Air), P);
+   }
+
+   /// Exact seawater enthalpy [J/kg] from conservative temperature and
+   /// gauge pressure [Pa].
+   static KOKKOS_FUNCTION double calcEnthalpyCtExact(double Sa, double Ct,
+                                                     double P) {
+      const double T = calcTFromCtExact(Sa, Ct, P);
+      double G, GT;
+      calcGibbsEnergyAndT(Sa, T, P, G, GT);
+      return G - (T + GswT0) * GT;
+   }
+
+   /// Salinity and conservative-temperature derivatives of exact enthalpy.
+   static KOKKOS_FUNCTION void
+   calcEnthalpyCtDerivativesExact(double Sa, double Ct, double P, double &HSa,
+                                  double &HCt) {
+      const double T     = calcTFromCtExact(Sa, Ct, P);
+      const double Pt    = calcPtFromCt(Sa, Ct);
+      const double Ratio = (GswT0 + T) / (GswT0 + Pt);
+      HCt                = GswCp0 * Ratio;
+      HSa =
+          calcGibbsSaltPart(Sa, T, P) - Ratio * calcGibbsSaltPart(Sa, Pt, 0.0);
+   }
+
+   /// Salinity derivative of conservative freezing temperature [K/(g/kg)].
+   static KOKKOS_FUNCTION double calcCtFreezingSaExact(double Sa, double P,
+                                                       double Air) {
+      const double T    = calcTFreezingExact(Sa, P, Air);
+      const double Pt   = calcPt0FromTExact(Sa, T, P);
+      const double CtSa = (calcGibbsSaltPart(Sa, Pt, 0.0) -
+                           (GswT0 + Pt) * calcGibbsSaltTPart(Sa, T, P)) /
+                          GswCp0;
+      const double CtT =
+          -(GswT0 + Pt) * calcGibbsTemperature2(Sa, T, P) / GswCp0;
+      return CtSa + CtT * calcTFreezingSaExact(Sa, P, Air);
+   }
+
+   /// Conservative temperature from exact seawater enthalpy [J/kg].
+   static KOKKOS_FUNCTION double calcCtFromEnthalpyExact(double Sa, double H,
+                                                         double P) {
+      const double CtFreeze = calcCtFreezingExact(Sa, P, 0.0);
+      const double HFreeze  = calcEnthalpyCtExact(Sa, CtFreeze, P);
+      if (H < HFreeze - GswCp0)
+         return GswInvalidValue;
+      const double H40 = calcEnthalpyCtExact(Sa, 40.0, P);
+      if (H > H40)
+         return GswInvalidValue;
+
+      double Ct =
+          CtFreeze + (40.0 - CtFreeze) * (H - HFreeze) / (H40 - HFreeze);
+      double HSa, HCt;
+      calcEnthalpyCtDerivativesExact(Sa, Ct, P, HSa, HCt);
+      const double Old = Ct;
+      const double F   = calcEnthalpyCtExact(Sa, Old, P) - H;
+      Ct               = Old - F / HCt;
+      calcEnthalpyCtDerivativesExact(Sa, 0.5 * (Ct + Old), P, HSa, HCt);
+      return Old - F / HCt;
+   }
+
+   /// Exact equilibrium of seawater and ice from bulk enthalpy [J/kg].
+   static KOKKOS_FUNCTION void calcFrazilPropertiesExact(double SaBulk,
+                                                         double HBulk, double P,
+                                                         double &SaFinal,
+                                                         double &CtFinal,
+                                                         double &WIceFinal) {
+      double CtFreeze    = calcCtFreezingExact(SaBulk, P, 0.0);
+      const double Func0 = HBulk - calcEnthalpyCtExact(SaBulk, CtFreeze, P);
+      if (Func0 >= 0.0) {
+         SaFinal   = SaBulk;
+         CtFinal   = calcCtFromEnthalpyExact(SaBulk, HBulk, P);
+         WIceFinal = 0.0;
+         return;
+      }
+
+      const double MeanDeriv = 3.347814e5 -
+                               5.0e-2 * Func0 * (1.0 + 6.9e-7 * Func0) -
+                               2.21 * (P * 1.0e-4);
+      double W               = Kokkos::min(-Func0 / MeanDeriv, 0.95);
+      double Sa              = SaBulk / (1.0 - W);
+      if (Sa < 0.0 || Sa > 120.0) {
+         SaFinal = CtFinal = WIceFinal = GswInvalidValue;
+         return;
+      }
+
+      CtFreeze       = calcCtFreezingExact(Sa, P, 0.0);
+      double HFreeze = calcEnthalpyCtExact(Sa, CtFreeze, P);
+      double TFreeze = calcTFreezingExact(Sa, P, 0.0);
+      double HIce    = calcEnthalpyIce(TFreeze, P);
+      double CpIce   = calcCpIce(TFreeze, P);
+      double HSa, HCt;
+      calcEnthalpyCtDerivativesExact(Sa, CtFreeze, P, HSa, HCt);
+      double CtSa  = calcCtFreezingSaExact(Sa, P, 0.0);
+      double TSa   = calcTFreezingSaExact(Sa, P, 0.0);
+      double Deriv = HFreeze - HIce -
+                     Sa * (HSa + HCt * CtSa + W * CpIce * TSa / (1.0 - W));
+
+      for (int I = 0; I < 3; ++I) {
+         if (I > 0) {
+            CtFreeze = calcCtFreezingExact(Sa, P, 0.0);
+            HFreeze  = calcEnthalpyCtExact(Sa, CtFreeze, P);
+            TFreeze  = calcTFreezingExact(Sa, P, 0.0);
+            HIce     = calcEnthalpyIce(TFreeze, P);
+         }
+         const double Func = HBulk - (1.0 - W) * HFreeze - W * HIce;
+         const double Old  = W;
+         W                 = Old - Func / Deriv;
+         const double Mean = 0.5 * (W + Old);
+         if (Mean > 0.9) {
+            SaFinal = CtFinal = WIceFinal = GswInvalidValue;
+            return;
+         }
+
+         Sa       = SaBulk / (1.0 - Mean);
+         CtFreeze = calcCtFreezingExact(Sa, P, 0.0);
+         HFreeze  = calcEnthalpyCtExact(Sa, CtFreeze, P);
+         TFreeze  = calcTFreezingExact(Sa, P, 0.0);
+         HIce     = calcEnthalpyIce(TFreeze, P);
+         CpIce    = calcCpIce(TFreeze, P);
+         calcEnthalpyCtDerivativesExact(Sa, CtFreeze, P, HSa, HCt);
+         CtSa  = calcCtFreezingSaExact(Sa, P, 0.0);
+         TSa   = calcTFreezingSaExact(Sa, P, 0.0);
+         Deriv = HFreeze - HIce -
+                 Sa * (HSa + HCt * CtSa + Mean * CpIce * TSa / (1.0 - Mean));
+         W     = Old - Func / Deriv;
+         if (W > 0.9) {
+            SaFinal = CtFinal = WIceFinal = GswInvalidValue;
+            return;
+         }
+         Sa = SaBulk / (1.0 - W);
+      }
+
+      SaFinal   = Sa;
+      CtFinal   = calcCtFreezingExact(Sa, P, 0.0);
+      WIceFinal = W;
+      if (WIceFinal < 0.0) {
+         SaFinal   = SaBulk;
+         CtFinal   = calcCtFromEnthalpyExact(SaBulk, HBulk, P);
+         WIceFinal = 0.0;
+      }
+   }
+
+   /// Exact equilibrium after ice melts into seawater; pressure is in Pa.
+   static KOKKOS_FUNCTION void
+   calcMeltingIceIntoSeawater(double Sa, double Ct, double P, double WIce,
+                              double TIce, double &SaFinal, double &CtFinal,
+                              double &WIceFinal) {
+      if (Ct < calcCtFreezingExact(Sa, P, 0.0) ||
+          TIce > calcTFreezingExact(0.0, P, 0.0) - 1e-6) {
+         SaFinal = CtFinal = WIceFinal = GswInvalidValue;
+         return;
+      }
+      const double SaBulk = (1.0 - WIce) * Sa;
+      const double HBulk  = (1.0 - WIce) * calcEnthalpyCtExact(Sa, Ct, P) +
+                            WIce * calcEnthalpyIce(TIce, P);
+      calcFrazilPropertiesExact(SaBulk, HBulk, P, SaFinal, CtFinal, WIceFinal);
+      if (SaFinal > GswErrorLimit)
+         SaFinal = CtFinal = WIceFinal = GswInvalidValue;
+   }
+
  private:
-   static KOKKOS_FUNCTION double calcChemPotentialWater(double Sa, double T,
-                                                          double P) {
-      const double X2 = 0.0248826675584615 * Sa;
+   static KOKKOS_FUNCTION double calcGibbsSaltPart(double Sa, double T,
+                                                   double P) {
+      const double X = Kokkos::sqrt(GswSfac * Sa);
+      const double Y = T * 0.025;
+      const double Z = P * 1.0e-8;
+      const double G =
+          8645.36753595126 +
+          Z * (-6620.98308089678 +
+               Z * (769.588305957198 +
+                    Z * (-193.0648640214916 +
+                         (31.6816345533648 - 5.24960313181984 * Z) * Z))) +
+          X * (-7296.43987145382 +
+               X * (8103.20462414788 +
+                    Y * (2175.341332000392 +
+                         Y * (-274.2290036817964 +
+                              Y * (197.4670779425016 +
+                                   Y * (-68.5590309679152 +
+                                        9.98788038278032 * Y))) -
+                         90.6734234051316 * Z) +
+                    X * (-5458.34205214835 - 980.14153344888 * Y +
+                         X * (2247.60742726704 - 340.1237483177863 * X +
+                              220.542973797483 * Y) +
+                         180.142097805543 * Z) +
+                    Z * (-219.1676534131548 +
+                         (-16.32775915649044 - 120.7020447884644 * Z) * Z)) +
+               Z * (598.378809221703 +
+                    Z * (-156.8822727844005 +
+                         (204.1334828179377 - 10.23755797323846 * Z) * Z)) +
+               Y * (-1480.222530425046 +
+                    Z * (-525.876123559641 +
+                         (249.57717834054571 - 88.449193048287 * Z) * Z) +
+                    Y * (-129.1994027934126 +
+                         Z * (1149.174198007428 +
+                              Z * (-162.5751787551336 + 76.9195462169742 * Z)) +
+                         Y * (-30.0682112585625 - 1380.9597954037708 * Z +
+                              Y * (2.626801985426835 +
+                                   703.695562834065 * Z))))) +
+          Y * (1187.3715515697959 +
+               Z * (1458.233059470092 +
+                    Z * (-687.913805923122 +
+                         Z * (249.375342232496 +
+                              Z * (-63.313928772146 +
+                                   14.09317606630898 * Z)))) +
+               Y * (1760.062705994408 +
+                    Y * (-450.535298526802 +
+                         Y * (182.8520895502518 +
+                              Y * (-43.3206481750622 + 4.26033941694366 * Y) +
+                              Z * (-595.457483974374 +
+                                   (149.452282277512 - 72.9745838003176 * Z) *
+                                       Z)) +
+                         Z * (1388.489628266536 +
+                              Z * (-409.779283929806 +
+                                   (227.123395681188 - 22.2565468652826 * Z) *
+                                       Z))) +
+                    Z * (-1721.528607567954 +
+                         Z * (674.819060538734 +
+                              Z * (-356.629112415276 +
+                                   (88.4080716616 - 15.84003094423364 * Z) *
+                                       Z)))));
+      return 0.5 * GswSfac * G;
+   }
+
+   static KOKKOS_FUNCTION double calcGibbsSaltTPart(double Sa, double T,
+                                                    double P) {
+      const double X = Kokkos::sqrt(GswSfac * Sa);
+      const double Y = T * 0.025;
+      const double Z = P * 1.0e-8;
+      const double G =
+          1187.3715515697959 +
+          Z * (1458.233059470092 +
+               Z * (-687.913805923122 +
+                    Z * (249.375342232496 +
+                         Z * (-63.313928772146 + 14.09317606630898 * Z)))) +
+          X * (-1480.222530425046 +
+               X * (2175.341332000392 +
+                    X * (-980.14153344888 + 220.542973797483 * X) +
+                    Y * (-548.4580073635929 +
+                         Y * (592.4012338275047 + Y * (-274.2361238716608 +
+                                                       49.9394019139016 * Y))) -
+                    90.6734234051316 * Z) +
+               Z * (-525.876123559641 +
+                    (249.57717834054571 - 88.449193048287 * Z) * Z) +
+               Y * (-258.3988055868252 +
+                    Z * (2298.348396014856 +
+                         Z * (-325.1503575102672 + 153.8390924339484 * Z)) +
+                    Y * (-90.2046337756875 - 4142.8793862113125 * Z +
+                         Y * (10.50720794170734 + 2814.78225133626 * Z)))) +
+          Y * (3520.125411988816 +
+               Y * (-1351.605895580406 +
+                    Y * (731.4083582010072 +
+                         Y * (-216.60324087531103 + 25.56203650166196 * Y) +
+                         Z * (-2381.829935897496 +
+                              (597.809129110048 - 291.8983352012704 * Z) * Z)) +
+                    Z * (4165.4688847996085 +
+                         Z * (-1229.337851789418 +
+                              (681.370187043564 - 66.7696405958478 * Z) * Z))) +
+               Z * (-3443.057215135908 +
+                    Z * (1349.638121077468 +
+                         Z * (-713.258224830552 +
+                              (176.8161433232 - 31.68006188846728 * Z) * Z))));
+      return 0.5 * GswSfac * 0.025 * G;
+   }
+
+   /// Initial-guess polynomial for the T <-> pt0 shift (as in gsw_pt0_from_t),
+   /// with S1 = Sa/GswUps, temperature T [degC] and sea pressure Pdbar [dbar]
+   static KOKKOS_FUNCTION double calcPtShiftPoly(double S1, double T,
+                                                 double Pdbar) {
+      return 8.65483913395442e-6 - S1 * 1.41636299744881e-6 -
+             Pdbar * 7.38286467135737e-9 +
+             T * (-8.38241357039698e-6 + S1 * 2.83933368585534e-8 +
+                  T * 1.77803965218656e-8 + Pdbar * 1.71155619208233e-10);
+   }
+
+   /// Pure-water part of the TEOS-10 seawater Gibbs function (g03 in GSW),
+   /// in reduced temperature Y = T/40 and pressure Z = p[Pa]/1e8
+   static KOKKOS_FUNCTION double calcGibbsPureWater(double Y, double Z) {
+      return 101.342743139674 +
+             Z * (100015.695367145 +
+                  Z * (-2544.5765420363 +
+                       Z * (284.517778446287 +
+                            Z * (-33.3146754253611 +
+                                 (4.20263108803084 - 0.546428511471039 * Z) *
+                                     Z)))) +
+             Y * (5.90578347909402 +
+                  Z * (-270.983805184062 +
+                       Z * (776.153611613101 +
+                            Z * (-196.51255088122 +
+                                 (28.9796526294175 - 2.13290083518327 * Z) *
+                                     Z))) +
+                  Y * (-12357.785933039 +
+                       Z * (1455.0364540468 +
+                            Z * (-756.558385769359 +
+                                 Z * (273.479662323528 +
+                                      Z * (-55.5604063817218 +
+                                           4.34420671917197 * Z)))) +
+                       Y * (736.741204151612 +
+                            Z * (-672.50778314507 +
+                                 Z * (499.360390819152 +
+                                      Z * (-239.545330654412 +
+                                           (48.8012518593872 -
+                                            1.66307106208905 * Z) *
+                                               Z))) +
+                            Y * (-148.185936433658 +
+                                 Z * (397.968445406972 +
+                                      Z * (-301.815380621876 +
+                                           (152.196371733841 -
+                                            26.3748377232802 * Z) *
+                                               Z)) +
+                                 Y * (58.0259125842571 +
+                                      Z * (-194.618310617595 +
+                                           Z * (120.520654902025 +
+                                                Z * (-55.2723052340152 +
+                                                     6.48190668077221 * Z))) +
+                                      Y * (-18.9843846514172 +
+                                           Y * (3.05081646487967 -
+                                                9.63108119393062 * Z) +
+                                           Z * (63.5113936641785 +
+                                                Z * (-22.2897317140459 +
+                                                     8.17060541818112 *
+                                                         Z))))))));
+   }
+
+   /// Y derivative of calcGibbsPureWater (unscaled)
+   static KOKKOS_FUNCTION double calcGibbsPureWaterT(double Y, double Z) {
+      return 5.90578347909402 +
+             Z * (-270.983805184062 +
+                  Z * (776.153611613101 +
+                       Z * (-196.51255088122 +
+                            (28.9796526294175 - 2.13290083518327 * Z) * Z))) +
+             Y * (-24715.571866078 +
+                  Z * (2910.0729080936 +
+                       Z * (-1513.116771538718 +
+                            Z * (546.959324647056 +
+                                 Z * (-111.1208127634436 +
+                                      8.68841343834394 * Z)))) +
+                  Y * (2210.2236124548363 +
+                       Z * (-2017.52334943521 +
+                            Z * (1498.081172457456 +
+                                 Z * (-718.6359919632359 +
+                                      (146.4037555781616 -
+                                       4.9892131862671505 * Z) *
+                                          Z))) +
+                       Y * (-592.743745734632 +
+                            Z * (1591.873781627888 +
+                                 Z * (-1207.261522487504 +
+                                      (608.785486935364 -
+                                       105.4993508931208 * Z) *
+                                          Z)) +
+                            Y * (290.12956292128547 +
+                                 Z * (-973.091553087975 +
+                                      Z * (602.603274510125 +
+                                           Z * (-276.361526170076 +
+                                                32.40953340386105 * Z))) +
+                                 Y * (-113.90630790850321 +
+                                      Y * (21.35571525415769 -
+                                           67.41756835751434 * Z) +
+                                      Z * (381.06836198507096 +
+                                           Z * (-133.7383902842754 +
+                                                49.023632509086724 * Z)))))));
+   }
+
+   static KOKKOS_FUNCTION void
+   calcGibbsEnergyAndT(double Sa, double T, double P, double &G, double &GT) {
+      const double X2 = GswSfac * Sa;
+      const double X  = Kokkos::sqrt(X2);
+      const double Y  = T * 0.025;
+      const double Z  = P * 1.0e-8;
+      double G03      = calcGibbsPureWater(Y, Z);
+      double G08 =
+          X2 *
+          (1416.27648484197 +
+           Z * (-3310.49154044839 +
+                Z * (384.794152978599 +
+                     Z * (-96.5324320107458 +
+                          (15.8408172766824 - 2.62480156590992 * Z) * Z))) +
+           X * (-2432.14662381794 +
+                X * (2025.80115603697 +
+                     Y * (543.835333000098 +
+                          Y * (-68.5572509204491 +
+                               Y * (49.3667694856254 +
+                                    Y * (-17.1397577419788 +
+                                         2.49697009569508 * Y))) -
+                          22.6683558512829 * Z) +
+                     X * (-1091.66841042967 - 196.028306689776 * Y +
+                          X * (374.60123787784 - 48.5891069025409 * X +
+                               36.7571622995805 * Y) +
+                          36.0284195611086 * Z) +
+                     Z * (-54.7919133532887 +
+                          (-4.08193978912261 - 30.1755111971161 * Z) * Z)) +
+                Z * (199.459603073901 +
+                     Z * (-52.2940909281335 +
+                          (68.0444942726459 - 3.41251932441282 * Z) * Z)) +
+                Y * (-493.407510141682 +
+                     Z * (-175.292041186547 +
+                          (83.1923927801819 - 29.483064349429 * Z) * Z) +
+                     Y * (-43.0664675978042 +
+                          Z * (383.058066002476 +
+                               Z * (-54.1917262517112 + 25.6398487389914 * Z)) +
+                          Y * (-10.0227370861875 - 460.319931801257 * Z +
+                               Y * (0.875600661808945 +
+                                    234.565187611355 * Z))))) +
+           Y * (168.072408311545 +
+                Z * (729.116529735046 +
+                     Z * (-343.956902961561 +
+                          Z * (124.687671116248 +
+                               Z * (-31.656964386073 +
+                                    7.04658803315449 * Z)))) +
+                Y * (880.031352997204 +
+                     Y * (-225.267649263401 +
+                          Y * (91.4260447751259 +
+                               Y * (-21.6603240875311 + 2.13016970847183 * Y) +
+                               Z * (-297.728741987187 +
+                                    (74.726141138756 - 36.4872919001588 * Z) *
+                                        Z)) +
+                          Z * (694.244814133268 +
+                               Z * (-204.889641964903 +
+                                    (113.561697840594 - 11.1282734326413 * Z) *
+                                        Z))) +
+                     Z * (-860.764303783977 +
+                          Z * (337.409530269367 +
+                               Z * (-178.314556207638 +
+                                    (44.2040358308 - 7.92001547211682 * Z) *
+                                        Z))))));
+      if (Sa > 0.0)
+         G08 += X2 * (5812.81456626732 + 851.226734946706 * Y) * Kokkos::log(X);
+      G = G03 + G08;
+
+      G03 = calcGibbsPureWaterT(Y, Z);
+      G08 =
+          X2 *
+          (168.072408311545 +
+           Z * (729.116529735046 +
+                Z * (-343.956902961561 +
+                     Z * (124.687671116248 +
+                          Z * (-31.656964386073 + 7.04658803315449 * Z)))) +
+           X * (-493.407510141682 +
+                X * (543.835333000098 +
+                     X * (-196.028306689776 + 36.7571622995805 * X) +
+                     Y * (-137.1145018408982 +
+                          Y * (148.10030845687618 +
+                               Y * (-68.5590309679152 +
+                                    12.4848504784754 * Y))) -
+                     22.6683558512829 * Z) +
+                Z * (-175.292041186547 +
+                     (83.1923927801819 - 29.483064349429 * Z) * Z) +
+                Y * (-86.1329351956084 +
+                     Z * (766.116132004952 +
+                          Z * (-108.3834525034224 + 51.2796974779828 * Z)) +
+                     Y * (-30.0682112585625 - 1380.9597954037708 * Z +
+                          Y * (3.50240264723578 + 938.26075044542 * Z)))) +
+           Y * (1760.062705994408 +
+                Y * (-675.802947790203 +
+                     Y * (365.7041791005036 +
+                          Y * (-108.30162043765552 + 12.78101825083098 * Y) +
+                          Z * (-1190.914967948748 +
+                               (298.904564555024 - 145.9491676006352 * Z) *
+                                   Z)) +
+                     Z * (2082.7344423998043 +
+                          Z * (-614.668925894709 +
+                               (340.685093521782 - 33.3848202979239 * Z) *
+                                   Z))) +
+                Z * (-1721.528607567954 +
+                     Z * (674.819060538734 +
+                          Z * (-356.629112415276 +
+                               (88.4080716616 - 15.84003094423364 * Z) * Z)))));
+      if (Sa > 0.0)
+         G08 += 851.226734946706 * X2 * Kokkos::log(X);
+      GT = (G03 + G08) * 0.025;
+   }
+
+   static KOKKOS_FUNCTION double calcEntropyPartZero(double Sa, double Pt) {
+      const double X2 = GswSfac * Sa;
+      const double X  = Kokkos::sqrt(X2);
+      const double Y  = Pt * 0.025;
+      const double G03 =
+          Y *
+          (-24715.571866078 +
+           Y * (2210.2236124548363 +
+                Y * (-592.743745734632 +
+                     Y * (290.12956292128547 +
+                          Y * (-113.90630790850321 + Y * 21.35571525415769)))));
+      const double G08 =
+          X2 *
+          (X * (X * (Y *
+                     (-137.1145018408982 +
+                      Y * (148.10030845687618 +
+                           Y * (-68.5590309679152 + 12.4848504784754 * Y)))) +
+                Y * (-86.1329351956084 +
+                     Y * (-30.0682112585625 + Y * 3.50240264723578))) +
+           Y * (1760.062705994408 +
+                Y * (-675.802947790203 +
+                     Y * (365.7041791005036 +
+                          Y * (-108.30162043765552 + 12.78101825083098 * Y)))));
+      return -(G03 + G08) * 0.025;
+   }
+
+   static KOKKOS_FUNCTION double calcEntropyPart(double Sa, double T,
+                                                 double P) {
+      const double X2 = GswSfac * Sa;
       const double X  = Kokkos::sqrt(X2);
       const double Y  = T * 0.025;
       const double Z  = P * 1.0e-8;
       const double G03 =
-          101.342743139674 + Z * (100015.695367145 +
-          Z * (-2544.5765420363 + Z * (284.517778446287 +
-          Z * (-33.3146754253611 + (4.20263108803084 - 0.546428511471039 * Z) * Z)))) +
-          Y * (5.90578347909402 + Z * (-270.983805184062 +
-          Z * (776.153611613101 + Z * (-196.51255088122 +
-          (28.9796526294175 - 2.13290083518327 * Z) * Z))) +
-          Y * (-12357.785933039 + Z * (1455.0364540468 +
-          Z * (-756.558385769359 + Z * (273.479662323528 +
-          Z * (-55.5604063817218 + 4.34420671917197 * Z)))) +
-          Y * (736.741204151612 + Z * (-672.50778314507 +
-          Z * (499.360390819152 + Z * (-239.545330654412 +
-          (48.8012518593872 - 1.66307106208905 * Z) * Z))) +
-          Y * (-148.185936433658 + Z * (397.968445406972 +
-          Z * (-301.815380621876 + (152.196371733841 - 26.3748377232802 * Z) * Z)) +
-          Y * (58.0259125842571 + Z * (-194.618310617595 +
-          Z * (120.520654902025 + Z * (-55.2723052340152 + 6.48190668077221 * Z))) +
-          Y * (-18.9843846514172 + Y * (3.05081646487967 - 9.63108119393062 * Z) +
-          Z * (63.5113936641785 + Z * (-22.2897317140459 + 8.17060541818112 * Z))))))));
+          Z * (-270.983805184062 +
+               Z * (776.153611613101 +
+                    Z * (-196.51255088122 +
+                         (28.9796526294175 - 2.13290083518327 * Z) * Z))) +
+          Y * (-24715.571866078 +
+               Z * (2910.0729080936 +
+                    Z * (-1513.116771538718 +
+                         Z * (546.959324647056 + Z * (-111.1208127634436 +
+                                                      8.68841343834394 * Z)))) +
+               Y * (2210.2236124548363 +
+                    Z * (-2017.52334943521 +
+                         Z * (1498.081172457456 +
+                              Z * (-718.6359919632359 +
+                                   (146.4037555781616 -
+                                    4.9892131862671505 * Z) *
+                                       Z))) +
+                    Y * (-592.743745734632 +
+                         Z * (1591.873781627888 +
+                              Z * (-1207.261522487504 +
+                                   (608.785486935364 - 105.4993508931208 * Z) *
+                                       Z)) +
+                         Y * (290.12956292128547 +
+                              Z * (-973.091553087975 +
+                                   Z * (602.603274510125 +
+                                        Z * (-276.361526170076 +
+                                             32.40953340386105 * Z))) +
+                              Y * (-113.90630790850321 +
+                                   Y * (21.35571525415769 -
+                                        67.41756835751434 * Z) +
+                                   Z * (381.06836198507096 +
+                                        Z * (-133.7383902842754 +
+                                             49.023632509086724 * Z)))))));
       const double G08 =
-          X2 * (1416.27648484197 +
-          X * (-2432.14662381794 + X * (2025.80115603697 +
-          Y * (543.835333000098 + Y * (-68.5572509204491 +
-          Y * (49.3667694856254 + Y * (-17.1397577419788 + 2.49697009569508 * Y))) -
-          22.6683558512829 * Z) +
-          X * (-1091.66841042967 - 196.028306689776 * Y +
-          X * (374.60123787784 - 48.5891069025409 * X + 36.7571622995805 * Y) +
-          36.0284195611086 * Z) +
-          Z * (-54.7919133532887 + (-4.08193978912261 - 30.1755111971161 * Z) * Z)) +
-          Z * (199.459603073901 + Z * (-52.2940909281335 +
-          (68.0444942726459 - 3.41251932441282 * Z) * Z)) +
-          Y * (-493.407510141682 + Z * (-175.292041186547 +
-          (83.1923927801819 - 29.483064349429 * Z) * Z) +
-          Y * (-43.0664675978042 + Z * (383.058066002476 +
-          Z * (-54.1917262517112 + 25.6398487389914 * Z)) +
-          Y * (-10.0227370861875 - 460.319931801257 * Z +
-          Y * (0.875600661808945 + 234.565187611355 * Z))))) +
-          Y * 168.072408311545);
+          X2 *
+          (Z * (729.116529735046 +
+                Z * (-343.956902961561 +
+                     Z * (124.687671116248 +
+                          Z * (-31.656964386073 + 7.04658803315449 * Z)))) +
+           X * (X * (Y * (-137.1145018408982 +
+                          Y * (148.10030845687618 +
+                               Y * (-68.5590309679152 +
+                                    12.4848504784754 * Y))) -
+                     22.6683558512829 * Z) +
+                Z * (-175.292041186547 +
+                     (83.1923927801819 - 29.483064349429 * Z) * Z) +
+                Y * (-86.1329351956084 +
+                     Z * (766.116132004952 +
+                          Z * (-108.3834525034224 + 51.2796974779828 * Z)) +
+                     Y * (-30.0682112585625 - 1380.9597954037708 * Z +
+                          Y * (3.50240264723578 + 938.26075044542 * Z)))) +
+           Y * (1760.062705994408 +
+                Y * (-675.802947790203 +
+                     Y * (365.7041791005036 +
+                          Y * (-108.30162043765552 + 12.78101825083098 * Y) +
+                          Z * (-1190.914967948748 +
+                               (298.904564555024 - 145.9491676006352 * Z) *
+                                   Z)) +
+                     Z * (2082.7344423998043 +
+                          Z * (-614.668925894709 +
+                               (340.685093521782 - 33.3848202979239 * Z) *
+                                   Z))) +
+                Z * (-1721.528607567954 +
+                     Z * (674.819060538734 +
+                          Z * (-356.629112415276 +
+                               (88.4080716616 - 15.84003094423364 * Z) * Z)))));
+      return -(G03 + G08) * 0.025;
+   }
+
+   static KOKKOS_FUNCTION double calcGibbsTemperature2(double Sa, double T,
+                                                       double P) {
+      const double X2 = GswSfac * Sa;
+      const double X  = Kokkos::sqrt(X2);
+      const double Y  = T * 0.025;
+      const double Z  = P * 1.0e-8;
+      const double G03 =
+          -24715.571866078 +
+          Z * (2910.0729080936 +
+               Z * (-1513.116771538718 +
+                    Z * (546.959324647056 +
+                         Z * (-111.1208127634436 + 8.68841343834394 * Z)))) +
+          Y * (4420.4472249096725 +
+               Z * (-4035.04669887042 +
+                    Z * (2996.162344914912 +
+                         Z * (-1437.2719839264719 +
+                              (292.8075111563232 - 9.978426372534301 * Z) *
+                                  Z))) +
+               Y * (-1778.231237203896 +
+                    Z * (4775.621344883664 +
+                         Z * (-3621.784567462512 +
+                              (1826.356460806092 - 316.49805267936244 * Z) *
+                                  Z)) +
+                    Y * (1160.5182516851419 +
+                         Z * (-3892.3662123519 +
+                              Z * (2410.4130980405 +
+                                   Z * (-1105.446104680304 +
+                                        129.6381336154442 * Z))) +
+                         Y * (-569.531539542516 +
+                              Y * (128.13429152494615 -
+                                   404.50541014508605 * Z) +
+                              Z * (1905.341809925355 +
+                                   Z * (-668.691951421377 +
+                                        245.11816254543362 * Z))))));
+      const double G08 =
+          X2 *
+          (1760.062705994408 +
+           X * (-86.1329351956084 +
+                X * (-137.1145018408982 +
+                     Y * (296.20061691375236 +
+                          Y * (-205.67709290374563 + 49.9394019139016 * Y))) +
+                Z * (766.116132004952 +
+                     Z * (-108.3834525034224 + 51.2796974779828 * Z)) +
+                Y * (-60.136422517125 - 2761.9195908075417 * Z +
+                     Y * (10.50720794170734 + 2814.78225133626 * Z))) +
+           Y * (-1351.605895580406 +
+                Y * (1097.1125373015109 +
+                     Y * (-433.20648175062206 + 63.905091254154904 * Y) +
+                     Z * (-3572.7449038462437 +
+                          (896.713693665072 - 437.84750280190565 * Z) * Z)) +
+                Z * (4165.4688847996085 +
+                     Z * (-1229.337851789418 +
+                          (681.370187043564 - 66.7696405958478 * Z) * Z))) +
+           Z * (-1721.528607567954 +
+                Z * (674.819060538734 +
+                     Z * (-356.629112415276 +
+                          (88.4080716616 - 15.84003094423364 * Z) * Z))));
+      return (G03 + G08) * 0.000625;
+   }
+
+   static KOKKOS_FUNCTION double calcChemPotentialWater(double Sa, double T,
+                                                        double P) {
+      const double X2  = GswSfac * Sa;
+      const double X   = Kokkos::sqrt(X2);
+      const double Y   = T * 0.025;
+      const double Z   = P * 1.0e-8;
+      const double G03 = calcGibbsPureWater(Y, Z);
+      const double G08 =
+          X2 *
+          (1416.27648484197 +
+           X * (-2432.14662381794 +
+                X * (2025.80115603697 +
+                     Y * (543.835333000098 +
+                          Y * (-68.5572509204491 +
+                               Y * (49.3667694856254 +
+                                    Y * (-17.1397577419788 +
+                                         2.49697009569508 * Y))) -
+                          22.6683558512829 * Z) +
+                     X * (-1091.66841042967 - 196.028306689776 * Y +
+                          X * (374.60123787784 - 48.5891069025409 * X +
+                               36.7571622995805 * Y) +
+                          36.0284195611086 * Z) +
+                     Z * (-54.7919133532887 +
+                          (-4.08193978912261 - 30.1755111971161 * Z) * Z)) +
+                Z * (199.459603073901 +
+                     Z * (-52.2940909281335 +
+                          (68.0444942726459 - 3.41251932441282 * Z) * Z)) +
+                Y * (-493.407510141682 +
+                     Z * (-175.292041186547 +
+                          (83.1923927801819 - 29.483064349429 * Z) * Z) +
+                     Y * (-43.0664675978042 +
+                          Z * (383.058066002476 +
+                               Z * (-54.1917262517112 + 25.6398487389914 * Z)) +
+                          Y * (-10.0227370861875 - 460.319931801257 * Z +
+                               Y * (0.875600661808945 +
+                                    234.565187611355 * Z))))) +
+           Y * 168.072408311545);
       const double GSa =
           8645.36753595126 +
-          X * (-7296.43987145382 + X * (8103.20462414788 +
-          Y * (2175.341332000392 + Y * (-274.2290036817964 +
-          Y * (197.4670779425016 + Y * (-68.5590309679152 + 9.98788038278032 * Y))) -
-          90.6734234051316 * Z) +
-          X * (-5458.34205214835 - 980.14153344888 * Y +
-          X * (2247.60742726704 - 340.1237483177863 * X + 220.542973797483 * Y) +
-          180.142097805543 * Z) +
-          Z * (-219.1676534131548 + (-16.32775915649044 - 120.7020447884644 * Z) * Z)) +
-          Z * (598.378809221703 + Z * (-156.8822727844005 +
-          (204.1334828179377 - 10.23755797323846 * Z) * Z)) +
-          Y * (-1480.222530425046 + Z * (-525.876123559641 +
-          (249.57717834054571 - 88.449193048287 * Z) * Z) +
-          Y * (-129.1994027934126 + Z * (1149.174198007428 +
-          Z * (-162.5751787551336 + 76.9195462169742 * Z)) +
-          Y * (-30.0682112585625 - 1380.9597954037708 * Z +
-          Y * (2.626801985426835 + 703.695562834065 * Z))))) +
+          X * (-7296.43987145382 +
+               X * (8103.20462414788 +
+                    Y * (2175.341332000392 +
+                         Y * (-274.2290036817964 +
+                              Y * (197.4670779425016 +
+                                   Y * (-68.5590309679152 +
+                                        9.98788038278032 * Y))) -
+                         90.6734234051316 * Z) +
+                    X * (-5458.34205214835 - 980.14153344888 * Y +
+                         X * (2247.60742726704 - 340.1237483177863 * X +
+                              220.542973797483 * Y) +
+                         180.142097805543 * Z) +
+                    Z * (-219.1676534131548 +
+                         (-16.32775915649044 - 120.7020447884644 * Z) * Z)) +
+               Z * (598.378809221703 +
+                    Z * (-156.8822727844005 +
+                         (204.1334828179377 - 10.23755797323846 * Z) * Z)) +
+               Y * (-1480.222530425046 +
+                    Z * (-525.876123559641 +
+                         (249.57717834054571 - 88.449193048287 * Z) * Z) +
+                    Y * (-129.1994027934126 +
+                         Z * (1149.174198007428 +
+                              Z * (-162.5751787551336 + 76.9195462169742 * Z)) +
+                         Y * (-30.0682112585625 - 1380.9597954037708 * Z +
+                              Y * (2.626801985426835 +
+                                   703.695562834065 * Z))))) +
           Y * 1187.3715515697959;
       return 1.0e-3 * (G03 + G08 - 0.5 * X2 * GSa);
    }
 
-   static KOKKOS_FUNCTION double calcChemPotentialWaterTDeriv(double Sa,
-                                                                double T,
-                                                                double P) {
-      const double X2 = 0.0248826675584615 * Sa;
-      const double X  = Kokkos::sqrt(X2);
-      const double Y  = T * 0.025;
-      const double Z  = P * 1.0e-8;
-      const double G03 =
-          5.90578347909402 + Z * (-270.983805184062 +
-          Z * (776.153611613101 + Z * (-196.51255088122 +
-          (28.9796526294175 - 2.13290083518327 * Z) * Z))) +
-          Y * (-24715.571866078 + Z * (2910.0729080936 +
-          Z * (-1513.116771538718 + Z * (546.959324647056 +
-          Z * (-111.1208127634436 + 8.68841343834394 * Z)))) +
-          Y * (2210.2236124548363 + Z * (-2017.52334943521 +
-          Z * (1498.081172457456 + Z * (-718.6359919632359 +
-          (146.4037555781616 - 4.9892131862671505 * Z) * Z))) +
-          Y * (-592.743745734632 + Z * (1591.873781627888 +
-          Z * (-1207.261522487504 + (608.785486935364 - 105.4993508931208 * Z) * Z)) +
-          Y * (290.12956292128547 + Z * (-973.091553087975 +
-          Z * (602.603274510125 + Z * (-276.361526170076 + 32.40953340386105 * Z))) +
-          Y * (-113.90630790850321 + Y * (21.35571525415769 - 67.41756835751434 * Z) +
-          Z * (381.06836198507096 + Z * (-133.7383902842754 + 49.023632509086724 * Z)))))));
+   static KOKKOS_FUNCTION double
+   calcChemPotentialWaterTDeriv(double Sa, double T, double P) {
+      const double X2  = GswSfac * Sa;
+      const double X   = Kokkos::sqrt(X2);
+      const double Y   = T * 0.025;
+      const double Z   = P * 1.0e-8;
+      const double G03 = calcGibbsPureWaterT(Y, Z);
       const double G08 =
           X2 * (168.072408311545 +
-          X * (-493.407510141682 + X * (543.835333000098 +
-          X * (-196.028306689776 + 36.7571622995805 * X) +
-          Y * (-137.1145018408982 + Y * (148.10030845687618 +
-          Y * (-68.5590309679152 + 12.4848504784754 * Y))) -
-          22.6683558512829 * Z) + Z * (-175.292041186547 +
-          (83.1923927801819 - 29.483064349429 * Z) * Z) +
-          Y * (-86.1329351956084 + Z * (766.116132004952 +
-          Z * (-108.3834525034224 + 51.2796974779828 * Z)) +
-          Y * (-30.0682112585625 - 1380.9597954037708 * Z +
-          Y * (3.50240264723578 + 938.26075044542 * Z)))));
+                X * (-493.407510141682 +
+                     X * (543.835333000098 +
+                          X * (-196.028306689776 + 36.7571622995805 * X) +
+                          Y * (-137.1145018408982 +
+                               Y * (148.10030845687618 +
+                                    Y * (-68.5590309679152 +
+                                         12.4848504784754 * Y))) -
+                          22.6683558512829 * Z) +
+                     Z * (-175.292041186547 +
+                          (83.1923927801819 - 29.483064349429 * Z) * Z) +
+                     Y * (-86.1329351956084 +
+                          Z * (766.116132004952 + Z * (-108.3834525034224 +
+                                                       51.2796974779828 * Z)) +
+                          Y * (-30.0682112585625 - 1380.9597954037708 * Z +
+                               Y * (3.50240264723578 + 938.26075044542 * Z)))));
       const double GSa =
           1187.3715515697959 +
-          X * (-1480.222530425046 + X * (2175.341332000392 +
-          X * (-980.14153344888 + 220.542973797483 * X) +
-          Y * (-548.4580073635929 + Y * (592.4012338275047 +
-          Y * (-274.2361238716608 + 49.9394019139016 * Y))) -
-          90.6734234051316 * Z) + Z * (-525.876123559641 +
-          (249.57717834054571 - 88.449193048287 * Z) * Z) +
-          Y * (-258.3988055868252 + Z * (2298.348396014856 +
-          Z * (-325.1503575102672 + 153.8390924339484 * Z)) +
-          Y * (-90.2046337756875 - 4142.8793862113125 * Z +
-          Y * (10.50720794170734 + 2814.78225133626 * Z))));
-      return 1.0e-3 * ((G03 + G08) * 0.025 -
-                       0.5 * 0.0248826675584615 * 0.025 * Sa * GSa);
+          X * (-1480.222530425046 +
+               X * (2175.341332000392 +
+                    X * (-980.14153344888 + 220.542973797483 * X) +
+                    Y * (-548.4580073635929 +
+                         Y * (592.4012338275047 + Y * (-274.2361238716608 +
+                                                       49.9394019139016 * Y))) -
+                    90.6734234051316 * Z) +
+               Z * (-525.876123559641 +
+                    (249.57717834054571 - 88.449193048287 * Z) * Z) +
+               Y * (-258.3988055868252 +
+                    Z * (2298.348396014856 +
+                         Z * (-325.1503575102672 + 153.8390924339484 * Z)) +
+                    Y * (-90.2046337756875 - 4142.8793862113125 * Z +
+                         Y * (10.50720794170734 + 2814.78225133626 * Z))));
+      return 1.0e-3 * ((G03 + G08) * 0.025 - 0.5 * GswSfac * 0.025 * Sa * GSa);
    }
 
-   static KOKKOS_FUNCTION void calcFrazilFreezingPoly(
-       double Sa, double P, bool Ice, double &Value, double &SaDeriv) {
+   static constexpr int FreezingPolyCt = 0; ///< gsw_ct_freezing_poly
+   static constexpr int FreezingPolyIce =
+       1; ///< gsw_pot_enthalpy_ice_freezing_poly
+   static constexpr int FreezingPolyT = 2; ///< initial gsw_t_freezing guess
+
+   /// GSW 23-term freezing polynomial in S = Sa/100, X = sqrt(S) and
+   /// Z = p[dbar]/1e4, for the coefficient set selected by Which. If SaDeriv
+   /// is given, it returns the Sa derivative [per g/kg].
+   template <int Which, typename Scalar>
+   static KOKKOS_FUNCTION Scalar calcFreezingPoly(Scalar S, Scalar X, Scalar Z,
+                                                  Scalar *SaDeriv = nullptr) {
       constexpr double CtCoeffs[] = {
-          0.017947064327968736, -6.076099099929818, 4.883198653547851,
-          -11.88081601230542, 13.34658511480257, -8.722761043208607,
-          2.082038908808201, -7.389420998107497, -2.110913185058476,
-          0.2295491578006229, -0.9891538123307282, -0.08987150128406496,
-          0.3831132432071728, 1.054318231187074, 1.065556599652796,
-          -0.7997496801694032, 0.3850133554097069, -2.078616693017569,
-          0.8756340772729538, -2.079022768390933, 1.596435439942262,
-          0.1338002171109174, 1.242891021876471};
+          0.017947064327968736, -6.076099099929818,  4.883198653547851,
+          -11.88081601230542,   13.34658511480257,   -8.722761043208607,
+          2.082038908808201,    -7.389420998107497,  -2.110913185058476,
+          0.2295491578006229,   -0.9891538123307282, -0.08987150128406496,
+          0.3831132432071728,   1.054318231187074,   1.065556599652796,
+          -0.7997496801694032,  0.3850133554097069,  -2.078616693017569,
+          0.8756340772729538,   -2.079022768390933,  1.596435439942262,
+          0.1338002171109174,   1.242891021876471};
       constexpr double IceCoeffs[] = {
           -3.333548730778702e5, -1.249490228128056e4, 0.891189273859881e4,
-          -2.405994758887321e4, 3.217945710496395e4, -2.374817375023954e4,
-          0.651630522289954e4, -2.034535061416256e4, -0.252580687014574e4,
-          0.021290274388826e4, 0.315423710959628e3, -0.239518382138314e3,
-          0.379377450285737e3, 0.822414256564615e3, -1.781443326566310e3,
+          -2.405994758887321e4, 3.217945710496395e4,  -2.374817375023954e4,
+          0.651630522289954e4,  -2.034535061416256e4, -0.252580687014574e4,
+          0.021290274388826e4,  0.315423710959628e3,  -0.239518382138314e3,
+          0.379377450285737e3,  0.822414256564615e3,  -1.781443326566310e3,
           -0.160245473297112e3, -1.923856387576336e3, 2.522158744711316e3,
-          0.268604113069031e3, 0.967023925992424e3, -1.052684746354551e3,
+          0.268604113069031e3,  0.967023925992424e3,  -1.052684746354551e3,
           -0.184147500983788e3, -0.263384562367307e3};
-      const double *C = Ice ? IceCoeffs : CtCoeffs;
+      constexpr double TCoeffs[] = {0.002519,
+                                    -5.946302841607319,
+                                    4.136051661346983,
+                                    -1.115150523403847e1,
+                                    1.476878746184548e1,
+                                    -1.088873263630961e1,
+                                    2.961018839640730,
+                                    -7.433320943962606,
+                                    -1.561578562479883,
+                                    4.073774363480365e-2,
+                                    1.158414435887717e-2,
+                                    -4.122639292422863e-1,
+                                    -1.123186915628260e-1,
+                                    5.715012685553502e-1,
+                                    2.021682115652684e-1,
+                                    4.140574258089767e-2,
+                                    -6.034228641903586e-1,
+                                    -1.205825928146808e-2,
+                                    -2.812172968619369e-1,
+                                    1.877244474023750e-2,
+                                    -1.204395563789007e-1,
+                                    2.349147739749606e-1,
+                                    2.748444541144219e-3};
+      const double *Coeffs       = Which == FreezingPolyIce ? IceCoeffs
+                                   : Which == FreezingPolyT ? TCoeffs
+                                                            : CtCoeffs;
+      const auto C = [Coeffs](int K) { return Scalar(Coeffs[K]); };
+      if (SaDeriv)
+         *SaDeriv =
+             (C(1) +
+              X * (1.5 * C(2) +
+                   X * (2.0 * C(3) +
+                        X * (2.5 * C(4) + X * (3.0 * C(5) + 3.5 * C(6) * X)))) +
+              Z * (C(10) +
+                   X * (1.5 * C(11) +
+                        X * (2.0 * C(13) +
+                             X * (2.5 * C(16) +
+                                  X * (3.0 * C(19) + 3.5 * C(22) * X)))) +
+                   Z * (C(12) +
+                        X * (1.5 * C(14) +
+                             X * (2.0 * C(17) + 2.5 * C(20) * X)) +
+                        Z * (C(15) + X * (1.5 * C(18) + 2.0 * C(21) * X))))) *
+             1e-2;
+      return C(0) +
+             S * (C(1) +
+                  X * (C(2) +
+                       X * (C(3) + X * (C(4) + X * (C(5) + C(6) * X))))) +
+             Z * (C(7) + Z * (C(8) + C(9) * Z)) +
+             S * Z *
+                 (C(10) + Z * (C(12) + Z * (C(15) + C(21) * S)) +
+                  S * (C(13) + C(17) * Z + C(19) * S) +
+                  X * (C(11) + Z * (C(14) + C(18) * Z) +
+                       S * (C(16) + C(20) * Z + C(22) * S)));
+   }
+
+   /// GSW ct_freezing_poly (Ice = false) or pot_enthalpy_ice_freezing_poly
+   /// (Ice = true) and their Sa derivatives, with sea pressure P in dbar.
+   static KOKKOS_FUNCTION void calcFrazilFreezingPoly(double Sa, double P,
+                                                      bool Ice, double &Value,
+                                                      double &SaDeriv) {
       const double S = Sa * 1e-2;
       const double X = Kokkos::sqrt(S);
       const double Z = P * 1e-4;
-      Value =
-          C[0] + S * (C[1] + X * (C[2] + X * (C[3] + X * (C[4] + X * (C[5] + C[6] * X))))) +
-          Z * (C[7] + Z * (C[8] + C[9] * Z)) +
-          S * Z * (C[10] + Z * (C[12] + Z * (C[15] + C[21] * S)) +
-                   S * (C[13] + C[17] * Z + C[19] * S) +
-                   X * (C[11] + Z * (C[14] + C[18] * Z) +
-                        S * (C[16] + C[20] * Z + C[22] * S)));
-      SaDeriv =
-          (C[1] + X * (1.5 * C[2] + X * (2.0 * C[3] +
-           X * (2.5 * C[4] + X * (3.0 * C[5] + 3.5 * C[6] * X)))) +
-           Z * (C[10] + X * (1.5 * C[11] + X * (2.0 * C[13] +
-                X * (2.5 * C[16] + X * (3.0 * C[19] + 3.5 * C[22] * X)))) +
-                Z * (C[12] + X * (1.5 * C[14] + X * (2.0 * C[17] + 2.5 * C[20] * X)) +
-                     Z * (C[15] + X * (1.5 * C[18] + 2.0 * C[21] * X))))) * 1e-2;
+      Value = Ice ? calcFreezingPoly<FreezingPolyIce>(S, X, Z, &SaDeriv)
+                  : calcFreezingPoly<FreezingPolyCt>(S, X, Z, &SaDeriv);
+   }
+
+   using Complex = Kokkos::complex<double>;
+
+   /// Ice Gibbs function scales (as in gsw_gibbs_ice): 1/Tt [1/K] and
+   /// 1/Pt [1/Pa], with Tt and Pt the triple-point temperature and pressure
+   static constexpr double IceRecTt = 3.660858105139845e-3;
+   static constexpr double IceRecPt = 1.634903221903779e-3;
+
+   /// Terms shared by the TEOS-10 ice Gibbs function and its derivatives:
+   /// reduced temperature Tau, pressure part G0, and complex coefficients
+   /// T1, T2, R1 and the pressure-dependent R2, from temperature T [degC] and
+   /// reduced pressure Dzi (gauge pressure [Pa] times IceRecPt).
+   static KOKKOS_FUNCTION void calcIceGibbsTerms(double T, double Dzi,
+                                                 double &Tau, double &G0,
+                                                 Complex &T1, Complex &T2,
+                                                 Complex &R1, Complex &R2) {
+      T1  = Complex(3.68017112855051e-2, 5.10878114959572e-2);
+      T2  = Complex(3.37315741065416e-1, 3.35449415919309e-1);
+      R1  = Complex(4.47050716285388e1, 6.56876847463481e1);
+      R2  = Complex(-7.25974574329220e1, -7.81008427112870e1) +
+            Dzi * (Complex(-5.57107698030123e-5, 4.64578634580806e-5) +
+                   Complex(2.34801409215913e-11, -2.85651142904972e-11) * Dzi);
+      Tau = (T + GswT0) * IceRecTt;
+      G0  = -6.32020233335886e5 +
+            Dzi * (6.55022213658955e-1 +
+                   Dzi * (-1.89369929326131e-8 +
+                          Dzi * (3.3974612327105304e-15 -
+                                 5.564648690589909e-22 * Dzi)));
    }
 
    static KOKKOS_FUNCTION double calcGibbsIceTemperature(double T, double P,
                                                          bool Second) {
-      using Complex = Kokkos::complex<double>;
-      const Complex T1(3.68017112855051e-2, 5.10878114959572e-2);
-      const Complex T2(3.37315741065416e-1, 3.35449415919309e-1);
-      const Complex R1(4.47050716285388e1, 6.56876847463481e1);
-      const Complex R20(-7.25974574329220e1, -7.81008427112870e1);
-      const Complex R21(-5.57107698030123e-5, 4.64578634580806e-5);
-      const Complex R22(2.34801409215913e-11, -2.85651142904972e-11);
-      constexpr double RecTt = 3.660858105139845e-3;
-      const double Tau       = (T + 273.15) * RecTt;
-      const double Dzi       = 1.0e4 * P * 1.634903221903779e-3;
-      const Complex R2       = R20 + Dzi * (R21 + R22 * Dzi);
+      double Tau, G0;
+      Complex T1, T2, R1, R2;
+      calcIceGibbsTerms(T, 1.0e4 * P * IceRecPt, Tau, G0, T1, T2, R1, R2);
       if (Second) {
          const Complex G =
              R1 * (1.0 / (T1 - Tau) + 1.0 / (T1 + Tau) - 2.0 / T1) +
              R2 * (1.0 / (T2 - Tau) + 1.0 / (T2 + Tau) - 2.0 / T2);
-         return RecTt * G.real();
+         return IceRecTt * G.real();
       }
       const Complex TauT1 = Tau / T1;
       const Complex TauT2 = Tau / T2;

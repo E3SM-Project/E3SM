@@ -10,6 +10,7 @@
 
 #include "Config.h"
 // #include "DataTypes.h"
+#include "Eos.h"
 #include "GlobalConstants.h"
 #include "HorzMesh.h"
 #include "OmegaKokkos.h"
@@ -18,8 +19,6 @@
 #include <map>
 #include <memory>
 #include <string>
-
-#include <gswteos-10.h>
 
 namespace OMEGA {
 
@@ -154,14 +153,12 @@ class FrazilMelt {
    //   the accumulated frazil solid and liquid mass, energy, and salt
    //   and outputs the frazil tendencies (HTend, TTend, STend) and updated
    //   accumulators.
-   //   Host-only: relies on GSW TEOS-10 routines that are not device-callable.
-   //   This is a temporary implementation until a device-callable solution is
-   //   available.
-   void operator()(const Real AbsSalinity, const Real ConservTemp,
-                   const Real Pressure, const Real PseudoThickness,
-                   Real &AccMIce, Real &AccMLiq, Real &AccMSalt, Real &AccELiq,
-                   Real &AccEIce, Real &HTend, Real &TTend, Real &STend,
-                   const Real CtFreezing) const {
+   KOKKOS_FUNCTION void operator()(const Real AbsSalinity,
+                                   const Real ConservTemp, const Real Pressure,
+                                   const Real PseudoThickness, Real &AccMIce,
+                                   Real &AccMLiq, Real &AccMSalt, Real &AccELiq,
+                                   Real &AccEIce, Real &HTend, Real &TTend,
+                                   Real &STend, const Real CtFreezing) const {
 
       constexpr Real Eps = 1.0e-12_Real;
 
@@ -170,9 +167,10 @@ class FrazilMelt {
 
       if (AccMIce <= 0.0_Real || AccMLiq <= 0.0_Real ||
           AccEIce >= 0.0_Real) { // below calculations assume sign
-         ABORT_ERROR("FrazilMelt: Invalid accumulator signs: AccMIce={}, "
-                     "AccMLiq={}, AccELiq={}, AccEIce={}",
-                     AccMIce, AccMLiq, AccELiq, AccEIce);
+         Kokkos::printf("FrazilMelt: Invalid accumulator signs: AccMIce=%g, "
+                        "AccMLiq=%g, AccELiq=%g, AccEIce=%g\n",
+                        AccMIce, AccMLiq, AccELiq, AccEIce);
+         Kokkos::abort("FrazilMelt: Invalid accumulator signs");
       }
 
       if (AccMIce <= Eps ||
@@ -192,27 +190,26 @@ class FrazilMelt {
       // 2. we calculate the (mass- and energy-conserving) ocean layer evolution
       // ... how much (pure) ice does this layer melt?
 
-      // typecasting for now but will be simplified once gsw functions are
-      // ported
-      const double SA_d     = static_cast<double>(AbsSalinity);
-      const double CT_d     = static_cast<double>(ConservTemp);
-      const double P_d      = static_cast<double>(Pressure * Pa2Db); // dbar
+      const double SA_d = static_cast<double>(AbsSalinity);
+      const double CT_d = static_cast<double>(ConservTemp);
+      // Preserve the original Real-precision conversion to GSW's dbar input.
+      const double PPa_d    = static_cast<double>(Pressure * Pa2Db) * 1.0e4;
       const double WIhIn_d  = static_cast<double>(NewLayerIceFraction);
-      const double Pt0Ice_d = gsw_pt_from_pot_enthalpy_ice_poly(
+      const double Pt0Ice_d = Teos10Eos::calcPtFromPotEnthalpyIcePoly(
           static_cast<double>(PotEnthalpyIce));
-      const double TIce_d = gsw_t_from_pt0_ice(Pt0Ice_d, P_d);
+      const double TIce_d = Teos10Eos::calcTFromPt0Ice(Pt0Ice_d, PPa_d);
       double SANew_d      = SA_d;
       double CTNew_d      = CT_d;
       double WIhOut_d     = WIhIn_d;
 
-      gsw_melting_ice_into_seawater(SA_d, CT_d, P_d, WIhIn_d, TIce_d, &SANew_d,
-                                    &CTNew_d, &WIhOut_d);
+      Teos10Eos::calcMeltingIceIntoSeawater(SA_d, CT_d, PPa_d, WIhIn_d, TIce_d,
+                                            SANew_d, CTNew_d, WIhOut_d);
 
       // GSW marks all three of its failure exits with the same sentinel. The
       // ct < ctf exit is reachable in normal operation because the caller
       // gates melt on the polynomial freezing point while GSW uses the exact
       // one; at that point there is no melt energy available anyway.
-      if (WIhOut_d > GSW_ERROR_LIMIT) {
+      if (WIhOut_d > Teos10Eos::GswErrorLimit) {
          constexpr Real FreezingTol = 1.0e-3_Real;
          if (ConservTemp - CtFreezing < FreezingTol) {
             HTend = 0.0_Real;
@@ -220,11 +217,12 @@ class FrazilMelt {
             STend = 0.0_Real;
             return;
          }
-         ABORT_ERROR("FrazilMelt: GSW returned invalid values for "
-                     "AbsSalinity={}, ConservTemp={}, Pressure={}, "
-                     "PseudoThickness={}, CtFreezing={}",
-                     AbsSalinity, ConservTemp, Pressure, PseudoThickness,
-                     CtFreezing);
+         Kokkos::printf("FrazilMelt: invalid equilibrium for AbsSalinity=%g, "
+                        "ConservTemp=%g, Pressure=%g, PseudoThickness=%g, "
+                        "CtFreezing=%g\n",
+                        AbsSalinity, ConservTemp, Pressure, PseudoThickness,
+                        CtFreezing);
+         Kokkos::abort("FrazilMelt: invalid equilibrium");
       }
 
       const Real WIhOut = static_cast<Real>(
@@ -271,13 +269,12 @@ class FrazilFormation {
    //   the accumulated frazil solid and liquid mass, energy, and salt
    //   and outputs the frazil tendencies (HTend, TTend, STend) and updated
    //   accumulators.
-   //   Host-only: relies on GSW TEOS-10 routines that are not device-callable.
-   //   This is a temporary implementation until a device-callable solution is
-   //   available.
-   void operator()(const Real AbsSalinity, const Real ConservTemp,
-                   const Real Pressure, const Real PseudoThickness,
-                   Real &AccMIce, Real &AccMLiq, Real &AccMSalt, Real &AccELiq,
-                   Real &AccEIce, Real &HTend, Real &TTend, Real &STend) const {
+   KOKKOS_FUNCTION void operator()(const Real AbsSalinity,
+                                   const Real ConservTemp, const Real Pressure,
+                                   const Real PseudoThickness, Real &AccMIce,
+                                   Real &AccMLiq, Real &AccMSalt, Real &AccELiq,
+                                   Real &AccEIce, Real &HTend, Real &TTend,
+                                   Real &STend) const {
 
       Real ConservTempNew;
       Real AbsSalinityNew;
@@ -287,30 +284,28 @@ class FrazilFormation {
       Real SolidEnthalpy  = 0.0_Real;
       Real LiquidEnthalpy = 0.0_Real;
 
-      // type casting for now because gsw expects double
-      // and Real can be either float or double depending on build configuration
       double SANew_d = 0.0;
       double CTNew_d = 0.0;
       double WIh_d   = 0.0;
-      // double PTNew_d = 0.0;
 
-      gsw_frazil_properties_potential_poly(
+      Teos10Eos::calcFrazilPropertiesPotentialPoly(
           static_cast<double>(AbsSalinity),
           static_cast<double>(Cp0Sw * ConservTemp),
-          static_cast<double>(Pressure * Pa2Db), &SANew_d, &CTNew_d, &WIh_d);
+          static_cast<double>(Pressure * Pa2Db) * 1.0e4, SANew_d, CTNew_d,
+          WIh_d);
 
       // GSW flags out-of-domain input (w_Ih > 0.9) by setting all three outputs
       // to GSW_INVALID_VALUE; the LayerMassFracMax clamp below would otherwise
       // hide it.
-      if (WIh_d > GSW_ERROR_LIMIT) {
-         ABORT_ERROR("FrazilFormation: GSW returned invalid values for "
-                     "AbsSalinity={}, ConservTemp={}, Pressure={}, "
-                     "PseudoThickness={}",
-                     AbsSalinity, ConservTemp, Pressure, PseudoThickness);
+      if (WIh_d > Teos10Eos::GswErrorLimit) {
+         Kokkos::printf("FrazilFormation: invalid equilibrium for "
+                        "AbsSalinity=%g, ConservTemp=%g, Pressure=%g, "
+                        "PseudoThickness=%g\n",
+                        AbsSalinity, ConservTemp, Pressure, PseudoThickness);
+         Kokkos::abort("FrazilFormation: invalid equilibrium");
       }
 
-      double PTNew_d =
-          gsw_pt_from_ct(SANew_d, CTNew_d); // convert to potential temperature
+      const double PTNew_d = Teos10Eos::calcPtFromCt(SANew_d, CTNew_d);
 
       AbsSalinityNew = static_cast<Real>(SANew_d);
       ConservTempNew = static_cast<Real>(CTNew_d);
@@ -321,8 +316,9 @@ class FrazilFormation {
       // to be scaled by RhoSw for coupling
       SolidMass =
           PseudoThickness * Math::min(WIh, OneMinusPhi * LayerMassFracMax);
-      LiquidMass     = (Phi / OneMinusPhi) * SolidMass;
-      SolidEnthalpy  = SolidMass * gsw_pot_enthalpy_from_pt_ice_poly(PTNew_d);
+      LiquidMass = (Phi / OneMinusPhi) * SolidMass;
+      SolidEnthalpy =
+          SolidMass * Teos10Eos::calcPotEnthalpyFromPtIcePoly(PTNew_d);
       LiquidEnthalpy = LiquidMass * Cp0Sw * ConservTempNew;
       // per timestep (not scaled by dt here)
       HTend = -(SolidMass +

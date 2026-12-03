@@ -25,9 +25,9 @@ pressure, i.e. absolute pressure minus the standard atmosphere) in Pa, the
 units of Omega's pressure fields. The TEOS-10 polynomials are evaluated in
 terms of a dimensionless normalized pressure (sea pressure in dbar scaled by
 1e-4; see `Teos10Eos::calcNormPressure`), and the GSW library takes pressure in
-dbar, but these conversions are done internally, so callers never convert with
-`Pa2Db` themselves. The same holds for the frazil functors, which
-convert to dbar only where they call the GSW library.
+dbar, but these conversions are done internally. The frazil functors also
+accept pressure in Pa and use the device-callable EOS routines rather than the
+GSW library.
 
 ## Eos type
 

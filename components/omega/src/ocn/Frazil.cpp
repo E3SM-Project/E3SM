@@ -484,10 +484,6 @@ void Frazil::computeFrazilFixedPropertyImpl(
    warnNegativeSalinity(NClamped);
 }
 
-// TEOS-10 frazil relies on host-only GSW routines, so this implementation
-// mirrors all inputs/outputs to the host and runs a plain host loop.
-// This is a temporary implementation until a device-callable solution
-// is available.
 void Frazil::computeFrazilTeosImpl(const Array2DReal &ConservTemp,
                                    const Array2DReal &AbsSalinity,
                                    const Array2DReal &Pressure,
@@ -495,33 +491,24 @@ void Frazil::computeFrazilTeosImpl(const Array2DReal &ConservTemp,
    const EosType LocEosChoice = Eos::getInstance()->EosChoice;
    const Real LocDepthLimit   = DepthLimit;
 
-   const auto MinLayerCell = createHostMirrorCopy(VCoordPtr->MinLayerCell);
-   const auto MaxLayerCell = createHostMirrorCopy(VCoordPtr->MaxLayerCell);
-   const auto LocGeomZMid  = createHostMirrorCopy(VCoordPtr->GeomZMid);
-
-   const auto AbsSalinityH     = createHostMirrorCopy(AbsSalinity);
-   const auto ConservTempH     = createHostMirrorCopy(ConservTemp);
-   const auto PressureH        = createHostMirrorCopy(Pressure);
-   const auto PseudoThicknessH = createHostMirrorCopy(PseudoThickness);
-
-   auto LocFrazilTTend = createHostMirrorCopy(FrazilTTend);
-   auto LocFrazilSTend = createHostMirrorCopy(FrazilSTend);
-   auto LocFrazilHTend = createHostMirrorCopy(FrazilHTend);
-   auto LocAccMIce     = createHostMirrorCopy(AccMIce);
-   auto LocAccEIce     = createHostMirrorCopy(AccEIce);
-   auto LocAccMLiq     = createHostMirrorCopy(AccMLiq);
-   auto LocAccELiq     = createHostMirrorCopy(AccELiq);
-   auto LocAccMSalt    = createHostMirrorCopy(AccMSalt);
-
-   // Copies of the functors so the lambda below stays a plain (non-device)
-   // lambda instead of a KOKKOS_LAMBDA, keeping this loop host-only.
-   const auto LocComputeFrazilFormation = ComputeFrazilFormation;
-   const auto LocComputeFrazilMelt      = ComputeFrazilMelt;
+   OMEGA_SCOPE(MinLayerCell, VCoordPtr->MinLayerCell);
+   OMEGA_SCOPE(MaxLayerCell, VCoordPtr->MaxLayerCell);
+   OMEGA_SCOPE(LocGeomZMid, VCoordPtr->GeomZMid);
+   OMEGA_SCOPE(LocFrazilTTend, FrazilTTend);
+   OMEGA_SCOPE(LocFrazilSTend, FrazilSTend);
+   OMEGA_SCOPE(LocFrazilHTend, FrazilHTend);
+   OMEGA_SCOPE(LocAccMIce, AccMIce);
+   OMEGA_SCOPE(LocAccEIce, AccEIce);
+   OMEGA_SCOPE(LocAccMLiq, AccMLiq);
+   OMEGA_SCOPE(LocAccELiq, AccELiq);
+   OMEGA_SCOPE(LocAccMSalt, AccMSalt);
+   OMEGA_SCOPE(LocComputeFrazilFormation, ComputeFrazilFormation);
+   OMEGA_SCOPE(LocComputeFrazilMelt, ComputeFrazilMelt);
 
    I4 NClamped = 0;
-   Kokkos::parallel_reduce(
-       "frazilTeosImpl", Kokkos::RangePolicy<HostExecSpace>(0, NCellsAll),
-       [=](const I4 ICell, I4 &Accum) {
+   parallelReduce(
+       "frazilTeosImpl", {NCellsAll},
+       KOKKOS_LAMBDA(I4 ICell, I4 & Accum) {
           const I4 KMin = MinLayerCell(ICell);
           const I4 KMax = MaxLayerCell(ICell);
 
@@ -552,14 +539,14 @@ void Frazil::computeFrazilTeosImpl(const Array2DReal &ConservTemp,
 
              // sqrt(SA) in the freezing-point polynomial returns NaN for
              // SA < 0, which silently disables frazil since NaN compares false
-             const Real AbsSalinityRaw = AbsSalinityH(ICell, K);
+             const Real AbsSalinityRaw = AbsSalinity(ICell, K);
              if (AbsSalinityRaw < 0.0_Real) {
                 ++Accum;
              }
              const Real AbsSalinityIn     = Math::max(0.0_Real, AbsSalinityRaw);
-             const Real ConservTempIn     = ConservTempH(ICell, K);
-             const Real PressureIn        = PressureH(ICell, K);
-             const Real PseudoThicknessIn = PseudoThicknessH(ICell, K);
+             const Real ConservTempIn     = ConservTemp(ICell, K);
+             const Real PressureIn        = Pressure(ICell, K);
+             const Real PseudoThicknessIn = PseudoThickness(ICell, K);
 
              const Real CtFreezing = Eos::calcCtFreezing(
                  LocEosChoice, AbsSalinityIn, PressureIn, 0.0_Real);
@@ -597,15 +584,6 @@ void Frazil::computeFrazilTeosImpl(const Array2DReal &ConservTemp,
        NClamped); // end of NCells loop
 
    warnNegativeSalinity(NClamped);
-
-   deepCopy(FrazilTTend, LocFrazilTTend);
-   deepCopy(FrazilSTend, LocFrazilSTend);
-   deepCopy(FrazilHTend, LocFrazilHTend);
-   deepCopy(AccMIce, LocAccMIce);
-   deepCopy(AccEIce, LocAccEIce);
-   deepCopy(AccMLiq, LocAccMLiq);
-   deepCopy(AccELiq, LocAccELiq);
-   deepCopy(AccMSalt, LocAccMSalt);
 }
 
 void Frazil::computeFrazil(const Array2DReal &ConservTemp,
