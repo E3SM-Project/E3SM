@@ -1,6 +1,6 @@
 # Machine file used by CIME builds of EAMxx on ghci with the gnu-hip compiler
-# (build_eamxx.cmake looks for <mach>-<compiler>.cmake, and unsets KOKKOS_OPTIONS,
-# so the HIP backend and the AMD arch must be set here, as direct Kokkos settings).
+# (build_eamxx.cmake looks for <mach>-<compiler>.cmake; the same Kokkos settings
+# are also set in cime_config/machines/cmake_macros/ghci_gnu-hip.cmake).
 include(${CMAKE_CURRENT_LIST_DIR}/ghci-hip.cmake)
 
 # Detect the AMD GPU arch of the runner (the standalone CI passes it in via -c instead)

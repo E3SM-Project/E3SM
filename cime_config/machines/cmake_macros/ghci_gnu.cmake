@@ -1,4 +1,5 @@
 string(APPEND CMAKE_CXX_FLAGS_DEBUG " -Og")
 string(APPEND CMAKE_Fortran_FLAGS_DEBUG " -Og")
 
-string (APPEND KOKKOS_OPTIONS " -DKokkos_ENABLE_OPENMP=ON -DKokkos_ARCH_ZEN2=ON")
+set(Kokkos_ENABLE_OPENMP ON)
+set(Kokkos_ARCH_ZEN2 ON)

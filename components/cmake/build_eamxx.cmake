@@ -9,13 +9,6 @@ function(build_eamxx)
 
     include(${CMAKE_SOURCE_DIR}/cmake/common_setup.cmake)
 
-    # SCREAM manages its own kokkos settings. We can think about
-    # removing this once the cime cmake_macros aren't using obsolete
-    # Kokkos settings like KOKKOS_OPTIONS.
-    if (KOKKOS_OPTIONS)
-      unset(KOKKOS_OPTIONS)
-    endif()
-
     # Strip leading space, or else add_compile_definitions will add
     # an empty definition '-D `, which will cause compiler errors
     # string (REGEX REPLACE "^ " "" CPPDEFS "${CPPDEFS}")

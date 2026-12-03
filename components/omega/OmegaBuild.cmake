@@ -482,22 +482,14 @@ macro(init_standalone_build)
   execute_process(COMMAND chmod +x ${_CtestScript})
   execute_process(COMMAND chmod +x ${_ProfileScript})
 
-  if(KOKKOS_OPTIONS)
-
-    string(REPLACE " " ";" opts ${KOKKOS_OPTIONS})
-    foreach(opt ${opts})
-      string(REGEX MATCH "-D[ \t]*([A-Za-z_][A-Za-z0-9_]*)=(.*)" KOPT ${opt})
-      set(KOPT_VAR "${CMAKE_MATCH_1}")
-      set(KOPT_VAL "${CMAKE_MATCH_2}")
-
-      if(NOT "${KOPT_VAR}" STREQUAL "")
-        option(${KOPT_VAR} "" ${KOPT_VAL})
-      endif()
-    endforeach()
-
-    unset(KOKKOS_OPTIONS)
-
-  endif()
+  # The machine's Macros.cmake sets the Kokkos_ARCH_* and Kokkos_ENABLE_*
+  # variables for this machine. Turn them into cache options for Kokkos.
+  get_cmake_property(_OmegaMacroVars VARIABLES)
+  foreach(_OmegaV ${_OmegaMacroVars})
+    if("${_OmegaV}" MATCHES "^Kokkos_(ARCH|ENABLE)_")
+      option(${_OmegaV} "" ${${_OmegaV}})
+    endif()
+  endforeach()
 
   message(STATUS "CMAKE_CXX_COMPILER     = ${CMAKE_CXX_COMPILER}")
   message(STATUS "CMAKE_CXX_FLAGS        = ${CMAKE_CXX_FLAGS}")
@@ -536,7 +528,16 @@ function(omega_read_e3sm_macros)
 
   include("${CASEROOT}/Macros.cmake")
 
-  set(KOKKOS_OPTIONS "${KOKKOS_OPTIONS}" PARENT_SCOPE)
+  # The Kokkos settings for this machine (Kokkos_ARCH_* and Kokkos_ENABLE_*)
+  get_cmake_property(_OmegaMacroVars VARIABLES)
+  set(_OmegaKokkosVars "")
+  foreach(_OmegaV ${_OmegaMacroVars})
+    if("${_OmegaV}" MATCHES "^Kokkos_(ARCH|ENABLE)_")
+      set(${_OmegaV} "${${_OmegaV}}" PARENT_SCOPE)
+      list(APPEND _OmegaKokkosVars ${_OmegaV})
+    endif()
+  endforeach()
+  set(OMEGA_E3SM_KOKKOS_VARS "${_OmegaKokkosVars}" PARENT_SCOPE)
 
   # USE_SYCL must come from here too.
   set(USE_SYCL "${USE_SYCL}" PARENT_SCOPE)
@@ -556,7 +557,7 @@ macro(setup_e3sm_build)
   set(OMEGA_CXX_COMPILER ${CMAKE_CXX_COMPILER})
 
   # Recover the per-machine settings that E3SM does not propagate into this
-  # scope (KOKKOS_OPTIONS, USE_SYCL). This must run BEFORE the arch detection
+  # scope (Kokkos_* settings, USE_SYCL). This must run BEFORE the arch detection
   # below, which reads USE_SYCL. CASEROOT here is the real case root CIME passed
   # in with -DCASEROOT=.
   if(CASEROOT AND EXISTS "${CASEROOT}/Macros.cmake")
@@ -616,7 +617,7 @@ macro(setup_e3sm_build)
   message(STATUS "OMEGA_CXX_COMPILER = ${OMEGA_CXX_COMPILER}")
   message(STATUS "OMEGA_ARCH = ${OMEGA_ARCH}")
   message(STATUS "OMEGA_CMAKE_CXX_FLAGS = ${CMAKE_CXX_FLAGS}")
-  message(STATUS "OMEGA_KOKKOS_OPTIONS = ${KOKKOS_OPTIONS}")
+  message(STATUS "OMEGA_KOKKOS_VARS = ${OMEGA_E3SM_KOKKOS_VARS}")
 
 endmacro()
 
@@ -735,37 +736,21 @@ macro(update_variables)
   if(NOT TARGET Kokkos::kokkos)
 
     # In E3SM mode, reuse the per-machine Kokkos settings that the CIME machine
-    # configuration already provides through KOKKOS_OPTIONS (set by
-    # cime_config/machines/cmake_macros/<machine>.cmake and consumed unchanged
-    # by EAMxx/EKAT).
+    # configuration already provides through Kokkos_ARCH_* and Kokkos_ENABLE_*
+    # (set by cime_config/machines/cmake_macros/<machine>.cmake and consumed
+    # unchanged by EAMxx/EKAT).
     set(_OMEGA_KOKKOS_ARCH_SET FALSE)
-    if("${OMEGA_BUILD_MODE}" STREQUAL "E3SM" AND KOKKOS_OPTIONS)
-      string(REPLACE " " ";" _OmegaKokkosOpts "${KOKKOS_OPTIONS}")
-      foreach(_OmegaKopt ${_OmegaKokkosOpts})
-        string(REGEX MATCH
-               "(Kokkos_(ARCH|ENABLE)_[A-Za-z0-9_]+)=([A-Za-z0-9_]+)"
-               _OmegaKmatch "${_OmegaKopt}")
-        if(CMAKE_MATCH_1)
-          set(_OmegaKvar  "${CMAKE_MATCH_1}")
-          set(_OmegaKkind "${CMAKE_MATCH_2}")
-          set(_OmegaKval  "${CMAKE_MATCH_3}")
-          option(${_OmegaKvar} "" ${_OmegaKval})
-          if("${_OmegaKkind}" STREQUAL "ARCH")
-            if(_OmegaKval) # value form: On/ON/TRUE -> true, OFF -> false
-              set(_OMEGA_KOKKOS_ARCH_SET TRUE)
-            endif()
-          endif()
+    if("${OMEGA_BUILD_MODE}" STREQUAL "E3SM")
+      foreach(_OmegaKvar ${OMEGA_E3SM_KOKKOS_VARS})
+        option(${_OmegaKvar} "" ${${_OmegaKvar}})
+        if("${_OmegaKvar}" MATCHES "^Kokkos_ARCH_" AND ${_OmegaKvar})
+          set(_OMEGA_KOKKOS_ARCH_SET TRUE)
         endif()
       endforeach()
-
-      # Kokkos treats a variable literally named KOKKOS_OPTIONS as a DEPRECATED
-      # option list and hard-errors on it (kokkos_functions.cmake
-      # kokkos_deprecated_list, reached from kokkos_setup_build_environment).
-      unset(KOKKOS_OPTIONS)
     endif()
 
     # Enable the Kokkos backend that matches OMEGA_ARCH. option() is a no-op
-    # when the backend was already enabled by the KOKKOS_OPTIONS above.
+    # when the backend was already enabled by the machine's Kokkos settings above.
     if("${OMEGA_ARCH}" STREQUAL "CUDA")
       option(Kokkos_ENABLE_CUDA "" ON)
       option(Kokkos_ENABLE_CUDA_LAMBDA "" ON)
@@ -793,26 +778,18 @@ macro(update_variables)
 
     # Fail loudly if Omega must build its own Kokkos for a GPU but no Kokkos
     # architecture was selected (e.g. a machine whose cmake_macros do not carry
-    # the arch in KOKKOS_OPTIONS).
+    # the arch in the Kokkos_ARCH_* settings).
     if("${OMEGA_BUILD_MODE}" STREQUAL "E3SM" AND OMEGA_TARGET_DEVICE AND
        NOT _OMEGA_KOKKOS_ARCH_SET)
       message(FATAL_ERROR
         "OMEGA_ARCH=${OMEGA_ARCH} requests a GPU build but no Kokkos_ARCH_* "
         "was provided. Omega is building its own Kokkos here because the "
         "Kokkos::kokkos target does not already exist (no EAMxx in this case). "
-        "On machine '${MACH}' the GPU architecture is expected in KOKKOS_OPTIONS "
+        "On machine '${MACH}' the GPU architecture is expected in Kokkos_ARCH_* "
         "(cime_config/machines/cmake_macros/); add the appropriate Kokkos_ARCH_* "
         "there, or include EAMxx so Omega reuses its Kokkos.")
     endif()
 
-  endif()
-
-  # Belt and braces: drop KOKKOS_OPTIONS in E3SM mode even on the branch where
-  # Omega reused an existing Kokkos::kokkos (EAMxx present) and so never entered
-  # the parse above. Kokkos hard-errors on this deprecated variable name, and
-  # build_eamxx()'s own unset is function-local and does not reach this scope.
-  if("${OMEGA_BUILD_MODE}" STREQUAL "E3SM")
-    unset(KOKKOS_OPTIONS)
   endif()
 
   add_definitions(-DOMEGA_ENABLE_${OMEGA_ARCH})

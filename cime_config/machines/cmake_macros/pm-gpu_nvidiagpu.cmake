@@ -34,13 +34,17 @@ if (CASE_USES_KOKKOS)
   string(APPEND CMAKE_C_FLAGS       " -noacc")
   string(APPEND CMAKE_CXX_FLAGS     " -noacc")
   string(APPEND CMAKE_Fortran_FLAGS " -noacc")
-  string(APPEND KOKKOS_OPTIONS " -DKokkos_ARCH_AMPERE80=On -DKokkos_ENABLE_CUDA=On -DKokkos_ENABLE_CUDA_LAMBDA=On -DKokkos_ENABLE_SERIAL=ON -DKokkos_ENABLE_OPENMP=Off -DKokkos_ENABLE_IMPL_CUDA_MALLOC_ASYNC=OFF -DCMAKE_CXX_FLAGS=-noacc -DCMAKE_C_FLAGS=-noacc")
-  # Use KOKKOS_OPTIONS (above) to build the EKAT sharedlib instead of the ekat
-  # machine file.  pm-gpu.cmake sets this to TRUE, but the ekat machine file for
-  # pm-gpu lacks -noacc, so NVHPC embeds __acc_compiled in EKAT objects causing
-  # linker failures.  KOKKOS_OPTIONS already supplies -noacc and the required
-  # Kokkos arch/CUDA flags, so the machine file is redundant here.
-  set(KOKKOS_USE_EKAT_MACH_FILE "FALSE")
+  set(Kokkos_ARCH_AMPERE80 On)
+  set(Kokkos_ENABLE_CUDA On)
+  set(Kokkos_ENABLE_CUDA_LAMBDA On)
+  set(Kokkos_ENABLE_SERIAL ON)
+  set(Kokkos_ENABLE_OPENMP Off)
+  set(Kokkos_ENABLE_IMPL_CUDA_MALLOC_ASYNC OFF)
+  set(KOKKOS_BUILD_CMAKE_CXX_FLAGS -noacc)
+  set(KOKKOS_BUILD_CMAKE_C_FLAGS -noacc)
+  # The KOKKOS_BUILD_* flags above (-noacc) are passed to the Kokkos and EKAT builds:
+  # NVHPC embeds __acc_compiled in EKAT objects unless they are compiled with -noacc,
+  # causing linker failures.
   # NVHPC embeds __acc_compiled in every object file unless compiled with -noacc.
   # EKAT objects (e.g. libekat_yamlparser) may reference this symbol, so we must
   # satisfy it at link time via libacchost.
