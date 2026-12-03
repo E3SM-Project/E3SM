@@ -489,30 +489,33 @@ function (homme_write_copy_baselines_script)
   file (WRITE ${HOMME_COPY_BASELINES_SCRIPT} "${content}")
 endfunction()
 
-# Create a test <name> using the F90 executable EXEC, and a test <name>-kokkos using the C++ executable
-# EXEC-kokkos (if it is a target), with the same inputs.
+# Create the F90 and/or C++ versions of a system test, with the same inputs:
 #   homme_add_f90_cxx_system_tests (<name>
-#     EXEC <f90-exe>
-#     [NAME_SUFFIX <suffix>]  # Append this to the test names (after the -kokkos suffix)
-#     [F90_IF_BFB]            # Create the F90 test only if HOMMEXX_BFB_TESTING is ON
-#     [CXX_IF_BFB]            # Create the C++ test only if HOMMEXX_BFB_TESTING is ON
-#     [NO_CXX]                # Do not create the C++ test
-#     [CXX_VS_F90]            # If HOMMEXX_BFB_TESTING is ON, also create <name><suffix>_cxx_vs_f90,
-#                             # which checks that the two tests' OUTPUTS are bit-for-bit identical
+#     EXEC <f90-exe>          # The F90 executable. The C++ one is <f90-exe>-kokkos
+#     [F90]                   # Create the F90 test <name><suffix>, using <f90-exe>
+#     [CXX]                   # Create the C++ test <name>-kokkos<suffix>, using <f90-exe>-kokkos
+#     [CXX_VS_F90]            # Create <name><suffix>_cxx_vs_f90, which checks that the OUTPUTS of the
+#                             # two tests are bit-for-bit identical. Only done in BFB builds
+#                             # (HOMMEXX_BFB_TESTING=ON), and if both tests are created
+#     [NAME_SUFFIX <suffix>]  # Append this to the test names
 #     <other args of homme_add_system_test>)
+# E.g., homme_add_f90_cxx_system_tests (foo EXEC theta-l-nlev10 F90 CXX CXX_VS_F90 ...) creates the tests
+# foo, foo-kokkos and (in BFB builds) foo_cxx_vs_f90. As usual, a test is not created if its executable
+# is not built in this configuration (e.g., the F90 executables on GPU).
 function (homme_add_f90_cxx_system_tests name)
-  cmake_parse_arguments (PARSE_ARGV 1 hafc "F90_IF_BFB;CXX_IF_BFB;NO_CXX;CXX_VS_F90" "EXEC;NAME_SUFFIX" "")
+  cmake_parse_arguments (PARSE_ARGV 1 hafc "F90;CXX;CXX_VS_F90" "EXEC;NAME_SUFFIX" "")
+  if (NOT hafc_F90 AND NOT hafc_CXX)
+    message (FATAL_ERROR "homme_add_f90_cxx_system_tests(${name}): pass F90 and/or CXX")
+  endif()
   set (args ${hafc_UNPARSED_ARGUMENTS})
   set (f90_name ${name}${hafc_NAME_SUFFIX})
   set (cxx_name ${name}-kokkos${hafc_NAME_SUFFIX})
-  if (NOT hafc_F90_IF_BFB OR HOMMEXX_BFB_TESTING)
+  if (hafc_F90)
     homme_add_system_test (${f90_name} EXEC ${hafc_EXEC} ${args})
   endif()
-
-  if (hafc_NO_CXX OR (hafc_CXX_IF_BFB AND NOT HOMMEXX_BFB_TESTING))
-    return()
+  if (hafc_CXX)
+    homme_add_system_test (${cxx_name} EXEC ${hafc_EXEC}-kokkos ${args})
   endif()
-  homme_add_system_test (${cxx_name} EXEC ${hafc_EXEC}-kokkos ${args})
 
   if (hafc_CXX_VS_F90 AND HOMMEXX_BFB_TESTING AND TEST ${f90_name} AND TEST ${cxx_name})
     cmake_parse_arguments (other "" "${HOMME_SYSTEM_TEST_1V_ARGS}" "${HOMME_SYSTEM_TEST_MV_ARGS}" ${args})

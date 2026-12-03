@@ -56,13 +56,13 @@ homme_add_system_test (preqx-TC-ftype4
   OUTPUTS       dcmip2016_test21.nc)
 
 # Nonhydrostatic gravity waves (planar), F90 and C++
-homme_add_f90_cxx_system_tests (preqx-nhgw CXX_VS_F90
+homme_add_f90_cxx_system_tests (preqx-nhgw F90 CXX CXX_VS_F90
   EXEC          preqx-nlev10-native
   RANKS         4
   NAMELISTS     namelists/preqx-nhgw.nl
   OUTPUTS       planar_nonhydro_gravity_wave1.nc)
 
-homme_add_f90_cxx_system_tests (preqx-nhgw-slice CXX_VS_F90
+homme_add_f90_cxx_system_tests (preqx-nhgw-slice F90 CXX CXX_VS_F90
   EXEC          preqx-nlev10-native
   RANKS         4
   NAMELISTS     namelists/preqx-nhgw-slice.nl
@@ -83,7 +83,7 @@ foreach (profile IN LISTS HOMME_TESTING_PROFILES)
   set (HOMME_TEST_TIME_STEP 600)
   set (HOMME_TEST_VCOORD_INT_FILE cami-26.ascii)
   set (HOMME_TEST_VCOORD_MID_FILE camm-26.ascii)
-  homme_add_f90_cxx_system_tests (preqx-nlev26-dry-r0-samenu-consthv-lim8-q1 F90_IF_BFB CXX_VS_F90 NAME_SUFFIX ${HOMME_PROFILE_SUFFIX} LABELS ${profile}
+  homme_add_f90_cxx_system_tests (preqx-nlev26-dry-r0-samenu-consthv-lim8-q1 ${f90_if_bfb} CXX CXX_VS_F90 NAME_SUFFIX ${HOMME_PROFILE_SUFFIX} LABELS ${profile}
     EXEC          preqx-nlev26
     RANKS         16
     NAMELISTS     namelists/preqx.nl
@@ -102,7 +102,7 @@ foreach (profile IN LISTS HOMME_TESTING_PROFILES)
   set (HOMME_TEST_TIME_STEP 600)
   set (HOMME_TEST_VCOORD_INT_FILE acme-72i.ascii)
   set (HOMME_TEST_VCOORD_MID_FILE acme-72m.ascii)
-  homme_add_f90_cxx_system_tests (preqx-nlev72-dry-r3-diffnu-consthv-lim9-q6 F90_IF_BFB CXX_VS_F90 NAME_SUFFIX ${HOMME_PROFILE_SUFFIX} LABELS ${profile}
+  homme_add_f90_cxx_system_tests (preqx-nlev72-dry-r3-diffnu-consthv-lim9-q6 ${f90_if_bfb} CXX CXX_VS_F90 NAME_SUFFIX ${HOMME_PROFILE_SUFFIX} LABELS ${profile}
     EXEC          preqx-nlev72
     RANKS         16
     NAMELISTS     namelists/preqx.nl
@@ -121,7 +121,7 @@ foreach (profile IN LISTS HOMME_TESTING_PROFILES)
   set (HOMME_TEST_TIME_STEP 300)
   set (HOMME_TEST_VCOORD_INT_FILE acme-72i.ascii)
   set (HOMME_TEST_VCOORD_MID_FILE acme-72m.ascii)
-  homme_add_f90_cxx_system_tests (preqx-nlev72-moist-r3-samenu-tensorhv-lim9-q1 F90_IF_BFB CXX_VS_F90 NAME_SUFFIX ${HOMME_PROFILE_SUFFIX} LABELS ${profile}
+  homme_add_f90_cxx_system_tests (preqx-nlev72-moist-r3-samenu-tensorhv-lim9-q1 ${f90_if_bfb} CXX CXX_VS_F90 NAME_SUFFIX ${HOMME_PROFILE_SUFFIX} LABELS ${profile}
     EXEC          preqx-nlev72
     RANKS         16
     NAMELISTS     namelists/preqx.nl

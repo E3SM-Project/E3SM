@@ -67,7 +67,7 @@ function (add_theta_baroclinic_tests name)
   set (HOMME_TEST_VCOORD_MID_FILE sabm-128.ascii)
   foreach (profile IN LISTS HOMME_TESTING_PROFILES)
     homme_set_profile_params (theta ${profile})
-    homme_add_f90_cxx_system_tests (${name} F90_IF_BFB CXX_VS_F90 NAME_SUFFIX ${HOMME_PROFILE_SUFFIX} LABELS ${profile}
+    homme_add_f90_cxx_system_tests (${name} ${f90_if_bfb} CXX CXX_VS_F90 NAME_SUFFIX ${HOMME_PROFILE_SUFFIX} LABELS ${profile}
       EXEC         theta-nlev128
       RANKS        16
       NAMELISTS    ${atbt_NAMELIST}
