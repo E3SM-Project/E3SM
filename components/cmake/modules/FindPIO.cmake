@@ -42,6 +42,11 @@ endif()
 find_pio_library(PIO_GPTL_LIBRARY gptl)
 list(APPEND PIOLIBS ${PIO_GPTL_LIBRARY})
 
+if(EXISTS "${INSTALL_SHAREDPATH}/include/trace.h")
+  find_package(Threads REQUIRED)
+  list(APPEND PIOLIBS Threads::Threads)
+endif()
+
 # Find the MPI library
 if (NOT MPILIB STREQUAL "mpi-serial")
   find_package(MPI REQUIRED COMPONENTS C)

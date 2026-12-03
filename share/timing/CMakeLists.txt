@@ -46,14 +46,18 @@ set(SRCS_C
   GPTLutil.c
   f_wrappers.c
   gptl.c
-  gptl_papi.c)
+  gptl_papi.c
+  trace/trace.c
+  trace/trace_writer.c)
 
 set(SRCS_F90
   perf_mod.F90
-  perf_utils.F90)
+  perf_utils.F90
+  trace/trace_mod.F90)
 
 set(TIMING_INCLUDE_DIRS
   ${CMAKE_CURRENT_SOURCE_DIR}
+  ${CMAKE_CURRENT_SOURCE_DIR}/trace
   ${CMAKE_CURRENT_BINARY_DIR}
   ${GPTL_DIR}
   ${INSTALL_SHAREDPATH}/include)
@@ -86,9 +90,19 @@ set(CPPDEFS "${CPPDEFS} ${TIMING_CPPDEFS}")
 separate_arguments(CPPDEFS_LIST UNIX_COMMAND "${CPPDEFS}")
 
 add_library(gptl ${SRCS_F90} ${SRCS_C})
+find_package(Threads REQUIRED)
+target_link_libraries(gptl PUBLIC Threads::Threads)
+set_property(TARGET gptl PROPERTY C_STANDARD 11)
+set_property(TARGET gptl PROPERTY C_STANDARD_REQUIRED ON)
 target_include_directories(gptl PRIVATE ${TIMING_INCLUDE_DIRS})
 target_compile_definitions(gptl PRIVATE ${CPPDEFS_LIST})
-set_target_properties(gptl PROPERTIES PUBLIC_HEADER "gptl.h;${CMAKE_BINARY_DIR}/perf_mod.mod;${CMAKE_BINARY_DIR}/perf_utils.mod;")
+set_target_properties(gptl PROPERTIES PUBLIC_HEADER "gptl.h;trace/trace.h;${CMAKE_BINARY_DIR}/perf_mod.mod;${CMAKE_BINARY_DIR}/perf_utils.mod;${CMAKE_BINARY_DIR}/trace_mod.mod;")
 
 install(TARGETS gptl
   PUBLIC_HEADER DESTINATION include)
+
+option(GPTL_BUILD_TRACE_TESTS "Build resource trace collector tests" OFF)
+if(GPTL_BUILD_TRACE_TESTS)
+  enable_testing()
+  add_subdirectory(trace/tests)
+endif()
