@@ -250,6 +250,17 @@ class SfcCoupling {
    Kokkos::Array<int, NImport> ImportIdx;
    Kokkos::Array<int, NExport> ExportIdx;
 
+   // Unmanaged views of the coupler's x2o/o2x buffers: they only wrap the
+   // coupler-owned pointer (no allocation or copy) and Omega never frees it.
+   // Strides map the MCT (field fastest) or MOAB (cell fastest) ordering to
+   // (Field, Cell) indexing.
+   Kokkos::View<const Real **, Kokkos::LayoutStride, Kokkos::HostSpace,
+                Kokkos::MemoryTraits<Kokkos::Unmanaged>>
+       CplToOcnHost;
+   Kokkos::View<Real **, Kokkos::LayoutStride, Kokkos::HostSpace,
+                Kokkos::MemoryTraits<Kokkos::Unmanaged>>
+       OcnToCplHost;
+
    static SfcCoupling *DefaultSfcCoupling;
    static std::map<std::string, std::unique_ptr<SfcCoupling>> AllSfcCoupling;
 
@@ -268,16 +279,6 @@ class SfcCoupling {
    // Coupling Variable containers
    CplToOcnFields CplToOcn; ///< Coupler to Ocean (x2o)
    OcnToCplFields OcnToCpl; ///< Ocean to Coupler (o2x)
-
-   /// View of Coupler to Ocean (x2o) raw data
-   Kokkos::View<const Real **, Kokkos::LayoutStride, Kokkos::HostSpace,
-                Kokkos::MemoryTraits<Kokkos::Unmanaged>>
-       CplToOcnView;
-
-   /// View of Ocean to Coupler (o2x) raw data
-   Kokkos::View<Real **, Kokkos::LayoutStride, Kokkos::HostSpace,
-                Kokkos::MemoryTraits<Kokkos::Unmanaged>>
-       OcnToCplView;
 
    // Methods
 

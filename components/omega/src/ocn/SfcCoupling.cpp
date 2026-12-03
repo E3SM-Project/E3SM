@@ -191,9 +191,6 @@ Alarm *SfcCoupling::getCouplingAlarm() { return &CouplingAlarm; }
 // Create views of the raw coupling data arrays
 void SfcCoupling::attachData(const Real *CplToOcnData, Real *OcnToCplData) {
 
-   // Kokkos::LayoutStride index math uses a runtime stride value, rather than
-   // a compile-time-optimized stride value. Can switch to ifdefs if this
-   // becomes a performance bottleneck
    Kokkos::LayoutStride CplToOcnLayout, OcnToCplLayout;
 
    if (Layout == CouplingLayout::MCT) {
@@ -212,15 +209,15 @@ void SfcCoupling::attachData(const Real *CplToOcnData, Real *OcnToCplData) {
       ABORT_ERROR("SfcCoupling::attachData: Unknown coupling layout");
    }
 
-   CplToOcnView = decltype(CplToOcnView)(CplToOcnData, CplToOcnLayout);
-   OcnToCplView = decltype(OcnToCplView)(OcnToCplData, OcnToCplLayout);
+   CplToOcnHost = decltype(CplToOcnHost)(CplToOcnData, CplToOcnLayout);
+   OcnToCplHost = decltype(OcnToCplHost)(OcnToCplData, OcnToCplLayout);
 }
 
 void SfcCoupling::importFromCoupler() {
 
-   if (CplToOcnView.data() == nullptr) {
+   if (CplToOcnHost.data() == nullptr) {
       ABORT_ERROR(
-          "CplToOcnView is not attached to data. The SfcCoupling::attachData "
+          "CplToOcnHost is not attached to data. The SfcCoupling::attachData "
           "method must be called before importing data from the coupler.");
    }
 
@@ -228,7 +225,7 @@ void SfcCoupling::importFromCoupler() {
    const auto Idx = ImportIdx;
 
    // Copy Kokkos view handles
-   auto CplToOcnView_         = CplToOcnView;
+   auto CplToOcnHost_         = CplToOcnHost;
    auto SfcStressZonal_       = CplToOcn.SfcStressZonalH;
    auto SfcStressMerid_       = CplToOcn.SfcStressMeridH;
    auto SnowFlux_             = CplToOcn.SnowFluxH;
@@ -252,27 +249,27 @@ void SfcCoupling::importFromCoupler() {
    auto Policy = Kokkos::RangePolicy<HostExecSpace, Kokkos::IndexType<int>>(
        0, NCellsOwned);
    Kokkos::parallel_for("importFromCoupler", Policy, [=](int ICell) {
-      SfcStressZonal_(ICell)       = CplToOcnView_(Idx[Taux], ICell);
-      SfcStressMerid_(ICell)       = CplToOcnView_(Idx[Tauy], ICell);
-      SnowFlux_(ICell)             = CplToOcnView_(Idx[Snow], ICell);
-      RainFlux_(ICell)             = CplToOcnView_(Idx[Rain], ICell);
-      EvaporationFlux_(ICell)      = CplToOcnView_(Idx[Evap], ICell);
-      SeaIceFreshWaterFlux_(ICell) = CplToOcnView_(Idx[Meltw], ICell);
-      IceRunoffFlux_(ICell)        = CplToOcnView_(Idx[Rofi], ICell);
-      RiverRunoffFlux_(ICell)      = CplToOcnView_(Idx[Rofl], ICell);
-      LatentHeatFluxEvap_(ICell)   = CplToOcnView_(Idx[Lat], ICell);
-      SensibleHeatFlux_(ICell)     = CplToOcnView_(Idx[Sen], ICell);
-      LongWaveHeatFluxUp_(ICell)   = CplToOcnView_(Idx[Lwup], ICell);
-      LongWaveHeatFluxDown_(ICell) = CplToOcnView_(Idx[Lwdn], ICell);
-      SeaIceHeatFlux_(ICell)       = CplToOcnView_(Idx[Melth], ICell);
-      ShortWaveHeatFlux_(ICell)    = CplToOcnView_(Idx[Swnet], ICell);
-      SeaIceSaltFlux_(ICell)       = CplToOcnView_(Idx[Salt], ICell);
+      SfcStressZonal_(ICell)       = CplToOcnHost_(Idx[Taux], ICell);
+      SfcStressMerid_(ICell)       = CplToOcnHost_(Idx[Tauy], ICell);
+      SnowFlux_(ICell)             = CplToOcnHost_(Idx[Snow], ICell);
+      RainFlux_(ICell)             = CplToOcnHost_(Idx[Rain], ICell);
+      EvaporationFlux_(ICell)      = CplToOcnHost_(Idx[Evap], ICell);
+      SeaIceFreshWaterFlux_(ICell) = CplToOcnHost_(Idx[Meltw], ICell);
+      IceRunoffFlux_(ICell)        = CplToOcnHost_(Idx[Rofi], ICell);
+      RiverRunoffFlux_(ICell)      = CplToOcnHost_(Idx[Rofl], ICell);
+      LatentHeatFluxEvap_(ICell)   = CplToOcnHost_(Idx[Lat], ICell);
+      SensibleHeatFlux_(ICell)     = CplToOcnHost_(Idx[Sen], ICell);
+      LongWaveHeatFluxUp_(ICell)   = CplToOcnHost_(Idx[Lwup], ICell);
+      LongWaveHeatFluxDown_(ICell) = CplToOcnHost_(Idx[Lwdn], ICell);
+      SeaIceHeatFlux_(ICell)       = CplToOcnHost_(Idx[Melth], ICell);
+      ShortWaveHeatFlux_(ICell)    = CplToOcnHost_(Idx[Swnet], ICell);
+      SeaIceSaltFlux_(ICell)       = CplToOcnHost_(Idx[Salt], ICell);
 
       // Limit sea ice basal pressure (Pa) to 5 m of seawater equivalent
       const Real SeaIcePressure =
-          Math::::min(CplToOcnView_(Idx[Bpress], ICell), MaxSeaIcePressure);
+          Math::min(CplToOcnHost_(Idx[Bpress], ICell), MaxSeaIcePressure);
       // Compute the relative sea level pressure (Pa)
-      const Real SeaLevelPressure = CplToOcnView_(Idx[Pslv], ICell) - AtmRefP;
+      const Real SeaLevelPressure = CplToOcnHost_(Idx[Pslv], ICell) - AtmRefP;
       // Compute the relative surface pressure (Pa);
       SurfacePressure_(ICell) = SeaIcePressure + SeaLevelPressure;
    });
@@ -280,9 +277,9 @@ void SfcCoupling::importFromCoupler() {
 
 void SfcCoupling::exportToCoupler() {
 
-   if (OcnToCplView.data() == nullptr) {
+   if (OcnToCplHost.data() == nullptr) {
       ABORT_ERROR(
-          "OcnToCplView is not attached to data. The SfcCoupling::attachData "
+          "OcnToCplHost is not attached to data. The SfcCoupling::attachData "
           "method must be called before exporting data to the coupler.");
    }
 
@@ -293,7 +290,7 @@ void SfcCoupling::exportToCoupler() {
    const auto Idx = ExportIdx;
 
    // Copy Kokkos view handles
-   auto OcnToCplView_         = OcnToCplView;
+   auto OcnToCplHost_         = OcnToCplHost;
    auto AvgSfcTemperature_    = OcnToCpl.AvgSfcTemperatureH;
    auto AvgSfcSalinity_       = OcnToCpl.AvgSfcSalinityH;
    auto AvgSfcVelocityZonal_  = OcnToCpl.AvgSfcVelocityZonalH;
@@ -308,24 +305,24 @@ void SfcCoupling::exportToCoupler() {
    auto AvgFrazilEnergyFluxH_ = OcnToCpl.AvgFrazilEnergyFluxH;
 
    // Initalize all o2x fields to 0.0 for next coupling interval
-   deepCopy(OcnToCplView_, 0.0_Real);
+   deepCopy(OcnToCplHost_, 0.0_Real);
 
    /// TODO: Shouldn't be making direct calls to Kokkos here.
    auto Policy = Kokkos::RangePolicy<HostExecSpace, Kokkos::IndexType<int>>(
        0, NCellsOwned);
    Kokkos::parallel_for("exportToCoupler", Policy, [=](int ICell) {
-      OcnToCplView_(Idx[T], ICell)       = AvgSfcTemperature_(ICell);
-      OcnToCplView_(Idx[S], ICell)       = AvgSfcSalinity_(ICell);
-      OcnToCplView_(Idx[U], ICell)       = AvgSfcVelocityZonal_(ICell);
-      OcnToCplView_(Idx[V], ICell)       = AvgSfcVelocityMerid_(ICell);
-      OcnToCplView_(Idx[Dhdx], ICell)    = AvgSfcSshGradZonal_(ICell);
-      OcnToCplView_(Idx[Dhdy], ICell)    = AvgSfcSshGradMerid_(ICell);
-      OcnToCplView_(Idx[Ssh], ICell)     = InstSshCellH_(ICell);
-      OcnToCplView_(Idx[H2otemp], ICell) = AvgExtraEnergy_(ICell);
-      OcnToCplView_(Idx[Q], ICell)       = MeltPotentialFluxH_(ICell);
-      OcnToCplView_(Idx[Frazilm], ICell) = AvgFrazilMassFluxH_(ICell);
-      OcnToCplView_(Idx[Frazils], ICell) = AvgFrazilSaltFluxH_(ICell);
-      OcnToCplView_(Idx[Frazilh], ICell) = AvgFrazilEnergyFluxH_(ICell);
+      OcnToCplHost_(Idx[T], ICell)       = AvgSfcTemperature_(ICell);
+      OcnToCplHost_(Idx[S], ICell)       = AvgSfcSalinity_(ICell);
+      OcnToCplHost_(Idx[U], ICell)       = AvgSfcVelocityZonal_(ICell);
+      OcnToCplHost_(Idx[V], ICell)       = AvgSfcVelocityMerid_(ICell);
+      OcnToCplHost_(Idx[Dhdx], ICell)    = AvgSfcSshGradZonal_(ICell);
+      OcnToCplHost_(Idx[Dhdy], ICell)    = AvgSfcSshGradMerid_(ICell);
+      OcnToCplHost_(Idx[Ssh], ICell)     = InstSshCellH_(ICell);
+      OcnToCplHost_(Idx[H2otemp], ICell) = AvgExtraEnergy_(ICell);
+      OcnToCplHost_(Idx[Q], ICell)       = MeltPotentialFluxH_(ICell);
+      OcnToCplHost_(Idx[Frazilm], ICell) = AvgFrazilMassFluxH_(ICell);
+      OcnToCplHost_(Idx[Frazils], ICell) = AvgFrazilSaltFluxH_(ICell);
+      OcnToCplHost_(Idx[Frazilh], ICell) = AvgFrazilEnergyFluxH_(ICell);
    });
 
    OcnToCpl.resetFields(); // Reset fields to 0 for the next coupling interval
