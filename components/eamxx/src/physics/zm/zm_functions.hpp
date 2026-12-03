@@ -625,6 +625,7 @@ struct Functions {
     const Int& kbm,                         // Highest bottom level for any column
     const uview_2d<const Real>& fracis,     // fraction of tracer that is insoluble
     const uview_1d<const Real>& dpdry,      // delta pressure between interfaces
+    const bool& is_dry,                     // true: tracers are dry mixing ratios
     const Real& dt,                         // model time increment)
     // Outputs
     const uview_2d<Real>& dqdt);            // output tendency array
