@@ -129,6 +129,8 @@ module ice_comp_mct
 
 !=======================================================================
 
+   logical, save :: importExchangeGroupCreated = .false.
+
 contains
 
 !***********************************************************************
@@ -2674,65 +2676,72 @@ contains
       call mpas_pool_get_field(biogeochemistry, 'oceanDissolvedIronConc', oceanDissolvedIronConcField)
    endif
 
-   call mpas_dmpar_exch_halo_field(seaSurfaceTemperatureField)
-   call mpas_dmpar_exch_halo_field(seaSurfaceSalinityField)
-   call mpas_dmpar_exch_halo_field(seaFreezingTemperatureField)
-   call mpas_dmpar_exch_halo_field(freezingMeltingPotentialField)
-   call mpas_dmpar_exch_halo_field(frazilMassAdjustField)
-   call mpas_dmpar_exch_halo_field(frazilMassFluxField)
-   call mpas_dmpar_exch_halo_field(frazilSaltFluxField)
-   call mpas_dmpar_exch_halo_field(frazilHeatFluxField)
-   call mpas_dmpar_exch_halo_field(uOceanVelocityField)
-   call mpas_dmpar_exch_halo_field(vOceanVelocityField)
-   call mpas_dmpar_exch_halo_field(seaSurfaceTiltUField)
-   call mpas_dmpar_exch_halo_field(seaSurfaceTiltVField)
+   ! all imported fields are halo-exchanged together in one exchange group
+   if (.not. importExchangeGroupCreated) then
+      call mpas_dmpar_exch_group_create(domain, 'iceImportExchangeGroup')
+      call mpas_dmpar_exch_group_add_field(domain, 'iceImportExchangeGroup', 'seaSurfaceTemperature')
+      call mpas_dmpar_exch_group_add_field(domain, 'iceImportExchangeGroup', 'seaSurfaceSalinity')
+      call mpas_dmpar_exch_group_add_field(domain, 'iceImportExchangeGroup', 'seaFreezingTemperature')
+      call mpas_dmpar_exch_group_add_field(domain, 'iceImportExchangeGroup', 'freezingMeltingPotential')
+      call mpas_dmpar_exch_group_add_field(domain, 'iceImportExchangeGroup', 'frazilMassAdjust')
+      call mpas_dmpar_exch_group_add_field(domain, 'iceImportExchangeGroup', 'frazilMassFlux')
+      call mpas_dmpar_exch_group_add_field(domain, 'iceImportExchangeGroup', 'frazilSaltFlux')
+      call mpas_dmpar_exch_group_add_field(domain, 'iceImportExchangeGroup', 'frazilHeatFlux')
+      call mpas_dmpar_exch_group_add_field(domain, 'iceImportExchangeGroup', 'uOceanVelocity')
+      call mpas_dmpar_exch_group_add_field(domain, 'iceImportExchangeGroup', 'vOceanVelocity')
+      call mpas_dmpar_exch_group_add_field(domain, 'iceImportExchangeGroup', 'seaSurfaceTiltU')
+      call mpas_dmpar_exch_group_add_field(domain, 'iceImportExchangeGroup', 'seaSurfaceTiltV')
 
-   if (config_use_column_waves) then
-      call mpas_dmpar_exch_halo_field(significantWaveHeightField)
-      call mpas_dmpar_exch_halo_field(waveSpectraField)
-   endif
+      if (config_use_column_waves) then
+         call mpas_dmpar_exch_group_add_field(domain, 'iceImportExchangeGroup', 'significantWaveHeight')
+         call mpas_dmpar_exch_group_add_field(domain, 'iceImportExchangeGroup', 'waveSpectra')
+      endif
 
-   call mpas_dmpar_exch_halo_field(airLevelHeightField)
-   call mpas_dmpar_exch_halo_field(airPotentialTemperatureField)
-   call mpas_dmpar_exch_halo_field(airTemperatureField)
-   call mpas_dmpar_exch_halo_field(airSpecificHumidityField)
-   call mpas_dmpar_exch_halo_field(airDensityField)
-   call mpas_dmpar_exch_halo_field(shortwaveVisibleDirectDownField)
-   call mpas_dmpar_exch_halo_field(shortwaveVisibleDiffuseDownField)
-   call mpas_dmpar_exch_halo_field(shortwaveIRDirectDownField)
-   call mpas_dmpar_exch_halo_field(shortwaveIRDiffuseDownField)
-   call mpas_dmpar_exch_halo_field(longwaveDownField)
-   call mpas_dmpar_exch_halo_field(rainfallRateField)
-   call mpas_dmpar_exch_halo_field(snowfallRateField)
-   call mpas_dmpar_exch_halo_field(uAirVelocityField)
-   call mpas_dmpar_exch_halo_field(vAirVelocityField)
+      call mpas_dmpar_exch_group_add_field(domain, 'iceImportExchangeGroup', 'airLevelHeight')
+      call mpas_dmpar_exch_group_add_field(domain, 'iceImportExchangeGroup', 'airPotentialTemperature')
+      call mpas_dmpar_exch_group_add_field(domain, 'iceImportExchangeGroup', 'airTemperature')
+      call mpas_dmpar_exch_group_add_field(domain, 'iceImportExchangeGroup', 'airSpecificHumidity')
+      call mpas_dmpar_exch_group_add_field(domain, 'iceImportExchangeGroup', 'airDensity')
+      call mpas_dmpar_exch_group_add_field(domain, 'iceImportExchangeGroup', 'shortwaveVisibleDirectDown')
+      call mpas_dmpar_exch_group_add_field(domain, 'iceImportExchangeGroup', 'shortwaveVisibleDiffuseDown')
+      call mpas_dmpar_exch_group_add_field(domain, 'iceImportExchangeGroup', 'shortwaveIRDirectDown')
+      call mpas_dmpar_exch_group_add_field(domain, 'iceImportExchangeGroup', 'shortwaveIRDiffuseDown')
+      call mpas_dmpar_exch_group_add_field(domain, 'iceImportExchangeGroup', 'longwaveDown')
+      call mpas_dmpar_exch_group_add_field(domain, 'iceImportExchangeGroup', 'rainfallRate')
+      call mpas_dmpar_exch_group_add_field(domain, 'iceImportExchangeGroup', 'snowfallRate')
+      call mpas_dmpar_exch_group_add_field(domain, 'iceImportExchangeGroup', 'uAirVelocity')
+      call mpas_dmpar_exch_group_add_field(domain, 'iceImportExchangeGroup', 'vAirVelocity')
 
-   if (config_use_aerosols) then
-      call mpas_dmpar_exch_halo_field(atmosAerosolFluxField)
-   endif
-   if (config_use_zaerosols .or. config_use_column_biogeochemistry) &
-      call mpas_dmpar_exch_halo_field(oceanZAerosolConcField)
+      if (config_use_aerosols) then
+         call mpas_dmpar_exch_group_add_field(domain, 'iceImportExchangeGroup', 'atmosAerosolFlux')
+      endif
+      if (config_use_zaerosols .or. config_use_column_biogeochemistry) &
+         call mpas_dmpar_exch_group_add_field(domain, 'iceImportExchangeGroup', 'oceanZAerosolConc')
 
-   if (config_use_zaerosols) then
-      call mpas_dmpar_exch_halo_field(atmosBlackCarbonFluxField)
-      call mpas_dmpar_exch_halo_field(atmosDustFluxField)
-      call mpas_dmpar_exch_halo_field(atmosDryDustFluxField)
-      call mpas_dmpar_exch_halo_field(atmosWetDustFluxField)
+      if (config_use_zaerosols) then
+         call mpas_dmpar_exch_group_add_field(domain, 'iceImportExchangeGroup', 'atmosBlackCarbonFlux')
+         call mpas_dmpar_exch_group_add_field(domain, 'iceImportExchangeGroup', 'atmosDustFlux')
+         call mpas_dmpar_exch_group_add_field(domain, 'iceImportExchangeGroup', 'atmosDryDustFlux')
+         call mpas_dmpar_exch_group_add_field(domain, 'iceImportExchangeGroup', 'atmosWetDustFlux')
+      endif
+      if (config_use_column_biogeochemistry .and. config_couple_biogeochemistry_fields) then
+         call mpas_dmpar_exch_group_add_field(domain, 'iceImportExchangeGroup', 'oceanAlgaeConc')
+         call mpas_dmpar_exch_group_add_field(domain, 'iceImportExchangeGroup', 'oceanDOCConc')
+         call mpas_dmpar_exch_group_add_field(domain, 'iceImportExchangeGroup', 'oceanDICConc')
+         call mpas_dmpar_exch_group_add_field(domain, 'iceImportExchangeGroup', 'oceanDONConc')
+         call mpas_dmpar_exch_group_add_field(domain, 'iceImportExchangeGroup', 'oceanNitrateConc')
+         call mpas_dmpar_exch_group_add_field(domain, 'iceImportExchangeGroup', 'oceanSilicateConc')
+         call mpas_dmpar_exch_group_add_field(domain, 'iceImportExchangeGroup', 'oceanAmmoniumConc')
+         call mpas_dmpar_exch_group_add_field(domain, 'iceImportExchangeGroup', 'oceanDMSConc')
+         call mpas_dmpar_exch_group_add_field(domain, 'iceImportExchangeGroup', 'oceanDMSPConc')
+         call mpas_dmpar_exch_group_add_field(domain, 'iceImportExchangeGroup', 'oceanHumicsConc')
+         call mpas_dmpar_exch_group_add_field(domain, 'iceImportExchangeGroup', 'oceanParticulateIronConc')
+         call mpas_dmpar_exch_group_add_field(domain, 'iceImportExchangeGroup', 'oceanDissolvedIronConc')
+      endif
+
+      importExchangeGroupCreated = .true.
    endif
-   if (config_use_column_biogeochemistry .and. config_couple_biogeochemistry_fields) then
-      call mpas_dmpar_exch_halo_field(oceanAlgaeConcField)
-      call mpas_dmpar_exch_halo_field(oceanDOCConcField)
-      call mpas_dmpar_exch_halo_field(oceanDICConcField)
-      call mpas_dmpar_exch_halo_field(oceanDONConcField)
-      call mpas_dmpar_exch_halo_field(oceanNitrateConcField)
-      call mpas_dmpar_exch_halo_field(oceanSilicateConcField)
-      call mpas_dmpar_exch_halo_field(oceanAmmoniumConcField)
-      call mpas_dmpar_exch_halo_field(oceanDMSConcField)
-      call mpas_dmpar_exch_halo_field(oceanDMSPConcField)
-      call mpas_dmpar_exch_halo_field(oceanHumicsConcField)
-      call mpas_dmpar_exch_halo_field(oceanParticulateIronConcField)
-      call mpas_dmpar_exch_halo_field(oceanDissolvedIronConcField)
-   endif
+   call mpas_dmpar_exch_group_full_halo_exch(domain, 'iceImportExchangeGroup')
 
 ! REVISION HISTORY:
 ! Revised Andrew Roberts May 2021
