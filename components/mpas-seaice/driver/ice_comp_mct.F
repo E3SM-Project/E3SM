@@ -1214,7 +1214,9 @@ contains
 
       ! reinitialize fluxes
 !      if (trim(config_column_physics_type) == "icepack") then
+         call mpas_timer_start("run reinitialize fluxes")
          call seaice_icepack_reinitialize_fluxes(domain)
+         call mpas_timer_stop("run reinitialize fluxes")
 !      endif ! config_column_physics_type
 
       ! Import state from coupler
@@ -1226,7 +1228,9 @@ contains
          call mpas_log_write('Fail to get MOAB fields ', MPAS_LOG_ERR)
       endif
       x2i_im2 = transpose(x2i_im)
+      call mpas_timer_start("run import")
       call ice_import_mct(x2i_im2, errorCode)
+      call mpas_timer_stop("run import")
 #else
       call ice_import_mct(x2i_i%rAttr, ierr)
 #endif
@@ -1270,7 +1274,9 @@ contains
      ! During integration, time level 1 stores the model state at the beginning of the
      !   time step, and time level 2 stores the state advanced dt in time by timestep(...)
      do while (.not. mpas_is_alarm_ringing(domain % clock, coupleAlarmID, ierr=ierr))
+        call mpas_timer_start("run stream read")
         call mpas_stream_mgr_read(domain % streamManager, ierr=ierr)
+        call mpas_timer_stop("run stream read")
         call mpas_stream_mgr_reset_alarms(domain % streamManager, direction=MPAS_STREAM_INPUT, ierr=ierr)
 
         itimestep = itimestep + 1
@@ -1284,7 +1290,9 @@ contains
            first = .false.
         else
            ! forcing
+           call mpas_timer_start("run forcing get")
            call seaice_forcing_get(domain % streamManager, domain, domain % clock, .false.)
+           call mpas_timer_stop("run forcing get")
         endif
 
         currTime = mpas_get_clock_time(domain % clock, MPAS_NOW, ierr)
@@ -1295,7 +1303,9 @@ contains
         call mpas_log_write(trim(timeStamp) // '  WC time:' // WCstring)
 
         ! get prescribed ice coverage
+        call mpas_timer_start("run prescribed")
         call ice_prescribed_run(domain, currTime)
+        call mpas_timer_stop("run prescribed")
 
         ! pre-timestep analysis computation
         if (debugOn) call mpas_log_write('   Starting analysis precompute', masterOnly=.true.)
@@ -1331,10 +1341,14 @@ contains
         end do
         if (debugOn) call mpas_log_write('   Resetting restart stream alarms complete', masterOnly=.true.)
         if (debugOn) call mpas_log_write('   Writing output streams', masterOnly=.true.)
+        call mpas_timer_start("run output write")
         call mpas_stream_mgr_write(domain % streamManager, streamID='output', ierr=ierr)
+        call mpas_timer_stop("run output write")
         call mpas_stream_mgr_reset_alarms(domain % streamManager, streamID='output', ierr=ierr)
 
+        call mpas_timer_start("run stream write")
         call mpas_stream_mgr_write(domain % streamManager, ierr=ierr)
+        call mpas_timer_stop("run stream write")
         call mpas_stream_mgr_reset_alarms(domain % streamManager, direction=MPAS_STREAM_OUTPUT, ierr=ierr)
         if (debugOn) call mpas_log_write('   Finished writing output streams', masterOnly=.true.)
         if (debugOn) call mpas_log_write('Completed timestep ' // trim(timeStamp))
@@ -1351,7 +1365,9 @@ contains
                     directionProperty=streamDirection, activeProperty=streamActive) )
             if ( streamActive .and. streamDirection == MPAS_STREAM_INPUT_OUTPUT ) then
                if (debugOn) call mpas_log_write('    Writing stream: ' // trim(streamName), masterOnly=.true.)
+               call mpas_timer_start("run restart write")
                call mpas_stream_mgr_write(domain % streamManager, forceWriteNow=.true., streamID=streamName, iErr=iErr)
+               call mpas_timer_stop("run restart write")
                if (debugOn) call mpas_log_write('    Finished Writing stream: ' // trim(streamName), masterOnly=.true.)
             end if
          end do
@@ -1368,7 +1384,9 @@ contains
       if (debugOn) call mpas_log_write('Exporting state', masterOnly=.true.)
 #ifdef HAVE_MOAB
       i2x_im2 = 0.0_RKIND
+      call mpas_timer_start("run export")
       call ice_export_mct(i2x_im2, errorCode)
+      call mpas_timer_stop("run export")
       i2x_im = transpose(i2x_im2)
       tagname = trim(seq_flds_i2x_fields)//C_NULL_CHAR
       ent_type = 1 ! cells
