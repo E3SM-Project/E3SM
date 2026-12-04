@@ -13,7 +13,7 @@ void create_vert_remap() {
 
   int nlevs = 5*SCREAM_PACK_SIZE+1;
   std::vector<Real> p_tgt;
-  Real p_top=0, p_bot=102500;
+  Real p_top=1, p_bot=102500; // NOTE: p_top MUST be >0, since vertical remapping is linear in log(p)
   Real dp = (p_bot - p_top) / (nlevs-1);
   for (int ii=0; ii<nlevs; ++ii) {
     Real p_loc = p_top + dp*ii;

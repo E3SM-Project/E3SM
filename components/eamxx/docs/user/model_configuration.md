@@ -600,6 +600,11 @@ written out.
       - If not set, it defaults to `0.5`, i.e., majority rules.
 - `vertical_remap_file`: similar to the previous option, this map file is used to
 refine/coarsen fields in the vertical direction.
+      - The map file stores the target pressure levels (`p_levs`), which must be
+      strictly positive.
+      - Fields are interpolated linearly in `log(p)` (not in `p`).
+      - Target levels outside the range of the source pressure profile are
+      masked out (set to the fill value).
 - `IOGrid`: this parameter can be specified inside one of the grids sections,
 and will denote the grid (which must exist in the simulation) where the fields
 must be remapped before being saved to file.
