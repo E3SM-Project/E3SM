@@ -100,7 +100,7 @@ public:
   // is allocated (e.g., the result of Rair/Cpair), so that it can be read at initialization.
   // See Field::set_constant, the only way to make a field constant (subfields of a constant
   // field are, too).
-  bool is_constant () const { return has_extra_data("constant"); }
+  bool is_constant () const { return *m_constant; }
 
 
   // Create the header of a field representing the same field as this header, but broadcasted
@@ -110,7 +110,7 @@ protected:
 
   // Only Field::set_constant can set this, since it syncs the data first. Once set, it stays.
   friend class Field;
-  void set_constant () { set_extra_data("constant",true); }
+  void set_constant () { *m_constant = true; }
 
   // Friend this function, so it can set up a subfield header
   friend std::shared_ptr<FieldHeader>
@@ -138,6 +138,10 @@ protected:
 
   // Extra data associated with this field
   std::shared_ptr<extra_data_type>  m_extra_data;
+
+  // Whether the field is constant. Shared by aliases, like the data. It is not in the extra data,
+  // since anyone can write those: this can only be set through Field::set_constant.
+  std::shared_ptr<bool>             m_constant;
 };
 
 template<typename T>

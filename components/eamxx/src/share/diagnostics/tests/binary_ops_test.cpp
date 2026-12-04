@@ -268,7 +268,7 @@ TEST_CASE("binary_op_constant_fields")
     const bool is = f.get_header().is_constant();
     Quantity<Real> q;
     if (is) {
-      q = Quantity<Real>(f.get_internal_view_data<const Real,Host>()[0],f.get_header().get_identifier().get_units());
+      q = Quantity<Real>(f.get_view<const Real,Host>()(),f.get_header().get_identifier().get_units());
     }
     return std::make_pair(is,q);
   };

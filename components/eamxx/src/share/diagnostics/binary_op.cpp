@@ -218,7 +218,7 @@ void BinaryOp::initialize_impl()
     std::optional<Quantity<Real>> c;
     const auto& f = m_fields_in.at(name);
     if (f.get_header().is_constant() and f.rank()==0) {
-      c = Quantity<Real>(f.get_internal_view_data<const Real,Host>()[0],f.get_header().get_identifier().get_units());
+      c = Quantity<Real>(f.get_view<const Real,Host>()(),f.get_header().get_identifier().get_units());
     }
     return c;
   };
