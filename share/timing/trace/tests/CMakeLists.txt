@@ -26,6 +26,8 @@ else()
 endif()
 
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
+add_test(NAME trace_export
+  COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_export.py)
 add_executable(trace_clock_test clock_test.c)
 target_include_directories(trace_clock_test PRIVATE ..)
 target_link_libraries(trace_clock_test PRIVATE ${trace_test_target})
@@ -99,6 +101,9 @@ if(NOT CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
   add_test(NAME trace_driver
     COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_driver.py
             $<TARGET_FILE:trace_driver_test_enabled> $<TARGET_FILE:trace_driver_test_disabled>)
+  add_test(NAME trace_export_driver
+    COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_export_driver.py
+            $<TARGET_FILE:trace_driver_test_enabled>)
   if(NOT MPILIB STREQUAL "mpi-serial")
     add_test(NAME trace_driver_build
       COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_driver_build.py

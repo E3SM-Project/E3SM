@@ -1,0 +1,323 @@
+"""Exercise portable merge/export on controlled calibrated captures."""
+
+import copy
+from decimal import Decimal
+import io
+import json
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import tracemalloc
+import unittest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from trace_merge import Capture, TraceError, output_file
+from trace_export import export, microseconds
+
+
+ORIGIN = 2**63 - 100000
+REGION = 'ATM.run."quoted"\\timer\nwith tab\t'
+
+
+def calibration(local, offset, uncertainty=0):
+    return dict(status="ok", local_ns=local, reference_ns=local + offset,
+                offset_ns=offset, uncertainty_ns=uncertainty, roundtrip_ns=0, samples=1)
+
+
+def manifest(rank, origin=ORIGIN, offset=0, selected=True, run="test", instance=1):
+    return dict(schema="e3sm-resource-trace", version=1, run_id=run, world_rank=rank,
+                driver_rank=rank, driver_instance=instance, hostname="node", selected=selected,
+                finished=True, complete=True, shard=f"{run}.driver{instance}.rank{rank}.jsonl" if selected else None,
+                clock=dict(domain="host-monotonic", units="ns", origin_ns=origin, resolution_ns=1,
+                           cross_rank_calibrated=True, method="identity" if rank == 0 else "root-roundtrip-midpoint",
+                           reference_world_rank=0, driver_size=2, exchanges_per_peer=5,
+                           final_check_requested=False, drift_checked=False,
+                           startup=calibration(origin, offset, 0 if rank == 0 else 10), final=None),
+                configuration=dict(step_start=2, step_count=2, max_threads=2, capture_init=False,
+                                   capture_final=False, clock_check_final=False),
+                statistics=dict(records=0, dropped_records=0, context_errors=0, incomplete_spans=0,
+                                thread_limit_hits=0, name_limit_hits=0, metadata_limit_hits=0, clock_errors=0),
+                components=[], communicators=[], backends=dict(cpu_sampler="unavailable", cupti="unavailable",
+                                                               rocprofiler="unavailable", gptl_observer="enabled"))
+
+
+def record(kind, timestamp, span=1, name=2, parent=0, thread=1, flags=0, step=2):
+    return dict(kind=kind, timestamp_ns=timestamp, span_id=span, parent_id=parent, thread_id=thread,
+                name_id=name, component_id=1, component_instance=1, communicator_id=1, phase=2,
+                invocation=1, region_kind="driver" if name == 2 else "gptl", gptl_thread_id=-1,
+                step=step, model_date=20000101, model_seconds=0, flags=flags)
+
+
+def step(timestamp, number):
+    r = record("step", timestamp, span=0, name=0, step=number)
+    r.update(parent_id=0, component_id=0, component_instance=0, communicator_id=0,
+             phase=0, invocation=0)
+    return r
+
+
+def records(start=100, stop=300):
+    return [dict(kind="capture_start", version=1, timestamp_ns=0),
+            dict(kind="name", name_id=1, value="atm"),
+            dict(kind="name", name_id=2, value=REGION),
+            dict(kind="name", name_id=3, value="nested"),
+            dict(kind="thread", thread_id=1, os_thread_id=99),
+            step(100, 2), record("span_begin", start), record("span_end", stop), step(400, 4),
+            dict(kind="capture_end", timestamp_ns=1000, dropped_records=0, incomplete_spans=0, context_errors=0)]
+
+
+class ExportTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.path = Path(self.temp.name)
+
+    def write(self, m, rows=None):
+        if rows is not None:
+            m["statistics"]["records"] = sum(r["kind"] in ("step", "span_begin", "span_end") for r in rows)
+            (self.path / m["shard"]).write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
+        path = self.path / f"{m['run_id']}.driver{m['driver_instance']}.rank{m['world_rank']}.manifest.json"
+        path.write_text(json.dumps(m), encoding="utf-8")
+        return path
+
+    def pair(self):
+        self.write(manifest(0), records())
+        self.write(manifest(1, origin=ORIGIN-5000, offset=5000), records(200, 350))
+
+    def test_aligned_overlap_sorted_merge_and_exact_viewer_numbers(self):
+        self.pair()
+        with Capture(self.path) as capture:
+            events = list(capture.events())
+            spans = [r for r in events if r["kind"] == "span"]
+            self.assertEqual([(r["timestamp_ns"], r["duration_ns"]) for r in spans], [(100, 200), (200, 150)])
+            overlap = min(r["timestamp_ns"]+r["duration_ns"] for r in spans) - max(r["timestamp_ns"] for r in spans)
+            self.assertEqual(overlap, 100)
+            self.assertEqual(capture.report(io.StringIO()), 0)
+            merged = io.StringIO()
+            capture.merge(merged)
+            rows = [json.loads(line) for line in merged.getvalue().splitlines()]
+            times = [r["timestamp_ns"] for r in rows if "timestamp_ns" in r]
+            self.assertEqual(times, sorted(times))
+            self.assertEqual(rows[0]["reference_origin_ns"], ORIGIN)
+            self.assertEqual(rows[-1]["quality_issues"], 0)
+            output = io.StringIO()
+            export(capture, output)
+            viewer = json.loads(output.getvalue(), parse_float=Decimal)
+            x = [r for r in viewer["traceEvents"] if r["ph"] == "X"]
+            self.assertEqual(x[0]["ts"], Decimal("0.100"))
+            self.assertEqual(x[0]["dur"], Decimal("0.200"))
+            self.assertEqual(x[0]["name"], REGION)
+            self.assertEqual({r["pid"] for r in x}, {1, 2})
+            self.assertFalse(viewer["metadata"]["drift_interpolated"])
+
+    def test_cross_window_clipping_nested_and_thread_identity(self):
+        rows = records(20, 700)
+        rows[6]["flags"] = 1
+        rows[7]["flags"] = 2
+        rows[6]["step"] = rows[7]["step"] = 1
+        rows[-1:-1] = [dict(kind="thread", thread_id=2, os_thread_id=99),
+                        record("span_begin", 250, span=2, parent=1, name=3, thread=2),
+                        record("span_end", 275, span=2, parent=1, name=3, thread=2)]
+        self.write(manifest(0), rows)
+        self.write(manifest(1, selected=False))
+        with Capture(self.path) as capture:
+            spans = [r for r in capture.events() if r["kind"] == "span"]
+            self.assertEqual(spans[0]["duration_ns"], 300)
+            self.assertEqual(spans[0]["timestamp_ns"], 100)
+            self.assertEqual(spans[0]["observed_begin_ns"], 20)
+            self.assertEqual(spans[0]["observed_end_ns"], 700)
+            self.assertEqual(spans[1]["parent_id"], 1)
+            output = io.StringIO()
+            export(capture, output)
+            x = [r for r in json.loads(output.getvalue())["traceEvents"] if r["ph"] == "X"]
+            self.assertEqual({r["tid"] for r in x}, {1, 2})
+            table = io.StringIO()
+            capture.summary(table)
+            self.assertIn("\t300\n", table.getvalue())
+            self.assertIn("\t25\n", table.getvalue())
+            self.assertEqual(len(table.getvalue().splitlines()), 3)
+
+    def test_preserved_context_span_after_window_has_empty_intersection(self):
+        rows = records(700, 800)
+        rows[7]["flags"] = 2
+        self.write(manifest(0), rows)
+        self.write(manifest(1, selected=False))
+        with Capture(self.path) as capture:
+            r = next(r for r in capture.events() if r["kind"] == "span")
+            self.assertEqual(r["duration_ns"], 0)
+            self.assertEqual(r["timestamp_ns"], 400)
+            self.assertEqual(r["observed_begin_ns"], 700)
+            self.assertTrue(r["outside_window"])
+            self.assertFalse(r["incomplete"])
+
+    def test_loss_missing_endpoint_boundary_and_shard(self):
+        for mode in ("end", "boundary", "shard", "manifest", "unfinished", "finish_clock"):
+            with self.subTest(mode=mode):
+                rows = records()
+                m = manifest(0)
+                if mode == "end":
+                    del rows[7]
+                    m["complete"] = False
+                    m["statistics"]["incomplete_spans"] = rows[-1]["incomplete_spans"] = 1
+                if mode == "boundary":
+                    rows[6]["flags"] = 1
+                    del rows[5]
+                if mode == "unfinished":
+                    m["finished"] = m["complete"] = False
+                    rows.pop()
+                if mode == "finish_clock":
+                    m["complete"] = False
+                    m["statistics"]["clock_errors"] = 1
+                    rows[-1]["timestamp_ns"] = 0
+                self.write(m, None if mode == "shard" else rows)
+                other = self.write(manifest(1, selected=False))
+                if mode == "manifest":
+                    other.unlink()
+                with Capture(self.path) as capture:
+                    output = io.StringIO()
+                    export(capture, output)
+                    events = json.loads(output.getvalue())["traceEvents"]
+                    self.assertTrue(any(r.get("cat") == "e3sm-quality" and r["name"] != "Clock calibration" for r in events))
+                    self.assertGreater(capture.report(io.StringIO()), 0)
+                    if mode in ("end", "boundary"):
+                        self.assertFalse(any(r["ph"] == "X" for r in events))
+
+    def test_excluded_reference_and_final_drift(self):
+        self.write(manifest(0, selected=False))
+        m = manifest(1, origin=ORIGIN-5000, offset=5000)
+        m["configuration"]["clock_check_final"] = True
+        m["clock"].update(final_check_requested=True, drift_checked=True,
+                           final=calibration(ORIGIN-4000, 5007, 12))
+        self.write(m, records())
+        with Capture(self.path) as capture:
+            clock = [r for r in capture.events() if r["kind"] == "clock" and r["world_rank"] == 1][0]
+            self.assertEqual(clock["endpoint_drift_ns"], 7)
+            self.assertEqual(clock["startup_uncertainty_ns"], 10)
+            self.assertEqual([r for r in capture.events() if r["kind"] == "span"][0]["timestamp_ns"], 100)
+
+    def test_reordered_reference_rank_and_failed_final_check(self):
+        root = manifest(0, selected=False)
+        root.update(world_rank=7)
+        root["clock"]["reference_world_rank"] = 7
+        peer = manifest(1)
+        peer.update(world_rank=3, shard="peer.jsonl")
+        peer["clock"].update(reference_world_rank=7, final_check_requested=True,
+                             final=dict(status="failed", local_ns=0, reference_ns=0, offset_ns=0,
+                                        uncertainty_ns=0, roundtrip_ns=0, samples=0))
+        peer["configuration"]["clock_check_final"] = True
+        peer["complete"] = False
+        peer["statistics"]["clock_errors"] = 1
+        self.write(root)
+        self.write(peer, records())
+        with Capture(self.path) as capture:
+            self.assertEqual(capture.reference_rank, 7)
+            self.assertGreater(capture.report(io.StringIO()), 0)
+            self.assertEqual([r for r in capture.events() if r["kind"] == "span"][0]["world_rank"], 3)
+
+    def test_invalid_manifests_and_records(self):
+        mutations = [lambda m, r: m.update(version=2),
+                     lambda m, r: m["clock"].update(units="us"),
+                     lambda m, r: m["clock"].update(cross_rank_calibrated=False),
+                     lambda m, r: m["clock"]["startup"].update(offset_ns=1),
+                     lambda m, r: m.update(world_rank=True),
+                     lambda m, r: r[6].update(timestamp_ns=1.5),
+                     lambda m, r: r[6].update(kind="future_gpu_record"),
+                     lambda m, r: r[7].update(thread_id=2),
+                     lambda m, r: r[7].update(timestamp_ns=50),
+                     lambda m, r: r[6].update(name_id=99),
+                     lambda m, r: r.append(copy.deepcopy(r[6])),
+                     lambda m, r: r.insert(7, copy.deepcopy(r[6]))]
+        for mutation in mutations:
+            m, rows = manifest(0), records()
+            mutation(m, rows)
+            self.write(m, rows)
+            self.write(manifest(1, selected=False))
+            with self.subTest(mutation=mutation), self.assertRaises((TraceError, ValueError)):
+                with Capture(self.path):
+                    pass
+
+    def test_truncated_json_and_duplicate_keys(self):
+        self.pair()
+        shard = self.path / manifest(0)["shard"]
+        original = shard.read_text()
+        for text in (original.rstrip("\n"), original + '{"kind":',
+                     original.replace('"timestamp_ns": 0', '"timestamp_ns": 0, "timestamp_ns": 0', 1)):
+            shard.write_text(text)
+            with self.assertRaises(TraceError):
+                Capture(self.path)
+
+    def test_multiple_captures_selection_and_atomic_output(self):
+        self.pair()
+        self.write(manifest(0, run="other", instance=2), records())
+        with self.assertRaisesRegex(TraceError, "select one capture"):
+            Capture(self.path)
+        with Capture(self.path, "test", 1) as capture:
+            destination = self.path / "output.jsonl"
+            with output_file(destination) as stream:
+                capture.merge(stream)
+            before = destination.read_bytes()
+            with self.assertRaises(TraceError):
+                with output_file(destination):
+                    pass
+            self.assertEqual(destination.read_bytes(), before)
+            failed = self.path / "failed.json"
+            with self.assertRaises(RuntimeError):
+                with output_file(failed) as stream:
+                    stream.write("partial")
+                    raise RuntimeError("serialization failed")
+            self.assertFalse(failed.exists())
+
+    def test_integer_conversion_and_summary_overflow(self):
+        self.assertEqual(microseconds(2**63-1), "9223372036854775.807")
+        self.assertEqual(microseconds(-1), "-0.001")
+        self.write(manifest(0), records())
+        self.write(manifest(1, selected=False))
+        with Capture(self.path) as capture:
+            capture.db.execute("DELETE FROM summary")
+            for _ in range(2):
+                capture.db.execute("INSERT INTO summary VALUES (0,'atm',1,'huge','driver',2,0,?)", (str(2**63-1),))
+            table = io.StringIO()
+            capture.summary(table)
+            self.assertIn(str(2 * (2**63-1)), table.getvalue())
+
+    def test_cli_commands(self):
+        self.pair()
+        root = Path(__file__).resolve().parents[1]
+        commands = [("trace_merge.py", "merge"), ("trace_merge.py", "summary"), ("trace_export.py",)]
+        for index, command in enumerate(commands):
+            destination = self.path / f"cli{index}.json"
+            args = [sys.executable, str(root / command[0]), *command[1:], str(self.path), "-o", str(destination)]
+            result = subprocess.run(args, capture_output=True, text=True, timeout=30)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertTrue(destination.is_file())
+            result = subprocess.run(args, capture_output=True, text=True, timeout=30)
+            self.assertEqual(result.returncode, 2)
+
+    def test_streaming_large_shard_uses_bounded_python_memory(self):
+        m = manifest(0)
+        m["statistics"]["records"] = 6002
+        self.write(m)
+        self.write(manifest(1, selected=False))
+        shard = self.path / m["shard"]
+        with shard.open("w") as stream:
+            for r in records()[:6]:
+                stream.write(json.dumps(r) + "\n")
+            for identifier in range(1, 3001):
+                for kind, timestamp in (("span_begin", 200), ("span_end", 300)):
+                    stream.write(json.dumps(record(kind, timestamp, span=identifier)) + "\n")
+            for r in records()[8:]:
+                stream.write(json.dumps(r) + "\n")
+        tracemalloc.start()
+        try:
+            with Capture(self.path) as capture:
+                self.assertEqual(capture.db.execute("SELECT count(*) FROM summary").fetchone()[0], 3000)
+                with (self.path / "large.json").open("w") as stream:
+                    export(capture, stream)
+                peak = tracemalloc.get_traced_memory()[1]
+                self.assertLess(peak, 4 * 1024 * 1024)
+        finally:
+            tracemalloc.stop()
+
+
+if __name__ == "__main__":
+    unittest.main()
