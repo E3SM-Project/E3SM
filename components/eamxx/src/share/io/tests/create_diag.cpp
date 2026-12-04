@@ -556,7 +556,7 @@ TEST_CASE("create_diag")
     // The same keywords as the others, with the same checks
     REQUIRE_THROWS (create_diagnostic("pow(qv,2,invalid='zero')",grid));
     REQUIRE_THROWS (create_diagnostic("pow(qv,2,units='K')",grid));
-    REQUIRE (get(create_diagnostic("pow(qv,2,units='ignore')",grid),"units")=="ignore");
+    REQUIRE_THROWS (create_diagnostic("pow(qv,2,units='ignore')",grid));  // pow has no 'units' (its output has u^p)
 
     // Operands go down by name, and come back around
     auto c1 = create_diagnostic("log(qv+qc)",grid);

@@ -94,7 +94,7 @@ TEST_CASE("field_pow") {
     REQUIRE_THROWS (factory.create("FieldPow",comm,params,grid)); // No exponent
 
     // Numbers and fractions are fine...
-    for (std::string good : {"2", "-1", "0.5", "-1.5", "1e-3", "1e20", "1/3", "-2/3", "7/2", "4/2"}) {
+    for (std::string good : {"2", "-1", "0.5", "-1.5", "1e-3", "1e20", "1/3", "-2/3", "7/2", "4/2", "2147483647/1", "-2147483647/2147483647"}) {
       REQUIRE_NOTHROW (factory.create("FieldPow",comm,make_params(gn,"q",good),grid));
     }
     // ...and anything else is not. Note that 0 is not a valid exponent: 0^0 is not defined.
@@ -103,7 +103,9 @@ TEST_CASE("field_pow") {
                             "0/3", "1/0", "1/", "/2", "1/2/3", "0.5/2", "1.5/2",
                             "1/-2",   // the sign goes on the numerator
                             // Out of range: strtoll would saturate these, which would be a different exponent
-                            "18446744073709551614/9223372036854775807", "9223372036854775808/1", "1/99999999999999999999"};
+                            "18446744073709551614/9223372036854775807", "9223372036854775808/1", "1/99999999999999999999",
+                            // In range for a long long, but not for an int
+                            "2147483648/1", "1/2147483648", "-2147483648/1"};
     if (not trap_range) {
       bad_exps.push_back("1e-400");
       bad_exps.push_back("1e400");
@@ -120,50 +122,42 @@ TEST_CASE("field_pow") {
       p.set<std::string>("invalid",ok);
       REQUIRE_NOTHROW (factory.create("FieldPow",comm,p,grid));
     }
-
-    // NOTE: 'units' is read when the diag is initialized
-    auto p_units = make_params(gn,"q","2");
-    p_units.set<std::string>("units","none");
-    REQUIRE_THROWS (make_diag(p_units,q,grid));
-    for (std::string ok : {"check","ignore"}) {
-      auto p = make_params(gn,"q","2");
-      p.set<std::string>("units",ok);
-      REQUIRE_NOTHROW (make_diag(p,q,grid));
-    }
   }
 
   SECTION ("units") {
-    auto units_of = [&](const std::string& expo, const std::string& units) {
-      auto p = make_params(gn,"pm",expo);
-      if (units!="") {
-        p.set<std::string>("units",units);
-      }
-      return make_diag(p,pm,grid)->get().get_header().get_identifier().get_units();
+    auto units_of = [&](const std::string& expo) {
+      return make_diag(make_params(gn,"pm",expo),pm,grid)->get().get_header().get_identifier().get_units();
     };
-    REQUIRE (units_of("2",  "")==Pa*Pa);
-    REQUIRE (units_of("3",  "")==Pa*Pa*Pa);
-    REQUIRE (units_of("-1", "")==1/Pa);
-    REQUIRE (units_of("0.5","")==sqrt(Pa));
-    REQUIRE (units_of("-1.5","")==pow(Pa,ekat::RationalConstant(-3,2)));
+    // An integer, however it is written
+    REQUIRE (units_of("2")==Pa*Pa);
+    REQUIRE (units_of("3")==Pa*Pa*Pa);
+    REQUIRE (units_of("-1")==1/Pa);
+    REQUIRE (units_of("2.0")==Pa*Pa);
+    REQUIRE (units_of("1e2")==pow(Pa,ekat::RationalConstant(100)));
     // A fraction is exact, and so are its equivalents
-    REQUIRE (units_of("1/3","")==pow(Pa,ekat::RationalConstant(1,3)));
-    REQUIRE (units_of("2/6","")==pow(Pa,ekat::RationalConstant(1,3)));
-    REQUIRE (units_of("-5/17","")==pow(Pa,ekat::RationalConstant(-5,17)));  // d>12 is fine as a fraction
-    REQUIRE (units_of("0.2","")==pow(Pa,ekat::RationalConstant(1,5)));   // even if Real is a float
-    // A decimal that is not a fraction with a small denominator has no units...
-    REQUIRE_THROWS (units_of("0.2857",""));
-    REQUIRE_THROWS (units_of("0.3333333",""));
-    REQUIRE_THROWS (units_of("1e20",""));                  // too large for a numerator
-    // ...unless we say so
-    REQUIRE (units_of("0.2857","ignore")==none);
-    REQUIRE (units_of("1e20",  "ignore")==none);
-    REQUIRE (units_of("2",     "ignore")==none);   // 'ignore' always gives none
+    REQUIRE (units_of("1/2")==sqrt(Pa));
+    REQUIRE (units_of("1/3")==pow(Pa,ekat::RationalConstant(1,3)));
+    REQUIRE (units_of("2/6")==pow(Pa,ekat::RationalConstant(1,3)));
+    REQUIRE (units_of("-5/17")==pow(Pa,ekat::RationalConstant(-5,17)));
+    REQUIRE (units_of("143/500")==pow(Pa,ekat::RationalConstant(143,500)));
+    // A decimal that is not an integer is not guessed to be a fraction: write it as one
+    for (std::string bad : {"0.5","-1.5","0.2857","1e-3","1e20","2.0000001"}) {
+      REQUIRE_THROWS (units_of(bad));
+    }
 
-    // A dimensionless, unscaled input stays so, for any exponent
-    for (std::string expo : {"2","0.2857","1/3"}) {
+    // A dimensionless, unscaled input stays so, for any exponent, however it is written
+    for (std::string expo : {"2","0.2857","1/3","1e-3","1e20"}) {
       auto p = make_params(gn,"q",expo);
       REQUIRE (make_diag(p,q,grid)->get().get_header().get_identifier().get_units()==none);
     }
+
+    // A scaled one does not: g/kg has a scale to raise to the power
+    Field qg (FieldIdentifier("qg",scalar3d, g/kg, gn), true);
+    qg.get_header().get_tracking().update_time_stamp(t0);
+    randomize_uniform(qg,seed++,1,2);
+    REQUIRE_NOTHROW (make_diag(make_params(gn,"qg","2"),qg,grid));
+    REQUIRE_THROWS (make_diag(make_params(gn,"qg","0.5"),qg,grid));
+    REQUIRE_NOTHROW (make_diag(make_params(gn,"qg","1/2"),qg,grid));
   }
 
   SECTION ("values") {
@@ -189,9 +183,9 @@ TEST_CASE("field_pow") {
 
     constexpr auto fv = constants::fill_value<Real>;
 
-    // The exponents with a fast path (2, 3, -1) and the general ones, integer or not. The last
-    // one is not an integer, but rounds to 2 in a float: it must not take the square's path, nor be
-    // seen as an integer. Then what a negative x^p gives with invalid='nan' depends on the precision.
+    // Integer exponents and others. The last one is not an integer, but rounds to 2 in a float:
+    // it must not be seen as one. Then what a negative x^p gives with invalid='nan' depends on
+    // the precision.
     struct Expo {
       std::string s;
       double      p;
