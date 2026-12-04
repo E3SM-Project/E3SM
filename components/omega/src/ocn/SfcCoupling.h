@@ -53,36 +53,6 @@ struct CouplingInitParams {
    CouplingLayout Layout;
 };
 
-// x2o: Coupler to Ocean
-class CplToOcnFields {
- public:
-   // x2o fields only need to be stored on the host.
-   // The SfcCoupling::applyImportFields() method will handle copying the
-   // data to the device.
-   HostArray1DReal SfcStressZonalH; ///< Foxx_taux  [N m^-2]
-   HostArray1DReal SfcStressMeridH; ///< Foxx_tauy  [N m^-2]
-
-   HostArray1DReal SnowFluxH;             ///< Faxa_snow [kg m^-2 s^-1]
-   HostArray1DReal RainFluxH;             ///< Faxa_rain [kg m^-2 s^-1]
-   HostArray1DReal EvaporationFluxH;      ///< Foxx_evap [kg m^-2 s^-1]
-   HostArray1DReal SeaIceFreshWaterFluxH; ///< Fioi_meltw [kg m^-2 s^-1]
-   HostArray1DReal IceRunoffFluxH;        ///< Foxx_rofi [kg m^-2 s^-1]
-   HostArray1DReal RiverRunoffFluxH;      ///< Foxx_rofl [kg m^-2 s^-1]
-
-   HostArray1DReal LatentHeatFluxEvapH;   ///< Foxx_lat [W m^-2]
-   HostArray1DReal SensibleHeatFluxH;     ///< Foxx_sen [W m^-2]
-   HostArray1DReal LongWaveHeatFluxUpH;   ///< Foxx_lwup [W m^-2]
-   HostArray1DReal LongWaveHeatFluxDownH; ///< Faxa_lwdn [W m^-2]
-   HostArray1DReal SeaIceHeatFluxH;       ///< Fioi_melth [W m^-2]
-   HostArray1DReal ShortWaveHeatFluxH;    ///< Foxx_swnet [W m^-2]
-
-   HostArray1DReal SeaIceSaltFluxH; ///< Fioi_salt [kg m^-2 s^-1]
-
-   HostArray1DReal SurfacePressureH; ///< Relative surface pressure [Pa]
-
-   CplToOcnFields(const std::string &Suffix, const HorzMesh *Mesh);
-};
-
 // o2x: Ocean to Coupler
 class OcnToCplFields {
  public:
@@ -166,24 +136,24 @@ class SfcCoupling {
  private:
    // Coupler fields Omega exchanges. Enum order must match the name lists.
    enum ImportField : int {
-      Taux,
-      Tauy,
-      Swnet,
-      Sen,
-      Lat,
-      Lwup,
-      Lwdn,
-      Salt,
-      Melth,
-      Meltw,
-      Snow,
-      Rain,
-      Evap,
-      Rofl,
-      Rofi,
-      Bpress,
-      Pslv,
-      NImport // count, keep last
+      Taux,   ///< Foxx_taux  [N m^-2]
+      Tauy,   ///< Foxx_tauy  [N m^-2]
+      Swnet,  ///< Foxx_swnet [W m^-2]
+      Sen,    ///< Foxx_sen   [W m^-2]
+      Lat,    ///< Foxx_lat   [W m^-2]
+      Lwup,   ///< Foxx_lwup  [W m^-2]
+      Lwdn,   ///< Faxa_lwdn  [W m^-2]
+      Salt,   ///< Fioi_salt  [kg m^-2 s^-1]
+      Melth,  ///< Fioi_melth [W m^-2]
+      Meltw,  ///< Fioi_meltw [kg m^-2 s^-1]
+      Snow,   ///< Faxa_snow  [kg m^-2 s^-1]
+      Rain,   ///< Faxa_rain  [kg m^-2 s^-1]
+      Evap,   ///< Foxx_evap  [kg m^-2 s^-1]
+      Rofl,   ///< Foxx_rofl  [kg m^-2 s^-1]
+      Rofi,   ///< Foxx_rofi  [kg m^-2 s^-1]
+      Bpress, ///< Si_bpress  [Pa]
+      Pslv,   ///< Sa_pslv    [Pa]
+      NImport ///< count, keep last
    };
    static constexpr std::array<const char *, NImport> ImportNames = {
        "Foxx_taux", "Foxx_tauy", "Foxx_swnet", "Foxx_sen",   "Foxx_lat",
@@ -225,11 +195,6 @@ class SfcCoupling {
    SfcCoupling(const SfcCoupling &) = delete;
    SfcCoupling(SfcCoupling &&)      = delete;
 
-   // Create subview that only include the owned cells
-   template <class View> auto ownedSubView(const View &V) const {
-      return Kokkos::subview(V, std::make_pair(0, NCellsOwned));
-   }
-
    // Look up a coupler field index; aborts if missing or out of range
    static int findIdx(const std::map<std::string, int> &Map,
                       const std::string &Name, int NFields);
@@ -261,6 +226,10 @@ class SfcCoupling {
                 Kokkos::MemoryTraits<Kokkos::Unmanaged>>
        OcnToCplHost;
 
+   /// Device copy of host views. Built with the same layout so deepCopy from
+   /// the host buffer is a single contiguous memcpy rather than a strided copy.
+   Kokkos::View<Real **, Kokkos::LayoutStride, MemSpace> CplToOcnDevice;
+
    static SfcCoupling *DefaultSfcCoupling;
    static std::map<std::string, std::unique_ptr<SfcCoupling>> AllSfcCoupling;
 
@@ -277,7 +246,6 @@ class SfcCoupling {
    I4 NCouplerExports; ///< Num of fields in the o2x pointer array
 
    // Coupling Variable containers
-   CplToOcnFields CplToOcn; ///< Coupler to Ocean (x2o)
    OcnToCplFields OcnToCpl; ///< Ocean to Coupler (o2x)
 
    // Methods
@@ -320,14 +288,13 @@ class SfcCoupling {
    /// Create views of the coupling data arrays
    void attachData(const Real *CplToOcnData, Real *OcnToCplData);
 
-   /// Import data from the unmanaged view of x2o pointer into OcnToCpl object
-   void importFromCoupler();
+   /// Copies the coupler's x2o buffer to device and unpacks it into the
+   /// surface forcing and VCoord->SurfacePressure, including halo exchanges.
+   /// Called by ocnRun at the start of every coupling interval.
+   void importFromCoupler(Forcing *ForcingState, VertCoord *VCoord);
 
    /// Export data from OcnToCpl object into the unmanaged view of o2x pointer
    void exportToCoupler();
-
-   /// Apply the imported data to the Forcing and VertCoord objects
-   void applyImportFields(Forcing *Forcing, VertCoord *VertCoord);
 
    /// Update the export fields
    void updateExportFields(const OceanState *State,

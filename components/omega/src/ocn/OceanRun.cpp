@@ -105,10 +105,7 @@ int ocnRun(TimeInstant &CurrTime, ///< [inout] current sim time
    // Reset coupling alarm at the start of the coupling interval
    CouplingAlarm->reset(SimTime);
 
-   DefSfcCoupling->importFromCoupler();
-   DefSfcCoupling->applyImportFields(DefForcing, DefVertCoord);
-
-   DefForcing->computeAll();
+   DefSfcCoupling->importFromCoupler(DefForcing, DefVertCoord);
 
    // Recompute auxiliary variables and prepare for time stepping after
    // importing coupler data

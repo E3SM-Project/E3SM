@@ -206,8 +206,7 @@ int testImportFromCoupler(const CouplingLayout Layout) {
        2.0_Real * MaxSeaIcePressure;
 
    DefCoupling->attachData(CplToOcnData.data(), OcnToCplData.data());
-   DefCoupling->importFromCoupler();
-   DefCoupling->applyImportFields(DefForcing, DefVertCoord);
+   DefCoupling->importFromCoupler(DefForcing, DefVertCoord);
 
    auto checkImportField = [&](const Array1DReal &Field,
                                const std::string &Name) {

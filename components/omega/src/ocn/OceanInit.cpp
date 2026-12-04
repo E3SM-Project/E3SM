@@ -384,9 +384,9 @@ void ocnInit2(const Real *CplToOcnData, Real *OcnToCplData) {
 
    DefSfcCoupling->exportToCoupler();
 
-   // No importFromCoupler/applyImportFields here. The coupler has not filled
-   // x2o yet, so importing would overwrite the initial-state SurfacePressure
-   // with uninitialized memory. ocnRun calls both at the start of every
+   // No DefSfcCoupling->importFromCoupler(...) call here. The coupler has not
+   // filled the x2o buffer yet, so importing would overwrite the initial state
+   // with uninitialized memory. ocnRun calls the import at the start of every
    // coupling interval, including the first, so nothing is missed.
 } // end ocnInit2
 

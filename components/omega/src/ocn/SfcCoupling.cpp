@@ -82,8 +82,7 @@ SfcCoupling::SfcCoupling(const std::string &Name_, const HorzMesh *Mesh,
                          const TimeInterval &CouplingTimeStep,
                          const CouplingLayout &Layout)
     : Name(Name_), NCouplerImports(NCouplerImports_),
-      NCouplerExports(NCouplerExports_), CplToOcn(Name_, Mesh),
-      OcnToCpl(Name_, Mesh), Layout(Layout) {
+      NCouplerExports(NCouplerExports_), OcnToCpl(Name_, Mesh), Layout(Layout) {
 
    // Retrieve mesh cell/edge count
    NCellsOwned = Mesh->NCellsOwned;
@@ -194,13 +193,13 @@ void SfcCoupling::attachData(const Real *CplToOcnData, Real *OcnToCplData) {
    Kokkos::LayoutStride CplToOcnLayout, OcnToCplLayout;
 
    if (Layout == CouplingLayout::MCT) {
-      /// MCT layout: (NCellsOwned, NCouplerImports) - field idx strides faster
+      // MCT layout: (NCellsOwned, NCouplerImports) - field idx strides faster
       CplToOcnLayout = Kokkos::LayoutStride(NCouplerImports, 1, NCellsOwned,
                                             NCouplerImports);
       OcnToCplLayout = Kokkos::LayoutStride(NCouplerExports, 1, NCellsOwned,
                                             NCouplerExports);
    } else if (Layout == CouplingLayout::MOAB) {
-      /// MOAB layout: (NCouplerImports, NCellsOwned) - cell idx strides faster
+      // MOAB layout: (NCouplerImports, NCellsOwned) - cell idx strides faster
       CplToOcnLayout =
           Kokkos::LayoutStride(NCouplerImports, NCellsOwned, NCellsOwned, 1);
       OcnToCplLayout =
@@ -209,11 +208,15 @@ void SfcCoupling::attachData(const Real *CplToOcnData, Real *OcnToCplData) {
       ABORT_ERROR("SfcCoupling::attachData: Unknown coupling layout");
    }
 
+   // Pointers passed to wrap coupler's host buffer (no allocation)
    CplToOcnHost = decltype(CplToOcnHost)(CplToOcnData, CplToOcnLayout);
    OcnToCplHost = decltype(OcnToCplHost)(OcnToCplData, OcnToCplLayout);
+
+   // Labels passed so device copies are allocated
+   CplToOcnDevice = decltype(CplToOcnDevice)("CplToOcnDevice", CplToOcnLayout);
 }
 
-void SfcCoupling::importFromCoupler() {
+void SfcCoupling::importFromCoupler(Forcing *ForcingState, VertCoord *VCoord) {
 
    if (CplToOcnHost.data() == nullptr) {
       ABORT_ERROR(
@@ -224,55 +227,61 @@ void SfcCoupling::importFromCoupler() {
    // Local copy so the lambda does not capture this
    const auto Idx = ImportIdx;
 
-   // Copy Kokkos view handles
-   auto CplToOcnHost_         = CplToOcnHost;
-   auto SfcStressZonal_       = CplToOcn.SfcStressZonalH;
-   auto SfcStressMerid_       = CplToOcn.SfcStressMeridH;
-   auto SnowFlux_             = CplToOcn.SnowFluxH;
-   auto RainFlux_             = CplToOcn.RainFluxH;
-   auto EvaporationFlux_      = CplToOcn.EvaporationFluxH;
-   auto SeaIceFreshWaterFlux_ = CplToOcn.SeaIceFreshWaterFluxH;
-   auto IceRunoffFlux_        = CplToOcn.IceRunoffFluxH;
-   auto RiverRunoffFlux_      = CplToOcn.RiverRunoffFluxH;
-   auto LatentHeatFluxEvap_   = CplToOcn.LatentHeatFluxEvapH;
-   auto SensibleHeatFlux_     = CplToOcn.SensibleHeatFluxH;
-   auto LongWaveHeatFluxUp_   = CplToOcn.LongWaveHeatFluxUpH;
-   auto LongWaveHeatFluxDown_ = CplToOcn.LongWaveHeatFluxDownH;
-   auto SeaIceHeatFlux_       = CplToOcn.SeaIceHeatFluxH;
-   auto ShortWaveHeatFlux_    = CplToOcn.ShortWaveHeatFluxH;
-   auto SeaIceSaltFlux_       = CplToOcn.SeaIceSaltFluxH;
-   auto SurfacePressure_      = CplToOcn.SurfacePressureH;
+   auto &StressForcing = ForcingState->SfcStressForcing;
+   auto &TracerForcing = ForcingState->TracerForcing;
 
-   /// TODO: Shouldn't be making direct calls to Kokkos here.
-   ///       How often is threading used? Becuase this will be a serial loop
-   ///       unless threading is used. But this has to be run on the host.
-   auto Policy = Kokkos::RangePolicy<HostExecSpace, Kokkos::IndexType<int>>(
-       0, NCellsOwned);
-   Kokkos::parallel_for("importFromCoupler", Policy, [=](int ICell) {
-      SfcStressZonal_(ICell)       = CplToOcnHost_(Idx[Taux], ICell);
-      SfcStressMerid_(ICell)       = CplToOcnHost_(Idx[Tauy], ICell);
-      SnowFlux_(ICell)             = CplToOcnHost_(Idx[Snow], ICell);
-      RainFlux_(ICell)             = CplToOcnHost_(Idx[Rain], ICell);
-      EvaporationFlux_(ICell)      = CplToOcnHost_(Idx[Evap], ICell);
-      SeaIceFreshWaterFlux_(ICell) = CplToOcnHost_(Idx[Meltw], ICell);
-      IceRunoffFlux_(ICell)        = CplToOcnHost_(Idx[Rofi], ICell);
-      RiverRunoffFlux_(ICell)      = CplToOcnHost_(Idx[Rofl], ICell);
-      LatentHeatFluxEvap_(ICell)   = CplToOcnHost_(Idx[Lat], ICell);
-      SensibleHeatFlux_(ICell)     = CplToOcnHost_(Idx[Sen], ICell);
-      LongWaveHeatFluxUp_(ICell)   = CplToOcnHost_(Idx[Lwup], ICell);
-      LongWaveHeatFluxDown_(ICell) = CplToOcnHost_(Idx[Lwdn], ICell);
-      SeaIceHeatFlux_(ICell)       = CplToOcnHost_(Idx[Melth], ICell);
-      ShortWaveHeatFlux_(ICell)    = CplToOcnHost_(Idx[Swnet], ICell);
-      SeaIceSaltFlux_(ICell)       = CplToOcnHost_(Idx[Salt], ICell);
+   OMEGA_SCOPE(LocCplToOcn, CplToOcnDevice);
+   OMEGA_SCOPE(LocZonalStress, StressForcing.ZonalStressCell);
+   OMEGA_SCOPE(LocMeridStress, StressForcing.MeridStressCell);
+   OMEGA_SCOPE(LocSnowFlux, TracerForcing.SnowFluxCell);
+   OMEGA_SCOPE(LocRainFlux, TracerForcing.RainFluxCell);
+   OMEGA_SCOPE(LocEvaporationFlux, TracerForcing.EvaporationFluxCell);
+   OMEGA_SCOPE(LocSeaIceFreshWaterFlux, TracerForcing.SeaIceFreshWaterFluxCell);
+   OMEGA_SCOPE(LocIceRunoffFlux, TracerForcing.IceRunoffFluxCell);
+   OMEGA_SCOPE(LocRiverRunoffFlux, TracerForcing.RiverRunoffFluxCell);
+   OMEGA_SCOPE(LocLatentHeatFluxEvap, TracerForcing.LatentHeatFluxEvapCell);
+   OMEGA_SCOPE(LocSensibleHeatFlux, TracerForcing.SensibleHeatFluxCell);
+   OMEGA_SCOPE(LocLongWaveHeatFluxUp, TracerForcing.LongWaveHeatFluxUpCell);
+   OMEGA_SCOPE(LocLongWaveHeatFluxDown, TracerForcing.LongWaveHeatFluxDownCell);
+   OMEGA_SCOPE(LocSeaIceHeatFlux, TracerForcing.SeaIceHeatFluxCell);
+   OMEGA_SCOPE(LocShortWaveHeatFlux, TracerForcing.ShortWaveHeatFluxCell);
+   OMEGA_SCOPE(LocSeaIceSaltFlux, TracerForcing.SeaIceSaltFluxCell);
+   OMEGA_SCOPE(LocSurfacePressure, VCoord->SurfacePressure);
 
-      // Limit sea ice basal pressure (Pa) to 5 m of seawater equivalent
-      const Real SeaIcePressure =
-          Math::min(CplToOcnHost_(Idx[Bpress], ICell), MaxSeaIcePressure);
-      // Compute the relative sea level pressure (Pa)
-      const Real SeaLevelPressure = CplToOcnHost_(Idx[Pslv], ICell) - AtmRefP;
-      // Compute the relative surface pressure (Pa);
-      SurfacePressure_(ICell) = SeaIcePressure + SeaLevelPressure;
-   });
+   // copy data from the coupler's x2o buffer to the device
+   deepCopy(CplToOcnDevice, CplToOcnHost);
+
+   parallelFor(
+       {NCellsOwned}, KOKKOS_LAMBDA(int ICell) {
+          LocZonalStress(ICell)          = LocCplToOcn(Idx[Taux], ICell);
+          LocMeridStress(ICell)          = LocCplToOcn(Idx[Tauy], ICell);
+          LocSnowFlux(ICell)             = LocCplToOcn(Idx[Snow], ICell);
+          LocRainFlux(ICell)             = LocCplToOcn(Idx[Rain], ICell);
+          LocEvaporationFlux(ICell)      = LocCplToOcn(Idx[Evap], ICell);
+          LocSeaIceFreshWaterFlux(ICell) = LocCplToOcn(Idx[Meltw], ICell);
+          LocIceRunoffFlux(ICell)        = LocCplToOcn(Idx[Rofi], ICell);
+          LocRiverRunoffFlux(ICell)      = LocCplToOcn(Idx[Rofl], ICell);
+          LocLatentHeatFluxEvap(ICell)   = LocCplToOcn(Idx[Lat], ICell);
+          LocSensibleHeatFlux(ICell)     = LocCplToOcn(Idx[Sen], ICell);
+          LocLongWaveHeatFluxUp(ICell)   = LocCplToOcn(Idx[Lwup], ICell);
+          LocLongWaveHeatFluxDown(ICell) = LocCplToOcn(Idx[Lwdn], ICell);
+          LocSeaIceHeatFlux(ICell)       = LocCplToOcn(Idx[Melth], ICell);
+          LocShortWaveHeatFlux(ICell)    = LocCplToOcn(Idx[Swnet], ICell);
+          LocSeaIceSaltFlux(ICell)       = LocCplToOcn(Idx[Salt], ICell);
+
+          // Limit sea ice basal pressure (Pa) to 5 m of seawater equivalent
+          const Real SeaIcePressure = Math::min(
+              LocCplToOcn(Idx[Bpress], ICell), Real(MaxSeaIcePressure));
+          // Compute the relative sea level pressure (Pa)
+          const Real SeaLevelPressure = LocCplToOcn(Idx[Pslv], ICell) - AtmRefP;
+          // Compute the relative surface pressure (Pa)
+          LocSurfacePressure(ICell) = SeaIcePressure + SeaLevelPressure;
+       });
+
+   Halo *MeshHalo = Halo::getDefault();
+
+   VCoord->updateSurfacePressure(MeshHalo);
+   ForcingState->computeAll(); // halo exchange + interpolate stresses to edges
 }
 
 void SfcCoupling::exportToCoupler() {
@@ -329,56 +338,6 @@ void SfcCoupling::exportToCoupler() {
    NAccumSteps = 0;        // Reset step counter for the next coupling interval
    NIntervals++;           // Increment the completed coupling interval counter
 }
-void SfcCoupling::applyImportFields(Forcing *Forcing, VertCoord *VertCoord) {
-
-   // Copy the SfcCoupling host arrays into the Forcing/VertCoord device arrays
-   // Copy is only done over the owned cells, since thats all the SfcCoupling
-   // data is defined over. The halos are exchanged below, once all the owned
-   // cells have been filled.
-   deepCopy(ownedSubView(Forcing->SfcStressForcing.ZonalStressCell),
-            CplToOcn.SfcStressZonalH);
-   deepCopy(ownedSubView(Forcing->SfcStressForcing.MeridStressCell),
-            CplToOcn.SfcStressMeridH);
-
-   deepCopy(ownedSubView(Forcing->TracerForcing.SnowFluxCell),
-            CplToOcn.SnowFluxH);
-   deepCopy(ownedSubView(Forcing->TracerForcing.RainFluxCell),
-            CplToOcn.RainFluxH);
-   deepCopy(ownedSubView(Forcing->TracerForcing.EvaporationFluxCell),
-            CplToOcn.EvaporationFluxH);
-   deepCopy(ownedSubView(Forcing->TracerForcing.SeaIceFreshWaterFluxCell),
-            CplToOcn.SeaIceFreshWaterFluxH);
-   deepCopy(ownedSubView(Forcing->TracerForcing.IceRunoffFluxCell),
-            CplToOcn.IceRunoffFluxH);
-   deepCopy(ownedSubView(Forcing->TracerForcing.RiverRunoffFluxCell),
-            CplToOcn.RiverRunoffFluxH);
-   deepCopy(ownedSubView(Forcing->TracerForcing.LatentHeatFluxEvapCell),
-            CplToOcn.LatentHeatFluxEvapH);
-   deepCopy(ownedSubView(Forcing->TracerForcing.SensibleHeatFluxCell),
-            CplToOcn.SensibleHeatFluxH);
-   deepCopy(ownedSubView(Forcing->TracerForcing.LongWaveHeatFluxUpCell),
-            CplToOcn.LongWaveHeatFluxUpH);
-   deepCopy(ownedSubView(Forcing->TracerForcing.LongWaveHeatFluxDownCell),
-            CplToOcn.LongWaveHeatFluxDownH);
-   deepCopy(ownedSubView(Forcing->TracerForcing.SeaIceHeatFluxCell),
-            CplToOcn.SeaIceHeatFluxH);
-   deepCopy(ownedSubView(Forcing->TracerForcing.ShortWaveHeatFluxCell),
-            CplToOcn.ShortWaveHeatFluxH);
-   deepCopy(ownedSubView(Forcing->TracerForcing.SeaIceSaltFluxCell),
-            CplToOcn.SeaIceSaltFluxH);
-
-   deepCopy(ownedSubView(VertCoord->SurfacePressure),
-            CplToOcn.SurfacePressureH);
-
-   // Neither Forcing nor VertCoord re-exchange these arrays during the time
-   // step loop, so their halos are exchanged here, immediately after the
-   // owned cells have been filled from the coupler.
-   Halo *MeshHalo = Halo::getDefault();
-
-   VertCoord->updateSurfacePressure(MeshHalo);
-
-   Forcing->exchangeHalo();
-};
 
 void SfcCoupling::updateExportFields(const OceanState *State,
                                      const Array3DReal &TracerArray,
@@ -392,24 +351,6 @@ void SfcCoupling::updateExportFields(const OceanState *State,
 
    NAccumSteps++;
 }
-
-CplToOcnFields::CplToOcnFields(const std::string &Suffix, const HorzMesh *Mesh)
-    : SfcStressZonalH("SfcStressZonal" + Suffix, Mesh->NCellsOwned),
-      SfcStressMeridH("SfcStressMeridional" + Suffix, Mesh->NCellsOwned),
-      SnowFluxH("SnowFlux" + Suffix, Mesh->NCellsOwned),
-      RainFluxH("RainFlux" + Suffix, Mesh->NCellsOwned),
-      EvaporationFluxH("EvaporationFlux" + Suffix, Mesh->NCellsOwned),
-      SeaIceFreshWaterFluxH("SeaIceFreshWaterFlux" + Suffix, Mesh->NCellsOwned),
-      IceRunoffFluxH("IceRunoffFlux" + Suffix, Mesh->NCellsOwned),
-      RiverRunoffFluxH("RiverRunoffFlux" + Suffix, Mesh->NCellsOwned),
-      LatentHeatFluxEvapH("LatentHeatFluxEvap" + Suffix, Mesh->NCellsOwned),
-      SensibleHeatFluxH("SensibleHeatFlux" + Suffix, Mesh->NCellsOwned),
-      LongWaveHeatFluxUpH("LongWaveHeatFluxUp" + Suffix, Mesh->NCellsOwned),
-      LongWaveHeatFluxDownH("LongWaveHeatFluxDown" + Suffix, Mesh->NCellsOwned),
-      SeaIceHeatFluxH("SeaIceHeatFlux" + Suffix, Mesh->NCellsOwned),
-      ShortWaveHeatFluxH("ShortWaveHeatFlux" + Suffix, Mesh->NCellsOwned),
-      SeaIceSaltFluxH("SeaIceSaltFlux" + Suffix, Mesh->NCellsOwned),
-      SurfacePressureH("SurfacePressure" + Suffix, Mesh->NCellsOwned) {}
 
 OcnToCplFields::OcnToCplFields(const std::string &Suffix, const HorzMesh *Mesh)
     : AvgSfcTemperature("AvgSfcTemperature" + Suffix, Mesh->NCellsOwned),
