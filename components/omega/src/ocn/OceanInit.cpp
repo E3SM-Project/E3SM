@@ -375,14 +375,16 @@ void ocnInit2(const Real *CplToOcnData, Real *OcnToCplData) {
    SfcCoupling *DefSfcCoupling = SfcCoupling::getDefault();
    OceanState *DefOceanState   = OceanState::getDefault();
    Frazil *DefFrazil           = Frazil::getDefault();
+   Forcing *DefForcing         = Forcing::getDefault();
+   VertCoord *DefVertCoord     = VertCoord::getDefault();
 
    DefSfcCoupling->attachData(CplToOcnData, OcnToCplData);
 
    // Populate export fields with initial SST, SSS, velocities, and SSH
    DefSfcCoupling->updateExportFields(DefOceanState, Tracers::getAll(0),
-                                      DefFrazil);
+                                      DefForcing, DefFrazil, DefVertCoord);
 
-   DefSfcCoupling->exportToCoupler();
+   DefSfcCoupling->exportToCoupler(DefVertCoord);
 
    // No DefSfcCoupling->importFromCoupler(...) call here. The coupler has not
    // filled the x2o buffer yet, so importing would overwrite the initial state

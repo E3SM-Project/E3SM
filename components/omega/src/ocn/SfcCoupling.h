@@ -53,84 +53,7 @@ struct CouplingInitParams {
    CouplingLayout Layout;
 };
 
-// o2x: Ocean to Coupler
-class OcnToCplFields {
- public:
-   ///< So_t    [K], in-situ approx (potential temp at P=0)
-   HostArray1DReal AvgSfcTemperatureH;
-
-   ///< So_s    [psu], paractical salinity
-   HostArray1DReal AvgSfcSalinityH;
-
-   ///< So_u    [m s^-1]
-   HostArray1DReal AvgSfcVelocityZonalH;
-
-   ///< So_v    [m s^-1]
-   HostArray1DReal AvgSfcVelocityMeridH;
-
-   ///< So_dhdx [m m-1], zonal sea surface slope
-   HostArray1DReal AvgSfcSshGradZonalH;
-   ///< So_dhdy [m m-1], meridional sea surface slope
-   HostArray1DReal AvgSfcSshGradMeridH;
-
-   ///< So_ssh [m]
-   /// instantaneous field, so no device mirror is needed
-   HostArray1DReal InstSshCellH;
-
-   ///< Faoo_h2otemp [W m^-2], extra heat in ocn due to water mass fluxes
-   HostArray1DReal AvgExtraEnergyH;
-   ///< Fioo_q [W m^-2], ocean melt and freeze potential
-   HostArray1DReal MeltPotentialFluxH;
-   ///< Fioo_frazilm [kg m^-2 s^-1], ocean frazil mass production
-   HostArray1DReal AvgFrazilMassFluxH;
-   ///< Fioo_frazils [kg m^-2 s^-1], ocean frazil salt production
-   HostArray1DReal AvgFrazilSaltFluxH;
-   ///< Fioo_frazilh [W m^-2], ocean frazil heat production
-   HostArray1DReal AvgFrazilEnergyFluxH;
-
-   // Accumulate one ocean timestep's contribution to the running averages
-   void updateFields(const OceanState *State, const Array3DReal &TracerArray,
-                     const Array1DReal &ExtraEnergy, const Frazil *FrazilPtr,
-                     const Real CouplingTimeStepSeconds, I4 NAccumSteps,
-                     I4 NCellsOwned, I4 NEdgesAll);
-
-   // Copy device arrays into their host mirrors and do unit conversion.
-   void copyToHost();
-
-   // Reset all fields to 0
-   void resetFields();
-
-   OcnToCplFields(const std::string &Suffix, const HorzMesh *Mesh);
-
- private:
-   // Device arrays are private to prevent any code from mirroring to host
-   // except through copyToHost(), so that the different unit bewteen the
-   // device and host mirrors of temperature and salinity are not exposed to
-   // the rest of the code.
-   Array1DReal AvgSfcTemperature;   // [C], conservative temperature
-   Array1DReal AvgSfcSalinity;      // [g kg^-1], absolute salinity
-   Array1DReal AvgExtraEnergy;      // [W m-2], energy for atm "energy fixer"
-   Array1DReal MeltPotentialFlux;   // [W m^-2], melt and freeze potential
-   Array1DReal AvgFrazilMassFlux;   // [kg m^-2 s^-1], frazil mass production
-   Array1DReal AvgFrazilSaltFlux;   // [kg m^-2 s^-1], frazil salt production
-   Array1DReal AvgFrazilEnergyFlux; // [W m^-2], frazil heat production
-
-   Array1DReal AvgSfcNormalVelocity; // [m s^-1], velocity normal to edge
-   Array1DReal AvgSfcSshGrad;        // [m m^-1], ssh gradient normal to edge
-
-   // Scratch buffers for the in-situ and Kelvin temperature conversion and
-   // paractical salinity conversio done in copyToHost()
-   Array1DReal InSituTempScratch; // [K], in-situ approx (potential temp at P=0)
-   Array1DReal PracSalinityScratch; // [Psu], Parctical salinity
-   // Scratch arrays for edge normal vector field reconstructed to cell centers
-   Array1DReal ReconZonalScratch;
-   Array1DReal ReconMeridScratch;
-};
-
-/// A class for interfacing with the coupler
-
-/// The SfcCoupling class provides a container for the variables exchanged
-/// to (o2x) and from (x2o) the coupler.
+/// .....
 class SfcCoupling {
 
  private:
@@ -163,19 +86,19 @@ class SfcCoupling {
    static_assert(ImportNames.size() == NImport);
 
    enum ExportField : int {
-      T,
-      S,
-      U,
-      V,
-      Ssh,
-      Dhdx,
-      Dhdy,
-      H2otemp,
-      Q,
-      Frazilm,
-      Frazils,
-      Frazilh,
-      NExport
+      T,       ///< So_t         [K]
+      S,       ///< So_s         [psu]
+      U,       ///< So_u         [m s^-1]
+      V,       ///< So_v         [m s^-1]
+      Ssh,     ///< So_ssh       [m]
+      Dhdx,    ///< So_dhdx      [m m^-1]
+      Dhdy,    ///< So_dhdy      [m m^-1]
+      H2otemp, ///< Faoo_h2otemp [W m^-2]
+      Q,       ///< Fioo_q       [W m^-2]
+      Frazilm, ///< Fioo_frazilm [kg m^-2 s^-1]
+      Frazils, ///< Fioo_frazils [kg m^-2 s^-1]
+      Frazilh, ///< Fioo_frazilh [W m^-2]
+      NExport  ///< count, keep last
    };
    static constexpr std::array<const char *, NExport> ExportNames = {
        "So_t",   "So_s",         "So_u",         "So_v",
@@ -198,6 +121,19 @@ class SfcCoupling {
    // Look up a coupler field index; aborts if missing or out of range
    static int findIdx(const std::map<std::string, int> &Map,
                       const std::string &Name, int NFields);
+
+   /// Zero the running averages and NAccumSteps for a new coupling interval
+   void resetAccumulators();
+
+   std::string Name; ///< Key in AllSfcCoupling
+
+   I4 NCellsOwned; ///< Number of cells owned by this task
+   I4 NEdgesAll;   ///< Total number (owned+halo) of local edges
+
+   /// These will be larger than NImport/NExport because Omega does not yet
+   /// exchange every coupler field (e.g. BGC, land ice)
+   I4 NCouplerImports; ///< Num of fields in the x2o pointer array
+   I4 NCouplerExports; ///< Num of fields in the o2x pointer array
 
    // Number of ocn timesteps acccumulated over the coupling interval
    I4 NAccumSteps;
@@ -229,25 +165,27 @@ class SfcCoupling {
    /// Device copy of host views. Built with the same layout so deepCopy from
    /// the host buffer is a single contiguous memcpy rather than a strided copy.
    Kokkos::View<Real **, Kokkos::LayoutStride, MemSpace> CplToOcnDevice;
+   Kokkos::View<Real **, Kokkos::LayoutStride, MemSpace> OcnToCplDevice;
+
+   /// Running averages of fields exported to the coupler; on the device.
+   Array1DReal AvgSfcTemperature;    ///< [C] conservative temperature
+   Array1DReal AvgSfcSalinity;       ///< [g kg^-1] absolute salinity
+   Array1DReal MeltPotentialFlux;    ///< [W m^-2] melt and freeze potential
+   Array1DReal AvgFrazilMassFlux;    ///< [kg m^-2 s^-1] frazil mass production
+   Array1DReal AvgFrazilSaltFlux;    ///< [kg m^-2 s^-1] frazil salt production
+   Array1DReal AvgFrazilEnergyFlux;  ///< [W m^-2] frazil heat production
+   Array1DReal AvgSfcNormalVelocity; ///< [m s^-1] velocity normal to edge
+   Array1DReal AvgSfcSshGrad;        ///< [m m^-1] ssh gradient normal to edge
+   Array1DReal AvgExtraEnergy;       ///< [W m-2] energy for atm "energy fixer"
+
+   /// Scratch arrays for reconstructing edge normal fields at the cell centers
+   Array1DReal ReconZonalScratch;
+   Array1DReal ReconMeridScratch;
 
    static SfcCoupling *DefaultSfcCoupling;
    static std::map<std::string, std::unique_ptr<SfcCoupling>> AllSfcCoupling;
 
  public:
-   std::string Name;
-
-   I4 NCellsOwned; ///< Number of cells owned by this task
-   I4 NEdgesAll;   ///< Total number (owned+halo) of local edges
-
-   // The values below will be larger than InportIdx.size() and
-   // ExportIdxMap.size() because omega does not ingest all cpl fields (e.g.
-   // BGC, landice), yet...
-   I4 NCouplerImports; ///< Num of fields in the x2o pointer array
-   I4 NCouplerExports; ///< Num of fields in the o2x pointer array
-
-   // Coupling Variable containers
-   OcnToCplFields OcnToCpl; ///< Ocean to Coupler (o2x)
-
    // Methods
 
    /// Create a new surface coupling by calling the constructor and put it
@@ -293,13 +231,18 @@ class SfcCoupling {
    /// Called by ocnRun at the start of every coupling interval.
    void importFromCoupler(Forcing *ForcingState, VertCoord *VCoord);
 
-   /// Export data from OcnToCpl object into the unmanaged view of o2x pointer
-   void exportToCoupler();
+   /// Packs the running averages and the current VCoord->SshCell into the
+   /// coupler's o2x buffer, converted to coupler units, then resets the
+   /// averages. Called by ocnRun at the end of every coupling interval, and
+   /// once by ocnInit2 to send the initial state.
+   void exportToCoupler(const VertCoord *VCoord);
 
-   /// Update the export fields
+   /// Adds the current timestep's surface fields to the running averages.
+   /// Called by ocnRun after every ocean timestep, and once by ocnInit2.
    void updateExportFields(const OceanState *State,
                            const Array3DReal &TracerArray,
-                           const Frazil *FrazilPtr);
+                           const Forcing *ForcingState, const Frazil *FrazilPtr,
+                           const VertCoord *VCoord);
 };
 
 } // end namespace OMEGA
