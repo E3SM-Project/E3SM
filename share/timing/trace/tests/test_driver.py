@@ -73,8 +73,73 @@ class DriverTraceTests(unittest.TestCase):
                 manifests, shards = self.success(backend=backend)
                 self.assertEqual(manifests, [])
                 self.assertEqual(shards, {})
-                manifests, _ = self.success(backend=backend, settings="trace_step_start=-1")
+                manifests, _ = self.success(backend=backend, settings="trace_step_start=-1\ntrace_detail_limit=-99\ntrace_clock_check_final=.true.")
                 self.assertEqual(manifests, [])
+
+    def check_clock(self, manifest, ranks=1, final=False, reference=0):
+        clock = manifest["clock"]
+        self.assertTrue(clock["cross_rank_calibrated"])
+        self.assertEqual(clock["reference_world_rank"], reference)
+        self.assertEqual(clock["driver_size"], ranks)
+        self.assertEqual(clock["final_check_requested"], final)
+        self.assertEqual(clock["drift_checked"], final)
+        self.assertEqual(manifest["configuration"]["clock_check_final"], final)
+        for sample in (clock["startup"], clock["final"]) if final else (clock["startup"],):
+            self.assertEqual(sample["status"], "ok")
+            self.assertGreaterEqual(sample["samples"], 1)
+            self.assertEqual(sample["offset_ns"], sample["reference_ns"] - sample["local_ns"])
+            self.assertGreaterEqual(sample["uncertainty_ns"], (sample["roundtrip_ns"] + 1) // 2)
+            if manifest["driver_rank"] == 0:
+                self.assertEqual(sample["offset_ns"], 0)
+                self.assertEqual(sample["uncertainty_ns"], 0)
+                self.assertEqual(sample["samples"], 1)
+            else:
+                self.assertEqual(sample["samples"], 5)
+        if not final:
+            self.assertIsNone(clock["final"])
+
+    def test_clock_calibration_and_optional_final_check(self):
+        for final in (False, True):
+            settings = "trace_enable=.true.\ntrace_clock_check_final=" + (".true." if final else ".false.")
+            manifests, shards = self.success(settings=settings)
+            self.check_clock(manifests[0], final=final)
+            self.assertTrue(manifests[0]["complete"])
+            self.begins(manifests[0], shards)
+        manifests, shards = self.success(settings="trace_enable=.true.\ntrace_ranks='1'")
+        self.check_clock(manifests[0])
+        self.assertFalse(manifests[0]["selected"])
+        self.assertEqual(shards, {})
+
+    def test_empty_and_null_group_metadata(self):
+        manifests, shards = self.success(mode="groups", settings="trace_enable=.true.")
+        manifest = manifests[0]
+        self.assertTrue(manifest["complete"])
+        groups = {c["communicator_id"]: c for c in manifest["communicators"]}
+        self.assertEqual(groups[11], {"communicator_id": 11, "local_rank": 0, "size": 1, "nthreads": 1})
+        self.assertEqual(groups[14], {"communicator_id": 14, "local_rank": -1, "size": 0, "nthreads": 3})
+        self.assertEqual(groups[15], {"communicator_id": 15, "local_rank": -1, "size": 0, "nthreads": 4})
+        self.begins(manifest, shards)
+        for backend in (ENABLED, DISABLED):
+            manifests, shards = self.success(mode="groups", backend=backend)
+            self.assertEqual(manifests, [])
+            self.assertEqual(shards, {})
+
+    @unittest.skipUnless(LAUNCHER, "MPI launcher supplied for multi-rank clock tests")
+    def test_multi_rank_clock_reference(self):
+        for final in (False, True):
+            for mode in ("normal", "reordered"):
+                settings = "trace_enable=.true.\ntrace_clock_check_final=" + (".true." if final else ".false.")
+                manifests, shards = self.success(settings=settings, ranks=2, mode=mode)
+                self.assertEqual(len(manifests), 2)
+                for manifest in manifests:
+                    self.check_clock(manifest, ranks=2, final=final, reference=1 if mode == "reordered" else 0)
+                    self.assertTrue(manifest["complete"])
+                    self.begins(manifest, shards)
+        # The calibration reference still participates when it has no event shard.
+        manifests, _ = self.success(settings="trace_enable=.true.\ntrace_ranks='1'", ranks=2)
+        for manifest in manifests:
+            self.check_clock(manifest, ranks=2)
+        self.assertFalse(manifests[0]["selected"])
 
     def test_host_callbacks(self):
         manifests, shards = self.success(settings="trace_enable=.true.\ntrace_step_start=2\ntrace_step_count=2")

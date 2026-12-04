@@ -4,7 +4,7 @@ if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
   project(TraceCollectorTests C Fortran)
   enable_testing()
   find_package(Threads REQUIRED)
-  add_library(trace_test_library ../trace.c ../trace_writer.c ../trace_mod.F90)
+  add_library(trace_test_library ../trace.c ../trace_clock.c ../trace_writer.c ../trace_mod.F90)
   target_compile_features(trace_test_library PRIVATE c_std_11)
   target_link_libraries(trace_test_library PUBLIC Threads::Threads)
   target_include_directories(trace_test_library PUBLIC .. ${CMAKE_CURRENT_BINARY_DIR})
@@ -26,6 +26,12 @@ else()
 endif()
 
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
+add_executable(trace_clock_test clock_test.c)
+target_include_directories(trace_clock_test PRIVATE ..)
+target_link_libraries(trace_clock_test PRIVATE ${trace_test_target})
+add_test(NAME trace_clock
+  COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_clock.py
+          $<TARGET_FILE:trace_clock_test>)
 add_executable(trace_gptl_test gptl_test.c)
 target_include_directories(trace_gptl_test PRIVATE .. ../..)
 target_link_libraries(trace_gptl_test PRIVATE ${trace_test_target})
@@ -80,6 +86,9 @@ if(NOT CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
     target_include_directories(trace_driver_${backend} PUBLIC "${driver_module_dir}")
     target_include_directories(trace_driver_${backend} PRIVATE "${CMAKE_BINARY_DIR}")
     target_link_libraries(trace_driver_${backend} PUBLIC gptl)
+    if(MPILIB STREQUAL "mpi-serial")
+      target_compile_definitions(trace_driver_${backend} PRIVATE E3SM_TRACE_SERIAL_MPI)
+    endif()
     if(backend STREQUAL "enabled")
       target_compile_definitions(trace_driver_${backend} PRIVATE E3SM_HAVE_COMPONENT_TRACE)
     endif()
@@ -94,5 +103,11 @@ if(NOT CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
     add_test(NAME trace_driver_build
       COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_driver_build.py
               $<TARGET_FILE:gptl> "${CMAKE_BINARY_DIR}" "${CMAKE_C_COMPILER}" "${CMAKE_Fortran_COMPILER}")
+  elseif(CMAKE_Fortran_STANDARD_LIBRARIES MATCHES "^[^; ]*/libmpi-serial[.]a$")
+    # The standalone shared-timing test setup supplies the serial archive here.
+    add_test(NAME trace_driver_build
+      COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_driver_build.py
+              $<TARGET_FILE:gptl> "${CMAKE_BINARY_DIR}" "${CMAKE_C_COMPILER}" "${CMAKE_Fortran_COMPILER}"
+              "${CMAKE_Fortran_STANDARD_LIBRARIES}")
   endif()
 endif()

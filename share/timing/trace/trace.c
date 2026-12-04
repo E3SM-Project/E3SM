@@ -178,6 +178,7 @@ int trace_validate_config(const trace_config *config)
       config->capture_final < 0 || config->capture_final > 1 || config->max_threads < 1 ||
       config->max_threads > 65536 || config->step_start < 1 || config->step_count < 0 ||
       config->step_count > INT64_MAX - config->step_start || config->detail_limit < -1 ||
+      config->clock_check_final < 0 || config->clock_check_final > 1 ||
       config->buffer_bytes < (int64_t)sizeof(trace_record) * config->max_threads ||
       (uint64_t)config->buffer_bytes > SIZE_MAX ||
       !valid_string(config->output_dir, sizeof(config->output_dir)) || !config->output_dir[0] ||
@@ -208,16 +209,6 @@ int trace_validate_config(const trace_config *config)
   return TRACE_SUCCESS;
 }
 
-int trace_clock_now(int64_t *timestamp)
-{
-  struct timespec value;
-  if (clock_gettime(CLOCK_MONOTONIC, &value) != 0 ||
-      value.tv_sec > INT64_MAX / INT64_C(1000000000))
-    return TRACE_CLOCK;
-  *timestamp = (int64_t)value.tv_sec * INT64_C(1000000000) + value.tv_nsec;
-  return TRACE_SUCCESS;
-}
-
 static void release_storage(void)
 {
   free(collector.records);
@@ -234,7 +225,6 @@ static void release_storage(void)
 
 int trace_initialize(const trace_config *config, const trace_process *process)
 {
-  struct timespec resolution;
   size_t per_thread;
   int status;
   int thread_index;
@@ -246,6 +236,7 @@ int trace_initialize(const trace_config *config, const trace_process *process)
     return status;
   memset(&collector, 0, sizeof(collector));
   collector.generation = ++generation;
+  collector.clock_reference_world_rank = -1;
   atomic_init(&collector.next_span, 1);
   atomic_init(&collector.step, 0);
   atomic_init(&collector.phase, TRACE_PHASE_INIT);
@@ -281,9 +272,8 @@ int trace_initialize(const trace_config *config, const trace_process *process)
   collector.selected = rank_selected(config->ranks, process->world_rank) &&
                        filter_matches(config->nodes, collector.hostname);
   status = trace_clock_now(&collector.origin);
-  if (status != TRACE_SUCCESS || clock_getres(CLOCK_MONOTONIC, &resolution) != 0)
+  if (status != TRACE_SUCCESS || trace_clock_resolution(&collector.resolution) != TRACE_SUCCESS)
     return TRACE_CLOCK;
-  collector.resolution = (int64_t)resolution.tv_sec * INT64_C(1000000000) + resolution.tv_nsec;
   /* Excluded ranks still describe component identity and group membership.
    * Metadata is bounded independently of selected event storage. */
   collector.names = calloc(TRACE_NAME_CAPACITY, TRACE_NAME_LENGTH);
@@ -345,6 +335,49 @@ int trace_initialize(const trace_config *config, const trace_process *process)
 int trace_is_enabled(void)
 {
   return atomic_load_explicit(&enabled, memory_order_acquire);
+}
+
+int trace_set_clock_calibration(int phase, int reference_world_rank, int driver_size,
+                                const trace_clock_sample *sample)
+{
+  trace_clock_sample *stored;
+  int *recorded;
+  int64_t half;
+  if (!trace_is_enabled()) return TRACE_SUCCESS;
+  if (!sample || (phase != TRACE_PHASE_INIT && phase != TRACE_PHASE_FINAL) ||
+      reference_world_rank < 0 || driver_size <= collector.process.driver_rank ||
+      (collector.process.driver_rank == 0 && reference_world_rank != collector.process.world_rank) ||
+      sample->local_ns < 0 || sample->reference_ns < 0 || sample->uncertainty_ns < 0 ||
+      sample->roundtrip_ns < 0 || sample->samples < 0 || sample->samples > TRACE_CLOCK_EXCHANGES)
+    return TRACE_INVALID;
+  half = sample->roundtrip_ns / 2 + sample->roundtrip_ns % 2;
+  if (sample->samples && (sample->uncertainty_ns < half ||
+      (collector.process.driver_rank == 0 && sample->local_ns != sample->reference_ns)))
+    return TRACE_INVALID;
+  if (phase == TRACE_PHASE_FINAL &&
+      (!collector.config.clock_check_final || !collector.clock_startup_recorded))
+    return TRACE_STATE;
+  if (collector.clock_startup_recorded &&
+      (collector.clock_reference_world_rank != reference_world_rank || collector.clock_driver_size != driver_size))
+    return TRACE_INVALID;
+  stored = phase == TRACE_PHASE_INIT ? &collector.clock_startup : &collector.clock_final;
+  recorded = phase == TRACE_PHASE_INIT ? &collector.clock_startup_recorded : &collector.clock_final_recorded;
+  if (*recorded) {
+    if (stored->local_ns != sample->local_ns || stored->reference_ns != sample->reference_ns ||
+        stored->uncertainty_ns != sample->uncertainty_ns || stored->roundtrip_ns != sample->roundtrip_ns ||
+        stored->samples != sample->samples)
+      return TRACE_INVALID;
+    return sample->samples ? TRACE_SUCCESS : TRACE_CLOCK;
+  }
+  collector.clock_reference_world_rank = reference_world_rank;
+  collector.clock_driver_size = driver_size;
+  *stored = *sample;
+  *recorded = 1;
+  if (!sample->samples) {
+    atomic_fetch_add(&collector.clock_errors, 1);
+    return TRACE_CLOCK;
+  }
+  return TRACE_SUCCESS;
 }
 
 static trace_thread *get_thread(void)
@@ -961,6 +994,8 @@ int trace_finalize(void)
   initialized = 0;
   if (!collector.config.enabled)
     return TRACE_SUCCESS;
+  if (collector.config.clock_check_final && !collector.clock_final_recorded)
+    atomic_fetch_add(&collector.clock_errors, 1);
   status = trace_clock_now(&collector.finish);
   if (status != TRACE_SUCCESS) {
     atomic_fetch_add(&collector.clock_errors, 1);
@@ -989,7 +1024,7 @@ const char *trace_status_string(int status)
   case TRACE_STATE: return "invalid collector lifecycle or span nesting";
   case TRACE_MEMORY: return "trace allocation failed";
   case TRACE_IO: return "trace output failed";
-  case TRACE_CLOCK: return "monotonic clock unavailable";
+  case TRACE_CLOCK: return "monotonic clock or calibration unavailable";
   default: return "unknown trace status";
   }
 }

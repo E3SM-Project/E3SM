@@ -102,6 +102,12 @@ typedef struct {
   atomic_llong clock_errors;
   atomic_llong aggregate_timers;
   int gptl_observer_attached;
+  int clock_reference_world_rank;
+  int clock_driver_size;
+  int clock_startup_recorded;
+  int clock_final_recorded;
+  trace_clock_sample clock_startup;
+  trace_clock_sample clock_final;
   FILE *output;
   int manifest_created;
   int shard_created;
@@ -110,7 +116,6 @@ typedef struct {
   trace_statistics final_statistics;
 } trace_collector;
 
-int trace_clock_now(int64_t *timestamp);
 int trace_writer_open(trace_collector *collector);
 int trace_writer_finish(trace_collector *collector);
 int trace_writer_manifest(trace_collector *collector, int finished);

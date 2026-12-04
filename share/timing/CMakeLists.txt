@@ -48,6 +48,7 @@ set(SRCS_C
   gptl.c
   gptl_papi.c
   trace/trace.c
+  trace/trace_clock.c
   trace/trace_writer.c)
 
 set(SRCS_F90

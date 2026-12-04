@@ -10,8 +10,8 @@ The bounded collector, JSONL writer, C interface, Fortran bindings, namelist
 controls, and driver callback instrumentation are implemented. Both drivers also
 record coupler run phases, component exchange work, implementation identities,
 and local communicator membership. Callback context publication and worker
-snapshot/propagation APIs and opt-in GPTL observer hooks are implemented.
-Exporters and CPU/GPU activity backends remain under development.
+snapshot/propagation APIs, opt-in GPTL observer hooks, and startup clock
+calibration are implemented. Exporters and CPU/GPU activity backends remain under development.
 
 The initial implementation targets coupled MCT and MOAB runs using
 repository-built GPTL. Standalone tracing and support for unmodified preinstalled
@@ -20,9 +20,10 @@ actual GPU kernel and transfer intervals will be added by the vendor activity
 backends in a later stage. The build facts below describe the current source
 tree. A two-rank MOAB F2010-SCREAMv1 case built and ran successfully with Intel
 oneAPI 2025.2. Its initial callback capture contained five coupling steps and
-19 paired spans per rank, with no reported collector loss. The user also reports a successful coupled rebuild/run through checkpoint 2b
-(coupler phases, metadata, and worker context). GPTL detail requires a new
-coupled run; MCT coupled validation remains pending.
+19 paired spans per rank, with no reported collector loss. The user subsequently
+reported successful coupled rebuilds/runs through checkpoint 2b (coupler phases,
+metadata, and worker context) and checkpoint 3 (GPTL detail). Clock calibration requires a new coupled run; MCT coupled
+validation remains pending.
 
 ## Portable output
 
@@ -31,8 +32,8 @@ rank writes buffered records to its own shard. A manifest identifies the shards,
 run and driver instances, resource metadata, clock calibration, configuration,
 and capture completeness.
 
-Offline processing will merge the shards and generate `summary.json` without a
-viewer installation. An optional exporter will write Chrome Trace Event JSON
+Offline processing will merge new calibrated captures and generate
+`summary.json` without a viewer installation. An optional exporter will write Chrome Trace Event JSON
 for Perfetto or other compatible viewers on an analysis machine. E3SM execution
 will have no dependency on Perfetto. A future compact format can retain the same
 logical schema if JSON serialization or file size becomes limiting.
@@ -416,6 +417,122 @@ stops, and interrupted timer lifecycles. Collector, writer, and new C test
 sources also compile with `-Wall -Wextra -Werror`. Full coupled GPTL-detail
 coverage and overhead measurements remain pending.
 
+## Aligning clocks across MPI ranks
+
+Checkpoint 4a calibrates enabled captures against driver-communicator rank zero.
+This aligns host-monotonic clocks across ranks; it does not change or measure the
+simulation's model date/time. All ranks in that driver communicator participate,
+including ranks excluded from event capture by rank or node filters.
+
+Startup calibration is automatic with `trace_enable = .true.`. To repeat the
+measurement after component work finishes, set in `user_nl_cpl`:
+
+```fortran
+trace_clock_check_final = .true.
+```
+
+The final check defaults to false. With tracing disabled, neither calibration
+nor clock-communicator setup occurs. With tracing enabled and the final check
+false, all calibration communication and communicator cleanup occur at startup;
+there is no calibration communication at model finalization. When the final
+check is true, producers must be quiescent before the final exchanges, as they
+must already be before collector finalization. Rebuild the existing case with
+`./case.build` before testing this shared-timing change, then use `./case.submit`.
+
+### Calibration method and uncertainty
+
+The common MCT/MOAB driver wrapper duplicates its startup communicator to isolate
+calibration messages from model traffic. Rank zero measures five round trips per
+peer, in driver-rank order. Each peer reads the same `CLOCK_MONOTONIC` clock used
+for its trace records after receiving a request. Rank zero brackets that read
+with its send/receive timestamps. The estimate uses the midpoint of the reference
+interval; uncertainty is half the round-trip duration rounded up, plus both
+clocks' reported resolutions. This bound allows asymmetric communication and
+scheduling delays. The sample with the smallest uncertainty is retained, along
+with the number of successful samples. Reference rank zero has identity mapping:
+zero offset, zero mapping uncertainty, and one local sample.
+
+Each peer needs constant calibration storage. Startup work grows linearly with
+the number of driver ranks (five exchanges per peer). No model-loop barriers,
+GPU fences, or clock synchronization are introduced; the mapping is metadata.
+Large-rank-count overhead still needs measurement. MPI communication failure
+uses the existing fatal driver handler because peers cannot safely continue a
+broken exchange. Failed clock reads or measurement arithmetic complete the
+protocol and record failed calibration and `clock_errors`; the model continues
+and the manifest is incomplete. A requested final check with no recorded sample
+also makes the capture incomplete.
+
+The clock section in each final manifest adds:
+
+| Field | Meaning |
+| --- | --- |
+| `reference_world_rank`, `driver_size` | World rank of driver rank zero, and number of driver ranks |
+| `method` | `identity` for the reference; `root-roundtrip-midpoint` for peers |
+| `exchanges_per_peer` | Fixed bound of five requests/replies per peer |
+| `startup`, `final` | Calibration sample, or null if no measurement was recorded |
+| `cross_rank_calibrated` | Startup sample succeeded on this rank |
+| `final_check_requested`, `drift_checked` | Whether final exchanges were requested, and whether both endpoints succeeded |
+
+Each sample contains `status` (`ok` or `failed`), absolute `local_ns` and
+`reference_ns`, signed `offset_ns`, `uncertainty_ns`, `roundtrip_ns`, and
+successful `samples`. A failed sample has zero successful samples; its numeric
+values do not define an alignment. These are additive version-1 manifest fields.
+The unfinished startup manifest is created before calibration, so an interrupted
+capture can retain null samples and `cross_rank_calibrated: false`. Buffered
+records and final calibration metadata become available at successful output
+finalization.
+
+Local event timestamps remain integer nanoseconds relative to the rank's own
+`origin_ns`. The startup mapping for offline processing is:
+
+```text
+reference_absolute_ns = origin_ns + timestamp_ns + startup.offset_ns
+```
+
+The reference rank's manifest supplies the reference origin if the output needs
+a common relative zero. Its metadata remains available when it has no event
+shard. Calibration scope is one run and driver instance; separate driver
+communicators have separate reference domains and cannot be compared without
+another calibration between those domains.
+
+Uncertainty describes the calibration instant, not a guaranteed error bound for
+an entire long run. With no final check, drift is unmeasured. A successful final
+check supplies another offset and uncertainty: the change in offset measures
+endpoint drift relative to the reference clock. It does not establish linear
+drift or bound changes between measurements. Offline interpretation must retain
+these limits, especially for overlap shorter than clock uncertainty.
+
+The C APIs `trace_clock_now`, `trace_clock_resolution`, and
+`trace_clock_estimate` provide collector-independent clock reads and checked
+integer arithmetic. `trace_set_clock_calibration` stores one immutable startup
+sample and optional final sample while producers are quiescent. Repeated
+identical registration is accepted; conflicting identity or sample data is
+rejected. C/Fortran build probes check these APIs and the new configuration field
+against the selected timing library.
+
+The disabled driver fallback also accepts `trace_detail_limit` and
+`trace_clock_check_final` in generated namelists. This fixes a checkpoint 3 gap:
+preinstalled GPTL with tracing disabled must still accept the new settings;
+enabling capture with that library continues to require rebuilding shared GPTL.
+
+Clock arithmetic and metadata tests pass with Intel Classic 2021.6 and GNU,
+including asymmetric-delay bounds, integer limits, failed/missing measurements,
+unchanged event timestamps, and excluded ranks. All nine Intel shared-timing
+CTest suites and six GNU isolated suites pass; the latest driver and build-probe
+changes were rechecked with Intel. All nine GNU serial-MPI suites also pass.
+When `PIO_MPI_SERIAL_LIBRARY` is selected, the build automatically defines
+`E3SM_TRACE_SERIAL_MPI` for the trace provider and driver. The wrapper handles
+null and empty groups as local rank -1, size 0, and nonempty serial groups as
+local rank 0, size 1. This avoids group-query routines missing from the bundled
+serial MPI without changing the external library. Full MPI builds retain their
+group queries. Two-rank protocol checks are available in `test_driver.py` for an
+interactive node. Coupled
+calibration, cross-node accuracy, and large-rank-count overhead remain pending.
+
+The offline merge/export subtask follows this commit. It will target new
+calibrated captures; compatibility with earlier development captures and an
+`--allow-uncalibrated` option are not part of the requested scope.
+
 ## Using the collector interface
 
 Collector configuration can be supplied through the C or Fortran API.
@@ -426,8 +543,9 @@ The shared wrapper has synthetic test coverage and the initial MOAB callback
 capture has coupled validation. Coupler phases and implementation/membership
 metadata and worker context are implemented checkpoint 2b subtasks, with a
 user-reported successful coupled run. GPTL hooks are implemented checkpoint 3
-work; coupled timer-detail validation and broader layout/instance testing remain
-pending. Viewer export follows in checkpoint 4.
+work, also with a user-reported successful coupled run. Clock calibration is
+implemented checkpoint 4a work; coupled calibration and broader layout/instance
+testing remain pending. Viewer export follows in checkpoint 4b.
 `trace_config_default` provides these values:
 
 | Field | Default |
@@ -438,6 +556,7 @@ pending. Viewer export follows in checkpoint 4.
 | `buffer_bytes` | 67108864 bytes per process |
 | `max_threads` | 1; caller supplies the participating thread limit |
 | `detail_limit` | 0; driver/component spans only |
+| `clock_check_final` | 0; no final clock exchanges |
 | `output_dir` | `timing/trace`; caller can substitute the case timing directory |
 | `components`, `ranks`, `nodes` | `*` |
 
@@ -453,6 +572,7 @@ trace_capture_init = .false.
 trace_capture_final = .false.
 trace_buffer_bytes = 67108864
 trace_detail_limit = 0
+trace_clock_check_final = .false.
 trace_components = '*'
 trace_ranks = '*'
 trace_nodes = '*'
@@ -903,7 +1023,7 @@ distribution of namelist read errors, and startup with GPTL summaries disabled.
 Only rank zero has the input-file path, so a successful test establishes that
 non-root ranks received their configuration rather than reading it themselves.
 
-The final command should report `Ran 9 tests` and `OK` with no skipped tests.
+The final command should report `OK` with no skipped tests.
 CTest runs the same configuration tests with the multi-rank test skipped, plus
 the collector, driver wrapper, build detection, and both drivers' namelist-generation
 checks. Configuration tests create temporary input files and verify that reading
@@ -921,9 +1041,11 @@ python3 share/timing/trace/tests/test_driver.py \
   "$(command -v mpiexec)"
 ```
 
-This suite should report `Ran 9 tests` and `OK` without skipped tests. It also
+This suite should report `OK` without skipped tests. It also
 checks disjoint component rank sets and split driver communicators, preserving
-world rank separately from driver-local rank. It does not run the coupled model
+world rank separately from driver-local rank. Clock tests cover two-rank startup
+calibration, optional final measurements, a reordered communicator whose
+reference world rank is nonzero, and an excluded reference rank. It does not run the coupled model
 or validate a GPU backend. Synthetic output is held in temporary directories and
 removed by the tests; viewer export is not available yet.
 
