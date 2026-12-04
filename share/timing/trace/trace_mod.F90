@@ -22,11 +22,13 @@ module trace_mod
   type, bind(C), public :: trace_statistics
     integer(c_int64_t) :: records, dropped_records, context_errors, incomplete_spans
     integer(c_int64_t) :: thread_limit_hits, name_limit_hits, clock_errors, event_bytes, metadata_bytes
+    integer(c_int64_t) :: metadata_limit_hits
   end type
 
   public :: trace_config_default, trace_validate_config, trace_initialize, trace_finalize
   public :: trace_set_step, trace_is_enabled, trace_get_statistics
   public :: trace_register_name, trace_span_begin, trace_span_end, trace_set_string
+  public :: trace_register_component, trace_register_communicator
 
   interface
     subroutine trace_config_default(config) bind(C, name='trace_config_default')
@@ -69,6 +71,20 @@ module trace_mod
       character(kind=c_char), intent(in) :: name(*)
       integer(c_int), value :: length
       integer(c_int), intent(out) :: name_id
+      integer(c_int) :: status
+    end function
+
+    function trace_register_component(component_id, implementation_id, instance, communicator_id) &
+        result(status) bind(C, name='trace_register_component')
+      import c_int
+      integer(c_int), value :: component_id, implementation_id, instance, communicator_id
+      integer(c_int) :: status
+    end function
+
+    function trace_register_communicator(communicator_id, local_rank, size, nthreads) &
+        result(status) bind(C, name='trace_register_communicator')
+      import c_int
+      integer(c_int), value :: communicator_id, local_rank, size, nthreads
       integer(c_int) :: status
     end function
 

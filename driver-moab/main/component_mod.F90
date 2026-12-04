@@ -1,7 +1,8 @@
 module component_mod
   use, intrinsic :: iso_c_binding, only: c_int64_t
   use driver_trace_mod, only: driver_trace_register, driver_trace_begin, driver_trace_end, &
-       driver_trace_init, driver_trace_run, driver_trace_final, driver_trace_phase_begin
+       driver_trace_init, driver_trace_run, driver_trace_final, driver_trace_phase_begin, &
+       driver_trace_enabled, driver_trace_register_communicator
 
   !----------------------------------------------------------------------------
   ! share code & libs
@@ -99,6 +100,7 @@ contains
     logical :: flag
     integer :: ierr
     integer  :: eci       ! index
+    integer :: trace_group, trace_threads
     character(*), parameter :: subname = '(component_init_pre)'
     !---------------------------------------------------------------
 
@@ -108,6 +110,13 @@ contains
     call seq_comm_getinfo(GLOID, mpicom=mpicom_GLOID, iamroot=iamroot_GLOID, nthreads=nthreads_GLOID)
     call seq_comm_getinfo(CPLID, mpicom=mpicom_CPLID, iamroot=iamroot_CPLID, nthreads=nthreads_CPLID)
     iamin_CPLID = seq_comm_iamin(CPLID)
+
+    if (driver_trace_enabled()) then
+       call seq_comm_getinfo(GLOID, mpigrp=trace_group, nthreads=trace_threads)
+       call driver_trace_register_communicator(GLOID, trace_group, trace_threads)
+       call seq_comm_getinfo(CPLID, mpigrp=trace_group, nthreads=trace_threads)
+       call driver_trace_register_communicator(CPLID, trace_group, trace_threads)
+    endif
 
     ! Initialize component type variables
     do eci = 1,size(comp)
@@ -130,6 +139,15 @@ contains
        comp(eci)%name               =  seq_comm_name  (comp(eci)%compid)
        comp(eci)%ntype              =  ntype(1:3)
        call driver_trace_register(comp(eci)%trace, ntype, eci, comp(eci)%compid)
+
+       if (driver_trace_enabled()) then
+          call seq_comm_getinfo(comp(eci)%compid, mpigrp=trace_group, nthreads=trace_threads)
+          call driver_trace_register_communicator(comp(eci)%compid, trace_group, trace_threads)
+          call seq_comm_getinfo(comp(eci)%cplcompid, mpigrp=trace_group, nthreads=trace_threads)
+          call driver_trace_register_communicator(comp(eci)%cplcompid, trace_group, trace_threads)
+          call seq_comm_getinfo(comp(eci)%cplallcompid, mpigrp=trace_group, nthreads=trace_threads)
+          call driver_trace_register_communicator(comp(eci)%cplallcompid, trace_group, trace_threads)
+       endif
 
        select case(ntype)
        case ('atm','cpl','ocn','wav','glc','ice','rof','lnd','esp')

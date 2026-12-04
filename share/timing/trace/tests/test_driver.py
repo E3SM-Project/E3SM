@@ -13,13 +13,13 @@ LAUNCHER = sys.argv.pop(1) if len(sys.argv) > 1 else None
 
 
 class DriverTraceTests(unittest.TestCase):
-    def capture(self, settings="", backend=ENABLED, lid="test-run", instance=1, ranks=1, mode="normal"):
+    def capture(self, settings="", backend=ENABLED, lid="test-run", instance=1, ranks=1, mode="normal", metadata=""):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             path = root / "drv_in"
             output = root / "capture"
             path.write_text("&prof_inparm profile_disable=.true. /\n&trace_inparm\n"
-                            f"trace_output_dir='{output}'\ntrace_buffer_bytes=65536\n{settings}\n/\n")
+                            f"trace_output_dir='{output}'\ntrace_buffer_bytes=65536\n{settings}\n/\n{metadata}")
             if mode == 'output-file':
                 output.write_text('existing output path is a file')
             environment = dict(os.environ)
@@ -82,6 +82,7 @@ class DriverTraceTests(unittest.TestCase):
         self.assertTrue(manifest["complete"])
         self.assertEqual(manifest["run_id"], "LID_test-run")
         self.assertEqual(manifest["driver_instance"], 1)
+        self.assertEqual({c["implementation"] for c in manifest["components"]}, {"unknown"})
         starts = self.begins(manifest, shards)
         self.assertEqual(len(starts), 6)
         self.assertEqual({s["phase"] for s in starts}, {2})
@@ -142,6 +143,35 @@ class DriverTraceTests(unittest.TestCase):
         manifests, shards = self.success(settings="trace_enable=.true.\ntrace_ranks='1'")
         self.assertFalse(manifests[0]["selected"])
         self.assertEqual(shards, {})
+        self.assertEqual(len(manifests[0]["components"]), 3)
+        self.assertEqual(len(manifests[0]["communicators"]), 3)
+
+    def test_implementation_and_group_metadata(self):
+        manifests, _ = self.success(settings="trace_enable=.true.",
+                                    metadata="&trace_metadata trace_component_models(1)='eamxx', "
+                                    "trace_component_models(4)='docn' /\n")
+        manifest = manifests[0]
+        self.assertTrue(manifest["complete"])
+        self.assertEqual([(c["slot"], c["implementation"], c["component_instance"], c["communicator_id"])
+                          for c in manifest["components"]],
+                         [("atm", "eamxx", 1, 11), ("atm", "eamxx", 2, 12), ("ocn", "docn", 1, 13)])
+        self.assertEqual(manifest["communicators"], [
+            {"communicator_id": 11, "local_rank": 0, "size": 1, "nthreads": 1},
+            {"communicator_id": 12, "local_rank": 0, "size": 1, "nthreads": 1},
+            {"communicator_id": 13, "local_rank": 0, "size": 1, "nthreads": 2},
+        ])
+
+    def test_metadata_errors_only_when_enabled(self):
+        malformed = "&trace_metadata unexpected_field='bad' /\n"
+        manifests, _ = self.success(metadata=malformed)
+        self.assertEqual(manifests, [])
+        for kwargs in ({"metadata": malformed}, {"mode": "conflict"},
+                       {"metadata": "&trace_metadata trace_component_models(1)='" + "x"*256 + "' /\n"}):
+            with self.subTest(kwargs=kwargs):
+                result, _, _ = self.capture(settings="trace_enable=.true.", **kwargs)
+                self.assertNotIn("DRIVER_FINISHED", result.stdout)
+                message = "conflicting communicator metadata" if "mode" in kwargs else "trace_metadata read failed"
+                self.assertIn(message, result.stdout + result.stderr)
 
     def test_fallback_id_and_filename_encoding(self):
         manifests, _ = self.success(settings="trace_enable=.true.", lid=None)
@@ -175,13 +205,18 @@ class DriverTraceTests(unittest.TestCase):
 
     @unittest.skipUnless(LAUNCHER, "MPI launcher supplied for disjoint-rank tests")
     def test_disjoint_ranks(self):
-        manifests, shards = self.success(settings="trace_enable=.true.", ranks=2)
+        manifests, shards = self.success(settings="trace_enable=.true.", ranks=2,
+                                        metadata="&trace_metadata trace_component_models(1)='eamxx' /\n")
         self.assertEqual(len(manifests), 2)
         self.assertEqual({m["run_id"] for m in manifests}, {"LID_test-run"})
         for manifest in manifests:
             starts = self.begins(manifest, shards)
             component = "atm" if manifest["world_rank"] == 0 else "ocn"
             self.assertEqual({s["component_name"] for s in starts}, {component})
+            self.assertEqual(manifest["components"][0]["implementation"], "eamxx")
+            groups = {c["communicator_id"]: c for c in manifest["communicators"]}
+            self.assertEqual(groups[11]["local_rank"], 0 if manifest["world_rank"] == 0 else -1)
+            self.assertEqual(groups[13]["local_rank"], 0 if manifest["world_rank"] == 1 else -1)
         manifests, shards = self.success(settings="trace_enable=.true.", ranks=2, mode="split")
         self.assertEqual({m["driver_rank"] for m in manifests}, {0})
         self.assertEqual({m["driver_instance"] for m in manifests}, {1, 2})

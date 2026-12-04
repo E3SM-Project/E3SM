@@ -21,6 +21,7 @@ enum {
   TRACE_FILTER_LENGTH = 512,
   TRACE_CONTEXT_DEPTH = 128,
   TRACE_NAME_CAPACITY = 4096,
+  TRACE_METADATA_CAPACITY = 4096,
   TRACE_PHASE_INIT = 1,
   TRACE_PHASE_RUN = 2,
   TRACE_PHASE_FINAL = 3
@@ -57,6 +58,7 @@ typedef struct {
   int64_t clock_errors;
   int64_t event_bytes;
   int64_t metadata_bytes;
+  int64_t metadata_limit_hits;
 } trace_statistics;
 
 void trace_config_default(trace_config *config);
@@ -65,6 +67,13 @@ int trace_initialize(const trace_config *config, const trace_process *process);
 int trace_finalize(void);
 int trace_is_enabled(void);
 int trace_register_name(const char *name, int length, int *name_id);
+/* Register immutable metadata at quiescent driver startup. Names are interned
+ * first. local_rank=-1 records a nonmember; size=0 records an empty group.
+ * Repeated identical registration succeeds; conflicting identity is invalid. */
+int trace_register_component(int component_id, int implementation_id,
+                             int instance, int communicator_id);
+int trace_register_communicator(int communicator_id, int local_rank,
+                                int size, int nthreads);
 int trace_span_begin(int name_id, int component_id, int component_instance,
                      int communicator_id, int phase, int invocation,
                      int64_t *span_id);

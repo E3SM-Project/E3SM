@@ -8,9 +8,9 @@ intervals. Existing GPTL summaries will continue to report aggregate timing.
 
 The bounded collector, JSONL writer, C interface, Fortran bindings, namelist
 controls, and driver callback instrumentation are implemented. Both drivers also
-record coupler run phases and component exchange work. Component implementation
-and communicator membership metadata, worker-thread context, GPTL observer
-hooks, exporters, and CPU/GPU activity backends remain under development.
+record coupler run phases, component exchange work, implementation identities,
+and local communicator membership. Worker-thread context, GPTL observer hooks,
+exporters, and CPU/GPU activity backends remain under development.
 
 The initial implementation targets coupled MCT and MOAB runs using
 repository-built GPTL. Standalone tracing and support for unmodified preinstalled
@@ -20,7 +20,8 @@ backends in a later stage. The build facts below describe the current source
 tree. A two-rank MOAB F2010-SCREAMv1 case built and ran successfully with Intel
 oneAPI 2025.2. Its initial callback capture contained five coupling steps and
 19 paired spans per rank, with no reported collector loss. The additional
-coupler phases require a new coupled run; MCT coupled validation remains pending.
+coupler phases and metadata require a new coupled run; MCT coupled validation
+remains pending.
 
 ## Portable output
 
@@ -164,6 +165,8 @@ The snapshot/activity and GPTL observer interfaces below are future work.
 | `trace_initialize` | Accept validated configuration and process/run identity; establish bounded storage and capture state |
 | `trace_finalize` | Stop producers, drain available records, write completion status, and release collector resources |
 | `trace_register_name` | Intern a region or component type name and return a process-local ID |
+| `trace_register_component` | Associate a slot/instance with its implementation name and logical communicator |
+| `trace_register_communicator` | Record local membership, group size, and requested thread count for a logical communicator |
 | Automatic thread registration | Assign a collector-local thread ID and record available OS thread identity; OpenMP/placement metadata follows later |
 | `trace_set_step` | Update invocation-relative coupling step, model date/time, and window state |
 | `trace_span_begin` / `trace_span_end` | Record callback or phase intervals using a stable span token and parent context |
@@ -301,8 +304,8 @@ Both coupled drivers now generate `trace_inparm`, and repository-built
 `perf_mod` reads and distributes it during startup. Both drivers now initialize
 the collector and wrap component initialization, run, and finalization callbacks.
 The shared wrapper has synthetic test coverage and the initial MOAB callback
-capture has coupled validation. Coupler phase coverage is the first checkpoint
-2b subtask; its coupled validation, implementation/membership metadata, and
+capture has coupled validation. Coupler phases and implementation/membership
+metadata are implemented checkpoint 2b subtasks; their coupled validation and
 worker-thread context remain pending. Viewer export follows in a later checkpoint.
 `trace_config_default` provides these values:
 
@@ -412,8 +415,67 @@ driver's fatal error path.
 These are elapsed host callback spans. They can include CPU work, internal waits,
 and GPU launches. They do not measure scheduled CPU time or asynchronous GPU
 execution, and they do not assign worker-thread events to a component yet.
-Implementation names such as EAMxx and Omega will be added as explicit metadata;
-the slot name alone does not establish the implementation.
+Implementation identities come from case metadata, as described below; the slot
+name alone does not establish the implementation.
+
+### Implementation identity and membership
+
+When tracing is enabled, each driver's case generator appends a case-owned
+`trace_metadata` namelist to `drv_in`. Its `trace_component_models` array contains
+the exact `COMP_*` values in this order: ATM, LND, ROF, OCN, ICE, GLC, WAV, ESP,
+IAC, CPL. For example, an atmosphere implementation can be `eamxx`, while the
+slot remains `atm`. Stub and data implementation names are retained as configured.
+This metadata is generated automatically; it is not a new `user_nl_cpl` control.
+
+The driver root reads and broadcasts these names at enabled trace startup.
+Missing groups, missing array entries, and blank values become `unknown`, so
+older or hand-written inputs remain usable. Malformed enabled metadata is fatal;
+disabled tracing skips both generation and reading of the metadata group.
+
+Final per-rank manifests contain two additional arrays:
+
+| Array | Fields |
+| --- | --- |
+| `components` | `component_id`, `slot`, `implementation`, `component_instance`, `communicator_id` |
+| `communicators` | `communicator_id`, `local_rank`, `size`, `nthreads` |
+
+Component/name IDs remain process-local. Communicator IDs are logical driver IDs,
+scoped by run and driver instance. `local_rank` is zero-based, or -1 for a
+nonmember. `size` is the actual MPI group size; zero identifies an empty group.
+`nthreads` is the configured driver thread count, not observed CPU utilization.
+The driver registers its global and coupler groups plus the component, joined
+coupler/component, and all-instance exchange groups for each component slot.
+Queries use existing MPI groups and add no MPI collectives or communicator
+creation. Existing callback participation guards still determine actual spans.
+
+To reconstruct an ordered communicator membership list, group manifests by
+run ID, driver instance, and logical communicator ID, then pair each nonnegative
+`local_rank` with that manifest's `world_rank`. Missing manifests leave incomplete
+membership coverage. Deliberately excluded ranks retain both metadata arrays
+while allocating no event buffer and writing no JSONL shard. Older version-1
+captures without these optional arrays have unavailable membership/implementation
+metadata; readers must not infer it from slot names or raw MPI handles.
+
+Metadata registration is a quiescent startup operation. Identical repeated
+registrations are accepted; conflicting identities are rejected. Each rank has
+bounded tables of 4096 component instances, 4096 communicators, and 4096 interned
+names. `metadata_bytes` includes their allocated storage. Metadata table overflow
+continues model work, increments `metadata_limit_hits`, and marks capture
+incomplete; name table overflow continues to use `name_limit_hits`.
+
+After rebuilding and running the case, inspect the new metadata with:
+
+```bash
+jq '{world_rank, components, communicators, statistics}' /path/to/trace/*.manifest.json
+```
+
+This subtask passed all five shared-GPTL CTest suites with Intel Classic 2021.6,
+including tests for case-generated names, missing metadata, excluded ranks,
+nonmembers, repeated/conflicting registrations, and metadata capacity loss.
+The isolated collector also built with GNU and `-Wall -Wextra -Werror` and passed
+its collector and namelist suites. Two-rank metadata distribution and membership
+tests are available in `test_driver.py` when an MPI launcher is supplied; those
+tests and the coupled metadata capture still require interactive-node validation.
 
 ### Coupler phase spans
 

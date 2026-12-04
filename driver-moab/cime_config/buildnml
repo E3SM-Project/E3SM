@@ -23,6 +23,19 @@ from CIME.XML.grids import Grids
 
 logger = logging.getLogger(__name__)
 
+def _write_trace_metadata(case, namelist_file):
+    """Append case-owned implementation identities, separate from user controls."""
+    slots = ('ATM', 'LND', 'ROF', 'OCN', 'ICE', 'GLC', 'WAV', 'ESP', 'IAC', 'CPL')
+    values = []
+    for slot in slots:
+        model = case.get_value('COMP_' + slot) or 'unknown'
+        expect(isinstance(model, str) and len(model) < 256 and '\n' not in model and '\r' not in model,
+               'Invalid trace component implementation for ' + slot)
+        values.append("'" + model.replace("'", "''") + "'")
+    with open(namelist_file, 'a') as output:
+        output.write('\n&trace_metadata\n  trace_component_models = ' + ', '.join(values) + '\n/\n')
+
+
 def _set_trace_defaults(nmlgen):
     """Inherit the case timing directory while preserving explicit trace settings."""
     nmlgen.add_default('trace_output_dir',
@@ -244,6 +257,8 @@ def write_drv_in_file(case, nmlgen, confdir):
         os.remove(data_list_path)
     namelist_file = os.path.join(confdir, "drv_in")
     nmlgen.write_output_file(namelist_file, data_list_path )
+    if nmlgen.get_value('trace_enable').lower() in ('.true.', 'true', 't', '.t.'):
+        _write_trace_metadata(case, namelist_file)
 
 ###############################################################################
 def write_seq_maps_file(case, nmlgen, confdir):
