@@ -15,6 +15,7 @@
 
 static trace_collector collector;
 static pthread_mutex_t registration_lock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_mutex_t context_lock = PTHREAD_MUTEX_INITIALIZER;
 static atomic_int enabled;
 static int initialized;
 static uint64_t generation;
@@ -243,6 +244,7 @@ int trace_initialize(const trace_config *config, const trace_process *process)
   collector.generation = ++generation;
   atomic_init(&collector.next_span, 1);
   atomic_init(&collector.step, 0);
+  atomic_init(&collector.phase, TRACE_PHASE_INIT);
   atomic_init(&collector.model_date, 0);
   atomic_init(&collector.model_seconds, 0);
   atomic_init(&collector.thread_limit_hits, 0);
@@ -461,11 +463,110 @@ static void assign_parent(trace_thread *thread, int depth, trace_record *record)
       return;
     }
     record->flags |= ancestor->selected ? TRACE_UNAVAILABLE_ANCESTRY : TRACE_FILTERED_ANCESTRY;
+    if (ancestor->uses_context) {
+      record->parent = ancestor->begin.parent;
+      record->flags |= ancestor->begin.flags & (TRACE_FILTERED_ANCESTRY | TRACE_UNAVAILABLE_ANCESTRY);
+      return;
+    }
   }
 }
 
-int trace_span_begin(int name_id, int component_id, int component_instance,
-                     int communicator_id, int phase, int invocation, int64_t *span_id)
+static void snapshot_frame(trace_thread *thread, int index, trace_context *context)
+{
+  trace_frame *frame = &thread->stack[index];
+  trace_record record = frame->begin;
+  if (!frame->recorded && !frame->uses_context)
+    assign_parent(thread, index, &record);
+  memset(context, 0, sizeof(*context));
+  context->generation = (int64_t)collector.generation;
+  context->parent_id = frame->recorded ? record.span : record.parent;
+  context->flags = record.flags & ~(TRACE_CLIPPED_START | TRACE_CLIPPED_END);
+  if (!frame->recorded)
+    context->flags |= frame->selected ? TRACE_UNAVAILABLE_ANCESTRY : TRACE_FILTERED_ANCESTRY;
+  context->component_id = record.component;
+  context->component_instance = record.instance;
+  context->communicator_id = record.communicator;
+  context->phase = record.phase;
+  context->invocation = record.invocation;
+  context->step = record.step;
+  context->model_date = record.model_date;
+  context->model_seconds = record.model_seconds;
+}
+
+static void publish_callback(trace_thread *thread, int index)
+{
+  trace_context context;
+  snapshot_frame(thread, index, &context);
+  pthread_mutex_lock(&context_lock);
+  ++thread->callback_depth;
+  ++collector.active_callbacks;
+  thread->callback_context = context;
+  if (collector.active_callbacks == 1)
+    collector.current_callback = context;
+  pthread_mutex_unlock(&context_lock);
+}
+
+static void remove_callback(trace_thread *thread)
+{
+  trace_context remaining = {0};
+  int index;
+  for (index = thread->depth - 1; index >= 0; --index)
+    if (thread->stack[index].callback) {
+      snapshot_frame(thread, index, &remaining);
+      break;
+    }
+  pthread_mutex_lock(&context_lock);
+  --thread->callback_depth;
+  --collector.active_callbacks;
+  thread->callback_context = remaining;
+  if (collector.active_callbacks == 1) {
+    /* Usually callbacks are serial. Scan only when concurrent/nested scopes
+     * collapse back to one. Registration does not modify these fields. */
+    for (index = 0; index < collector.config.max_threads; ++index)
+      if (collector.threads[index].callback_depth) {
+        collector.current_callback = collector.threads[index].callback_context;
+        break;
+      }
+  }
+  pthread_mutex_unlock(&context_lock);
+}
+
+int trace_context_snapshot(trace_context *context)
+{
+  if (!context)
+    return TRACE_INVALID;
+  memset(context, 0, sizeof(*context));
+  if (!trace_is_enabled() || !collector.selected)
+    return TRACE_SUCCESS;
+  if (local_generation == collector.generation && local_thread && local_thread->depth) {
+    snapshot_frame(local_thread, local_thread->depth - 1, context);
+  } else {
+    pthread_mutex_lock(&context_lock);
+    if (collector.active_callbacks == 1) {
+      *context = collector.current_callback;
+      context->flags |= TRACE_CONTEXT_INHERITED;
+    } else {
+      context->generation = (int64_t)collector.generation;
+      context->flags = TRACE_CONTEXT_UNKNOWN;
+      if (collector.active_callbacks > 1) context->flags |= TRACE_CONTEXT_AMBIGUOUS;
+      context->phase = atomic_load(&collector.phase);
+    }
+    pthread_mutex_unlock(&context_lock);
+  }
+  /* A queued job's nested timers retain its launch attribution. A fresh
+   * snapshot from a driver callback uses the current coupling clock. */
+  if (!(local_generation == collector.generation && local_thread && local_thread->depth &&
+        local_thread->stack[local_thread->depth - 1].uses_context)) {
+    context->step = atomic_load(&collector.step);
+    context->model_date = atomic_load(&collector.model_date);
+    context->model_seconds = atomic_load(&collector.model_seconds);
+  }
+  return TRACE_SUCCESS;
+}
+
+static int span_begin(int name_id, int component_id, int component_instance,
+                      int communicator_id, int phase, int invocation,
+                      const trace_context *context, int callback, int64_t *span_id)
 {
   trace_thread *thread;
   trace_frame *frame;
@@ -481,6 +582,7 @@ int trace_span_begin(int name_id, int component_id, int component_instance,
       component_id > collector.name_count || component_instance < 0 || communicator_id < 0 ||
       phase < TRACE_PHASE_INIT || phase > TRACE_PHASE_FINAL || invocation < 0)
     return TRACE_INVALID;
+  if (callback && (component_id == 0 || component_instance == 0)) return TRACE_INVALID;
   thread = get_thread();
   if (!thread)
     return TRACE_LIMIT;
@@ -507,7 +609,18 @@ int trace_span_begin(int name_id, int component_id, int component_instance,
   frame->begin.model_date = atomic_load(&collector.model_date);
   frame->begin.model_seconds = atomic_load(&collector.model_seconds);
   frame->begin.kind = TRACE_BEGIN;
-  if (component_id) {
+  frame->callback = callback;
+  frame->uses_context = context != NULL;
+  if (context) {
+    frame->begin.parent = context->parent_id;
+    frame->begin.step = context->step;
+    frame->begin.model_date = context->model_date;
+    frame->begin.model_seconds = context->model_seconds;
+    frame->begin.flags = context->flags;
+  }
+  if (context && (context->flags & TRACE_CONTEXT_UNKNOWN)) {
+    frame->selected = filter_matches(collector.config.components, "unknown");
+  } else if (component_id) {
     snprintf(component, sizeof(component), "%s:%d", collector.names[component_id - 1], component_instance);
     frame->selected = filter_matches(collector.config.components, component) ||
                       filter_matches(collector.config.components, collector.names[component_id - 1]);
@@ -516,13 +629,59 @@ int trace_span_begin(int name_id, int component_id, int component_instance,
   }
   frame->overlapped = frame->selected && capture_active(phase, frame->begin.step);
   if (frame->overlapped) {
-    assign_parent(thread, thread->depth, &frame->begin);
+    if (!context) assign_parent(thread, thread->depth, &frame->begin);
     status = append_record(thread, &frame->begin);
     frame->recorded = status == TRACE_SUCCESS;
   }
   ++thread->depth;
+  if (callback) publish_callback(thread, thread->depth - 1);
   *span_id = frame->begin.span;
   return status;
+}
+
+int trace_span_begin(int name_id, int component_id, int instance,
+                     int communicator_id, int phase, int invocation, int64_t *span_id)
+{
+  return span_begin(name_id, component_id, instance, communicator_id, phase, invocation, NULL, 0, span_id);
+}
+
+int trace_callback_begin(int name_id, int component_id, int instance,
+                         int communicator_id, int phase, int invocation, int64_t *span_id)
+{
+  return span_begin(name_id, component_id, instance, communicator_id, phase, invocation, NULL, 1, span_id);
+}
+
+int trace_span_begin_context(int name_id, const trace_context *context, int64_t *span_id)
+{
+  trace_context inherited;
+  if (!span_id) return TRACE_INVALID;
+  *span_id = 0;
+  if (!trace_is_enabled() || !collector.selected) return TRACE_SUCCESS;
+  if (!context) {
+    trace_context_snapshot(&inherited);
+  } else {
+    inherited = *context;
+    inherited.flags |= TRACE_CONTEXT_EXPLICIT;
+  }
+  if (inherited.generation != (int64_t)collector.generation || inherited.parent_id < 0 ||
+      inherited.step < 0 || inherited.model_date < 0 || inherited.model_seconds < 0 ||
+      inherited.model_seconds >= 86400 ||
+      inherited.component_id < 0 || inherited.component_id > collector.name_count ||
+      inherited.component_instance < 0 || inherited.communicator_id < 0 || inherited.invocation < 0 ||
+      inherited.phase < TRACE_PHASE_INIT || inherited.phase > TRACE_PHASE_FINAL ||
+      ((inherited.flags & TRACE_CONTEXT_UNKNOWN) &&
+       (inherited.component_id != 0 || inherited.component_instance != 0 || inherited.communicator_id != 0)) ||
+      (inherited.flags & ~(TRACE_FILTERED_ANCESTRY | TRACE_UNAVAILABLE_ANCESTRY |
+                           TRACE_CONTEXT_UNKNOWN | TRACE_CONTEXT_AMBIGUOUS |
+                           TRACE_CONTEXT_INHERITED | TRACE_CONTEXT_EXPLICIT)) ||
+      ((inherited.flags & TRACE_CONTEXT_AMBIGUOUS) && !(inherited.flags & TRACE_CONTEXT_UNKNOWN))) {
+    trace_thread *thread = get_thread();
+    if (thread) ++thread->statistics.context_errors;
+    return TRACE_INVALID;
+  }
+  return span_begin(name_id, inherited.component_id, inherited.component_instance,
+                    inherited.communicator_id, inherited.phase, inherited.invocation,
+                    &inherited, 0, span_id);
 }
 
 int trace_span_end(int64_t span_id)
@@ -542,6 +701,7 @@ int trace_span_end(int64_t span_id)
     return TRACE_STATE;
   }
   frame = &thread->stack[--thread->depth];
+  if (frame->callback) remove_callback(thread);
   if (trace_clock_now(&timestamp) != TRACE_SUCCESS) {
     atomic_fetch_add(&collector.clock_errors, 1);
     return TRACE_CLOCK;
@@ -574,6 +734,7 @@ int trace_set_step(int64_t step, int model_date, int model_seconds)
   atomic_store(&collector.model_date, model_date);
   atomic_store(&collector.model_seconds, model_seconds);
   atomic_store(&collector.step, step);
+  if (step > 0) atomic_store(&collector.phase, TRACE_PHASE_RUN);
   if (collector.selected && (capture_active(TRACE_PHASE_RUN, previous) || capture_active(TRACE_PHASE_RUN, step))) {
     thread = get_thread();
     if (!thread)
@@ -600,14 +761,32 @@ int trace_set_step(int64_t step, int model_date, int model_seconds)
           continue;
         frame->overlapped = 1;
         frame->begin.flags |= TRACE_CLIPPED_START;
-        assign_parent(thread, frame_index, &frame->begin);
+        if (!frame->uses_context) assign_parent(thread, frame_index, &frame->begin);
         frame->recorded = append_record(thread, &frame->begin) == TRACE_SUCCESS;
         if (!frame->recorded)
           status = TRACE_LIMIT;
       }
+      /* Refresh published parent availability when a window admits a callback.
+       * Step updates are quiescent, so no producer can be mutating its stack. */
+      pthread_mutex_lock(&context_lock);
+      for (frame_index = thread->depth - 1; frame_index >= 0; --frame_index)
+        if (thread->stack[frame_index].callback) {
+          snapshot_frame(thread, frame_index, &thread->callback_context);
+          if (collector.active_callbacks == 1) collector.current_callback = thread->callback_context;
+          break;
+        }
+      pthread_mutex_unlock(&context_lock);
     }
   }
   return status;
+}
+
+int trace_set_phase(int phase)
+{
+  if (!trace_is_enabled()) return TRACE_SUCCESS;
+  if (phase < TRACE_PHASE_INIT || phase > TRACE_PHASE_FINAL) return TRACE_INVALID;
+  atomic_store(&collector.phase, phase);
+  return TRACE_SUCCESS;
 }
 
 static void collect_statistics(trace_statistics *statistics)

@@ -230,11 +230,17 @@ contains
 
   subroutine driver_trace_set_phase(phase)
     integer, intent(in) :: phase
+#ifdef E3SM_HAVE_COMPONENT_TRACE
+    integer :: status
+#endif
     if (.not. active) return
     if (phase < driver_trace_init .or. phase > driver_trace_final) then
       call shr_sys_abort('driver trace: invalid lifecycle phase')
     endif
     current_phase = phase
+#ifdef E3SM_HAVE_COMPONENT_TRACE
+    status = trace_set_phase(int(phase,c_int))
+#endif
   end subroutine
 
   subroutine driver_trace_phase_begin(name, communicator, token)
@@ -290,7 +296,7 @@ contains
       call shr_sys_abort('driver trace: invalid capture phase')
     end select
     if (component%component == 0 .or. component%regions(region) == 0) return
-    status = trace_span_begin(component%regions(region), component%component, component%instance, &
+    status = trace_callback_begin(component%regions(region), component%component, component%instance, &
          component%communicator, int(phase,c_int), component%invocation, token)
     ! The collector records loss and context/clock errors. Event failures must
     ! not interrupt model work; final statistics report incomplete capture.

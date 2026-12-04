@@ -231,6 +231,11 @@ class CollectorTests(unittest.TestCase):
         self.assertEqual(manifest["world_rank"], 3)
         self.assertEqual(manifest["driver_rank"], 1)
         self.assertIn("elm region", [record["value"] for record in records if record["kind"] == "name"])
+        starts = [record for record in records if record["kind"] == "span_begin"]
+        self.assertEqual(len(starts), 3)
+        self.assertEqual(starts[1]["parent_id"], starts[0]["span_id"])
+        self.assertTrue(starts[1]["flags"] & 128)
+        self.assertEqual(starts[2]["parent_id"], starts[0]["span_id"])
 
 
 if __name__ == "__main__":

@@ -22,6 +22,10 @@ enum {
   TRACE_CONTEXT_DEPTH = 128,
   TRACE_NAME_CAPACITY = 4096,
   TRACE_METADATA_CAPACITY = 4096,
+  TRACE_CONTEXT_UNKNOWN = 16,
+  TRACE_CONTEXT_AMBIGUOUS = 32,
+  TRACE_CONTEXT_INHERITED = 64,
+  TRACE_CONTEXT_EXPLICIT = 128,
   TRACE_PHASE_INIT = 1,
   TRACE_PHASE_RUN = 2,
   TRACE_PHASE_FINAL = 3
@@ -47,6 +51,20 @@ typedef struct {
   int driver_instance;
   char run_id[TRACE_NAME_LENGTH];
 } trace_process;
+
+typedef struct {
+  int64_t generation;
+  int64_t parent_id;
+  int64_t step;
+  int component_id;
+  int component_instance;
+  int communicator_id;
+  int phase;
+  int invocation;
+  int model_date;
+  int model_seconds;
+  int flags;
+} trace_context;
 
 typedef struct {
   int64_t records;
@@ -78,7 +96,20 @@ int trace_span_begin(int name_id, int component_id, int component_instance,
                      int communicator_id, int phase, int invocation,
                      int64_t *span_id);
 int trace_span_end(int64_t span_id);
+/* Callback scopes publish component context for other threads. End them with
+ * trace_span_end on their originating thread, just like ordinary spans. */
+int trace_callback_begin(int name_id, int component_id, int component_instance,
+                         int communicator_id, int phase, int invocation,
+                         int64_t *span_id);
+/* Snapshot local nesting first, otherwise exactly one active callback.
+ * No active callback or multiple callbacks produces an explicitly unknown
+ * context. Snapshots are process-local and invalid after reinitialization. */
+int trace_context_snapshot(trace_context *context);
+/* NULL context selects automatic inheritance. A supplied snapshot preserves
+ * launch identity even after callback completion. Neither API creates workers. */
+int trace_span_begin_context(int name_id, const trace_context *context, int64_t *span_id);
 int trace_set_step(int64_t step, int model_date, int model_seconds);
+int trace_set_phase(int phase);
 int trace_get_statistics(trace_statistics *statistics);
 const char *trace_status_string(int status);
 

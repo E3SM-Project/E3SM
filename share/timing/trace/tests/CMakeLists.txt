@@ -20,6 +20,12 @@ target_include_directories(trace_collector_test PRIVATE ..)
 add_executable(trace_fortran_test fortran_test.F90)
 target_link_libraries(trace_fortran_test PRIVATE ${trace_test_target})
 target_include_directories(trace_fortran_test PRIVATE ${CMAKE_BINARY_DIR})
+add_executable(trace_context_test context_test.c)
+target_link_libraries(trace_context_test PRIVATE ${trace_test_target})
+target_include_directories(trace_context_test PRIVATE ..)
+add_test(NAME trace_context
+  COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_context.py
+          $<TARGET_FILE:trace_context_test>)
 
 add_test(NAME trace_collector
   COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_collector.py
@@ -55,7 +61,7 @@ if(NOT CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
     if(backend STREQUAL "enabled")
       target_compile_definitions(trace_driver_${backend} PRIVATE E3SM_HAVE_COMPONENT_TRACE)
     endif()
-    add_executable(trace_driver_test_${backend} driver_test.F90)
+    add_executable(trace_driver_test_${backend} driver_test.F90 driver_context_test.c)
     target_include_directories(trace_driver_test_${backend} PRIVATE "${CMAKE_BINARY_DIR}")
     target_link_libraries(trace_driver_test_${backend} PRIVATE trace_driver_${backend})
   endforeach()

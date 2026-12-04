@@ -5,6 +5,8 @@ module trace_mod
 
   integer(c_int), parameter, public :: trace_success = 0, trace_limit = 1
   integer(c_int), parameter, public :: trace_phase_init = 1, trace_phase_run = 2, trace_phase_final = 3
+  integer(c_int), parameter, public :: trace_context_unknown=16, trace_context_ambiguous=32
+  integer(c_int), parameter, public :: trace_context_inherited=64, trace_context_explicit=128
   integer, parameter, public :: trace_name_length = 256, trace_path_length = 1024, trace_filter_length = 512
 
   type, bind(C), public :: trace_config
@@ -25,10 +27,17 @@ module trace_mod
     integer(c_int64_t) :: metadata_limit_hits
   end type
 
+  type, bind(C), public :: trace_context
+    integer(c_int64_t) :: generation, parent_id, step
+    integer(c_int) :: component_id, component_instance, communicator_id, phase, invocation
+    integer(c_int) :: model_date, model_seconds, flags
+  end type
+
   public :: trace_config_default, trace_validate_config, trace_initialize, trace_finalize
   public :: trace_set_step, trace_is_enabled, trace_get_statistics
   public :: trace_register_name, trace_span_begin, trace_span_end, trace_set_string
   public :: trace_register_component, trace_register_communicator
+  public :: trace_callback_begin, trace_context_snapshot, trace_span_begin_context, trace_set_phase
 
   interface
     subroutine trace_config_default(config) bind(C, name='trace_config_default')
@@ -63,6 +72,35 @@ module trace_mod
       import c_int, c_int64_t
       integer(c_int64_t), value :: step
       integer(c_int), value :: model_date, model_seconds
+      integer(c_int) :: status
+    end function
+
+    function trace_set_phase(phase) result(status) bind(C, name='trace_set_phase')
+      import c_int
+      integer(c_int), value :: phase
+      integer(c_int) :: status
+    end function
+
+    function trace_context_snapshot(context) result(status) bind(C, name='trace_context_snapshot')
+      import c_int, trace_context
+      type(trace_context), intent(out) :: context
+      integer(c_int) :: status
+    end function
+
+    function trace_span_begin_context_c(name_id, context, span_id) &
+        result(status) bind(C, name='trace_span_begin_context')
+      import c_int, c_int64_t, c_ptr
+      integer(c_int), value :: name_id
+      type(c_ptr), value :: context
+      integer(c_int64_t), intent(out) :: span_id
+      integer(c_int) :: status
+    end function
+
+    function trace_callback_begin(name_id, component_id, instance, communicator_id, phase, invocation, span_id) &
+        result(status) bind(C, name='trace_callback_begin')
+      import c_int, c_int64_t
+      integer(c_int), value :: name_id, component_id, instance, communicator_id, phase, invocation
+      integer(c_int64_t), intent(out) :: span_id
       integer(c_int) :: status
     end function
 
@@ -110,6 +148,17 @@ module trace_mod
   end interface
 
 contains
+
+  function trace_span_begin_context(name_id, span_id, context) result(status)
+    integer(c_int), intent(in) :: name_id
+    integer(c_int64_t), intent(out) :: span_id
+    type(trace_context), target, optional, intent(in) :: context
+    integer(c_int) :: status
+    type(c_ptr) :: pointer
+    pointer = c_null_ptr
+    if (present(context)) pointer = c_loc(context)
+    status = trace_span_begin_context_c(name_id, pointer, span_id)
+  end function
 
   function trace_register_name(name, name_id) result(status)
     character(len=*), intent(in) :: name

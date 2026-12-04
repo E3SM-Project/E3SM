@@ -117,6 +117,13 @@ class DriverTraceTests(unittest.TestCase):
             self.assertEqual(mapping["parent_id"], exchange["span_id"])
             self.assertEqual(mapping["communicator_id"], 8)
 
+    def test_callback_context_publication(self):
+        manifests, shards = self.success(mode="context", settings="trace_enable=.true.")
+        self.assertTrue(manifests[0]["complete"])
+        self.assertTrue(self.begins(manifests[0], shards))
+        manifests, _ = self.success(mode="context")
+        self.assertEqual(manifests, [])
+
     def test_coupler_filter_and_disabled_path(self):
         manifests, shards = self.success(mode="phases", settings="trace_enable=.true.\n"
                                         "trace_components='atm'")
