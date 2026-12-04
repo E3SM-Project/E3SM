@@ -7319,6 +7319,57 @@
 </ul>
 </li>
 </ul>
+<h2 id="rayleigh_friction">rayleigh_friction</h2>
+<ul>
+<li>rayleigh_friction::rayleigh_friction_vertical_level:<ul>
+<li>description: Vertical level (1-based, 1=model top) at which the Rayleigh friction profile is centered</li>
+<li>type: integer</li>
+</ul>
+</li>
+<li>rayleigh_friction::rayleigh_friction_range:<ul>
+<li>description: Width of the Rayleigh friction profile in levels. If 0, set to (rayleigh_friction_vertical_level-1)/2</li>
+<li>type: real</li>
+</ul>
+</li>
+<li>rayleigh_friction::rayleigh_friction_decay_time:<ul>
+<li>description: Approximate Rayleigh friction decay time at model top [days]. If 0, no Rayleigh friction is applied</li>
+<li>type: real</li>
+</ul>
+</li>
+<li>rayleigh_friction::number_of_subcycles:<ul>
+<li>description: how many times to subcycle this atm process</li>
+<li>type: <strong>MISSING</strong></li>
+<li>constraints: gt 0</li>
+</ul>
+</li>
+<li>rayleigh_friction::enable_precondition_checks:<ul>
+<li>description: <strong>MISSING</strong></li>
+<li>type: logical</li>
+</ul>
+</li>
+<li>rayleigh_friction::enable_postcondition_checks:<ul>
+<li>description: <strong>MISSING</strong></li>
+<li>type: logical</li>
+</ul>
+</li>
+<li>rayleigh_friction::repair_log_level:<ul>
+<li>description: <strong>MISSING</strong></li>
+<li>type: string</li>
+<li>valid values: trace,debug,info,warn</li>
+</ul>
+</li>
+<li>rayleigh_friction::internal_diagnostics_level:<ul>
+<li>description: Whether to print hashes of the atm proc fields: 0=no, 1=yes (lump fields), 2=yes (individual fields)</li>
+<li>type: integer</li>
+<li>valid values: 0,1,2</li>
+</ul>
+</li>
+<li>rayleigh_friction::compute_tendencies:<ul>
+<li>description: list of computed fields/groups for which this process will back out tendencies</li>
+<li>type: array(string)</li>
+</ul>
+</li>
+</ul>
 <h2 id="physics">physics</h2>
 <ul>
 <li>physics::atm_procs_list:<ul>
