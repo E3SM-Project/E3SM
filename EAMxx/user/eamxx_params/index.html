@@ -6439,6 +6439,21 @@
 <li>type: logical</li>
 </ul>
 </li>
+<li>mam4_wetscav::disable_convective_transport:<ul>
+<li>description: Flag to turn off convective transport in convproc (activation and in-cloud wet removal are still applied)</li>
+<li>type: logical</li>
+</ul>
+</li>
+<li>mam4_wetscav::disable_convective_incloud_wetdep:<ul>
+<li>description: Flag to turn off in-updraft (in-cloud) wet removal of aerosols in convproc</li>
+<li>type: logical</li>
+</ul>
+</li>
+<li>mam4_wetscav::disable_convective_belowcloud_scav:<ul>
+<li>description: Flag to turn off aerosol scavenging by convective rain and the corresponding resuspension in wetdep</li>
+<li>type: logical</li>
+</ul>
+</li>
 <li>mam4_wetscav::create_fields_interval_checks:<ul>
 <li>description: Create field interval checks for all fields that are computed and requested in mam4xx.</li>
 <li>type: logical</li>
