@@ -2356,6 +2356,17 @@
       <ul class="md-nav__list">
         
           <li class="md-nav__item">
+  <a href="#math-functions" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Math functions
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#where-this-departs-from-xarray" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -4992,6 +5003,17 @@
       <ul class="md-nav__list">
         
           <li class="md-nav__item">
+  <a href="#math-functions" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Math functions
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#where-this-departs-from-xarray" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -5237,9 +5259,12 @@ doubt, parenthesize. (That example only illustrates grouping: <code>qc+(qv*p_mid
 adds a mixing ratio to a pressure, and is rejected at run time for incompatible
 units, while <code>(qc+qv)*p_mid</code> is fine.)</p>
 <h2 id="functions">Functions</h2>
-<p>Functions are written as methods on the field they act on, <code>X.f(..)</code>, and are
-named after their <a href="https://docs.xarray.dev">xarray</a> counterparts wherever there
-is an honest analogue.</p>
+<p>Most functions are written as methods on the field they act on, <code>X.f(..)</code>, and
+are named after their <a href="https://docs.xarray.dev">xarray</a> counterparts wherever
+there is an honest analogue. Elementwise math is written as plain functions,
+<code>f(X)</code>, as in numpy; see <a href="#math-functions">Math functions</a>. Each function has
+one spelling only: <code>X.log()</code> and <code>mean(X, 'lev')</code> are rejected, with a message
+saying how to write them.</p>
 <table>
 <thead>
 <tr>
@@ -5496,6 +5521,62 @@ is an honest analogue.</p>
 <span class="w">  </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">rel_liqtop := eff_radius_qc.sum('lev', weights=liqtop)</span>
 <span class="w">  </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">rei_icetop := eff_radius_qi.sum('lev', weights=icetop)</span>
 </code></pre></div>
+<h3 id="math-functions">Math functions</h3>
+<table>
+<thead>
+<tr>
+<th>Expression</th>
+<th>Meaning</th>
+<th>Output units</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>log(X)</code></td>
+<td>natural logarithm</td>
+<td>none</td>
+</tr>
+<tr>
+<td><code>exp(X)</code></td>
+<td>exponential</td>
+<td>none</td>
+</tr>
+<tr>
+<td><code>sqrt(X)</code></td>
+<td>square root</td>
+<td><code>sqrt(u)</code></td>
+</tr>
+<tr>
+<td><code>abs(X)</code></td>
+<td>absolute value</td>
+<td><code>u</code></td>
+</tr>
+</tbody>
+</table>
+<div class="highlight"><pre><span></span><code><span class="nt">field_names</span><span class="p">:</span>
+<span class="w">  </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">log_qv   := log(qv, invalid='mask')</span>
+<span class="w">  </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">log_T    := log(T_mid, units='ignore')</span>
+</code></pre></div>
+<p>Two keywords control what happens where the math does not:</p>
+<ul>
+<li><strong><code>invalid='nan'</code> or <code>'mask'</code></strong> (<code>log</code>, <code>sqrt</code>): what an entry outside the
+  function's domain becomes. That is <code>X&lt;=0</code> for <code>log</code>, and <code>X&lt;0</code> for <code>sqrt</code>.</li>
+<li><code>'nan'</code>, the default, computes it anyway, giving NaN (or <code>-inf</code> for
+    <code>log(0)</code>). Use it when you do not expect any: with floating point exceptions
+    enabled, the run stops right there, which is the point.</li>
+<li><code>'mask'</code> leaves it out: the entry is missing (the fill value) in the output,
+    as <code>where(..)</code> would make it.</li>
+<li><strong><code>units='check'</code> or <code>'ignore'</code></strong> (<code>log</code>, <code>exp</code>): with <code>'check'</code>, the default,
+  <code>X</code> must be dimensionless and unscaled (<code>kg/kg</code> is fine, <code>g/kg</code> and <code>K</code> are not). <code>'ignore'</code> skips
+  the check, and the output is unitless: <code>log(T_mid, units='ignore')</code> is the
+  log of the number in kelvin.</li>
+</ul>
+<p>Notes:</p>
+<ul>
+<li>Entries that are already missing in <code>X</code> stay missing, and are not computed.</li>
+<li>There is no <code>pow</code> (or <code>**</code>) yet. A square is <code>X*X</code>, and <code>sqrt(X)</code> is the
+  square root.</li>
+</ul>
 <p>Named quantities are not operations, and stay plain names in an expression:
 <code>LiqWaterPath</code>, <code>RelativeHumidity</code>, <code>z_mid</code>, <code>dz</code>, <code>precip_liq_surf_mass_flux</code>,
 and so on.</p>
@@ -5580,8 +5661,9 @@ fails fast rather than at the moment a user first writes it.</p>
 <ul>
 <li><code>dexpr::validate_registry</code>, called where the registry is built, proves the
   example parses, matches the spec that declared it (arity, keyword names,
-  required keywords), and really calls that function. Declare <code>mean</code> as taking
-  no positional arguments while writing <code>T_mid.mean('lev')</code> and this catches it.</li>
+  required keywords, and whether it is written <code>X.f(..)</code> or <code>f(..)</code>), and really
+  calls that function. Declare <code>mean</code> as taking no positional arguments while
+  writing <code>T_mid.mean('lev')</code> and this catches it.</li>
 <li>The <code>dexpr_every_registered_function_is_buildable</code> case in
   <code>src/share/io/tests/create_diag.cpp</code> runs every example through
   <code>create_diagnostic</code>, so a function registered without a translator case is
