@@ -1,5 +1,7 @@
 #include "share/io/eamxx_dexpr_diags.hpp"
 
+#include "share/physics/physics_constants.hpp"
+
 #include <dexpr/ast.hpp>
 #include <dexpr/lexer.hpp>
 #include <dexpr/parser.hpp>
@@ -184,9 +186,29 @@ bool is_integer (const ast::Expression& e) {
   return as<ast::IntegerLiteral>(n)!=nullptr;
 }
 
-// pow(X,p) and X**p. The exponent is a number ('-0.5') or a fraction of two
-// integers ('1/3'), which FieldPow takes exactly. The fraction is the only
-// division allowed: 'X**(1/3)' works, while X**1/3 is (X**1)/3, as usual.
+// Whether e only has numbers and named physical constants (Rair, P0, ...), and + - * /
+// between them: it is a constant, whose value is known without any data
+bool is_constant_expr (const ast::Expression& e)
+{
+  if (is_number(e)) {
+    return true;
+  }
+  if (const auto* id = as<ast::Identifier>(e)) {
+    return physics::parse_constant<Real>(id->value).has_value();
+  }
+  if (const auto* b = as<ast::BinaryExpression>(e)) {
+    const auto op = b->op;
+    return (op==TokenTypes::Plus or op==TokenTypes::Minus or
+            op==TokenTypes::Asterisk or op==TokenTypes::Slash) and
+           is_constant_expr(*b->left) and is_constant_expr(*b->right);
+  }
+  return false;
+}
+
+// pow(X,p) and X**p. The exponent is a number ('-0.5'), a fraction of two
+// integers ('1/3'), which FieldPow takes exactly, or a constant: a physical constant, or an
+// expression of them ('Rair/Cpair'). The fraction of two integers is the only division
+// that is a fraction: 'X**(1/3)' works, while X**1/3 is (X**1)/3, as usual.
 void translate_pow (const ast::Expression& base, const ast::Expression& exponent,
                     const ast::Expression& self, std::string& diag_name,
                     ekat::ParameterList& params)
@@ -198,8 +220,12 @@ void translate_pow (const ast::Expression& base, const ast::Expression& exponent
   } else if (frac!=nullptr and frac->op==TokenTypes::Slash and
              is_integer(*frac->left) and is_integer(*frac->right)) {
     expo = operand_name(*frac->left) + "/" + operand_name(*frac->right);
+  } else if (is_constant_expr(exponent)) {
+    // A constant goes down by name, like an operand
+    expo = operand_name(exponent);
   } else {
-    unsupported("the exponent of a power must be a number, or a fraction of two integers",self);
+    unsupported("the exponent of a power must be a number, a fraction of two integers, "
+                "or a constant (a physical constant, or an expression of them)",self);
   }
   diag_name = "FieldPow";
   params.set<std::string>("field_name",operand_name(base));
@@ -428,7 +454,7 @@ const dexpr::FunctionRegistry& eamxx_registry ()
            .form = CallForm::Function});
 
     r.add({.name = "pow",
-           .desc = "field to a constant power, a number or a fraction n/d; same as X**p",
+           .desc = "field to a constant power: a number, a fraction n/d, or a constant like Rair/Cpair; same as X**p",
            .min_positional = 2, .max_positional = 2,
            .keywords = {{"invalid",false}},
            .example = "pow(p_mid/P0,1/3)",

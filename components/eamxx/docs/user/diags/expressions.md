@@ -36,7 +36,7 @@ diagnostics use but that are not written), need no name of their own.
 | -------- | ------- |
 | `a + b`, `a - b`, `a * b`, `a / b` | element-wise arithmetic |
 | `-a` | negation, shorthand for `(-1)*a` |
-| `a ** p` | `a` to the power `p`, an integer, a fraction of integers (`1/3`) or a decimal; same as `pow(a, p)` |
+| `a ** p` | `a` to the power `p`, an integer, a fraction of integers (`1/3`), a decimal or a constant (`Rair/Cpair`); same as `pow(a, p)` |
 | `>`, `>=`, `<`, `<=`, `==`, `!=` | comparison, **only** inside `where(..)` |
 | `( )` | grouping |
 
@@ -262,6 +262,7 @@ field_names:
   - log_qv   := log(qv, invalid='mask')
   - log_T    := log(T_mid, units='ignore')
   - exner    := pow(p_mid/P0, 0.2857)
+  - exner_c  := pow(p_mid/P0, Rair/Cpair)
   - cbrt_qv  := qv**(1/3)
   - qt_sq    := (qc+qv)**2
 ```
@@ -285,12 +286,15 @@ Two keywords control what happens where the math does not:
 Notes:
 
 - The exponent of `pow` is an integer (`2`, `-1`), a fraction of two integers
-  (`1/3`, `-2/3`) or a decimal (`0.5`, `1e-3`), not a field or another
-  expression. The output has units `u^p`, and a unit can only be raised to an
-  integer or a fraction. So if `X` is not dimensionless and unscaled, write a
-  decimal as a fraction: `pm**(1/2)`, not `pm**0.5`. We do not guess one for
-  you. That is not needed for a dimensionless `X` (`kg/kg`, or `p_mid/P0`),
-  where any exponent works: `pow(p_mid/P0, 0.2857)`.
+  (`1/3`, `-2/3`), a decimal (`0.5`, `1e-3`), or a constant: a physical constant,
+  or an expression of them and numbers (`Rair/Cpair`, `Cpair/(Cpair-Rair)`).
+  It is not a field. The output has units `u^p`, and a unit can only be raised
+  to an integer or a fraction. So if `X` is not dimensionless and unscaled,
+  write a decimal as a fraction: `pm**(1/2)`, not `pm**0.5`. We do not guess one
+  for you. A constant is a decimal, so it needs the same: it works on a
+  dimensionless `X` (`kg/kg`, or `p_mid/P0`), where any exponent does:
+  `pow(p_mid/P0, 0.2857)`, or `pow(p_mid/P0, Rair/Cpair)`. A constant must be
+  dimensionless and unscaled, as `Rair/Cpair` is.
 - **`X**1/3` is `(X**1)/3`**, as `**` binds tighter than `/`. For a cube root,
   write `X**(1/3)`.
 - The exponent cannot be 0, since `0^0` is not defined.

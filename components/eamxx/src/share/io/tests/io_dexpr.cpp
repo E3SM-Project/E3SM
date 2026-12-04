@@ -514,7 +514,7 @@ TEST_CASE ("io_with_math_functions")
   // The output names, and what each one is
   const std::vector<std::string> names = {
     "lq", "eq", "sq", "aT", "lT", "rt_exp", "rt_sqrt", "lq_avg", "avg_lq",
-    "T2", "T2p", "cbrt", "ex", "ex_hand", "ex_ref", "ws_hand", "ws_ref",
+    "T2", "T2p", "cbrt", "ex", "ex_const", "ex_hand", "ex_ref", "ws_hand", "ws_ref",
   };
   auto params = output_params(prefix,gname,
       {
@@ -535,8 +535,10 @@ TEST_CASE ("io_with_math_functions")
         "T2 := T_mid**2",
         "T2p := pow(T_mid,2)",
         "cbrt := qv**(1/3)",
-        // Exner, three ways: as a power, as exp(kappa*log(..)), and as the diag itself
+        // Exner, four ways: as a power (with the exponent as a number, or as a constant), as
+        // exp(kappa*log(..)), and as the diag itself
         std::string("ex := pow(p_mid/P0,") + kappa_str + ")",
+        "ex_const := pow(p_mid/P0,RD*INV_CP)",
         std::string("ex_hand := exp(") + kappa_str + "*log(p_mid/P0))",
         "ex_ref := Exner",
         // The wind speed diag, and the same by hand: units (m/s)^2 and back
@@ -632,9 +634,10 @@ TEST_CASE ("io_with_math_functions")
         REQUIRE (v2("T2")(i,k)==Approx(T_v*T_v));
         REQUIRE (v2("T2p")(i,k)==v2("T2")(i,k));
         REQUIRE (v2("cbrt")(i,k)==Approx(std::cbrt(qv_v)));
-        // The three Exners agree, and match the formula
+        // The Exners agree, and match the formula
         REQUIRE (v2("ex")(i,k)==Approx(v2("ex_ref")(i,k)));
         REQUIRE (v2("ex_hand")(i,k)==Approx(v2("ex_ref")(i,k)));
+        REQUIRE (v2("ex_const")(i,k)==Approx(v2("ex_ref")(i,k)));
         REQUIRE (v2("ex")(i,k)==Approx(std::pow(p_of(i,k)/C::P0.value,kappa)));
         // The hand-rolled wind speed matches the diag, and the formula
         REQUIRE (v2("ws_hand")(i,k)==Approx(v2("ws_ref")(i,k)));
