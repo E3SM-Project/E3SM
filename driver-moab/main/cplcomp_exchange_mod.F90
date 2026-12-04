@@ -537,6 +537,7 @@ if (single_column .and. .not. scm_multcols) then
 
       use iMOAB, only: iMOAB_WriteMesh, iMOAB_GetMeshInfo
       use seq_infodata_mod, only: seq_infodata_type, seq_infodata_GetData
+      use shr_moab_mod, only: mbGetnCells, mbGetEntityType
 
       type(seq_infodata_type), intent(in) :: infodata
       type(component_type),    intent(inout) :: comp
@@ -549,6 +550,8 @@ if (single_column .and. .not. scm_multcols) then
 
       integer :: mpigrp_cplid, mpigrp_old
       integer :: ierr
+      integer :: nx2o, ncell, k
+      real(r8), allocatable :: zeros(:)
       character*200 :: appname, outfile, wopts, ropts, infile
       character(CL) :: ocn_domain
       integer :: nvert(3), nvise(3), nbl(3), nsurf(3), nvisBC(3)
@@ -633,6 +636,17 @@ if (single_column .and. .not. scm_multcols) then
  !!!! Still on OCN ON CPL
          call moab_define_double_tag(mboxid, trim(seq_flds_o2x_fields), subname)
          call moab_define_double_tag(mboxid, trim(seq_flds_x2o_fields), subname)
+         ! With an ensemble the x2o tags are multi-component tags that the migrated mesh does
+         ! not fill, and fields no merge writes (e.g. glc fields without glc) would keep the
+         ! tag default; start every member at 0, as the ocean's own x2o starts.
+         if (nens > 1) then
+            nx2o = 1 + count([(seq_flds_x2o_fields(k:k) == ':', k = 1, len_trim(seq_flds_x2o_fields))])
+            ncell = mbGetnCells(mboxid)
+            allocate(zeros(max(1, ncell*nx2o)))
+            zeros = 0.0_r8
+            call mbSetTagsMember(mboxid, trim(seq_flds_x2o_fields), ncell, mbGetEntityType(mboxid), 0, zeros)
+            deallocate(zeros)
+         endif
          call moab_define_double_tag(mboxid, trim(seq_flds_dom_fields)//":norm8wt", subname)
 
 #ifdef MOABDEBUG
