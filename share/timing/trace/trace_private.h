@@ -47,11 +47,29 @@ typedef struct {
 } trace_thread;
 
 typedef struct {
+  int component;
+  int implementation;
+  int instance;
+  int communicator;
+} trace_component_metadata;
+
+typedef struct {
+  int id;
+  int local_rank;
+  int size;
+  int nthreads;
+} trace_communicator_metadata;
+
+typedef struct {
   trace_config config;
   trace_process process;
   char hostname[TRACE_NAME_LENGTH];
   char (*names)[TRACE_NAME_LENGTH];
   atomic_int name_count;
+  trace_component_metadata *components;
+  trace_communicator_metadata *communicators;
+  int component_count;
+  int communicator_count;
   trace_thread *threads;
   int thread_count;
   trace_record *records;
@@ -68,6 +86,7 @@ typedef struct {
   atomic_int model_seconds;
   atomic_llong thread_limit_hits;
   atomic_llong name_limit_hits;
+  atomic_llong metadata_limit_hits;
   atomic_llong clock_errors;
   FILE *output;
   int manifest_created;

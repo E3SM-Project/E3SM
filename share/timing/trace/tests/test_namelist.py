@@ -83,6 +83,29 @@ class TraceNamelistTests(unittest.TestCase):
         self.assertEqual(len(definitions[0]), 10)
         self.assertEqual(definitions[0], definitions[1])
 
+    def test_case_owned_metadata(self):
+        values = {"COMP_ATM": "eamxx", "COMP_LND": "elm", "COMP_ROF": "srof",
+                  "COMP_OCN": "docn", "COMP_ICE": "dice", "COMP_GLC": "sglc",
+                  "COMP_WAV": "swav", "COMP_ESP": "sesp", "COMP_IAC": None,
+                  "COMP_CPL": "driver's implementation"}
+        for driver in ("driver-mct", "driver-moab"):
+            with self.subTest(driver=driver), tempfile.TemporaryDirectory() as directory:
+                case = mock.MagicMock()
+                case.get_value.side_effect = values.get
+                case.get_case_root.return_value = directory
+                helper = runpy.run_path(str(ROOT / driver / "cime_config/buildnml"))["write_drv_in_file"]
+                generator = mock.MagicMock()
+                output = Path(directory) / "drv_in"
+                generator.write_output_file.side_effect = lambda *args: output.write_text("&trace_inparm /\n")
+                generator.get_value.return_value = ".false."
+                helper(case, generator, directory)
+                self.assertNotIn("trace_metadata", output.read_text())
+                generator.get_value.return_value = ".true."
+                helper(case, generator, directory)
+                self.assertIn("trace_component_models = 'eamxx', 'elm', 'srof', 'docn', 'dice', "
+                              "'sglc', 'swav', 'sesp', 'unknown', 'driver''s implementation'", output.read_text())
+                self.assertEqual(output.read_text().count("&trace_metadata"), 1)
+
 
 if __name__ == "__main__":
     unittest.main()

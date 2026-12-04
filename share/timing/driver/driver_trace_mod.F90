@@ -17,6 +17,7 @@ module driver_trace_mod
   public :: driver_trace_enabled
   public :: driver_trace_register, driver_trace_begin, driver_trace_end
   public :: driver_trace_phase_begin, driver_trace_set_phase
+  public :: driver_trace_register_communicator
   public :: driver_trace_component, driver_trace_init, driver_trace_run, driver_trace_final
 
   integer, parameter :: driver_trace_init=1, driver_trace_run=2, driver_trace_final=3
@@ -28,6 +29,11 @@ module driver_trace_mod
   integer(c_int64_t), save :: current_step=0
   integer, save :: current_phase=driver_trace_init
   integer, save :: output_unit=6
+#ifdef E3SM_HAVE_COMPONENT_TRACE
+  character(len=256), save :: component_models(10)='unknown'
+  character(len=3), parameter :: component_slots(10) = &
+       [character(len=3) :: 'atm', 'lnd', 'rof', 'ocn', 'ice', 'glc', 'wav', 'esp', 'iac', 'cpl']
+#endif
 
 contains
 
@@ -59,6 +65,7 @@ contains
     output_unit = logunit
     call MPI_Comm_rank(communicator, rank, ierr)
     if (ierr /= MPI_SUCCESS) call shr_sys_abort('driver trace: invalid startup communicator')
+    call read_component_models(filename, communicator, rank)
     run_id = ''
     status = 0
     if (rank == 0) then
@@ -118,7 +125,9 @@ contains
     character(len=*), intent(in) :: name
     integer, intent(in) :: instance, communicator
 #ifdef E3SM_HAVE_COMPONENT_TRACE
-    integer :: status, region
+    integer :: status, region, slot
+    integer(c_int) :: implementation
+    character(len=256) :: model
     character(len=12), parameter :: suffixes(4) = &
          [character(len=12) :: '.init', '.run.phase0', '.run.phase1', '.final']
 #endif
@@ -133,8 +142,72 @@ contains
       status = trace_register_name(trim(name)//trim(suffixes(region)), component%regions(region))
       if (status < 0) call shr_sys_abort('driver trace: invalid callback region name')
     enddo
+    model = 'unknown'
+    do slot = 1, size(component_slots)
+      if (name == component_slots(slot)) model = component_models(slot)
+    enddo
+    status = trace_register_name(trim(model), implementation)
+    if (status < 0) call shr_sys_abort('driver trace: invalid implementation name')
+    if (component%component == 0 .or. implementation == 0) return
+    status = trace_register_component(component%component, implementation, &
+         int(instance,c_int), int(communicator,c_int))
+    if (status < 0) call shr_sys_abort('driver trace: conflicting component metadata')
 #endif
   end subroutine
+
+  subroutine driver_trace_register_communicator(id, group, nthreads)
+    integer, intent(in) :: id, group, nthreads
+#ifdef E3SM_HAVE_COMPONENT_TRACE
+    integer :: local_rank, group_size, ierr, status
+    if (.not. active) return
+    if (group == MPI_GROUP_NULL) then
+      local_rank = -1
+      group_size = 0
+    else
+      ! Existing driver groups are valid on nonmembers too. These are local
+      ! MPI operations; no new communicator creation or collective is needed.
+      call MPI_Group_rank(group, local_rank, ierr)
+      if (ierr /= MPI_SUCCESS) call shr_sys_abort('driver trace: group rank query failed')
+      if (local_rank == MPI_UNDEFINED) local_rank = -1
+      call MPI_Group_size(group, group_size, ierr)
+      if (ierr /= MPI_SUCCESS) call shr_sys_abort('driver trace: group size query failed')
+    endif
+    status = trace_register_communicator(int(id,c_int), int(local_rank,c_int), &
+         int(group_size,c_int), int(nthreads,c_int))
+    if (status < 0) call shr_sys_abort('driver trace: conflicting communicator metadata')
+#endif
+  end subroutine
+
+#ifdef E3SM_HAVE_COMPONENT_TRACE
+  subroutine read_component_models(filename, communicator, rank)
+    character(len=*), intent(in) :: filename
+    integer, intent(in) :: communicator, rank
+    character(len=1024) :: trace_component_models(10)
+    integer :: unit, status, ierr, slot
+    namelist /trace_metadata/ trace_component_models
+
+    trace_component_models = 'unknown'
+    status = 0
+    if (rank == 0) then
+      open(newunit=unit, file=trim(filename), status='old', action='read', iostat=status)
+      if (status == 0) then
+        call find_group_name(unit, 'trace_metadata', ierr)
+        if (ierr == 0) read(unit, nml=trace_metadata, iostat=status)
+        close(unit)
+      endif
+      do slot = 1, size(component_models)
+        if (len_trim(trace_component_models(slot)) > 255) status = -1
+        if (len_trim(trace_component_models(slot)) == 0) trace_component_models(slot) = 'unknown'
+      enddo
+    endif
+    call shr_mpi_bcast(status, communicator)
+    if (status /= 0) call shr_sys_abort('driver trace: trace_metadata read failed')
+    do slot = 1, size(component_models)
+      call shr_mpi_bcast(trace_component_models(slot), communicator)
+      component_models(slot) = trace_component_models(slot)
+    enddo
+  end subroutine
+#endif
 
   subroutine driver_trace_step(model_date, model_seconds)
     integer, intent(in) :: model_date, model_seconds
@@ -244,7 +317,7 @@ contains
     status = trace_get_statistics(statistics)
     if (statistics%dropped_records /= 0 .or. statistics%context_errors /= 0 .or. &
         statistics%incomplete_spans /= 0 .or. statistics%thread_limit_hits /= 0 .or. &
-        statistics%name_limit_hits /= 0 .or. statistics%clock_errors /= 0) then
+        statistics%name_limit_hits /= 0 .or. statistics%metadata_limit_hits /= 0 .or. statistics%clock_errors /= 0) then
       write(output_unit, *) 'Component trace capture incomplete: ', statistics
     endif
 #endif

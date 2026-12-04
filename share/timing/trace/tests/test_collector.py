@@ -130,6 +130,36 @@ class CollectorTests(unittest.TestCase):
         self.assertTrue(manifest["complete"])
         self.assertFalse(any(record["kind"].startswith("span_") for record in records))
 
+    def test_component_and_membership_metadata(self):
+        for scenario in ("metadata", "metadata_excluded"):
+            with self.subTest(scenario=scenario):
+                output = self.run_capture(scenario)
+                manifest, records = self.read_capture(output, f"{scenario}.driver1.rank0")
+                self.assertTrue(manifest["complete"])
+                self.assertEqual(manifest["components"], [
+                    {"component_id": 2, "slot": "atm", "implementation": "eamxx",
+                     "component_instance": 1, "communicator_id": 7},
+                    {"component_id": 2, "slot": "atm", "implementation": "eamxx",
+                     "component_instance": 2, "communicator_id": 8},
+                ])
+                self.assertEqual(manifest["communicators"], [
+                    {"communicator_id": 7, "local_rank": 0, "size": 2, "nthreads": 4},
+                    {"communicator_id": 8, "local_rank": -1, "size": 1, "nthreads": 2},
+                    {"communicator_id": 9, "local_rank": -1, "size": 0, "nthreads": 1},
+                ])
+                if scenario == "metadata_excluded":
+                    self.assertIsNone(manifest["shard"])
+                    self.assertEqual(manifest["statistics"]["event_bytes"], 0)
+                    self.assertEqual(records, [])
+
+    def test_metadata_capacity_loss_is_visible(self):
+        output = self.run_capture("metadata_limit")
+        manifest, _ = self.read_capture(output, "metadata_limit.driver1.rank0")
+        self.assertFalse(manifest["complete"])
+        self.assertEqual(manifest["statistics"]["metadata_limit_hits"], 2)
+        self.assertEqual(len(manifest["components"]), 4096)
+        self.assertEqual(len(manifest["communicators"]), 4096)
+
     def test_filtered_parent_is_identified(self):
         output = self.run_capture("filtered_parent")
         manifest, records = self.read_capture(output, "filtered_parent.driver1.rank0")

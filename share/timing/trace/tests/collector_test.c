@@ -63,6 +63,8 @@ int main(int argument_count, char **arguments)
     REQUIRE(trace_span_begin(-1, -1, -1, -1, -1, -1, &outer) == TRACE_SUCCESS);
     REQUIRE(outer == 0);
     REQUIRE(trace_span_end(outer) == TRACE_SUCCESS);
+    REQUIRE(trace_register_component(-1, -1, -1, -1) == TRACE_SUCCESS);
+    REQUIRE(trace_register_communicator(-1, -1, -1, -1) == TRACE_SUCCESS);
     REQUIRE(trace_initialize(&config, NULL) == TRACE_STATE);
     REQUIRE(trace_finalize() == TRACE_SUCCESS);
     REQUIRE(trace_finalize() == TRACE_SUCCESS);
@@ -113,7 +115,7 @@ int main(int argument_count, char **arguments)
     config.max_threads = 9;
   if (!strcmp(scenario, "overflow"))
     config.buffer_bytes = 4 * sizeof(trace_record);
-  if (!strcmp(scenario, "excluded"))
+  if (!strcmp(scenario, "excluded") || !strcmp(scenario, "metadata_excluded"))
     strcpy(config.ranks, "1-5, 7");
   if (!strcmp(scenario, "filtered") || !strcmp(scenario, "filtered_parent"))
     strcpy(config.components, "ocn:2");
@@ -126,6 +128,23 @@ int main(int argument_count, char **arguments)
   REQUIRE(trace_initialize(&config, &process) == TRACE_STATE);
   REQUIRE(trace_register_name("work", 4, &region_id) == TRACE_SUCCESS);
   REQUIRE(trace_register_name("atm", 3, &component_id) == TRACE_SUCCESS);
+  if (!strcmp(scenario, "metadata") || !strcmp(scenario, "metadata_excluded")) {
+    int implementation;
+    REQUIRE(trace_register_name("eamxx", 5, &implementation) == TRACE_SUCCESS);
+    REQUIRE(trace_register_component(component_id, implementation, 1, 7) == TRACE_SUCCESS);
+    REQUIRE(trace_register_component(component_id, implementation, 1, 7) == TRACE_SUCCESS);
+    REQUIRE(trace_register_component(component_id, implementation, 2, 8) == TRACE_SUCCESS);
+    REQUIRE(trace_register_component(component_id, implementation, 1, 8) == TRACE_INVALID);
+    REQUIRE(trace_register_component(0, implementation, 1, 7) == TRACE_INVALID);
+    REQUIRE(trace_register_component(component_id, 0, 1, 7) == TRACE_INVALID);
+    REQUIRE(trace_register_communicator(7, 0, 2, 4) == TRACE_SUCCESS);
+    REQUIRE(trace_register_communicator(7, 0, 2, 4) == TRACE_SUCCESS);
+    REQUIRE(trace_register_communicator(8, -1, 1, 2) == TRACE_SUCCESS);
+    REQUIRE(trace_register_communicator(9, -1, 0, 1) == TRACE_SUCCESS);
+    REQUIRE(trace_register_communicator(7, 1, 2, 4) == TRACE_INVALID);
+    REQUIRE(trace_register_communicator(10, 2, 2, 4) == TRACE_INVALID);
+    REQUIRE(trace_register_communicator(10, 0, 2, 0) == TRACE_INVALID);
+  }
   if (!strcmp(scenario, "utf8")) {
     int name_id;
     REQUIRE(trace_register_name("caf\xc3\xa9", 5, &name_id) == TRACE_SUCCESS);
@@ -177,6 +196,14 @@ int main(int argument_count, char **arguments)
     }
     REQUIRE(trace_register_name("last", 4, &name_id) == TRACE_LIMIT);
     REQUIRE(name_id == 0);
+  } else if (!strcmp(scenario, "metadata_limit")) {
+    int index;
+    for (index = 1; index <= TRACE_METADATA_CAPACITY; ++index) {
+      REQUIRE(trace_register_component(component_id, component_id, index, index) == TRACE_SUCCESS);
+      REQUIRE(trace_register_communicator(index, 0, 1, 1) == TRACE_SUCCESS);
+    }
+    REQUIRE(trace_register_component(component_id, component_id, index, index) == TRACE_LIMIT);
+    REQUIRE(trace_register_communicator(index, 0, 1, 1) == TRACE_LIMIT);
   } else if (!strcmp(scenario, "context_limit")) {
     int64_t spans[TRACE_CONTEXT_DEPTH];
     int span_index;

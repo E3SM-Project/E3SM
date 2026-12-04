@@ -24,6 +24,8 @@ int main(void) {
   trace_config_default(&c);
   trace_initialize(&c, &p);
   trace_register_name(\"test\", 4, &id);
+  trace_register_component(id, id, 1, 1);
+  trace_register_communicator(1, 0, 1, 1);
   trace_span_begin(id, id, 1, 1, TRACE_PHASE_RUN, 1, &token);
   trace_span_end(token);
   trace_set_step(1, 20000101, 0);
@@ -38,10 +40,13 @@ int main(void) {
       list(APPEND CMAKE_REQUIRED_LIBRARIES "${PIO_MPI_SERIAL_LIBRARY}")
     endif()
     check_fortran_source_compiles("program trace_probe
-  use trace_mod, only: trace_config
+  use trace_mod, only: trace_config, trace_register_component, trace_register_communicator
   use trace_config_mod, only: trace_get_config
   type(trace_config) :: config
+  integer :: status
   call trace_get_config(config)
+  status = trace_register_component(1, 1, 1, 1)
+  status = trace_register_communicator(1, 0, 1, 1)
 end program" E3SM_COMPONENT_TRACE_FORTRAN_LINKS SRC_EXT F90)
   endif()
   cmake_pop_check_state()

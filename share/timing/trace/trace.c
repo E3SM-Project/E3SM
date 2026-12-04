@@ -218,9 +218,13 @@ static void release_storage(void)
   free(collector.records);
   free(collector.threads);
   free(collector.names);
+  free(collector.components);
+  free(collector.communicators);
   collector.records = NULL;
   collector.threads = NULL;
   collector.names = NULL;
+  collector.components = NULL;
+  collector.communicators = NULL;
 }
 
 int trace_initialize(const trace_config *config, const trace_process *process)
@@ -243,6 +247,7 @@ int trace_initialize(const trace_config *config, const trace_process *process)
   atomic_init(&collector.model_seconds, 0);
   atomic_init(&collector.thread_limit_hits, 0);
   atomic_init(&collector.name_limit_hits, 0);
+  atomic_init(&collector.metadata_limit_hits, 0);
   atomic_init(&collector.clock_errors, 0);
   atomic_init(&collector.name_count, 0);
   if (!config->enabled) {
@@ -272,26 +277,33 @@ int trace_initialize(const trace_config *config, const trace_process *process)
   if (status != TRACE_SUCCESS || clock_getres(CLOCK_MONOTONIC, &resolution) != 0)
     return TRACE_CLOCK;
   collector.resolution = (int64_t)resolution.tv_sec * INT64_C(1000000000) + resolution.tv_nsec;
+  /* Excluded ranks still describe component identity and group membership.
+   * Metadata is bounded independently of selected event storage. */
+  collector.names = calloc(TRACE_NAME_CAPACITY, TRACE_NAME_LENGTH);
+  collector.components = calloc(TRACE_METADATA_CAPACITY, sizeof(trace_component_metadata));
+  collector.communicators = calloc(TRACE_METADATA_CAPACITY, sizeof(trace_communicator_metadata));
+  if (!collector.names || !collector.components || !collector.communicators) {
+    release_storage();
+    return TRACE_MEMORY;
+  }
+  collector.metadata_bytes = (int64_t)sizeof(trace_collector) +
+    TRACE_NAME_CAPACITY * TRACE_NAME_LENGTH +
+    TRACE_METADATA_CAPACITY * (sizeof(trace_component_metadata) + sizeof(trace_communicator_metadata));
   if (collector.selected) {
     per_thread = (size_t)(config->buffer_bytes / sizeof(trace_record)) / config->max_threads;
     collector.record_count = per_thread * config->max_threads;
     collector.records = calloc(collector.record_count, sizeof(trace_record));
     collector.threads = calloc((size_t)config->max_threads, sizeof(trace_thread));
-    collector.names = calloc(TRACE_NAME_CAPACITY, TRACE_NAME_LENGTH);
-    if (!collector.records || !collector.threads || !collector.names) {
+    if (!collector.records || !collector.threads) {
       release_storage();
       return TRACE_MEMORY;
     }
-    collector.metadata_bytes = (int64_t)sizeof(trace_collector) +
-      (int64_t)config->max_threads * sizeof(trace_thread) +
-      TRACE_NAME_CAPACITY * TRACE_NAME_LENGTH;
+    collector.metadata_bytes += (int64_t)config->max_threads * sizeof(trace_thread);
     for (thread_index = 0; thread_index < config->max_threads; ++thread_index) {
       collector.threads[thread_index].records = collector.records + per_thread * thread_index;
       collector.threads[thread_index].capacity = per_thread;
       collector.threads[thread_index].id = thread_index + 1;
     }
-  } else {
-    collector.metadata_bytes = sizeof(trace_collector);
   }
   collector.final_statistics.event_bytes = (int64_t)(collector.record_count * sizeof(trace_record));
   collector.final_statistics.metadata_bytes = collector.metadata_bytes;
@@ -338,7 +350,7 @@ int trace_register_name(const char *name, int length, int *name_id)
   if (!name_id)
     return TRACE_INVALID;
   *name_id = 0;
-  if (!trace_is_enabled() || !collector.selected)
+  if (!trace_is_enabled())
     return TRACE_SUCCESS;
   if (!name || length < 1 || length >= TRACE_NAME_LENGTH || memchr(name, '\0', (size_t)length) ||
       !valid_utf8(name, (size_t)length))
@@ -359,6 +371,61 @@ int trace_register_name(const char *name, int length, int *name_id)
   memcpy(collector.names[collector.name_count], name, (size_t)length);
   *name_id = ++collector.name_count;
   pthread_mutex_unlock(&registration_lock);
+  return TRACE_SUCCESS;
+}
+
+int trace_register_component(int component_id, int implementation_id,
+                             int instance, int communicator_id)
+{
+  int index;
+  trace_component_metadata *metadata;
+  if (!trace_is_enabled())
+    return TRACE_SUCCESS;
+  if (component_id < 1 || component_id > collector.name_count ||
+      implementation_id < 1 || implementation_id > collector.name_count ||
+      instance < 1 || communicator_id < 1)
+    return TRACE_INVALID;
+  for (index = 0; index < collector.component_count; ++index) {
+    metadata = &collector.components[index];
+    if (metadata->component == component_id && metadata->instance == instance)
+      return metadata->implementation == implementation_id && metadata->communicator == communicator_id
+        ? TRACE_SUCCESS : TRACE_INVALID;
+  }
+  if (collector.component_count == TRACE_METADATA_CAPACITY) {
+    atomic_fetch_add(&collector.metadata_limit_hits, 1);
+    return TRACE_LIMIT;
+  }
+  metadata = &collector.components[collector.component_count++];
+  metadata->component = component_id;
+  metadata->implementation = implementation_id;
+  metadata->instance = instance;
+  metadata->communicator = communicator_id;
+  return TRACE_SUCCESS;
+}
+
+int trace_register_communicator(int communicator_id, int local_rank, int size, int nthreads)
+{
+  int index;
+  trace_communicator_metadata *metadata;
+  if (!trace_is_enabled())
+    return TRACE_SUCCESS;
+  if (communicator_id < 1 || local_rank < -1 || size < 0 || local_rank >= size || nthreads < 1)
+    return TRACE_INVALID;
+  for (index = 0; index < collector.communicator_count; ++index) {
+    metadata = &collector.communicators[index];
+    if (metadata->id == communicator_id)
+      return metadata->local_rank == local_rank && metadata->size == size && metadata->nthreads == nthreads
+        ? TRACE_SUCCESS : TRACE_INVALID;
+  }
+  if (collector.communicator_count == TRACE_METADATA_CAPACITY) {
+    atomic_fetch_add(&collector.metadata_limit_hits, 1);
+    return TRACE_LIMIT;
+  }
+  metadata = &collector.communicators[collector.communicator_count++];
+  metadata->id = communicator_id;
+  metadata->local_rank = local_rank;
+  metadata->size = size;
+  metadata->nthreads = nthreads;
   return TRACE_SUCCESS;
 }
 
@@ -551,6 +618,7 @@ static void collect_statistics(trace_statistics *statistics)
   statistics->metadata_bytes = collector.metadata_bytes;
   statistics->thread_limit_hits = atomic_load(&collector.thread_limit_hits);
   statistics->name_limit_hits = atomic_load(&collector.name_limit_hits);
+  statistics->metadata_limit_hits = atomic_load(&collector.metadata_limit_hits);
   statistics->clock_errors = atomic_load(&collector.clock_errors);
   for (thread_index = 0; thread_index < collector.thread_count; ++thread_index) {
     trace_thread *thread = &collector.threads[thread_index];

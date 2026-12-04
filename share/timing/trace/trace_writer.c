@@ -71,11 +71,12 @@ static int output_close(FILE *output)
 int trace_writer_manifest(trace_collector *collector, int finished)
 {
   char temporary[TRACE_PATH_LENGTH];
+  int index;
   FILE *output;
   const trace_statistics *statistics = &collector->final_statistics;
   int complete = finished && !statistics->dropped_records && !statistics->context_errors &&
     !statistics->incomplete_spans && !statistics->thread_limit_hits &&
-    !statistics->name_limit_hits && !statistics->clock_errors;
+    !statistics->name_limit_hits && !statistics->metadata_limit_hits && !statistics->clock_errors;
   int length = snprintf(temporary, sizeof(temporary), "%s.tmp", collector->manifest_path);
   if (length < 0 || (size_t)length >= sizeof(temporary))
     return TRACE_IO;
@@ -97,6 +98,25 @@ int trace_writer_manifest(trace_collector *collector, int finished)
   } else {
     fputs("null", output);
   }
+  fputs(",\"components\":[", output);
+  for (index = 0; index < collector->component_count; ++index) {
+    const trace_component_metadata *metadata = &collector->components[index];
+    if (index) fputc(',', output);
+    fprintf(output, "{\"component_id\":%d,\"slot\":", metadata->component);
+    write_string(output, collector->names[metadata->component - 1]);
+    fputs(",\"implementation\":", output);
+    write_string(output, collector->names[metadata->implementation - 1]);
+    fprintf(output, ",\"component_instance\":%d,\"communicator_id\":%d}",
+            metadata->instance, metadata->communicator);
+  }
+  fputs("],\"communicators\":[", output);
+  for (index = 0; index < collector->communicator_count; ++index) {
+    const trace_communicator_metadata *metadata = &collector->communicators[index];
+    if (index) fputc(',', output);
+    fprintf(output, "{\"communicator_id\":%d,\"local_rank\":%d,\"size\":%d,\"nthreads\":%d}",
+            metadata->id, metadata->local_rank, metadata->size, metadata->nthreads);
+  }
+  fputc(']', output);
   fprintf(output, ",\"clock\":{\"domain\":\"host-monotonic\",\"units\":\"ns\","
           "\"origin_ns\":%" PRId64 ",\"resolution_ns\":%" PRId64 ",\"cross_rank_calibrated\":false},"
           "\"configuration\":{\"step_start\":%" PRId64 ",\"step_count\":%" PRId64 ","
@@ -118,10 +138,12 @@ int trace_writer_manifest(trace_collector *collector, int finished)
           "\"records\":%" PRId64 ",\"dropped_records\":%" PRId64 ",\"context_errors\":%" PRId64 ","
           "\"incomplete_spans\":%" PRId64 ",\"thread_limit_hits\":%" PRId64 ","
           "\"name_limit_hits\":%" PRId64 ",\"clock_errors\":%" PRId64 ","
-          "\"event_bytes\":%" PRId64 ",\"metadata_bytes\":%" PRId64 "}}\n",
+          "\"event_bytes\":%" PRId64 ",\"metadata_bytes\":%" PRId64 ","
+          "\"metadata_limit_hits\":%" PRId64 "}}\n",
           statistics->records, statistics->dropped_records, statistics->context_errors,
           statistics->incomplete_spans, statistics->thread_limit_hits, statistics->name_limit_hits,
-          statistics->clock_errors, statistics->event_bytes, statistics->metadata_bytes);
+          statistics->clock_errors, statistics->event_bytes, statistics->metadata_bytes,
+          statistics->metadata_limit_hits);
   if (output_close(output) != TRACE_SUCCESS)
     return TRACE_IO;
   if (finished && rename(temporary, collector->manifest_path) != 0)
