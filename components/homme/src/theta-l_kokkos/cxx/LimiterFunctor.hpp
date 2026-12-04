@@ -46,6 +46,11 @@ struct LimiterFunctor {
   double              m_dp3d_thresh;
   double              m_vtheta_thresh;           
 
+#ifndef HOMMEXX_DISABLE_LIMITER_WARNINGS
+  static constexpr int max_warnings_per_call = 100;
+  ExecViewManaged<int> m_warning_count;
+#endif
+
   struct TagDp3dLimiter {};
 
   // Policies
@@ -69,6 +74,9 @@ struct LimiterFunctor {
       , m_geometry(elements.m_geometry)
       , m_dp3d_thresh(params.dp3d_thresh)
       , m_vtheta_thresh(params.vtheta_thresh)
+#ifndef HOMMEXX_DISABLE_LIMITER_WARNINGS
+      , m_warning_count("limiter warning count")
+#endif
       , m_policy_dp3d_lim (Homme::get_default_team_policy<ExecSpace,TagDp3dLimiter>(m_num_elems))
       , m_tu(m_policy_dp3d_lim)
   {
@@ -97,9 +105,33 @@ struct LimiterFunctor {
     assert ((reinterpret_cast<Real*>(mem) - fbm.get_memory())==requested_buffer_size());
   }
 
+#ifndef HOMMEXX_DISABLE_LIMITER_WARNINGS
+  KOKKOS_INLINE_FUNCTION
+  int warning_index () const {
+    int count = Kokkos::atomic_load(m_warning_count.data());
+    while (count < max_warnings_per_call) {
+      const int previous = Kokkos::atomic_compare_exchange(
+          m_warning_count.data(), count, count + 1);
+      if (previous == count) return count;
+      count = previous;
+    }
+    return max_warnings_per_call;
+  }
+
+  KOKKOS_INLINE_FUNCTION
+  void print_suppression_notice (const int index) const {
+    if (index == max_warnings_per_call - 1) {
+      Kokkos::printf("limiter triggered 100 times on this MPI task. Remaining warnings suppressed for this limiter call\n");
+    }
+  }
+#endif
+
   void run (const int& tl)
   {
     GPTLstart("caar limiter");
+#ifndef HOMMEXX_DISABLE_LIMITER_WARNINGS
+    Kokkos::deep_copy(m_warning_count, 0);
+#endif
     m_np1 = tl;
     Kokkos::parallel_for("caar loop dp3d limiter", m_policy_dp3d_lim, *this);
     Kokkos::fence();
@@ -135,8 +167,12 @@ struct LimiterFunctor {
                               [&](const int k,Real& result) {
 #ifndef HOMMEXX_DISABLE_LIMITER_WARNINGS
         if(diff_as_real(k) < 0){
-          Kokkos::printf("WARNING:CAAR: dp3d too small. k=%d, dp3d(k)=%f, dp0=%f \n",
-                         k+1,dp_as_real(k),dp0_as_real(k));
+          const int index = warning_index();
+          if (index < max_warnings_per_call) {
+            Kokkos::printf("WARNING:CAAR: dp3d too small. k=%d, dp3d(k)=%f, dp0=%f \n",
+                           k+1,dp_as_real(k),dp0_as_real(k));
+            print_suppression_notice(index);
+          }
         }
 #endif
         result = result<=diff_as_real(k) ? result : diff_as_real(k);
@@ -194,8 +230,12 @@ struct LimiterFunctor {
         for (int ivec=0; ivec<VECTOR_SIZE; ++ivec) {
           if ( (vtheta_dp(ilev)[ivec] - m_vtheta_thresh*dp(ilev)[ivec]) < 0) {
 #ifndef HOMMEXX_DISABLE_LIMITER_WARNINGS
-            Kokkos::printf("WARNING:CAAR: k=%d,theta(k)=%f<%f=th_thresh, applying limiter \n",
-                           ilev*VECTOR_SIZE+ivec+1,vtheta_dp(ilev)[ivec]/dp(ilev)[ivec],m_vtheta_thresh);
+            const int index = warning_index();
+            if (index < max_warnings_per_call) {
+              Kokkos::printf("WARNING:CAAR: k=%d,theta(k)=%f<%f=th_thresh, applying limiter \n",
+                             ilev*VECTOR_SIZE+ivec+1,vtheta_dp(ilev)[ivec]/dp(ilev)[ivec],m_vtheta_thresh);
+              print_suppression_notice(index);
+            }
 #endif
              vtheta_dp(ilev)[ivec]=m_vtheta_thresh*dp(ilev)[ivec];
           }
