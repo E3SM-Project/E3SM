@@ -10,6 +10,7 @@ FieldHeader::FieldHeader (const identifier_type& id)
   m_tracking   = std::make_shared<FieldTracking>();
   m_alloc_prop = std::make_shared<FieldAllocProp>(get_type_size(id.data_type()));
   m_extra_data = std::make_shared<extra_data_type>();
+  m_constant   = std::make_shared<bool>(false);
 
   // Let's add immediately this att, so that users don't need to check
   // if it already exist before adding string attributes for io.
@@ -45,6 +46,7 @@ std::shared_ptr<FieldHeader> FieldHeader::alias(const std::string& name, const s
   fh->m_tracking = m_tracking;
   fh->m_alloc_prop = m_alloc_prop;
   fh->m_extra_data = m_extra_data;
+  fh->m_constant = m_constant;
   return fh;
 }
 
@@ -66,6 +68,7 @@ std::shared_ptr<FieldHeader> FieldHeader::alias(const std::string& name, const s
   fh->m_tracking = m_tracking;
   fh->m_alloc_prop = m_alloc_prop;
   fh->m_extra_data = m_extra_data;
+  fh->m_constant = m_constant;
   return fh;
 }
 
@@ -87,6 +90,7 @@ std::shared_ptr<FieldHeader> FieldHeader::alias(const std::string& name, const s
   fh->m_tracking = m_tracking;
   fh->m_alloc_prop = m_alloc_prop;
   fh->m_extra_data = m_extra_data;
+  fh->m_constant = m_constant;
   return fh;
 }
 
