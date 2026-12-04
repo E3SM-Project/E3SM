@@ -116,7 +116,20 @@ public:
   // Returns a Field copy of this field, which cannot be modified
   Field get_const () const;
 
-  bool is_read_only () const { return m_is_read_only; }
+  // Read-only is a property of this instance (see get_const()), or of the data (see set_constant()),
+  // in which case it holds for all copies and aliases of the field.
+  bool is_read_only () const {
+    return m_is_read_only or (m_header!=nullptr and m_header->is_constant());
+  }
+
+  // Makes this field a constant: its value is final, so it is synced to host (once and for all),
+  // and it can no longer be written, through any copy or alias of this field. Set it after
+  // writing the value. This cannot be undone.
+  // NOTE: only a field that owns its data can be set constant (not a subfield), and it cannot
+  //       have subfields yet. Subfields made from a constant field are constant too.
+  // NOTE: once constant, sync_to_host/sync_to_dev do nothing, and a non-const view cannot be
+  //       had (while a const one can, e.g., to read the value from host at initialization).
+  void set_constant () const;
 
   // Returns a read-only field with layout tgt, sharing the data of this field, such that
   // the dims of tgt not present in this field's layout are "broadcasted" (i.e., the
@@ -192,8 +205,8 @@ public:
         " - field name: " + name() + "\n"
         " - field data type: " + e2str(data_type()) + "\n");
 
-    EKAT_REQUIRE_MSG (not m_is_read_only || std::is_const<ST>::value,
-        "Error! Cannot get a non-const raw pointer to the field data if the field is read-only.\n"
+    EKAT_REQUIRE_MSG (not is_read_only() || std::is_const<ST>::value,
+        "Error! Cannot get a non-const raw pointer to the field data if the field is read-only or constant.\n"
         " - field name: " + name() + "\n");
 
     return reinterpret_cast<ST*>(get_view_impl<HD>().data());

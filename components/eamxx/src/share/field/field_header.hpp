@@ -96,11 +96,21 @@ public:
   // Whether this header belongs to a field that is a broadcast of another
   bool is_broadcast () const { return has_extra_data("bcast_src"); }
 
+  // Whether this header belongs to a constant field: one whose value is final as soon as it
+  // is allocated (e.g., the result of Rair/Cpair), so that it can be read at initialization.
+  // See Field::set_constant, the only way to make a field constant (subfields of a constant
+  // field are, too).
+  bool is_constant () const { return m_extra_data->reserved.count(constant_key)>0; }
+
 
   // Create the header of a field representing the same field as this header, but broadcasted
   // to a higher rank layout.
   std::shared_ptr<FieldHeader> broadcast(const FieldLayout& tgt);
 protected:
+
+  // Only Field::set_constant can set this, since it syncs the data first. Once set, it stays.
+  friend class Field;
+  void set_constant () { m_extra_data->reserved[constant_key] = true; }
 
   // Friend this function, so it can set up a subfield header
   friend std::shared_ptr<FieldHeader>
@@ -127,7 +137,18 @@ protected:
   std::shared_ptr<FieldAllocProp>   m_alloc_prop;
 
   // Extra data associated with this field
-  std::shared_ptr<extra_data_type>  m_extra_data;
+  // NOTE: both maps are behind the same pointer, so that headers made from another (e.g., aliases)
+  //       share both by copying just that. 'reserved' is internal state that users cannot set or
+  //       modify (unlike 'user', which is what the public interface sees): only the header and its
+  //       friends can (e.g., the constant flag). New internal flags can go there.
+  struct ExtraData {
+    extra_data_type user;
+    extra_data_type reserved;
+  };
+  std::shared_ptr<ExtraData>        m_extra_data;
+
+  // Key of the constant flag in the reserved extra data
+  static constexpr auto constant_key = "constant";
 };
 
 template<typename T>
@@ -138,7 +159,7 @@ get_extra_data (const std::string& key) const
       "Error! Extra data not found in field header.\n"
       "  - field name: " + m_identifier.name() + "\n"
       "  - extra data: " + key + "\n");
-  const auto& a = m_extra_data->at(key);
+  const auto& a = m_extra_data->user.at(key);
   EKAT_REQUIRE_MSG ( a.type()==typeid(T),
       "Error! Attempting to access extra data using the wrong type.\n"
       "  - field name    : " + m_identifier.name() + "\n"
@@ -157,7 +178,7 @@ get_extra_data (const std::string& key)
       "Error! Extra data not found in field header.\n"
       "  - field name: " + m_identifier.name() + "\n"
       "  - extra data: " + key + "\n");
-  auto& a = m_extra_data->at(key);
+  auto& a = m_extra_data->user.at(key);
   EKAT_REQUIRE_MSG ( a.type()==typeid(T),
       "Error! Attempting to access extra data using the wrong type.\n"
       "  - field name    : " + m_identifier.name() + "\n"
@@ -171,7 +192,7 @@ get_extra_data (const std::string& key)
 inline bool FieldHeader::
 has_extra_data (const std::string& key) const
 {
-  return m_extra_data->find(key)!=m_extra_data->end();
+  return m_extra_data->user.find(key)!=m_extra_data->user.end();
 }
 
 // Use this free function to create a header for a field that

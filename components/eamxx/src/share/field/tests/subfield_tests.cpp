@@ -485,6 +485,69 @@ TEST_CASE("field", "") {
   }
 }
 
+TEST_CASE ("constant_field") {
+  using namespace scream;
+  using namespace ShortFieldTagsNames;
+  using namespace ekat::units;
+
+  std::vector<FieldTag> tags = {COL, LEV};
+  std::vector<int> dims = {3, 4};
+  FieldIdentifier fid("f",{tags,dims},m/s,"some_grid");
+
+  // A subfield cannot be made constant, and neither can a field that has one
+  {
+    Field g(fid);
+    g.allocate_view();
+    auto gs = g.subfield(0,1);
+    REQUIRE_THROWS (gs.set_constant());
+    REQUIRE_THROWS (g.set_constant());
+  }
+
+  Field f(fid);
+  f.allocate_view();
+  f.deep_copy(1.5);
+  REQUIRE_FALSE (f.get_header().is_constant());
+  REQUIRE_FALSE (f.is_read_only());
+
+  // An alias made before sees it later: it shares the data, and so the flag
+  auto a = f.alias("a");
+
+  f.set_constant();
+  REQUIRE (f.get_header().is_constant());
+  REQUIRE (f.is_read_only());
+
+  // The flag is not part of the public extra data: a key with that name can neither clear it nor set it
+  f.get_header().set_extra_data("constant",false);
+  REQUIRE (f.get_header().is_constant());
+  Field h(fid);
+  h.get_header().set_extra_data("constant",true);
+  REQUIRE_FALSE (h.get_header().is_constant());
+
+  // Reading is fine, writing is not, and syncing does nothing
+  REQUIRE_NOTHROW (f.get_view<const Real**,Host>());
+  REQUIRE_THROWS (f.get_view<Real**,Host>());
+  REQUIRE_THROWS (f.deep_copy(2.0));
+  REQUIRE_NOTHROW (f.sync_to_host());
+  REQUIRE_NOTHROW (f.sync_to_dev());
+  REQUIRE (f.get_view<const Real**,Host>()(2,3)==1.5);
+
+  REQUIRE (a.get_header().is_constant());
+  REQUIRE_THROWS (a.deep_copy(2.0));
+
+  // Subfields of a constant are constant (by slice or by range)
+  auto sf1 = f.subfield(0,1);
+  auto sf2 = f.subfield("sf2",m/s,1,1,3);
+  for (const auto& sf : {sf1,sf2}) {
+    REQUIRE (sf.get_header().is_constant());
+    REQUIRE_THROWS (sf.deep_copy(2.0));
+  }
+
+  // A clone has its own data
+  auto c = f.clone("c");
+  REQUIRE_FALSE (c.get_header().is_constant());
+  REQUIRE_NOTHROW (c.deep_copy(2.0));
+}
+
 TEST_CASE ("sync_subfields") {
   // This test is for previously incorrect behavior, where syncing a subfield
   // to host/device would deep copy the entire data view (including all entries of
