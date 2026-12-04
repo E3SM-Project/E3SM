@@ -56,6 +56,7 @@ module restCompactMod
   !
   ! !PUBLIC MEMBER FUNCTIONS:
   public :: restCompact_update_ever_active ! add the currently active points to those ever active
+  public :: restCompact_set_col_changed    ! add an inactive column whose state was changed after the read
   public :: restCompact_build_map  ! build the compact map from the points ever active
   public :: restCompact_dimset     ! define the compact dimensions on a file being created
   public :: restCompact_ids        ! define/write/check the ids of the points on the compact dimensions
@@ -117,6 +118,30 @@ contains
          veg_pp%active(bounds%begp:bounds%endp)
 
   end subroutine restCompact_update_ever_active
+
+  !-----------------------------------------------------------------------
+  subroutine restCompact_set_col_changed(c)
+    !
+    ! !DESCRIPTION:
+    ! Add column c to the points held by compact files, as if it had been
+    ! active. For code that changes the state of a column, active or not, after
+    ! it has been read from a default-layout file, e.g. the bounding of soil
+    ! water when finidat is read: a compact file read later must not give such a
+    ! column the unchanged values of its base file.
+    !
+    ! Must be called after restCompact_update_ever_active of the same read.
+    !
+    ! !ARGUMENTS:
+    integer, intent(in) :: c  ! column index
+    !-----------------------------------------------------------------------
+
+    if (.not. allocated(col_ever_active)) then
+       call endrun(msg=' ERROR: restCompact_set_col_changed called before restCompact_update_ever_active'// &
+            errMsg(__FILE__, __LINE__))
+    end if
+    col_ever_active(c) = .true.
+
+  end subroutine restCompact_set_col_changed
 
   !-----------------------------------------------------------------------
   subroutine restCompact_build_map(bounds)
