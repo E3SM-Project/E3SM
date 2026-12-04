@@ -44,10 +44,12 @@ struct SplitExplicitScratch {
    Array1DReal BarotropicForcing;
    Array1DReal BarotropicFlux;
    Array1DReal BaroclinicPseudoThicknessEdge;
-   Array1DReal DepthMeanSpecificVolume;
    Array2DReal IterVelocityTend;
    Array2DReal TransportVelocityAdd;
 
+   // Barotropic time stepper needs these HorzMesh/VertCoord/Eos arrays
+   // on barotropic decomposition
+   Array1DReal DepthMeanSpecificVolume;
    Array1DReal AreaCell;
    Array2DReal EdgeSignOnCell;
    Array1DReal DcEdge;
