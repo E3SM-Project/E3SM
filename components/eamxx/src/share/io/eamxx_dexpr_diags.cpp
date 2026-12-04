@@ -430,7 +430,7 @@ const dexpr::FunctionRegistry& eamxx_registry ()
     r.add({.name = "pow",
            .desc = "field to a constant power, a number or a fraction n/d; same as X**p",
            .min_positional = 2, .max_positional = 2,
-           .keywords = {{"invalid",false},{"units",false}},
+           .keywords = {{"invalid",false}},
            .example = "pow(p_mid/P0,1/3)",
            .form = CallForm::Function});
 

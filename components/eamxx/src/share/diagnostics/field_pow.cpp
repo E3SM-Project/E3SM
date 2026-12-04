@@ -2,21 +2,19 @@
 
 #include "share/field/field_pfor.hpp"
 
+#include <ekat_string_utils.hpp>
 #include <ekat_units.hpp>
 
-#include <algorithm>
 #include <charconv>
 #include <cmath>
+#include <limits>
 
 namespace scream {
 
 namespace {
 
-using Kind = FieldPow::Kind;
-
 // What the kernels need to know about the exponent
 struct PowSpec {
-  Kind kind;
   Real p;
   bool p_is_int;
 };
@@ -29,18 +27,11 @@ bool in_domain (const PowSpec& s, const Real x) {
 
 KOKKOS_INLINE_FUNCTION
 Real apply (const PowSpec& s, const Real x) {
-  switch (s.kind) {
-    case Kind::Square:  return x*x;
-    case Kind::Cube:    return x*x*x;
-    case Kind::Inverse: return 1/x;
-    default:            return Kokkos::pow(x,s.p);
-  }
+  return Kokkos::pow(x,s.p);
 }
 
 // NOTE: kernels that go through field_pfor must be functors with a templated
 //       operator() (not generic lambdas), since extended lambdas cannot be generic.
-// NOTE: the kind of power is a runtime member rather than a template parameter,
-//       since field_pfor instantiates a kernel for every rank and layout combination.
 
 // Output not masked: compute everywhere, so an invalid x gives NaN (or inf)
 struct PowKernel {
@@ -103,25 +94,9 @@ bool str2num (const std::string& s, T& value)
   return ec==std::errc{} and ptr==last;
 }
 
-// A unit is raised to a rational power, which a decimal exponent is not.
-// So look for n/d that matches it, trying denominators 1,2,..,max_den in turn.
-// (The match is to 1e-12, relative, so 0.5 and -1.5 do, but 0.2857 does not.)
-// An exponent written as 'n/d' does not go through this.
-constexpr int max_den = 12;
-bool decimal_to_fraction (const double p, long long& n, long long& d)
-{
-  // A numerator past this cannot be a long long (and the cast would be undefined)
-  constexpr double max_num = 9.0e18;
-  for (d=1; d<=max_den; ++d) {
-    const double pd = p*d;
-    const double r  = std::round(pd);
-    if (std::abs(r)<max_num and std::abs(pd-r) <= 1e-12*std::max(1.0,std::abs(pd))) {
-      n = static_cast<long long>(r);
-      return true;
-    }
-  }
-  return false;
-}
+// The numerator and denominator of an exponent 'n/d' must fit an int: ekat's rational
+// constants multiply them, and print them, as such.
+constexpr long long max_int = std::numeric_limits<int>::max();
 
 } // anonymous namespace
 
@@ -139,46 +114,37 @@ FieldPow (const ekat::Comm &comm,
   m_field_name   = m_params.get<std::string>("field_name");
   m_exponent_str = m_params.get<std::string>("exponent");
 
-  // An exponent is a fraction 'n/d', or a decimal number.
-  // NOTE: everything about the exponent (zero, integer, which fast path, the fraction
-  //       for the units) is decided here in double, from the string, so that narrowing
-  //       to Real (which can round 2+2^-24 to 2, in single precision) changes none of it.
+  // An exponent is a fraction 'n/d', or a number (an integer, or a decimal).
+  // NOTE: everything about the exponent (zero, integer, the fraction for the units) is decided
+  //       here in double, from the string, so that narrowing to Real (which can round
+  //       2+2^-24 to 2, in single precision) changes none of it.
   const auto& s = m_exponent_str;
-  const auto slash = s.find('/');
+  const auto parts = ekat::split(s,'/');
   double p;
-  bool is_int;
-  long long int_value = 0;
-  if (slash!=std::string::npos) {
-    EKAT_REQUIRE_MSG (str2num(s.substr(0,slash),m_num) and str2num(s.substr(slash+1),m_den) and m_den>0,
-        "Error! FieldPow's 'exponent' must be a fraction of two integers (with a positive denominator) or a number.\n"
-        " - input: '" + s + "'\n");
-    p = static_cast<double>(m_num)/static_cast<double>(m_den);
-    m_has_fraction = true;
-    is_int = m_num % m_den == 0;
-    int_value = m_num / m_den;
+  if (parts.size()>1) {
+    long long num, den;
+    EKAT_REQUIRE_MSG (parts.size()==2 and str2num(parts[0],num) and str2num(parts[1],den) and
+                      den>0 and den<=max_int and num>=-max_int and num<=max_int,
+        "Error! FieldPow's 'exponent' must be a fraction of two integers (with a positive denominator), or a number.\n"
+        " - input: '" + s + "'\n"
+        " - numerator and denominator are limited to " + std::to_string(max_int) + "\n");
+    p = static_cast<double>(num)/static_cast<double>(den);
+    m_rat_exp = ekat::RationalConstant(num,den);
   } else {
     EKAT_REQUIRE_MSG (str2num(s,p) and std::isfinite(p),
         "Error! FieldPow's 'exponent' must be a fraction of two integers or a finite number.\n"
         " - input: '" + s + "'\n");
-    m_has_fraction = decimal_to_fraction(p,m_num,m_den);
-    is_int = p==std::round(p);
-    if (is_int and std::abs(p)<9.0e18) {
-      int_value = static_cast<long long>(p);
+    // An integer is also an exact fraction, for the units
+    if (p==std::round(p) and std::abs(p)<=static_cast<double>(max_int)) {
+      m_rat_exp = ekat::RationalConstant(static_cast<long long>(p));
     }
   }
   m_exponent        = static_cast<Real>(p);
-  m_exponent_is_int = is_int;
 
-  EKAT_REQUIRE_MSG (p!=0 and m_exponent!=0,
+  EKAT_REQUIRE_MSG (m_exponent!=0,
       "Error! FieldPow's 'exponent' cannot be 0 (or so small that it is, as a Real): "
       "x^0 is 1, and 0^0 is not defined.\n"
       " - input: '" + s + "'\n");
-
-  // The fast paths are for these exact integers only
-  if      (is_int and int_value==2)  m_kind = Kind::Square;
-  else if (is_int and int_value==3)  m_kind = Kind::Cube;
-  else if (is_int and int_value==-1) m_kind = Kind::Inverse;
-  else                               m_kind = Kind::General;
 
   const auto invalid = m_params.get<std::string>("invalid","nan");
   EKAT_REQUIRE_MSG (invalid=="nan" or invalid=="mask",
@@ -202,34 +168,30 @@ void FieldPow::initialize_impl()
       " - field name: " + fid.name() + "\n"
       " - field data type: " + e2str(f.data_type()) + "\n");
 
-  // NOTE: do not use get(name,default): it would store the default in the params, which would
-  //       change the diag hash (computed to share the diag among streams) after the fact
-  const auto units = m_params.isParameter("units") ? m_params.get<std::string>("units")
-                                                   : std::string("check");
-  EKAT_REQUIRE_MSG (units=="check" or units=="ignore",
-      "Error! Invalid value for FieldPow's 'units'.\n"
-      " - input: '" + units + "'\n"
-      " - valid values: 'check', 'ignore'\n");
-
   const auto& u = fid.get_units();
   Units diag_units = none;
   // Dimensionless and unscaled (e.g., kg/kg) stays so, for any exponent
-  if (units=="check" and (not u.is_dimensionless() or u.is_scaled())) {
-    EKAT_REQUIRE_MSG (m_has_fraction,
-        "Error! FieldPow: the units of X^p are u^p, which needs p to be a fraction n/d.\n"
+  if (not u.is_dimensionless() or u.is_scaled()) {
+    EKAT_REQUIRE_MSG (m_rat_exp.num!=0,
+        "Error! FieldPow: the units of X^p are u^p, which needs p to be an integer or a fraction n/d.\n"
         " - field name: " + fid.name() + "\n"
         " - field units: " + u.to_string() + "\n"
         " - exponent: " + m_exponent_str + "\n"
-        " - write the exponent as 'n/d' (or as a decimal that is one, with d<=" +
-          std::to_string(max_den) + "), or use units='ignore'.\n");
-    diag_units = pow(u,ekat::RationalConstant(m_num,m_den));
+        " - write the exponent as a fraction (e.g., 1/2 for 0.5), or make X dimensionless first (e.g., p/P0).\n");
+    diag_units = pow(u,m_rat_exp);
   }
 
-  // '/' is not welcome in a name
-  auto exp_name = m_exponent_str;
-  std::replace(exp_name.begin(),exp_name.end(),'/','_');
+  // Name it after the exponent in lowest terms, if we have one (no '/' in a name), so that
+  // equivalent spellings (2/6, 1/3) agree. Else, as written (e.g., 0.2857)
+  std::string exp_name = m_exponent_str;
+  if (m_rat_exp.num!=0) {
+    exp_name = std::to_string(m_rat_exp.num);
+    if (m_rat_exp.den!=1) {
+      exp_name += "_over_" + std::to_string(m_rat_exp.den);
+    }
+  }
 
-  auto& diag = add_output(FieldIdentifier(m_field_name + "_pow_" + exp_name,
+  auto& diag = add_output(FieldIdentifier(m_field_name + "_raised_to_" + exp_name,
                                           fid.get_layout().clone(), diag_units,
                                           fid.get_grid_name()));
 
@@ -250,7 +212,7 @@ void FieldPow::compute_impl()
   const auto& f = m_fields_in.at(m_field_name);
   const auto  d = get();
 
-  const PowSpec spec{m_kind,m_exponent,m_exponent_is_int};
+  const PowSpec spec{m_exponent,m_rat_exp.num!=0 and m_rat_exp.den==1};
 
   if (not m_out_masked) {
     field_pfor(PowKernel{spec},

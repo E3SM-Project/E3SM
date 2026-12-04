@@ -3,6 +3,8 @@
 
 #include "share/diagnostics/abstract_diagnostic.hpp"
 
+#include <ekat_rational_constant.hpp>
+
 namespace scream {
 
 /*
@@ -10,27 +12,24 @@ namespace scream {
  *
  * Parameters:
  *  - field_name: the input field X (Real data type, any layout)
- *  - exponent:   p, as a string: either a fraction 'n/d' (two integers, taken
- *                exactly: '1/3'), or a decimal number ('0.5', '-2'). It cannot be 0.
+ *  - exponent:   p, as a string: an integer ('2', '-1'), a fraction 'n/d' of two
+ *                integers ('1/3'), or a decimal number ('0.5', '1e-3'). It cannot be 0.
  *  - invalid:    what an entry outside the domain of X^p becomes:
  *                  nan   (default) whatever the math library returns (NaN or
  *                        inf). With floating point exceptions enabled, this
  *                        traps: use it when X is not expected to be invalid.
  *                  mask  the entry is masked out (and set to the fill value)
- *                The domain is X>0; X==0 if p>0; and X<0 if p is an integer.
- *  - units:      check   (default) the output has units u^p, with u the units of
- *                        X. That needs p to be a fraction n/d (see below), unless
- *                        X is dimensionless, which stays so for any p.
- *                ignore  X's units are not checked, and the output is unitless
+ *                The domain is X>0; X==0 if p>0; and X<0 if p is an integer (here, one
+ *                that is at most INT_MAX in absolute value: a larger one overflows or
+ *                underflows anyway).
  *
- * Units and decimal exponents: a unit is raised to a rational power, but a
- * decimal like 0.5 is not one. So we look for a fraction n/d (with d up to
- * 12) that matches it, to 1e-12. 0.5 and -1.5 do; 0.2857 does not, and needs
- * either units='ignore' or a dimensionless X. Writing the exponent as 'n/d'
- * skips this search, and has no limit on d.
+ * The output has units u^p, with u the units of X. A unit is raised to a rational
+ * power, so if X is not dimensionless and unscaled, p must be an integer or a
+ * fraction 'n/d' (not a decimal like 0.5, which we do not guess a fraction for).
+ * Both are exact, with n and d up to INT_MAX. A dimensionless, unscaled X (like
+ * kg/kg) has no units to raise, so any p works, and the output is unitless.
  *
- * Squares, cubes and inverses (p=2, 3, -1) use multiplications and a division
- * rather than the (much more expensive) general power.
+ * The data is always computed with the exponent as written ('0.5', or n/d as a double).
  *
  * If X has a valid mask, the output has one too, and masked entries of X are
  * not computed (they may hold the fill value). With invalid=nan, the output
@@ -39,8 +38,6 @@ namespace scream {
 
 class FieldPow : public AbstractDiagnostic {
 public:
-  enum class Kind { General, Square, Cube, Inverse };
-
   FieldPow (const ekat::Comm &comm, const ekat::ParameterList &params,
             const std::shared_ptr<const AbstractGrid>& grid);
 
@@ -58,13 +55,11 @@ public:
   std::string m_field_name;
   std::string m_exponent_str;
   Real        m_exponent = 0;
-  bool        m_exponent_is_int = false;  // decided from the exact exponent, not from the Real one
-  Kind        m_kind = Kind::General;
 
-  // The exponent as the fraction num/den, if it is known to be one
-  bool        m_has_fraction = false;
-  long long   m_num = 0;
-  long long   m_den = 1;
+  // The exponent as a fraction, if it is an integer (up to INT_MAX) or was written as n/d.
+  // It is in lowest terms, so p is an integer if its den is 1. Since p=0 is not a valid
+  // exponent, 0 means that there is no fraction (a decimal that is not an integer).
+  ekat::RationalConstant m_rat_exp = ekat::RationalConstant::zero();
 
   bool        m_mask_invalid = false;
   bool        m_out_masked   = false;

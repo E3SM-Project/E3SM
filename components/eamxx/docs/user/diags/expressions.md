@@ -36,7 +36,7 @@ diagnostics use but that are not written), need no name of their own.
 | -------- | ------- |
 | `a + b`, `a - b`, `a * b`, `a / b` | element-wise arithmetic |
 | `-a` | negation, shorthand for `(-1)*a` |
-| `a ** p` | `a` to the power `p`, a number or a fraction of integers (`1/3`); same as `pow(a, p)` |
+| `a ** p` | `a` to the power `p`, an integer, a fraction of integers (`1/3`) or a decimal; same as `pow(a, p)` |
 | `>`, `>=`, `<`, `<=`, `==`, `!=` | comparison, **only** inside `where(..)` |
 | `( )` | grouping |
 
@@ -276,27 +276,26 @@ Two keywords control what happens where the math does not:
     enabled, the run stops right there, which is the point.
   - `'mask'` leaves it out: the entry is missing (the fill value) in the output,
     as `where(..)` would make it.
-- **`units='check'` or `'ignore'`** (`log`, `exp`, `pow`): with `'check'`, the
-  default, `log` and `exp` take a dimensionless, unscaled `X` only (`kg/kg` is
-  fine, `g/kg` and `K` are not), and the units of `pow(X, p)` are `u^p`, which
-  needs `p` to be a fraction (see below), unless `X` is dimensionless. `'ignore'`
-  skips the check, and the output is unitless: `log(T_mid, units='ignore')` is
-  the log of the number in kelvin.
+- **`units='check'` or `'ignore'`** (`log`, `exp`): with `'check'`, the
+  default, `X` must be dimensionless and unscaled (`kg/kg` is fine, `g/kg` and
+  `K` are not). `'ignore'` skips the check, and the output is unitless:
+  `log(T_mid, units='ignore')` is the log of the number in kelvin. `pow` has
+  no `units`: its output always has the units `u^p`.
 
 Notes:
 
-- The exponent of `pow` is a number (`2`, `-0.5`, `1e-3`) or a fraction of two
-  integers (`1/3`, `-2/3`), not a field or another expression. A fraction is
-  taken exactly. A decimal is matched to a fraction `n/d` with `d` up to 12, to
-  work out the units: `0.5` and `-1.5` are, but `0.2857` and `0.3333333` are
-  not, and then need `units='ignore'` or a dimensionless `X`. Write `1/3` to
-  get units, as in `pm**(1/3)`.
+- The exponent of `pow` is an integer (`2`, `-1`), a fraction of two integers
+  (`1/3`, `-2/3`) or a decimal (`0.5`, `1e-3`), not a field or another
+  expression. The output has units `u^p`, and a unit can only be raised to an
+  integer or a fraction. So if `X` is not dimensionless and unscaled, write a
+  decimal as a fraction: `pm**(1/2)`, not `pm**0.5`. We do not guess one for
+  you. That is not needed for a dimensionless `X` (`kg/kg`, or `p_mid/P0`),
+  where any exponent works: `pow(p_mid/P0, 0.2857)`.
 - **`X**1/3` is `(X**1)/3`**, as `**` binds tighter than `/`. For a cube root,
   write `X**(1/3)`.
 - The exponent cannot be 0, since `0^0` is not defined.
-- `X**2`, `X**3` and `X**-1` are computed with multiplications and a division,
-  not as general powers. `pow(X, 2)` and `X**2` are the same diagnostic, but two
-  expressions: requesting both computes it twice.
+- `pow(X, 2)` and `X**2` are the same diagnostic, but two expressions:
+  requesting both computes it twice.
 - Entries that are already missing in `X` stay missing, and are not computed.
 
 Named quantities are not operations, and stay plain names in an expression:
