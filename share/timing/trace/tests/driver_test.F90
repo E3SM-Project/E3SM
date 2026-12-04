@@ -1,7 +1,7 @@
 program driver_test
-  use, intrinsic :: iso_c_binding, only: c_int, c_int64_t
+  use, intrinsic :: iso_c_binding, only: c_int, c_int64_t, c_ptr, c_null_ptr, c_double
   use mpi
-  use perf_mod, only: t_initf, t_finalizef
+  use perf_mod, only: t_initf, t_finalizef, t_startf, t_stopf
   use driver_trace_mod
   implicit none
   type(driver_trace_component) :: atm1, atm2, ocn
@@ -73,6 +73,7 @@ program driver_test
     ! Mimic participating-rank guards: atmosphere and ocean use disjoint ranks.
     if (rank == 0) then
       call driver_trace_begin(atm1, driver_trace_run, token, callback_phase=0)
+      if (trim(mode) == 'gptl' .or. trim(mode) == 'gptl-disabled') call exercise_gptl()
       if (trim(mode) == 'context' .and. driver_trace_enabled()) then
         if (check_driver_worker_context(atm1%component, token) /= 0) stop 1
       endif
@@ -105,4 +106,28 @@ program driver_test
   call t_finalizef()
   write(*, '(a,i0)') 'DRIVER_FINISHED ', rank
   call MPI_Finalize(ierr)
+contains
+  subroutine exercise_gptl()
+    integer, external :: GPTLstart, GPTLstop, GPTLstart_handle, GPTLstop_handle
+    integer, external :: GPTLprefix_set, GPTLprefix_unset, GPTLstartstop_vals
+    integer :: status
+    type(c_ptr) :: handle
+    status = GPTLprefix_set('f/')
+    if (status /= 0) stop 2
+    call t_startf('fortran_parent')
+    status = GPTLstart('fortran_child')
+    if (status /= 0) stop 2
+    status = GPTLstop('fortran_child')
+    if (status /= 0) stop 2
+    handle = c_null_ptr
+    status = GPTLstart_handle('fortran_handle', handle)
+    if (status /= 0) stop 2
+    status = GPTLstop_handle('fortran_handle', handle)
+    if (status /= 0) stop 2
+    call t_stopf('fortran_parent')
+    status = GPTLstartstop_vals('fortran_aggregate', 1.5_c_double, 2)
+    if (status /= 0) stop 2
+    status = GPTLprefix_unset()
+    if (status /= 0) stop 2
+  end subroutine
 end program

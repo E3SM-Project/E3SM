@@ -46,6 +46,38 @@ static int depthlimit = 99999;       /* max depth for timers (99999 is effective
 static volatile bool disabled = false;           /* Timers disabled? */
 static volatile bool initialized = false;        /* GPTLinitialize has been called */
 static volatile bool pr_has_been_called = false; /* GPTLpr_file has been called */
+static GPTLobserver timer_observer;
+static void *observer_data;
+static _Thread_local int observer_busy;
+static _Thread_local int observer_aggregate;
+
+int GPTLobserver_register(GPTLobserver observer, void *data)
+{
+  if (!observer || (timer_observer &&
+      (timer_observer != observer || observer_data != data)))
+    return -1;
+  timer_observer = observer;
+  observer_data = data;
+  return 0;
+}
+
+int GPTLobserver_unregister(GPTLobserver observer, void *data)
+{
+  if (!observer || timer_observer != observer || observer_data != data)
+    return -1;
+  timer_observer = NULL;
+  observer_data = NULL;
+  return 0;
+}
+
+static void observer_notify(GPTLobserver_event event, const Timer *timer, int thread)
+{
+  if (timer_observer && !observer_busy && !observer_aggregate) {
+    observer_busy = 1;
+    timer_observer(event, timer, timer ? timer->name : NULL, thread, observer_data);
+    observer_busy = 0;
+  }
+}
 static Entry eventlist[MAX_AUX];    /* list of PAPI-based events to be counted */
 static int nevents = 0;             /* number of PAPI events (init to 0) */
 static bool dousepapi = false;      /* saves a function call if stays false */
@@ -567,6 +599,8 @@ int GPTLfinalize (void)
 
   if ( ! initialized)
     return GPTLerror ("%s: initialization was not completed\n", thisfunc);
+
+  if (timer_observer) observer_notify(GPTL_OBSERVER_FINALIZE, NULL, -1);
 
   for (t = 0; t < maxthreads; ++t) {
     for (n = 0; n < tablesize; ++n) {
@@ -1575,6 +1609,7 @@ static inline int update_ptr (Timer *ptr, const int t)
   if (dousepapi && GPTL_PAPIstart (t, &ptr->aux) < 0)
     return GPTLerror ("update_ptr: error from GPTL_PAPIstart\n");
 #endif
+  if (timer_observer) observer_notify(GPTL_OBSERVER_BEGIN, ptr, t);
   return 0;
 }
 
@@ -1700,11 +1735,15 @@ int GPTLstop_instr (void *self)
 
   ptr = getentry_instr (hashtable[t], self, &indx);
 
-  if ( ! ptr)
+  if ( ! ptr) {
+    if (timer_observer) observer_notify(GPTL_OBSERVER_STOP_ERROR, NULL, t);
     return GPTLerror ("%s: timer for %p had not been started.\n", thisfunc, self);
+  }
 
-  if ( ! ptr->onflg )
+  if ( ! ptr->onflg ) {
+    if (timer_observer) observer_notify(GPTL_OBSERVER_STOP_ERROR, NULL, t);
     return GPTLerror ("%s: timer %s was already off.\n", thisfunc, ptr->name);
+  }
 
   ++ptr->count;
 
@@ -1802,11 +1841,15 @@ int GPTLstop (const char *timername)         /* timer name */
     name = timername;
   }
 
-  if ( ! (ptr = getentry (hashtable[t], name, &indx)))
+  if ( ! (ptr = getentry (hashtable[t], name, &indx))) {
+    if (timer_observer) observer_notify(GPTL_OBSERVER_STOP_ERROR, NULL, t);
     return GPTLerror ("%s thread %d: timer for %s had not been started.\n", thisfunc, t, name);
+  }
 
-  if ( ! ptr->onflg )
+  if ( ! ptr->onflg ) {
+    if (timer_observer) observer_notify(GPTL_OBSERVER_STOP_ERROR, NULL, t);
     return GPTLerror ("%s: timer %s was already off.\n", thisfunc, ptr->name);
+  }
 
   ++ptr->count;
 
@@ -1928,12 +1971,16 @@ int GPTLstop_handle (const char *name,     /* timer name */
   if (*handle) {
     ptr = (Timer *) *handle;
   } else {
-    if ( ! (ptr = getentry (hashtable[t], name, &indx)))
-    return GPTLerror ("%s thread %d: timer for %s had not been started.\n", thisfunc, t, name);
+    if ( ! (ptr = getentry (hashtable[t], name, &indx))) {
+      if (timer_observer) observer_notify(GPTL_OBSERVER_STOP_ERROR, NULL, t);
+      return GPTLerror ("%s thread %d: timer for %s had not been started.\n", thisfunc, t, name);
+    }
   }
 
-  if ( ! ptr->onflg )
+  if ( ! ptr->onflg ) {
+    if (timer_observer) observer_notify(GPTL_OBSERVER_STOP_ERROR, NULL, t);
     return GPTLerror ("%s: timer %s was already off.\n", thisfunc, ptr->name);
+  }
 
   ++ptr->count;
 
@@ -2068,11 +2115,14 @@ int GPTLstopf (const char *timername, const int namelen) /* timer name and lengt
       strname[c] = name[c];
     }
     strname[numchars] = '\0';
+    if (timer_observer) observer_notify(GPTL_OBSERVER_STOP_ERROR, NULL, t);
     return GPTLerror ("%s thread %d: timer for %s had not been started.\n", thisfunc, t, strname);
   }
 
-  if ( ! ptr->onflg )
+  if ( ! ptr->onflg ) {
+    if (timer_observer) observer_notify(GPTL_OBSERVER_STOP_ERROR, NULL, t);
     return GPTLerror ("%s: timer %s was already off.\n", thisfunc, ptr->name);
+  }
 
   ++ptr->count;
 
@@ -2207,12 +2257,15 @@ int GPTLstopf_handle (const char *name,     /* timer name */
         strname[c] = name[c];
       }
       strname[numchars] = '\0';
+      if (timer_observer) observer_notify(GPTL_OBSERVER_STOP_ERROR, NULL, t);
       return GPTLerror ("%s thread %d: timer for %s had not been started.\n", thisfunc, t, strname);
     }
   }
 
-  if ( ! ptr->onflg )
+  if ( ! ptr->onflg ) {
+    if (timer_observer) observer_notify(GPTL_OBSERVER_STOP_ERROR, NULL, t);
     return GPTLerror ("%s: timer %s was already off.\n", thisfunc, ptr->name);
+  }
 
   ++ptr->count;
 
@@ -2286,6 +2339,8 @@ static inline int update_stats (Timer *ptr,
 {
   double delta;       /* difference */
   static const char *thisfunc = "update_stats";
+
+  if (timer_observer) observer_notify(GPTL_OBSERVER_END, ptr, t);
 
   ptr->onflg = false;
   --stackidx[t].val;
@@ -2408,6 +2463,8 @@ int GPTLreset (void)
 
   if ( ! initialized)
     return GPTLerror ("%s: GPTLinitialize has not been called\n", thisfunc);
+
+  if (timer_observer) observer_notify(GPTL_OBSERVER_RESET, NULL, -1);
 
   for (t = 0; t < nthreads; t++) {
     for (ptr = timers[t]; ptr; ptr = ptr->next) {
@@ -4541,10 +4598,14 @@ int GPTLstartstop_vals (const char *timername, /* timer name */
     }
   } else {
     /* Need to call start/stop to set up linked list and hash table. */
-    if (GPTLstart (timername) != 0)
+    /* These helpers create a summary entry, not a measured interval. */
+    if (timer_observer) ++observer_aggregate;
+    int start_status = GPTLstart (timername);
+    int stop_status = start_status == 0 ? GPTLstop (timername) : 0;
+    if (timer_observer) --observer_aggregate;
+    if (start_status != 0)
       return GPTLerror ("%s: Error from GPTLstart\n", thisfunc);
-
-    if (GPTLstop (timername) != 0)
+    if (stop_status != 0)
       return GPTLerror ("%s: Error from GPTLstop\n", thisfunc);
 
     /* start/stop pair just called should guarantee ptr will be found */
@@ -4638,6 +4699,7 @@ int GPTLstartstop_vals (const char *timername, /* timer name */
     }
   }
 
+  if (timer_observer) observer_notify(GPTL_OBSERVER_AGGREGATE, ptr, t);
   return 0;
 }
 
@@ -4711,10 +4773,14 @@ int GPTLstartstop_valsf (const char *timername,  /* timer name */
     }
   } else {
     /* Need to call start/stop to set up linked list and hash table. */
-    if (GPTLstartf (timername, namelen) != 0)
+    /* These helpers create a summary entry, not a measured interval. */
+    if (timer_observer) ++observer_aggregate;
+    int start_status = GPTLstartf (timername, namelen);
+    int stop_status = start_status == 0 ? GPTLstopf (timername, namelen) : 0;
+    if (timer_observer) --observer_aggregate;
+    if (start_status != 0)
       return GPTLerror ("%s: Error from GPTLstart\n", thisfunc);
-
-    if (GPTLstopf (timername, namelen) != 0)
+    if (stop_status != 0)
       return GPTLerror ("%s: Error from GPTLstop\n", thisfunc);
 
     /* start/stop pair just called should guarantee ptr will be found */
@@ -4808,6 +4874,7 @@ int GPTLstartstop_valsf (const char *timername,  /* timer name */
     }
   }
 
+  if (timer_observer) observer_notify(GPTL_OBSERVER_AGGREGATE, ptr, t);
   return 0;
 }
 

@@ -1,5 +1,9 @@
 #define _GNU_SOURCE
 #include "trace_private.h"
+#ifdef E3SM_TRACE_GPTL
+#include "gptl.h"
+static void observe_gptl(GPTLobserver_event, const void *, const char *, int, void *);
+#endif
 
 #include <ctype.h>
 #include <errno.h>
@@ -173,7 +177,7 @@ int trace_validate_config(const trace_config *config)
   if (config->enabled != 1 || config->capture_init < 0 || config->capture_init > 1 ||
       config->capture_final < 0 || config->capture_final > 1 || config->max_threads < 1 ||
       config->max_threads > 65536 || config->step_start < 1 || config->step_count < 0 ||
-      config->step_count > INT64_MAX - config->step_start ||
+      config->step_count > INT64_MAX - config->step_start || config->detail_limit < -1 ||
       config->buffer_bytes < (int64_t)sizeof(trace_record) * config->max_threads ||
       (uint64_t)config->buffer_bytes > SIZE_MAX ||
       !valid_string(config->output_dir, sizeof(config->output_dir)) || !config->output_dir[0] ||
@@ -251,6 +255,7 @@ int trace_initialize(const trace_config *config, const trace_process *process)
   atomic_init(&collector.name_limit_hits, 0);
   atomic_init(&collector.metadata_limit_hits, 0);
   atomic_init(&collector.clock_errors, 0);
+  atomic_init(&collector.aggregate_timers, 0);
   atomic_init(&collector.name_count, 0);
   if (!config->enabled) {
     initialized = 1;
@@ -309,8 +314,26 @@ int trace_initialize(const trace_config *config, const trace_process *process)
   }
   collector.final_statistics.event_bytes = (int64_t)(collector.record_count * sizeof(trace_record));
   collector.final_statistics.metadata_bytes = collector.metadata_bytes;
+#ifdef E3SM_TRACE_GPTL
+  if (collector.selected && config->detail_limit != 0) {
+    if (GPTLobserver_register(observe_gptl, &collector) != 0) {
+      release_storage();
+      return TRACE_STATE;
+    }
+    collector.gptl_observer_attached = 1;
+  }
+#else
+  if (config->detail_limit != 0) {
+    release_storage();
+    return TRACE_INVALID;
+  }
+#endif
   status = trace_writer_open(&collector);
   if (status != TRACE_SUCCESS) {
+#ifdef E3SM_TRACE_GPTL
+    if (collector.gptl_observer_attached)
+      GPTLobserver_unregister(observe_gptl, &collector);
+#endif
     release_storage();
     return status;
   }
@@ -556,17 +579,23 @@ int trace_context_snapshot(trace_context *context)
   /* A queued job's nested timers retain its launch attribution. A fresh
    * snapshot from a driver callback uses the current coupling clock. */
   if (!(local_generation == collector.generation && local_thread && local_thread->depth &&
-        local_thread->stack[local_thread->depth - 1].uses_context)) {
+        local_thread->stack[local_thread->depth - 1].uses_context &&
+        (!local_thread->stack[local_thread->depth - 1].gptl_timer ||
+         local_thread->stack[local_thread->depth - 1].preserves_clock))) {
     context->step = atomic_load(&collector.step);
     context->model_date = atomic_load(&collector.model_date);
     context->model_seconds = atomic_load(&collector.model_seconds);
+    if (local_generation == collector.generation && local_thread && local_thread->depth &&
+        local_thread->stack[local_thread->depth - 1].gptl_timer)
+      context->phase = atomic_load(&collector.phase);
   }
   return TRACE_SUCCESS;
 }
 
 static int span_begin(int name_id, int component_id, int component_instance,
                       int communicator_id, int phase, int invocation,
-                      const trace_context *context, int callback, int64_t *span_id)
+                      const trace_context *context, int callback,
+                      const void *gptl_timer, int gptl_thread, int64_t *span_id)
 {
   trace_thread *thread;
   trace_frame *frame;
@@ -611,6 +640,13 @@ static int span_begin(int name_id, int component_id, int component_instance,
   frame->begin.kind = TRACE_BEGIN;
   frame->callback = callback;
   frame->uses_context = context != NULL;
+  frame->gptl_timer = gptl_timer;
+  if (gptl_timer && thread->depth) {
+    trace_frame *parent = &thread->stack[thread->depth - 1];
+    frame->preserves_clock = parent->gptl_timer ? parent->preserves_clock : parent->uses_context;
+  }
+  frame->begin.gptl = gptl_timer != NULL;
+  frame->begin.gptl_thread = gptl_thread;
   if (context) {
     frame->begin.parent = context->parent_id;
     frame->begin.step = context->step;
@@ -627,6 +663,12 @@ static int span_begin(int name_id, int component_id, int component_instance,
   } else {
     frame->selected = filter_matches(collector.config.components, "cpl");
   }
+  if (gptl_timer && collector.config.detail_limit > 0) {
+    int index = thread->depth - 1;
+    int level = 1;
+    while (index >= 0 && thread->stack[index--].gptl_timer) ++level;
+    if (level > collector.config.detail_limit) frame->selected = 0;
+  }
   frame->overlapped = frame->selected && capture_active(phase, frame->begin.step);
   if (frame->overlapped) {
     if (!context) assign_parent(thread, thread->depth, &frame->begin);
@@ -642,13 +684,13 @@ static int span_begin(int name_id, int component_id, int component_instance,
 int trace_span_begin(int name_id, int component_id, int instance,
                      int communicator_id, int phase, int invocation, int64_t *span_id)
 {
-  return span_begin(name_id, component_id, instance, communicator_id, phase, invocation, NULL, 0, span_id);
+  return span_begin(name_id, component_id, instance, communicator_id, phase, invocation, NULL, 0, NULL, -1, span_id);
 }
 
 int trace_callback_begin(int name_id, int component_id, int instance,
                          int communicator_id, int phase, int invocation, int64_t *span_id)
 {
-  return span_begin(name_id, component_id, instance, communicator_id, phase, invocation, NULL, 1, span_id);
+  return span_begin(name_id, component_id, instance, communicator_id, phase, invocation, NULL, 1, NULL, -1, span_id);
 }
 
 int trace_span_begin_context(int name_id, const trace_context *context, int64_t *span_id)
@@ -681,7 +723,7 @@ int trace_span_begin_context(int name_id, const trace_context *context, int64_t 
   }
   return span_begin(name_id, inherited.component_id, inherited.component_instance,
                     inherited.communicator_id, inherited.phase, inherited.invocation,
-                    &inherited, 0, span_id);
+                    &inherited, 0, NULL, -1, span_id);
 }
 
 int trace_span_end(int64_t span_id)
@@ -789,6 +831,91 @@ int trace_set_phase(int phase)
   return TRACE_SUCCESS;
 }
 
+#ifdef E3SM_TRACE_GPTL
+/* Discard interrupted intervals without fabricating end timestamps. Driver
+ * scopes survive GPTL reset/finalize; these operations require quiescence. */
+static void abandon_gptl(trace_thread *thread)
+{
+  int source, destination = 0;
+  int lost_parent = 0;
+  for (source = 0; source < thread->depth; ++source) {
+    trace_frame *frame = &thread->stack[source];
+    if (frame->gptl_timer) {
+      if (frame->recorded) ++thread->statistics.incomplete_spans;
+      lost_parent = 1;
+      continue;
+    }
+    if (lost_parent) frame->begin.flags |= TRACE_UNAVAILABLE_ANCESTRY;
+    thread->stack[destination++] = *frame;
+  }
+  if (destination != thread->depth) ++thread->statistics.context_errors;
+  thread->depth = destination;
+  pthread_mutex_lock(&context_lock);
+  for (source = thread->depth - 1; source >= 0; --source)
+    if (thread->stack[source].callback) {
+      snapshot_frame(thread, source, &thread->callback_context);
+      if (collector.active_callbacks == 1) collector.current_callback = thread->callback_context;
+      break;
+    }
+  pthread_mutex_unlock(&context_lock);
+}
+
+static void observe_gptl(GPTLobserver_event event, const void *timer,
+                         const char *name, int gptl_thread, void *data)
+{
+  trace_thread *thread;
+  int index, name_id, status;
+  int64_t token;
+  trace_context context;
+  (void)data;
+  if (!trace_is_enabled() || !collector.selected) return;
+  if (event == GPTL_OBSERVER_RESET || event == GPTL_OBSERVER_FINALIZE) {
+    for (index = 0; index < collector.thread_count; ++index)
+      abandon_gptl(&collector.threads[index]);
+    return;
+  }
+  if (event == GPTL_OBSERVER_AGGREGATE) {
+    atomic_fetch_add(&collector.aggregate_timers, 1);
+    return;
+  }
+  if (event == GPTL_OBSERVER_STOP_ERROR) {
+    thread = get_thread();
+    if (thread) ++thread->statistics.context_errors;
+    return;
+  }
+  if (event == GPTL_OBSERVER_BEGIN) {
+    status = trace_register_name(name, (int)strlen(name), &name_id);
+    if (status != TRACE_SUCCESS) {
+      if (status < 0 && (thread = get_thread())) ++thread->statistics.context_errors;
+      return;
+    }
+    trace_context_snapshot(&context);
+    span_begin(name_id, context.component_id, context.component_instance,
+               context.communicator_id, context.phase, context.invocation,
+               &context, 0, timer, gptl_thread, &token);
+    return;
+  }
+  /* An end can belong to a timer started before observer registration, or a
+   * begin rejected at a bounded storage limit. It has no recoverable interval. */
+  if (local_generation != collector.generation || !local_thread) return;
+  thread = local_thread;
+  for (index = thread->depth - 1; index >= 0; --index)
+    if (thread->stack[index].gptl_timer == timer) break;
+  if (index < 0) return;
+  if (index != thread->depth - 1) {
+    ++thread->statistics.context_errors;
+    /* Never destroy a live driver or explicitly propagated job scope. */
+    for (int child = index + 1; child < thread->depth; ++child)
+      if (!thread->stack[child].gptl_timer) return;
+    while (thread->depth - 1 > index) {
+      trace_frame *frame = &thread->stack[--thread->depth];
+      if (frame->recorded) ++thread->statistics.incomplete_spans;
+    }
+  }
+  trace_span_end(thread->stack[index].begin.span);
+}
+#endif
+
 static void collect_statistics(trace_statistics *statistics)
 {
   int thread_index;
@@ -799,6 +926,7 @@ static void collect_statistics(trace_statistics *statistics)
   statistics->name_limit_hits = atomic_load(&collector.name_limit_hits);
   statistics->metadata_limit_hits = atomic_load(&collector.metadata_limit_hits);
   statistics->clock_errors = atomic_load(&collector.clock_errors);
+  statistics->aggregate_timers = atomic_load(&collector.aggregate_timers);
   for (thread_index = 0; thread_index < collector.thread_count; ++thread_index) {
     trace_thread *thread = &collector.threads[thread_index];
     statistics->records += (int64_t)thread->count;
@@ -825,6 +953,10 @@ int trace_finalize(void)
   int thread_index;
   if (!initialized)
     return TRACE_SUCCESS;
+#ifdef E3SM_TRACE_GPTL
+  if (collector.gptl_observer_attached)
+    GPTLobserver_unregister(observe_gptl, &collector);
+#endif
   atomic_store(&enabled, 0);
   initialized = 0;
   if (!collector.config.enabled)

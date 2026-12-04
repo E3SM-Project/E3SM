@@ -33,10 +33,11 @@ contains
     ! An extra character detects values exceeding the null-terminated API limits.
     character(len=trace_path_length) :: trace_output_dir
     character(len=trace_filter_length) :: trace_components, trace_ranks, trace_nodes
-    integer :: rank, unit, io_status, ierr
+    integer :: rank, unit, io_status, ierr, trace_detail_limit
     character(len=256) :: read_message
     namelist /trace_inparm/ trace_enable, trace_output_dir, trace_step_start, trace_step_count, &
-         trace_capture_init, trace_capture_final, trace_components, trace_ranks, trace_nodes, trace_buffer_bytes
+         trace_capture_init, trace_capture_final, trace_components, trace_ranks, trace_nodes, trace_buffer_bytes, &
+         trace_detail_limit
 
     call trace_config_default(startup_config)
     config_read = .true.
@@ -46,6 +47,7 @@ contains
     trace_step_start = startup_config%step_start
     trace_step_count = startup_config%step_count
     trace_buffer_bytes = startup_config%buffer_bytes
+    trace_detail_limit = startup_config%detail_limit
     trace_output_dir = 'timing/trace'
     trace_components = '*'
     trace_ranks = '*'
@@ -98,6 +100,8 @@ contains
       if (ierr /= MPI_SUCCESS) goto 900
       call MPI_Bcast(trace_step_count, 1, MPI_INTEGER8, 0, communicator, ierr)
       if (ierr /= MPI_SUCCESS) goto 900
+      call MPI_Bcast(trace_detail_limit, 1, MPI_INTEGER, 0, communicator, ierr)
+      if (ierr /= MPI_SUCCESS) goto 900
       call MPI_Bcast(trace_buffer_bytes, 1, MPI_INTEGER8, 0, communicator, ierr)
       if (ierr /= MPI_SUCCESS) goto 900
       call MPI_Bcast(trace_output_dir, len(trace_output_dir), MPI_CHARACTER, 0, communicator, ierr)
@@ -117,6 +121,7 @@ contains
     startup_config%step_start = trace_step_start
     startup_config%step_count = trace_step_count
     startup_config%buffer_bytes = trace_buffer_bytes
+    startup_config%detail_limit = trace_detail_limit
     status = trace_set_string(startup_config%output_dir, trace_output_dir)
     if (status /= trace_success) then
       message = 'trace_inparm: trace_output_dir exceeds 1023 bytes'
@@ -131,7 +136,7 @@ contains
     endif
     status = trace_validate_config(startup_config)
     if (status /= trace_success) then
-      message = 'trace_inparm: invalid step window, thread limit, buffer budget, output directory, or filters'
+      message = 'trace_inparm: invalid step window, thread/detail limit, buffer budget, directory, or filters'
     endif
     return
 

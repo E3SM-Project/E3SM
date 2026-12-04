@@ -128,6 +128,23 @@ typedef enum {
 extern "C" {
 #endif
 
+/* One process observer, installed/removed only while timer producers are
+ * quiescent. Registration is independent of GPTL initialize/finalize.
+ * Timer identity is opaque and valid until GPTLfinalize. Names are expanded
+ * and truncated exactly as in GPTL summaries; callbacks must copy them.
+ * BEGIN/END describe outermost recursion only. AGGREGATE has no interval.
+ * STOP_ERROR reports missing/already-stopped timers without changing errors.
+ * RESET/FINALIZE use NULL identity/name and thread=-1. Callbacks must not
+ * call instrumented GPTL operations; nested notifications are suppressed. */
+typedef enum {
+  GPTL_OBSERVER_BEGIN = 1, GPTL_OBSERVER_END = 2,
+  GPTL_OBSERVER_AGGREGATE = 3, GPTL_OBSERVER_RESET = 4,
+  GPTL_OBSERVER_FINALIZE = 5, GPTL_OBSERVER_STOP_ERROR = 6
+} GPTLobserver_event;
+typedef void (*GPTLobserver)(GPTLobserver_event, const void *, const char *, int, void *);
+extern int GPTLobserver_register(GPTLobserver, void *);
+extern int GPTLobserver_unregister(GPTLobserver, void *);
+
 extern int GPTLsetoption (const int, const int);
 extern int GPTLinitialize (void);
 extern int GPTLprefix_set (const char *);

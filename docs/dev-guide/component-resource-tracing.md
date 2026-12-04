@@ -10,8 +10,8 @@ The bounded collector, JSONL writer, C interface, Fortran bindings, namelist
 controls, and driver callback instrumentation are implemented. Both drivers also
 record coupler run phases, component exchange work, implementation identities,
 and local communicator membership. Callback context publication and worker
-snapshot/propagation APIs are implemented. GPTL observer hooks, exporters, and
-CPU/GPU activity backends remain under development.
+snapshot/propagation APIs and opt-in GPTL observer hooks are implemented.
+Exporters and CPU/GPU activity backends remain under development.
 
 The initial implementation targets coupled MCT and MOAB runs using
 repository-built GPTL. Standalone tracing and support for unmodified preinstalled
@@ -20,9 +20,9 @@ actual GPU kernel and transfer intervals will be added by the vendor activity
 backends in a later stage. The build facts below describe the current source
 tree. A two-rank MOAB F2010-SCREAMv1 case built and ran successfully with Intel
 oneAPI 2025.2. Its initial callback capture contained five coupling steps and
-19 paired spans per rank, with no reported collector loss. The additional
-coupler phases, metadata, and callback context require a new coupled run; MCT
-coupled validation remains pending.
+19 paired spans per rank, with no reported collector loss. The user also reports a successful coupled rebuild/run through checkpoint 2b
+(coupler phases, metadata, and worker context). GPTL detail requires a new
+coupled run; MCT coupled validation remains pending.
 
 ## Portable output
 
@@ -160,7 +160,7 @@ API rather than a cast.
 The installed `trace.h` and `trace_mod` module define the implemented interfaces.
 Thread registration is automatic on the first span or captured step event.
 Snapshot and context-aware span interfaces are implemented. Activity submission
-and GPTL observer interfaces below are future work.
+interfaces below are future work; GPTL observer registration is implemented.
 
 | Operation | Responsibility |
 | --- | --- |
@@ -302,6 +302,120 @@ and Fortran modules, and reject a library without collector symbols or modules.
 The wrapper's new two-rank tests for disjoint component ranks and multiple driver
 communicators are pending an interactive-node run.
 
+## Capturing existing GPTL timers
+
+Checkpoint 3 adds opt-in timer intervals to the existing driver/component spans.
+In the existing case's `user_nl_cpl`, add:
+
+```fortran
+trace_enable = .true.
+trace_step_start = 1
+trace_step_count = 5
+trace_detail_limit = 2
+profile_disable = .false.
+```
+
+Run `./case.build` (a full rebuild because shared timing changed), followed by
+`./case.submit`. Namelist changes alone do not require rebuilding after the new
+library is installed. In the new JSONL shards, resolve `name_id` through the
+`name` records and look for spans with `region_kind: "gptl"`. The offline
+exporter follows in checkpoint 4.
+
+`trace_detail_limit` is independent of GPTL summary settings:
+
+| Value | Captured detail |
+| --- | --- |
+| `0` (default) | Existing driver/component spans only; no collector GPTL observer |
+| Positive integer | That many nested GPTL levels beneath the nearest driver/component or explicit context scope |
+| `-1` | All available GPTL levels, subject to bounded collector storage |
+
+A new driver/component scope starts its own depth count even if it is nested
+inside an enclosing GPTL timer. Filtering suppresses records but retains context
+frames so subsequent work keeps component identity and reports omitted ancestry.
+Names are the prefix-expanded, length-limited names used by GPTL itself. C,
+length-delimited Fortran, cached-handle, and automatic instrumentation entry
+points are covered without duplicate events from handle delegation. Automatic
+address timers retain GPTL's hexadecimal function-address names for later symbol
+resolution. Raw timer addresses are not written as trace identifiers.
+
+Recursive calls to one timer generate a single interval, from its outermost
+start to its final stop. GPTL's existing call and recursion counts are preserved.
+Trace timestamps use the collector's monotonic clock: begin is observed after
+GPTL starts its summary clock/counters, and end is observed on entry to its
+shared stop-accounting routine. These are host timer intervals, including waits
+and launch work; they are not GPU execution intervals or scheduled CPU time.
+Observer work adds profiling overhead, but does not change GPTL's accounting
+rules, summary controls, or timer call ordering.
+
+`profile_disable`, `profile_detail_limit`, GPTL disable/enable calls, and GPTL's
+own depth limit can suppress timer operations before the observer sees them.
+The trace setting does not override those controls. An attached observer with
+`profile_disable=.true.` still produces driver spans, but the disabled summary
+wrappers provide no GPTL intervals. Regions never instrumented with GPTL cannot
+appear. Names selected for inclusion/exclusion are not yet a runtime control.
+
+`GPTLstartstop_vals` and its Fortran variant submit aggregate values without
+historical endpoints. Their synthetic initialization helpers are suppressed.
+The manifest's `statistics.aggregate_timers` counts observed aggregate
+submissions while the observer is attached; these are a timeline limitation,
+not lost measured intervals. Timers started before collector initialization and
+work after collector finalization are likewise outside observer coverage.
+
+Span records add `region_kind` (`driver` or `gptl`) and `gptl_thread_id` (GPTL's
+zero-based thread index, or -1 for driver spans). Existing collector `thread_id`
+is still the trace lane identifier. Process-local `name_id` gives stable named
+region identity; `span_id` identifies each invocation. The version-1 schema
+retains its existing fields with these additive fields. Manifest backend state
+`gptl_observer` is `enabled`, `disabled`, or `unavailable`; enabled means attached,
+not proof that every component supplies timer detail.
+
+### Observer lifecycle and capture errors
+
+`GPTLobserver_register(callback, data)` installs one process observer while
+producers are quiescent. Registering the identical callback/data pair is
+idempotent; a conflicting observer fails. `GPTLobserver_unregister` checks
+ownership. Registration is independent of GPTL initialization/finalization, so
+collector startup works when GPTL summary initialization is disabled. The
+collector attaches only for selected ranks with nonzero detail and detaches
+before final output. A registration conflict is a fatal enabled-startup error
+through the existing driver handler; it creates no new capture files.
+
+Callbacks receive an opaque timer identity, expanded name, event, and GPTL
+thread index. Identity is valid only until GPTL finalization. Callbacks must not
+invoke instrumented GPTL operations; a per-thread guard suppresses nested
+notifications. The observer uses the bounded collector stack and name table;
+it performs no file I/O, allocation, MPI calls, or model synchronization on the
+timer path. The disabled path checks the observer pointer without accessing
+collector context. With detail enabled, bookkeeping continues outside the
+selected step window to preserve enclosing context at window admission.
+
+Workers inherit the existing unambiguous callback policy. Nested timers inside
+explicitly propagated deferred work retain its launch component and model clock.
+Ordinary enclosing GPTL timers refresh child attribution at coupling-step and
+lifecycle changes. Missing/already-stopped timers preserve GPTL's errors and add
+collector context errors. Out-of-order stops abandon intervening GPTL frames
+without inventing endpoints, while preserving live driver/job scopes. GPTL reset
+or premature finalization similarly abandons outstanding timer intervals and
+keeps driver capture alive. These conditions, buffer loss, and context limits
+remain visible in manifest completeness and loss counters. Reset/finalization,
+observer registration, and collector step changes require producer quiescence.
+
+EAMxx and Pacer already call the covered shared GPTL entry points in coupled
+builds; no wrapper changes are needed. Their actual coupled timer coverage still
+requires a real-case check. Separate GPTL copies used in standalone builds are
+unchanged and remain outside this delivery's support scope.
+
+Checkpoint 3 validation passed all eight Intel Classic 2021.6 shared-timing
+CTest suites and all five GNU isolated suites. The GNU build exercises OpenMP
+worker timers; that individual test is skipped in the Intel build configured
+without OpenMP. Tests cover prefix expansion, C/Fortran/handle/address entry
+points, outermost recursion, unchanged summary counts and aggregate values,
+observer conflicts/recursion guards, disabled summaries/capture, deferred jobs,
+filtered ancestry, step-window admission, context/buffer limits, mismatched
+stops, and interrupted timer lifecycles. Collector, writer, and new C test
+sources also compile with `-Wall -Wextra -Werror`. Full coupled GPTL-detail
+coverage and overhead measurements remain pending.
+
 ## Using the collector interface
 
 Collector configuration can be supplied through the C or Fortran API.
@@ -310,9 +424,10 @@ Both coupled drivers now generate `trace_inparm`, and repository-built
 the collector and wrap component initialization, run, and finalization callbacks.
 The shared wrapper has synthetic test coverage and the initial MOAB callback
 capture has coupled validation. Coupler phases and implementation/membership
-metadata and worker context are implemented checkpoint 2b subtasks. Their coupled
-validation and broader layout/instance testing remain pending. GPTL hooks and
-viewer export follow in later checkpoints.
+metadata and worker context are implemented checkpoint 2b subtasks, with a
+user-reported successful coupled run. GPTL hooks are implemented checkpoint 3
+work; coupled timer-detail validation and broader layout/instance testing remain
+pending. Viewer export follows in checkpoint 4.
 `trace_config_default` provides these values:
 
 | Field | Default |
@@ -322,6 +437,7 @@ viewer export follow in later checkpoints.
 | `capture_init`, `capture_final` | 0, 0 |
 | `buffer_bytes` | 67108864 bytes per process |
 | `max_threads` | 1; caller supplies the participating thread limit |
+| `detail_limit` | 0; driver/component spans only |
 | `output_dir` | `timing/trace`; caller can substitute the case timing directory |
 | `components`, `ranks`, `nodes` | `*` |
 
@@ -336,6 +452,7 @@ trace_step_count = 5
 trace_capture_init = .false.
 trace_capture_final = .false.
 trace_buffer_bytes = 67108864
+trace_detail_limit = 0
 trace_components = '*'
 trace_ranks = '*'
 trace_nodes = '*'
@@ -502,7 +619,8 @@ recovery from ambiguity, explicit propagation after callback completion while
 another component is active, filtering, window admission, overflow, stale
 snapshots, and disabled capture. The Fortran bindings and driver wrapper also
 pass context tests. All seven Intel shared-GPTL CTest suites and four GNU isolated
-suites pass; coupled build/run validation of the current driver remains pending.
+suites passed at that checkpoint; the user subsequently reported a successful
+coupled rebuild/run through checkpoint 2b.
 
 ### Implementation identity and membership
 
@@ -708,7 +826,7 @@ The shard is UTF-8 JSONL with one JSON object per line:
 | `name` | Process-local `name_id` and its string value |
 | `thread` | Collector thread ID and available OS thread ID |
 | `step` | Timestamp, coupling step, model date, and seconds-of-day |
-| `span_begin`, `span_end` | Timestamp, span/parent IDs, thread, region/component IDs, instance, communicator, phase, invocation, step/model time, and flags |
+| `span_begin`, `span_end` | Timestamp, span/parent IDs, thread, region/component IDs, instance, communicator, phase, invocation, step/model time, flags, `region_kind`, and `gptl_thread_id` |
 | `capture_end` | Final timestamp and loss/context counters |
 
 Timestamps are integer nanoseconds relative to the process's monotonic clock
@@ -720,8 +838,8 @@ and bit 2 marks a span whose end follows the run window. Endpoints retain their
 observed times; `step` records supply boundaries for later clipping/analysis.
 Open spans that cover an entire window are retained when that window begins.
 Parent IDs point to the nearest exported ancestor. Bit 4 identifies ancestry
-omitted by component filtering; bit 8 identifies unavailable ancestry due to
-window selection or capture loss. Missing start/stop records are capture loss,
+omitted by component or timer-depth filtering; bit 8 identifies unavailable
+ancestry due to window selection or capture loss. Missing start/stop records are capture loss,
 not invented intervals.
 
 Readers must report a missing shard, unfinished manifest, unsupported version,

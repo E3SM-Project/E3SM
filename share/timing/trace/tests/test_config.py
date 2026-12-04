@@ -34,7 +34,7 @@ class TraceConfigTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(len(configs), ranks, result.stdout + result.stderr)
         keys = ("rank", "status", "enabled", "threads", "init", "final", "start", "count", "bytes",
-                "output", "components", "ranks", "nodes", "message")
+                "detail", "output", "components", "ranks", "nodes", "message")
         for fields in configs:
             config = dict(zip(keys, fields))
             for key, value in expected.items():
@@ -54,18 +54,18 @@ class TraceConfigTests(unittest.TestCase):
                    {"status": 0, "enabled": 0, "start": 1, "count": 5}, mode="reset")
 
     def test_enabled_fields_and_int64(self):
-        self.check("&trace_inparm trace_enable=.true., trace_step_count=2 /\n",
-                   {"status": 0, "enabled": 1, "count": 2}, mode="local")
+        self.check("&trace_inparm trace_enable=.true., trace_step_count=2, trace_detail_limit=-1 /\n",
+                   {"status": 0, "enabled": 1, "count": 2, "detail": -1}, mode="local")
         self.check("&TRACE_INPARM trace_enable=.true., trace_step_start=2147483648, trace_step_count=9, "
-                   "trace_buffer_bytes=4294967296, trace_capture_init=.true., trace_capture_final=.true., "
+                   "trace_buffer_bytes=4294967296, trace_detail_limit=3, trace_capture_init=.true., trace_capture_final=.true., "
                    "trace_output_dir='chosen output', trace_components='atm,ocn:2', "
                    "trace_ranks='0,4-7', trace_nodes='node*' /\n",
                    {"status": 0, "enabled": 1, "threads": 4, "init": 1, "final": 1,
-                    "start": 2147483648, "count": 9, "bytes": 4294967296, "output": "chosen output",
+                    "start": 2147483648, "count": 9, "bytes": 4294967296, "detail": 3, "output": "chosen output",
                     "components": "atm,ocn:2", "ranks": "0,4-7", "nodes": "node*"})
 
     def test_invalid_enabled_settings(self):
-        for field in ("trace_step_start=0", "trace_step_count=-1", "trace_buffer_bytes=1",
+        for field in ("trace_detail_limit=-2", "trace_step_start=0", "trace_step_count=-1", "trace_buffer_bytes=1",
                       "trace_ranks='4-2'", "trace_nodes=''", "trace_components='atm,'", "trace_output_dir=''",
                       "trace_step_start=9223372036854775807, trace_step_count=1"):
             with self.subTest(field=field):
@@ -90,8 +90,8 @@ class TraceConfigTests(unittest.TestCase):
         for disabled in (".true.", ".false."):
             with self.subTest(profile_disable=disabled):
                 self.check(f"&prof_inparm profile_disable={disabled} /\n"
-                           "&trace_inparm trace_enable=.true., trace_step_count=2 /\n",
-                           {"status": 0, "enabled": 1, "count": 2}, mode="perf")
+                           "&trace_inparm trace_enable=.true., trace_step_count=2, trace_detail_limit=-1 /\n",
+                           {"status": 0, "enabled": 1, "count": 2, "detail": -1}, mode="perf")
         result, configs = self.run_config("&prof_inparm profile_disable=.true. /\n"
                                     "&trace_inparm trace_enable=.true., trace_step_start=0 /\n", mode="perf")
         # perf_utils passes error code zero to MPI_Abort; startup must terminate
@@ -105,16 +105,16 @@ class TraceConfigTests(unittest.TestCase):
             with self.subTest(driver=driver):
                 generator = TraceNamelistTests().generate(driver, "trace_enable=.true.\n"
                                                          "timing_dir='my timing'\ntrace_step_count=2\n")
-                self.check(None, {"status": 0, "enabled": 1, "output": "my timing/trace", "count": 2},
+                self.check(None, {"status": 0, "enabled": 1, "output": "my timing/trace", "count": 2, "detail": 0},
                            rendered=generator)
 
     @unittest.skipUnless(LAUNCHER, "MPI launcher supplied for multi-rank configuration tests")
     def test_distribution(self):
         self.check("&trace_inparm trace_enable=.true., trace_step_start=2147483648, trace_step_count=7, "
-                   "trace_buffer_bytes=4294967296, trace_capture_init=.true., trace_capture_final=.true., "
+                   "trace_buffer_bytes=4294967296, trace_detail_limit=3, trace_capture_init=.true., trace_capture_final=.true., "
                    "trace_components='atm,ocn:2', trace_ranks='0,4-7', trace_nodes='host*', "
                    "trace_output_dir='chosen output' /\n",
-                   {"status": 0, "enabled": 1, "start": 2147483648, "count": 7, "bytes": 4294967296,
+                   {"status": 0, "enabled": 1, "start": 2147483648, "count": 7, "bytes": 4294967296, "detail": 3,
                     "init": 1, "final": 1, "components": "atm,ocn:2", "ranks": "0,4-7", "nodes": "host*",
                     "output": "chosen output"}, ranks=2)
         self.check("&trace_inparm trace_step_start=-1 /\n", {"status": 0, "enabled": 0}, ranks=2)

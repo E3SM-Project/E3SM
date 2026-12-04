@@ -18,7 +18,8 @@ class DriverTraceTests(unittest.TestCase):
             root = Path(directory)
             path = root / "drv_in"
             output = root / "capture"
-            path.write_text("&prof_inparm profile_disable=.true. /\n&trace_inparm\n"
+            profile_disable = '.false.' if mode == 'gptl' else '.true.'
+            path.write_text(f"&prof_inparm profile_disable={profile_disable} /\n&trace_inparm\n"
                             f"trace_output_dir='{output}'\ntrace_buffer_bytes=65536\n{settings}\n/\n{metadata}")
             if mode == 'output-file':
                 output.write_text('existing output path is a file')
@@ -123,6 +124,25 @@ class DriverTraceTests(unittest.TestCase):
         self.assertTrue(self.begins(manifests[0], shards))
         manifests, _ = self.success(mode="context")
         self.assertEqual(manifests, [])
+
+    def test_fortran_gptl_wrappers_under_driver_callback(self):
+        settings = "trace_enable=.true.\ntrace_detail_limit=-1"
+        manifests, shards = self.success(mode="gptl", settings=settings)
+        manifest = manifests[0]
+        self.assertTrue(manifest["complete"])
+        starts = self.begins(manifest, shards)
+        for step in range(1, 5):
+            parent = next(s for s in starts if s["region_name"] == "f/fortran_parent" and s["step"] == step)
+            callback = next(s for s in starts if s["span_id"] == parent["parent_id"])
+            self.assertEqual(callback["region_name"], "atm.run.phase0")
+            for name in ("f/fortran_child", "f/fortran_handle"):
+                child = next(s for s in starts if s["region_name"] == name and s["step"] == step)
+                self.assertEqual(child["parent_id"], parent["span_id"])
+                self.assertEqual(child["component_name"], "atm")
+        self.assertFalse(any(s["region_name"] == "f/fortran_aggregate" for s in starts))
+        self.assertEqual(manifest["statistics"]["aggregate_timers"], 4)
+        manifests, shards = self.success(mode="gptl-disabled", settings=settings)
+        self.assertFalse(any(s["region_kind"] == "gptl" for s in self.begins(manifests[0], shards)))
 
     def test_coupler_filter_and_disabled_path(self):
         manifests, shards = self.success(mode="phases", settings="trace_enable=.true.\n"

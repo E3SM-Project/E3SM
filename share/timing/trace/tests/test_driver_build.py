@@ -23,6 +23,7 @@ class DriverBuildTests(unittest.TestCase):
             include.mkdir(parents=True)
             lib.mkdir()
             shutil.copy(ROOT / "share/timing/trace/trace.h", include)
+            shutil.copy(ROOT / "share/timing/gptl.h", include)
             if modules:
                 for name in ("trace_mod.mod", "trace_config_mod.mod"):
                     shutil.copy(MODULES / name, include)

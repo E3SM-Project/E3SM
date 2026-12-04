@@ -25,6 +25,8 @@ typedef struct {
   int model_seconds;
   int kind;
   int flags;
+  int gptl;
+  int gptl_thread;
 } trace_record;
 
 typedef struct {
@@ -34,6 +36,8 @@ typedef struct {
   int overlapped;
   int callback;
   int uses_context;
+  const void *gptl_timer;
+  int preserves_clock;
 } trace_frame;
 
 typedef struct {
@@ -96,6 +100,8 @@ typedef struct {
   atomic_llong name_limit_hits;
   atomic_llong metadata_limit_hits;
   atomic_llong clock_errors;
+  atomic_llong aggregate_timers;
+  int gptl_observer_attached;
   FILE *output;
   int manifest_created;
   int shard_created;
