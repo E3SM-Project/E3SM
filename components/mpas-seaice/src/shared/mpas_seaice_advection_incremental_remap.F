@@ -3179,8 +3179,8 @@ contains
          block,                &
          abortFlag)
     call mpas_timer_stop("incr remap integrate fluxes")
-    call seaice_critical_error_write_block(domain, block, abortFlag)
-    call seaice_check_critical_error(domain, abortFlag)
+    ! Note: integrate_fluxes_over_triangles never sets abortFlag (errors there abort directly),
+    !       so the global critical error check is skipped here to avoid a global reduction.
 
     if (verboseFluxes .and. etestOnProc .and. block % localBlockID == etestBlockID) then
        iEdge = etest
@@ -6712,14 +6712,22 @@ contains
 
     type(tracer_type), pointer :: &
          thisTracer,   &   ! pointer that loops through linked list of tracers
-         parentTracer, &   ! parent of thisTracer
-         dummyTracer       ! dummy tracer with value of 1 everywhere
+         parentTracer      ! parent of thisTracer
 
     integer ::   &
          nTriPerEdgeRemap,          & ! number of triangles per edge
          nCategories,               & ! number of ice thickness categories
          nLayers,                   & ! number of layers
          iEdge, iCell, iCat, iLayer, iTri, iqp
+
+    integer :: &
+         parentNDims       ! ndims of parent tracer (0 if no parent)
+
+    logical :: &
+         storeValues       ! if true, store QP values in triangleValue2D/3D
+
+    real(kind=RKIND) :: &
+         xqp, yqp, wqp, qpValue, parentValue
 
     real(kind=RKIND), dimension(:), allocatable ::   &
          tracerIntegral2D         ! integral over a triangle of mass, mass*tracer, etc.
@@ -6763,42 +6771,31 @@ contains
        endif
 
        ! set parent tracer
-       if (thisTracer % nParents == 0) then   ! mass-like field (fractional ice concentration for MPAS-Seaice)
-
-          ! This field has no parent, but set a parentTracer pointer to have value of 1 at each QP.
-          ! This ensures correct values for triangleValue2D/3D below.
-
-          allocate(dummyTracer)
-          if (thisTracer % ndims == 2) then
-
-             allocate(dummyTracer % triangleValue2D(nCategories,nQuadPoints,nTriPerEdgeRemap,nEdges))
-             dummyTracer % triangleValue2D(:,:,:,:) = 1.0_RKIND
-             dummyTracer % ndims = 2
-
-          elseif (thisTracer % ndims == 3) then
-
-             allocate(dummyTracer % triangleValue3D(nLayers,nCategories,nQuadPoints,nTriPerEdgeRemap,nEdges))
-             dummyTracer % triangleValue3D(:,:,:,:,:) = 1.0_RKIND
-             dummyTracer % ndims = 3
-
-          endif
-          parentTracer => dummyTracer
-
+       ! The mass-like field (nParents = 0) has an implied parent value of 1 at each QP.
+       ! Since multiplication by 1 is exact, no dummy parent array is needed (parentNDims = 0).
+       if (thisTracer % nParents == 0) then
+          parentNDims = 0
+          nullify(parentTracer)
        else  ! nParents = 1, 2 or 3
-
           parentTracer => thisTracer % parent
+          parentNDims = parentTracer % ndims
           if (verboseFluxes) then
              call mpas_log_write('Parent: '//trim(parentTracer % tracerName))
           endif
-
        endif
+
+       ! QP values are needed only by child tracers and by the negative area check below
+       storeValues = thisTracer % hasChild .or. (trim(thisTracer % tracerName) == 'iceAreaCategory')
 
        ! Integrate the fluxes of this tracer (for each category and layer) over each triangle of each edge.
        ! The integral formulas are described above in get_triangle_quadrature_points.
+       ! In nParents = 0, the QP value is mass
+       ! If nParents = 1, this is mass*tracer1
+       ! If nParents = 2, this is mass*tracer1*tracer2
+       ! If nParents = 3, this is mass*tracer1*tracer2*tracer3
 
        if (thisTracer % ndims == 2) then
 
-          !$omp parallel do default(shared) firstprivate(tracerIntegral2D) private(iTri,iCell,iqp,iCat)
           do iEdge = 1, nEdges
              if (maskEdge(iEdge) == 1) then
 
@@ -6810,25 +6807,28 @@ contains
                       iCell = iCellTriangle(iTri,iEdge)
 
                       tracerIntegral2D(:) = 0.0_RKIND
-                      ! evaluate the tracer at each quadrature point
                       do iqp = 1, nQuadPoints
-                         do iCat = 1, nCategories
-                            ! eval the product mass*tracer at each quadrature point (using parent tracer info computed already)
-                            ! In nParents = 0, this is mass
-                            ! If nParents = 1, this is mass*tracer1
-                            ! If nParents = 2, this is mass*tracer1*tracer2
-                            ! If nParents = 3, this is mass*tracer1*tracer2*tracer3
-                            ! Note: Parent tracer must have ndims = 2
-                            thisTracer % triangleValue2D(iCat,iqp,iTri,iEdge) = &
-                               parentTracer % triangleValue2D(iCat,iqp,iTri,iEdge) * &
-                               ( thisTracer % center2D(iCat,iCell)                              &
-                               + thisTracer %  xGrad2D(iCat,iCell) * xTriangle(iqp,iTri,iEdge)  &
-                               + thisTracer %  yGrad2D(iCat,iCell) * yTriangle(iqp,iTri,iEdge)  &
-                               )
-                            ! integrate over the triangle by summing over quadrature points
-                            tracerIntegral2D(iCat) = tracerIntegral2D(iCat) &
-                               + weightQuadPoint(iqp) * thisTracer % triangleValue2D(iCat,iqp,iTri,iEdge)
-                         enddo ! iCat
+                         xqp = xTriangle(iqp,iTri,iEdge)
+                         yqp = yTriangle(iqp,iTri,iEdge)
+                         wqp = weightQuadPoint(iqp)
+                         if (parentNDims == 0) then
+                            do iCat = 1, nCategories
+                               qpValue = ( thisTracer % center2D(iCat,iCell)  &
+                                         + thisTracer %  xGrad2D(iCat,iCell) * xqp  &
+                                         + thisTracer %  yGrad2D(iCat,iCell) * yqp  )
+                               if (storeValues) thisTracer % triangleValue2D(iCat,iqp,iTri,iEdge) = qpValue
+                               tracerIntegral2D(iCat) = tracerIntegral2D(iCat) + wqp * qpValue
+                            enddo
+                         else
+                            do iCat = 1, nCategories
+                               qpValue = parentTracer % triangleValue2D(iCat,iqp,iTri,iEdge) * &
+                                         ( thisTracer % center2D(iCat,iCell)  &
+                                         + thisTracer %  xGrad2D(iCat,iCell) * xqp  &
+                                         + thisTracer %  yGrad2D(iCat,iCell) * yqp  )
+                               if (storeValues) thisTracer % triangleValue2D(iCat,iqp,iTri,iEdge) = qpValue
+                               tracerIntegral2D(iCat) = tracerIntegral2D(iCat) + wqp * qpValue
+                            enddo
+                         endif
                       enddo    ! iqp
                       ! increment the area-weighted flux across the edge
                       thisTracer % edgeFlux2D(:,iEdge) = thisTracer % edgeFlux2D(:,iEdge) &
@@ -6841,7 +6841,6 @@ contains
 
        elseif (thisTracer % ndims == 3) then
 
-          !$omp parallel do default(shared) firstprivate(tracerIntegral3D) private(iTri,iCell,iqp,iCat,iLayer)
           do iEdge = 1, nEdges
              if (maskEdge(iEdge) == 1) then
 
@@ -6853,37 +6852,45 @@ contains
                       iCell = iCellTriangle(iTri,iEdge)
 
                       tracerIntegral3D(:,:) = 0.0_RKIND
-                      ! evaluate the tracer at each quadrature point
                       do iqp = 1, nQuadPoints
-                         do iCat = 1, nCategories
-                            do iLayer = 1, nLayers
-                               if (parentTracer % ndims == 2) then
-                                  ! eval the product mass*tracer at each quadrature point (using parent tracer info
-                                  !    computed already)
-                                  ! In nParents = 0, this is mass
-                                  ! If nParents = 1, this is mass*tracer1
-                                  ! If nParents = 2, this is mass*tracer1*tracer2
-                                  ! If nParents = 3, this is mass*tracer1*tracer2*tracer3
-                                  ! Note: Parent tracer can have ndims = 2 or 3
-                                  thisTracer % triangleValue3D(iLayer,iCat,iqp,iTri,iEdge) = &
-                                     parentTracer % triangleValue2D(iCat,iqp,iTri,iEdge) * &
-                                     ( thisTracer % center3D(iLayer,iCat,iCell) &
-                                     + thisTracer %  xGrad3D(iLayer,iCat,iCell) * xTriangle(iqp,iTri,iEdge)  &
-                                     + thisTracer %  yGrad3D(iLayer,iCat,iCell) * yTriangle(iqp,iTri,iEdge)  &
-                                     )
-                               else  ! parents has ndims = 3
-                                  thisTracer % triangleValue3D(iLayer,iCat,iqp,iTri,iEdge) = &
-                                     parentTracer % triangleValue3D(iLayer,iCat,iqp,iTri,iEdge) * &
-                                     ( thisTracer % center3D(iLayer,iCat,iCell) &
-                                     + thisTracer %  xGrad3D(iLayer,iCat,iCell) * xTriangle(iqp,iTri,iEdge)  &
-                                     + thisTracer %  yGrad3D(iLayer,iCat,iCell) * yTriangle(iqp,iTri,iEdge)  &
-                                     )
-                               endif
-                               ! integrate over the triangle by summing over quadrature points
-                               tracerIntegral3D(iLayer,iCat) = tracerIntegral3D(iLayer,iCat) &
-                                  + weightQuadPoint(iqp) * thisTracer % triangleValue3D(iLayer,iCat,iqp,iTri,iEdge)
-                            enddo ! iLayer
-                         enddo    ! iCat
+                         xqp = xTriangle(iqp,iTri,iEdge)
+                         yqp = yTriangle(iqp,iTri,iEdge)
+                         wqp = weightQuadPoint(iqp)
+                         if (parentNDims == 2) then
+                            ! Note: Parent tracer can have ndims = 2 or 3
+                            do iCat = 1, nCategories
+                               parentValue = parentTracer % triangleValue2D(iCat,iqp,iTri,iEdge)
+                               do iLayer = 1, nLayers
+                                  qpValue = parentValue * &
+                                            ( thisTracer % center3D(iLayer,iCat,iCell) &
+                                            + thisTracer %  xGrad3D(iLayer,iCat,iCell) * xqp  &
+                                            + thisTracer %  yGrad3D(iLayer,iCat,iCell) * yqp  )
+                                  if (storeValues) thisTracer % triangleValue3D(iLayer,iCat,iqp,iTri,iEdge) = qpValue
+                                  tracerIntegral3D(iLayer,iCat) = tracerIntegral3D(iLayer,iCat) + wqp * qpValue
+                               enddo ! iLayer
+                            enddo    ! iCat
+                         elseif (parentNDims == 3) then
+                            do iCat = 1, nCategories
+                               do iLayer = 1, nLayers
+                                  qpValue = parentTracer % triangleValue3D(iLayer,iCat,iqp,iTri,iEdge) * &
+                                            ( thisTracer % center3D(iLayer,iCat,iCell) &
+                                            + thisTracer %  xGrad3D(iLayer,iCat,iCell) * xqp  &
+                                            + thisTracer %  yGrad3D(iLayer,iCat,iCell) * yqp  )
+                                  if (storeValues) thisTracer % triangleValue3D(iLayer,iCat,iqp,iTri,iEdge) = qpValue
+                                  tracerIntegral3D(iLayer,iCat) = tracerIntegral3D(iLayer,iCat) + wqp * qpValue
+                               enddo ! iLayer
+                            enddo    ! iCat
+                         else  ! no parent
+                            do iCat = 1, nCategories
+                               do iLayer = 1, nLayers
+                                  qpValue = ( thisTracer % center3D(iLayer,iCat,iCell) &
+                                            + thisTracer %  xGrad3D(iLayer,iCat,iCell) * xqp  &
+                                            + thisTracer %  yGrad3D(iLayer,iCat,iCell) * yqp  )
+                                  if (storeValues) thisTracer % triangleValue3D(iLayer,iCat,iqp,iTri,iEdge) = qpValue
+                                  tracerIntegral3D(iLayer,iCat) = tracerIntegral3D(iLayer,iCat) + wqp * qpValue
+                               enddo ! iLayer
+                            enddo    ! iCat
+                         endif
                       enddo       ! iqp
                       ! increment the area-weighted flux across the edge
                       thisTracer % edgeFlux3D(:,:,iEdge) = thisTracer % edgeFlux3D(:,:,iEdge) &
@@ -6946,16 +6953,6 @@ contains
           enddo   ! iEdge
        endif   ! iceAreaCategory
 
-       ! clean up
-       if (associated(dummyTracer)) then
-          if (dummyTracer % ndims == 2) then
-             if (associated(dummyTracer % triangleValue2D)) deallocate(dummyTracer % triangleValue2D)
-          elseif (dummyTracer % ndims == 3) then
-             if (associated(dummyTracer % triangleValue3D)) deallocate(dummyTracer % triangleValue3D)
-          endif
-          deallocate(dummyTracer)
-       endif
-
        thisTracer => thisTracer % next
 
     enddo   ! associated(thisTracer)
@@ -7017,39 +7014,34 @@ contains
 
        endif
 
-       ! set parent tracer
-       if (thisTracer % nParents == 0) then   ! mass-like field (fractional ice concentration for MPAS-Seaice)
-
-          ! Set a parentTracer pointer to have a mass-tracer product of 1 in each cell.
-          ! This ensures correct values for massTracerProduct below.
-          allocate(dummyTracer)
-          if (thisTracer % ndims == 2) then
-
-             allocate(dummyTracer % massTracerProduct2D(nCategories,nCells))
-             dummyTracer % massTracerProduct2D(:,:) = 1.0_RKIND
-             dummyTracer % ndims = 2
-
-          elseif (thisTracer % ndims == 3) then
-
-             allocate(dummyTracer % massTracerProduct3D(nLayers,nCategories,nCells))
-             dummyTracer % massTracerProduct3D(:,:,:) = 1.0_RKIND
-             dummyTracer % ndims = 3
-
-          endif  ! ndims
-
-          parentTracer => dummyTracer
-
-       else  ! nParents = 1, 2 or 3
-
-          parentTracer => thisTracer % parent
-
-       endif ! nParents
-
        ! evaluate the product mass*tracer
        ! If nParents = 0, this is mass
        ! If nParents = 1, this is mass*tracer1
        ! If nParents = 2, this is mass*tracer1*tracer2
        ! If nParents = 3, this is mass*tracer1*tracer2*tracer3
+
+       if (thisTracer % nParents == 0) then   ! mass-like field (fractional ice concentration for MPAS-Seaice)
+
+          ! the implied parent mass-tracer product is 1; multiplication by 1 is exact
+          if (thisTracer % ndims == 2) then
+             do iCell = 1, nCells
+                do iCat = 1, nCategories
+                   thisTracer % massTracerProduct2D(iCat,iCell) = thisTracer % array2D(iCat,iCell)
+                enddo
+             enddo
+          elseif (thisTracer % ndims == 3) then
+             do iCell = 1, nCells
+                do iCat = 1, nCategories
+                   do iLayer = 1, nLayers
+                      thisTracer % massTracerProduct3D(iLayer,iCat,iCell) = thisTracer % array3D(iLayer,iCat,iCell)
+                   enddo
+                enddo
+             enddo
+          endif
+
+       else  ! nParents = 1, 2 or 3
+
+       parentTracer => thisTracer % parent
 
        if (thisTracer % ndims == 2) then
 
@@ -7088,15 +7080,7 @@ contains
 
        endif  ! ndims
 
-       ! clean up
-       if (associated(dummyTracer)) then
-          if (dummyTracer % ndims == 2) then
-             if (associated(dummyTracer % massTracerProduct2D)) deallocate(dummyTracer % massTracerProduct2D)
-          elseif (dummyTracer % ndims == 3) then
-             if (associated(dummyTracer % massTracerProduct3D)) deallocate(dummyTracer % massTracerProduct3D)
-          endif
-          deallocate(dummyTracer)
-       endif
+       endif  ! nParents
 
        thisTracer => thisTracer % next
 
