@@ -1074,6 +1074,7 @@ contains
   !===============================================================================
 
   subroutine cime_pre_init2()
+    use seq_comm_mct, only: num_inst_driver
     use pio, only : file_desc_t, pio_closefile, pio_file_is_open
     use shr_const_mod, only: shr_const_tkfrz, shr_const_tktrip, &
          shr_const_mwwv, shr_const_mwdair
