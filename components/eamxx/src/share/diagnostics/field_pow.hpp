@@ -3,6 +3,8 @@
 
 #include "share/diagnostics/abstract_diagnostic.hpp"
 
+#include "share/util/eamxx_quantity.hpp"
+
 #include <ekat_rational_constant.hpp>
 
 namespace scream {
@@ -14,6 +16,12 @@ namespace scream {
  *  - field_name: the input field X (Real data type, any layout)
  *  - exponent:   p, as a string: an integer ('2', '-1'), a fraction 'n/d' of two
  *                integers ('1/3'), or a decimal number ('0.5', '1e-3'). It cannot be 0.
+ *                If it is none of those, it is the name of a constant: a physical constant
+ *                (see BinaryOp), or a rank-0 field made of constants alone, like the one an
+ *                expression such as Rair/Cpair makes (it is then an input of the diagnostic).
+ *                A constant must be dimensionless and unscaled. It acts as a decimal: its
+ *                value is not a fraction (unless it is an integer), so the units rule below
+ *                applies.
  *  - invalid:    what an entry outside the domain of X^p becomes:
  *                  nan   (default) whatever the math library returns (NaN or
  *                        inf). With floating point exceptions enabled, this
@@ -53,7 +61,7 @@ public:
   void initialize_impl() override;
 
   std::string m_field_name;
-  std::string m_exponent_str;
+  std::string m_exponent_str;   // as written
   Real        m_exponent = 0;
 
   // The exponent as a fraction, if it is an integer (up to INT_MAX) or was written as n/d.

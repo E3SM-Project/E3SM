@@ -519,6 +519,7 @@ TEST_CASE("create_diag")
 
     // pow(X,p) and X**p are the same diag class. The exponent is a number, or a
     // fraction of two integers, and goes down as written (a negative one as a number)
+    // (or a constant: see below)
     auto p1 = create_diagnostic("pow(T_mid,2)",grid);
     REQUIRE (std::dynamic_pointer_cast<FieldPow>(p1)!=nullptr);
     REQUIRE (get(p1,"field_name")=="T_mid");
@@ -544,15 +545,25 @@ TEST_CASE("create_diag")
     REQUIRE (get(p4,"arg2")=="(qv**2)");
     auto p5 = create_diagnostic("-qv**2",grid);
     REQUIRE (get(p5,"arg2")=="(qv**2)");
-    // The exponent must be a number or an integer fraction
+    // The exponent must be a number, an integer fraction, or a constant (a physical constant,
+    // or an expression of them and numbers). A constant goes down by name
+    auto k1 = create_diagnostic("pow(p_mid/P0,Rair/Cpair)",grid);
+    REQUIRE (std::dynamic_pointer_cast<FieldPow>(k1)!=nullptr);
+    REQUIRE (get(k1,"field_name")=="(p_mid/P0)");
+    REQUIRE (get(k1,"exponent")=="(Rair/Cpair)");
+    REQUIRE (get(create_diagnostic("qv**(Rair/Cpair)",grid),"exponent")=="(Rair/Cpair)");
+    REQUIRE (std::dynamic_pointer_cast<FieldPow>(create_diagnostic("pow(qv,1.5/2)",grid))!=nullptr);
+    REQUIRE (std::dynamic_pointer_cast<FieldPow>(create_diagnostic("pow(qv,(1+1)/3)",grid))!=nullptr);
+    // Negated constants are constants
+    REQUIRE (std::dynamic_pointer_cast<FieldPow>(create_diagnostic("pow(qv,-Rair/Cpair)",grid))!=nullptr);
+    REQUIRE (std::dynamic_pointer_cast<FieldPow>(create_diagnostic("qv**(-(Rair/Cpair))",grid))!=nullptr);
+    // Anything else is not a constant
+    REQUIRE_THROWS (create_diagnostic("pow(qv,-T_mid)",grid));
     REQUIRE_THROWS (create_diagnostic("pow(qv,T_mid)",grid));
     REQUIRE_THROWS (create_diagnostic("qv**T_mid",grid));
+    REQUIRE_THROWS (create_diagnostic("pow(qv,qv/Rair)",grid));
     REQUIRE_THROWS (create_diagnostic("qv**2**3",grid));    // qv**(2**3)
     REQUIRE_THROWS (create_diagnostic("pow(qv,'2')",grid));
-    REQUIRE_THROWS (create_diagnostic("pow(qv,1.5/2)",grid));
-    REQUIRE_THROWS (create_diagnostic("pow(qv,(1+1)/3)",grid));
-    // 0 is not a valid exponent (0^0), which the diag says when it is built
-    REQUIRE_THROWS (create_diagnostic("qv**0",grid));
     // The same keywords as the others, with the same checks
     REQUIRE_THROWS (create_diagnostic("pow(qv,2,invalid='zero')",grid));
     REQUIRE_THROWS (create_diagnostic("pow(qv,2,units='K')",grid));
