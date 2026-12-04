@@ -316,13 +316,11 @@ TEST_CASE("binary_op_constant_fields")
   // With a named constant, it is not a literal
   REQUIRE (constant_of(make("Tmelt","plus","3",{})->get()).second.units==K);
 
-  // Next to a non-constant field with the same layout, a constant stays a field: s/kappa is a true
-  // division, not s*(1/kappa), which differs in the last digits for s=100000
+  // A rank-0 constant is a scalar next to another rank-0 field too: s/kappa is s*(1/kappa)
   auto d4 = make("s","over",kappa.name(),{s,kappa});
   d4->compute(t0);
   Field expected0 = s.clone("expected0");
-  expected0.deep_copy(s);
-  expected0.scale_inv(kappa);
+  expected0.update(s,1/kappa_v,0,0);
   REQUIRE (views_are_equal(d4->get(),expected0));
   REQUIRE_FALSE (constant_of(d4->get()).first);
 

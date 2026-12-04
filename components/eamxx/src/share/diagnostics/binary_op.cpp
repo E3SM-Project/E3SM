@@ -223,15 +223,9 @@ void BinaryOp::initialize_impl()
     return c;
   };
 
-  // A rank-0 field made of constants alone is a scalar (it is still an input, so computed first).
-  // Next to a non-constant field with the same layout it stays a field, as before (so, bfb).
-  std::optional<Quantity<Real>> c1, c2;
-  if (not m_arg1_scalar) c1 = constant_of(m_arg1_name);
-  if (not m_arg2_scalar) c2 = constant_of(m_arg2_name);
-  const bool keep_fields = not m_arg1_scalar and not m_arg2_scalar and c1.has_value()!=c2.has_value() and
-                           fid(m_arg1_name).get_layout()==fid(m_arg2_name).get_layout();
-  if (c1 and not keep_fields) m_arg1_scalar = *c1;
-  if (c2 and not keep_fields) m_arg2_scalar = *c2;
+  // A rank-0 field made of constants alone is a scalar (it is still an input, so computed first)
+  if (not m_arg1_scalar) m_arg1_scalar = constant_of(m_arg1_name);
+  if (not m_arg2_scalar) m_arg2_scalar = constant_of(m_arg2_name);
 
   if (not m_arg1_scalar and not m_arg2_scalar) {
     const auto& fid1   = m_fields_in.at(m_arg1_name).get_header().get_identifier();
