@@ -989,6 +989,50 @@ class LinearBruntVaisalaFreqSq {
    Array1DI4 MaxLayerCell;
 };
 
+/// Per-cell conversion between Absolute Salinity [g/kg] and Practical
+/// Salinity [unitless] at the sea surface, following TEOS-10 (as in GSW's
+/// gsw_sp_from_sa and gsw_sa_from_sp at zero sea pressure).
+///
+/// At a fixed location and pressure, TEOS-10 relates the two salinities by an
+/// affine map: Sa = uPS (1 + SAAR) Sp in the open ocean, where SAAR is the
+/// Absolute Salinity Anomaly Ratio from the TEOS-10 atlas, and a separate
+/// affine relation in the Baltic Sea. Each cell therefore needs only a slope
+/// and an offset, Sp = SpFromSaSlope * Sa + SpFromSaOffset. These are found
+/// once on the host at initialization by calling the unmodified GSW-C
+/// gsw_sp_from_sa at two salinities, so neither the SAAR atlas nor any GSW
+/// code is needed on the device.
+///
+/// The SAAR atlas does not extend south of 86 S, so latitudes there are
+/// clamped to 86 S. On a planar mesh, the conversion falls back to the
+/// constant Sp = Sa / Psu2Gpkg.
+class SalinityConversion {
+ public:
+   /// Compute the per-cell coefficients for all cells of a mesh
+   SalinityConversion(const HorzMesh *Mesh);
+
+   /// Practical Salinity [unitless] from Absolute Salinity [g/kg] in a cell
+   KOKKOS_FUNCTION Real calcSpFromSa(const I4 ICell, const Real Sa) const {
+      return SpFromSaSlope(ICell) * Sa + SpFromSaOffset(ICell);
+   }
+
+   /// Absolute Salinity [g/kg] from Practical Salinity [unitless] in a cell
+   KOKKOS_FUNCTION Real calcSaFromSp(const I4 ICell, const Real Sp) const {
+      return (Sp - SpFromSaOffset(ICell)) / SpFromSaSlope(ICell);
+   }
+
+   /// Compute the slope [(g/kg)^-1] and offset [unitless] of the conversion
+   /// at one location on the host, by calling GSW-C. Longitude and latitude
+   /// are in radians, as in HorzMesh.
+   static void calcCoeffs(const Real LonCell, const Real LatCell, Real &Slope,
+                          Real &Offset);
+
+   /// Southernmost latitude [degrees] covered by the TEOS-10 SAAR atlas
+   static constexpr Real MinLatDeg = -86.0_Real;
+
+   Array1DReal SpFromSaSlope;  ///< d(Sp)/d(Sa) per cell [(g/kg)^-1]
+   Array1DReal SpFromSaOffset; ///< Sp at Sa = 0 per cell [unitless]
+};
+
 /// Class for Equation of State (EOS) calculations
 class Eos {
  public:
@@ -1007,6 +1051,11 @@ class Eos {
    Array2DReal SpecVolDP;          ///< d(SpecVol)/d(Pressure), per Pa
    Array1DReal DepthMeanSpecificVolume; ///< Depth-mean specific volume
    I8 NNegSalinity = 0; ///< Local negative-salinity count since last report
+
+   /// Conversion between Absolute and Practical Salinity at the surface. It
+   /// is independent of the EOS choice, since it defines what the salinity
+   /// tracer means rather than how it enters the specific volume.
+   SalinityConversion SalinityConv;
 
    std::string SpecVolFldName; ///< Field name for specific volume
    std::string

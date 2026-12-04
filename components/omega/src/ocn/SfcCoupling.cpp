@@ -591,7 +591,7 @@ void OcnToCplFields::updateFields(const OceanState *State,
 }
 
 // Conversion from conservative [C] to in-situ [K] temperature is done on
-// the device, as well as conversion from practical to absolute salinity.
+// the device, as well as conversion from absolute to practical salinity.
 // This allows the expensive unit conversions to be called on device, once
 // per coupling interval. Conversion is written to scratch buffers, to
 // keep units consistent in time. Special care is paid to guard external
@@ -605,8 +605,10 @@ void OcnToCplFields::copyToHost() {
    // A local Teos10Eos is constructed here rather than reusing Eos's
    // instance: calcPtFromCt() needs no config-derived state (fixed
    // polynomial coefficients only), so this avoids exposing Eos internals.
-   EosType LocEosChoice = Eos::getInstance()->EosChoice;
+   Eos *DefEos          = Eos::getInstance();
+   EosType LocEosChoice = DefEos->EosChoice;
    Teos10Eos LocTeos10(VertCoord::getDefault());
+   OMEGA_SCOPE(LocSalinityConv, DefEos->SalinityConv);
    OMEGA_SCOPE(LocAvgSfcTemp, AvgSfcTemperature);
    OMEGA_SCOPE(LocAvgSfcSalinity, AvgSfcSalinity);
    OMEGA_SCOPE(LocInSituTemp, InSituTempScratch);
@@ -617,8 +619,8 @@ void OcnToCplFields::copyToHost() {
    // PtFromCt(mean(Sa), mean(Ct)), not mean(PtFromCt(Sa, Ct)); these are not
    // generally equivalent because the conversion is nonlinear. A true time
    // average of the converted quantity would require converting each timestep
-   // before accumulating it. The same consideration applies to any future
-   // nonlinear absolute-to-practical salinity conversion.
+   // before accumulating it. The absolute-to-practical salinity conversion is
+   // affine in each cell, so converting the mean is exact for salinity.
    parallelFor(
        {(int)AvgSfcTemperature.extent(0)}, KOKKOS_LAMBDA(int Cell) {
           const Real Ct         = LocAvgSfcTemp(Cell);
@@ -627,7 +629,7 @@ void OcnToCplFields::copyToHost() {
                                       ? LocTeos10.calcPtFromCt(Sa, Ct)
                                       : Ct;
           LocInSituTemp(Cell)   = Pt + TkFrz; // C to K temperature conversion
-          LocPracSalinity(Cell) = Sa / Psu2Gpkg; // abs to prac sal. conversion
+          LocPracSalinity(Cell) = LocSalinityConv.calcSpFromSa(Cell, Sa);
        });
 
    deepCopy(AvgSfcTemperatureH, InSituTempScratch);

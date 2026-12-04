@@ -46,6 +46,12 @@ These helper methods are available through the EOS implementation but do not
 replace the standard `computeSpecVol`, `computeSpecVolDisp`, or
 `computeBruntVaisalaFreqSq` calculations.
 
+## Practical Salinity
+
+Omega's salinity tracer is Absolute Salinity (in $\textrm{g/kg}$), but other E3SM components expect Practical Salinity, so the surface salinity sent to the coupler is converted. The conversion follows TEOS-10 (`gsw_sp_from_sa` in the GSW toolbox at zero pressure): Practical Salinity is $S_A / (u_{PS} (1 + R_{\delta}))$, where $u_{PS} = 35.16504/35\ \textrm{g/kg}$ and $R_{\delta}$ is the Absolute Salinity Anomaly Ratio from the TEOS-10 atlas, with a separate relation in the Baltic Sea. The atlas does not extend south of $86^{\circ}\textrm{S}$, so cells further south use the values at $86^{\circ}\textrm{S}$. The conversion is the same for every `EosType`, and it has no configuration options. On planar meshes, the constant $S_A / u_{PS}$ is used instead.
+
+Compared with the constant $S_A / u_{PS}$, the conversion lowers Practical Salinity by up to about 0.01 in the open ocean (most in the Black Sea and Mediterranean), and by about 0.07 at $S_A = 7\ \textrm{g/kg}$ in the Baltic Sea.
+
 ## First Derivatives of Specific Volume
 
 The `Eos` class can also compute the first derivatives of the specific volume with respect to conservative temperature (in $\textrm{m}^3\textrm{kg}^{-1}\,^{\circ}\textrm{C}^{-1}$), absolute salinity (in $\textrm{m}^3\textrm{g}^{-1}$), and pressure (in $\textrm{m}^3\textrm{kg}^{-1}\textrm{Pa}^{-1}$). These are needed by the higher-order horizontal pressure gradient, which expands the specific volume about a reference state within each layer instead of evaluating the full equation of state at every quadrature point.
