@@ -274,11 +274,6 @@ subfield (const std::string& sf_name, const ekat::units::Units& sf_units,
     sf.initialize_contiguous_helper_field();
   }
 
-  // A slice of constant data is constant (and already synced, since the parent was)
-  if (m_header->is_constant()) {
-    sf.m_header->set_constant();
-  }
-
   if (has_valid_mask()) {
     EKAT_REQUIRE_MSG (not dynamic,
         "Error! We do not support getting a dynamic subview of a masked field. It's too much work...\n"
@@ -340,11 +335,6 @@ Field Field::subfield(const std::string& sf_name,
     // share a memory space, we must initialize the helper field
     // for sync_to functions.
     sf.initialize_contiguous_helper_field();
-  }
-
-  // A slice of constant data is constant (and already synced, since the parent was)
-  if (m_header->is_constant()) {
-    sf.m_header->set_constant();
   }
 
   return sf;

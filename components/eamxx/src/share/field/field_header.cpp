@@ -135,6 +135,11 @@ create_subfield_header (const FieldIdentifier& id,
   // Create alloc props
   fh->m_alloc_prop = std::make_shared<FieldAllocProp>(parent->get_alloc_properties().subview(idim,k,dynamic));
 
+  // A slice of constant data is constant (and already synced, since the parent was)
+  if (parent->is_constant()) {
+    fh->set_constant();
+  }
+
   return fh;
 }
 
@@ -163,6 +168,11 @@ create_subfield_header(const FieldIdentifier& id,
   // Create alloc props
   fh->m_alloc_prop = std::make_shared<FieldAllocProp>(
       parent->get_alloc_properties().subview(idim, k_beg, k_end));
+
+  // A slice of constant data is constant (and already synced, since the parent was)
+  if (parent->is_constant()) {
+    fh->set_constant();
+  }
 
   return fh;
 }
