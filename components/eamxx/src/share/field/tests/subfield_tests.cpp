@@ -516,6 +516,11 @@ TEST_CASE ("constant_field") {
   REQUIRE (f.get_header().is_constant());
   REQUIRE (f.is_read_only());
 
+  // The flag is not part of the public extra data interface: it cannot be set or cleared there
+  REQUIRE_THROWS (f.get_header().set_extra_data("constant",false));
+  REQUIRE_THROWS (f.get_header().get_extra_data<bool>("constant"));
+  REQUIRE (f.get_header().is_constant());
+
   // Reading is fine, writing is not, and syncing does nothing
   REQUIRE_NOTHROW (f.get_view<const Real**,Host>());
   REQUIRE_THROWS (f.get_view<Real**,Host>());

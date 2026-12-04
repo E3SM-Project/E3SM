@@ -10,7 +10,6 @@ FieldHeader::FieldHeader (const identifier_type& id)
   m_tracking   = std::make_shared<FieldTracking>();
   m_alloc_prop = std::make_shared<FieldAllocProp>(get_type_size(id.data_type()));
   m_extra_data = std::make_shared<extra_data_type>();
-  m_constant   = std::make_shared<bool>(false);
 
   // Let's add immediately this att, so that users don't need to check
   // if it already exist before adding string attributes for io.
@@ -23,6 +22,9 @@ set_extra_data (const std::string& key,
                 const std::any& data,
                 const bool throw_if_existing)
 {
+  EKAT_REQUIRE_MSG (key!=constant_key,
+      "Error! The extra data key '" + key + "' is reserved (see Field::set_constant).\n"
+      "  - field name: " + m_identifier.name() + "\n");
   if (throw_if_existing) {
     EKAT_REQUIRE_MSG (m_extra_data->find(key)==m_extra_data->end(),
                         "Error! Key '" + key + "' already existing in "
@@ -46,7 +48,6 @@ std::shared_ptr<FieldHeader> FieldHeader::alias(const std::string& name, const s
   fh->m_tracking = m_tracking;
   fh->m_alloc_prop = m_alloc_prop;
   fh->m_extra_data = m_extra_data;
-  fh->m_constant = m_constant;
   return fh;
 }
 
@@ -68,7 +69,6 @@ std::shared_ptr<FieldHeader> FieldHeader::alias(const std::string& name, const s
   fh->m_tracking = m_tracking;
   fh->m_alloc_prop = m_alloc_prop;
   fh->m_extra_data = m_extra_data;
-  fh->m_constant = m_constant;
   return fh;
 }
 
@@ -90,7 +90,6 @@ std::shared_ptr<FieldHeader> FieldHeader::alias(const std::string& name, const s
   fh->m_tracking = m_tracking;
   fh->m_alloc_prop = m_alloc_prop;
   fh->m_extra_data = m_extra_data;
-  fh->m_constant = m_constant;
   return fh;
 }
 
