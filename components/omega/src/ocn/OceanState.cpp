@@ -218,7 +218,7 @@ OceanState *OceanState::create(
    }
 
    Decomp *BarotropicDecomp =
-       InBarotropicDecomp ? InBarotropicDecomp : Mesh->MeshDecomp;
+       InBarotropicDecomp ? InBarotropicDecomp : Mesh->getDecomp();
 
    // create a new state on the heap and put it in a map of
    // unique_ptrs, which will manage its lifetime

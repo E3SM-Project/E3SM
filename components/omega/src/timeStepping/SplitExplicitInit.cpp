@@ -270,7 +270,7 @@ void SplitExplicitInit::transferMeshArrays(SplitExplicitScratch &Scratch,
    if (!BarotropicHalo)
       LOG_CRITICAL("Invalid barotropic halo");
 
-   if (BarotropicDecomp == Mesh->MeshDecomp) {
+   if (BarotropicDecomp == Mesh->getDecomp()) {
       Scratch.AreaCell        = Mesh->AreaCell;
       Scratch.EdgeSignOnCell  = Mesh->EdgeSignOnCell;
       Scratch.DcEdge          = Mesh->DcEdge;

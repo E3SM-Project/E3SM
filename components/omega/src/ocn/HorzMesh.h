@@ -30,6 +30,8 @@ namespace OMEGA {
 class HorzMesh {
 
  private:
+   Decomp *MeshDecomp; ///< decomposition of this mesh
+
    /// Creates dimensions associated with mesh if not already computed
    void createDimensions(Decomp *MeshDecomp ///< [in] decomposition for mesh
    );
@@ -79,14 +81,15 @@ class HorzMesh {
    /// latitude and the Earth's rotation rate (spherical meshes only)
    void computeCoriolis();
 
+   /// Returns the decomposition associated with this mesh
+   Decomp *getDecomp() const;
+
    // Variables
    // Since these are used frequently, we make them public to reduce the
    // number of retrievals required.
 
    std::string MeshName;     ///< name of this mesh
    std::string MeshFileName; ///< name (and full path) of input mesh file
-
-   Decomp *MeshDecomp; ///< decomposition of this mesh
 
    // Global attributes
    bool OnSphere;     ///< true if mesh is spherical

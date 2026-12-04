@@ -256,6 +256,9 @@ HorzMesh::HorzMesh(const std::string &Name, //< [in] Name for new mesh
 } // end horizontal mesh constructor
 
 //------------------------------------------------------------------------------
+Decomp *HorzMesh::getDecomp() const { return MeshDecomp; }
+
+//------------------------------------------------------------------------------
 // Creates a new mesh by calling the constructor and adding to the map of
 // all horizontal meshes
 HorzMesh *HorzMesh::create(const std::string &Name, //< [in] Name for new mesh
