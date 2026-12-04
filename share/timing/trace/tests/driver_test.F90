@@ -6,7 +6,7 @@ program driver_test
   implicit none
   type(driver_trace_component) :: atm1, atm2, ocn
   integer :: rank, ierr, instance, step, communicator, local_rank
-  integer :: group, atm_group, ocn_group, group_size
+  integer :: group, atm_group, ocn_group, group_size, empty_group
   integer(c_int64_t) :: token, phase_token, nested_token
   character(len=2048) :: filename
   character(len=16) :: argument, mode
@@ -26,6 +26,9 @@ program driver_test
   call get_command_argument(3, mode)
   read(argument, *) instance
   communicator = MPI_COMM_WORLD
+  if (trim(mode) == 'reordered') then
+    call MPI_Comm_split(MPI_COMM_WORLD, 0, -rank, communicator, ierr)
+  endif
   if (trim(mode) == 'split') then
     call MPI_Comm_split(MPI_COMM_WORLD, rank, 0, communicator, ierr)
     instance = rank + 1
@@ -40,12 +43,18 @@ program driver_test
   call driver_trace_register(atm2, 'atm', 2, 12)
   call driver_trace_register(ocn, 'ocn', 1, 13)
   call MPI_Comm_group(communicator, group, ierr)
-  call MPI_Group_size(group, group_size, ierr)
+  call MPI_Comm_size(communicator, group_size, ierr)
   call MPI_Group_incl(group, 1, [0], atm_group, ierr)
   call MPI_Group_incl(group, 1, [group_size-1], ocn_group, ierr)
   call driver_trace_register_communicator(11, atm_group, 1)
   call driver_trace_register_communicator(12, atm_group, 1)
   call driver_trace_register_communicator(13, ocn_group, 2)
+  if (trim(mode) == 'groups') then
+    call MPI_Group_incl(group, 0, [0], empty_group, ierr)
+    call driver_trace_register_communicator(14, empty_group, 3)
+    call driver_trace_register_communicator(15, MPI_GROUP_NULL, 4)
+    call MPI_Group_free(empty_group, ierr)
+  endif
   if (trim(mode) == 'conflict') call driver_trace_register_communicator(11, MPI_GROUP_NULL, 1)
   call MPI_Group_free(atm_group, ierr)
   call MPI_Group_free(ocn_group, ierr)

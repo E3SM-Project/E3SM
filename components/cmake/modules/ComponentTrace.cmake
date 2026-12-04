@@ -21,10 +21,15 @@ function(e3sm_configure_component_trace target gptl_library)
   check_c_source_compiles("#include <trace.h>
 #include <gptl.h>
 int main(void) {
-  trace_config c; trace_process p = {0}; trace_statistics s; trace_context context;
+  trace_config c; trace_process p = {0}; trace_statistics s; trace_context context; trace_clock_sample sample;
   int id; int64_t token;
   trace_config_default(&c);
   c.detail_limit = 0;
+  c.clock_check_final = 0;
+  trace_clock_now(&token);
+  trace_clock_resolution(&token);
+  trace_clock_estimate(0, 0, 0, 0, &sample);
+  trace_set_clock_calibration(TRACE_PHASE_INIT, 0, 1, &sample);
   GPTLobserver_register((GPTLobserver)0, 0);
   GPTLobserver_unregister((GPTLobserver)0, 0);
   trace_initialize(&c, &p);
@@ -51,15 +56,22 @@ int main(void) {
     check_fortran_source_compiles("program trace_probe
   use trace_mod, only: trace_config, trace_register_component, trace_register_communicator
   use trace_mod, only: trace_context, trace_context_snapshot, trace_callback_begin, trace_span_begin_context
-  use trace_mod, only: trace_set_phase
+  use trace_mod, only: trace_set_phase, trace_clock_sample, trace_clock_now, trace_clock_resolution
+  use trace_mod, only: trace_clock_estimate, trace_set_clock_calibration
   use, intrinsic :: iso_c_binding, only: c_int64_t
   use trace_config_mod, only: trace_get_config
   type(trace_config) :: config
   type(trace_context) :: context
+  type(trace_clock_sample) :: sample
   integer(c_int64_t) :: token
   integer :: status
   call trace_get_config(config)
   config%detail_limit = 0
+  config%clock_check_final = 0
+  status = trace_clock_now(token)
+  status = trace_clock_resolution(token)
+  status = trace_clock_estimate(0_c_int64_t, 0_c_int64_t, 0_c_int64_t, 0_c_int64_t, sample)
+  status = trace_set_clock_calibration(1, 0, 1, sample)
   status = trace_register_component(1, 1, 1, 1)
   status = trace_register_communicator(1, 0, 1, 1)
   status = trace_callback_begin(1, 1, 1, 1, 2, 1, token)
@@ -75,6 +87,10 @@ end program" E3SM_COMPONENT_TRACE_FORTRAN_LINKS SRC_EXT F90)
     target_compile_definitions(${target} INTERFACE E3SM_HAVE_COMPONENT_TRACE)
     target_include_directories(${target} INTERFACE "${trace_include}")
     target_link_libraries(${target} INTERFACE Threads::Threads)
+    if(PIO_MPI_SERIAL_LIBRARY)
+      set_property(TARGET ${target} PROPERTY E3SM_COMPONENT_TRACE_SERIAL_MPI TRUE)
+      target_compile_definitions(${target} INTERFACE E3SM_TRACE_SERIAL_MPI)
+    endif()
   else()
     message(STATUS "Selected GPTL lacks usable component tracing; compile the disabled driver fallback")
   endif()
@@ -88,5 +104,9 @@ function(e3sm_configure_trace_driver target provider)
     get_target_property(trace_include ${provider} E3SM_COMPONENT_TRACE_INCLUDE_DIR)
     target_compile_definitions(${target} PRIVATE E3SM_HAVE_COMPONENT_TRACE)
     target_include_directories(${target} PRIVATE "${trace_include}")
+    get_target_property(trace_serial ${provider} E3SM_COMPONENT_TRACE_SERIAL_MPI)
+    if(trace_serial)
+      target_compile_definitions(${target} PRIVATE E3SM_TRACE_SERIAL_MPI)
+    endif()
   endif()
 endfunction()

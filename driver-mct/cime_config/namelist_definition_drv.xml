@@ -3625,6 +3625,16 @@
     </values>
   </entry>
 
+  <entry id="trace_clock_check_final">
+    <type>logical</type>
+    <category>performance</category>
+    <group>trace_inparm</group>
+    <desc>Repeat startup clock calibration at driver finalization to measure offset drift. Adds shutdown communication only when tracing and this setting are enabled.</desc>
+    <values>
+      <value>.false.</value>
+    </values>
+  </entry>
+
   <entry id="trace_detail_limit">
     <type>integer</type>
     <category>performance</category>

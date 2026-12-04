@@ -34,7 +34,7 @@ class TraceConfigTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(len(configs), ranks, result.stdout + result.stderr)
         keys = ("rank", "status", "enabled", "threads", "init", "final", "start", "count", "bytes",
-                "detail", "output", "components", "ranks", "nodes", "message")
+                "detail", "clock_final", "output", "components", "ranks", "nodes", "message")
         for fields in configs:
             config = dict(zip(keys, fields))
             for key, value in expected.items():
@@ -45,7 +45,7 @@ class TraceConfigTests(unittest.TestCase):
         for settings in (None, "&prof_inparm profile_disable=.true. /\n", "&trace_inparm /\n"):
             with self.subTest(settings=settings):
                 self.check(settings, {"status": 0, "enabled": 0, "start": 1, "count": 5,
-                                      "bytes": 67108864, "output": "timing/trace"})
+                                      "bytes": 67108864, "clock_final": 0, "output": "timing/trace"})
 
     def test_disabled_skips_trace_checks(self):
         self.check("&trace_inparm trace_step_start=-1, trace_step_count=-99, trace_buffer_bytes=-1, "
@@ -57,11 +57,11 @@ class TraceConfigTests(unittest.TestCase):
         self.check("&trace_inparm trace_enable=.true., trace_step_count=2, trace_detail_limit=-1 /\n",
                    {"status": 0, "enabled": 1, "count": 2, "detail": -1}, mode="local")
         self.check("&TRACE_INPARM trace_enable=.true., trace_step_start=2147483648, trace_step_count=9, "
-                   "trace_buffer_bytes=4294967296, trace_detail_limit=3, trace_capture_init=.true., trace_capture_final=.true., "
+                   "trace_buffer_bytes=4294967296, trace_detail_limit=3, trace_clock_check_final=.true., trace_capture_init=.true., trace_capture_final=.true., "
                    "trace_output_dir='chosen output', trace_components='atm,ocn:2', "
                    "trace_ranks='0,4-7', trace_nodes='node*' /\n",
                    {"status": 0, "enabled": 1, "threads": 4, "init": 1, "final": 1,
-                    "start": 2147483648, "count": 9, "bytes": 4294967296, "detail": 3, "output": "chosen output",
+                    "start": 2147483648, "count": 9, "bytes": 4294967296, "detail": 3, "clock_final": 1, "output": "chosen output",
                     "components": "atm,ocn:2", "ranks": "0,4-7", "nodes": "node*"})
 
     def test_invalid_enabled_settings(self):
@@ -111,10 +111,10 @@ class TraceConfigTests(unittest.TestCase):
     @unittest.skipUnless(LAUNCHER, "MPI launcher supplied for multi-rank configuration tests")
     def test_distribution(self):
         self.check("&trace_inparm trace_enable=.true., trace_step_start=2147483648, trace_step_count=7, "
-                   "trace_buffer_bytes=4294967296, trace_detail_limit=3, trace_capture_init=.true., trace_capture_final=.true., "
+                   "trace_buffer_bytes=4294967296, trace_detail_limit=3, trace_clock_check_final=.true., trace_capture_init=.true., trace_capture_final=.true., "
                    "trace_components='atm,ocn:2', trace_ranks='0,4-7', trace_nodes='host*', "
                    "trace_output_dir='chosen output' /\n",
-                   {"status": 0, "enabled": 1, "start": 2147483648, "count": 7, "bytes": 4294967296, "detail": 3,
+                   {"status": 0, "enabled": 1, "start": 2147483648, "count": 7, "bytes": 4294967296, "detail": 3, "clock_final": 1,
                     "init": 1, "final": 1, "components": "atm,ocn:2", "ranks": "0,4-7", "nodes": "host*",
                     "output": "chosen output"}, ranks=2)
         self.check("&trace_inparm trace_step_start=-1 /\n", {"status": 0, "enabled": 0}, ranks=2)

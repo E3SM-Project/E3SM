@@ -31,12 +31,26 @@ enum {
   TRACE_PHASE_FINAL = 3
 };
 
+enum { TRACE_CLOCK_EXCHANGES = 5 };
+
+/* Absolute host-monotonic timestamps. Add reference_ns-local_ns to a local
+ * timestamp to estimate its position on the reference clock. Uncertainty is
+ * valid at this measurement; two endpoints do not imply linear clock drift. */
+typedef struct {
+  int64_t local_ns;
+  int64_t reference_ns;
+  int64_t uncertainty_ns;
+  int64_t roundtrip_ns;
+  int samples; /* Successful measurements; zero records calibration failure. */
+} trace_clock_sample;
+
 typedef struct {
   int enabled;
   int capture_init;
   int capture_final;
   int max_threads;
   int detail_limit; /* 0: driver spans only; -1: all GPTL; positive: nested levels */
+  int clock_check_final; /* Optional final clock exchanges; disabled by default. */
   int64_t step_start;
   int64_t step_count;
   int64_t buffer_bytes;
@@ -113,6 +127,17 @@ int trace_span_begin_context(int name_id, const trace_context *context, int64_t 
 int trace_set_step(int64_t step, int model_date, int model_seconds);
 int trace_set_phase(int phase);
 int trace_get_statistics(trace_statistics *statistics);
+/* Clock reads and sample arithmetic are independent of collector lifecycle.
+ * resolution_ns passed to estimate includes both clocks' resolutions. */
+int trace_clock_now(int64_t *timestamp);
+int trace_clock_resolution(int64_t *resolution);
+int trace_clock_estimate(int64_t reference_send_ns, int64_t local_ns,
+                         int64_t reference_receive_ns, int64_t resolution_ns,
+                         trace_clock_sample *sample);
+/* Quiescent control operation. phase is INIT or FINAL. Zero successful
+ * samples marks capture incomplete, without interrupting model execution. */
+int trace_set_clock_calibration(int phase, int reference_world_rank, int driver_size,
+                                const trace_clock_sample *sample);
 const char *trace_status_string(int status);
 
 #ifdef __cplusplus

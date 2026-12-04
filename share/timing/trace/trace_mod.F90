@@ -10,10 +10,16 @@ module trace_mod
   integer, parameter, public :: trace_name_length = 256, trace_path_length = 1024, trace_filter_length = 512
 
   type, bind(C), public :: trace_config
-    integer(c_int) :: enabled, capture_init, capture_final, max_threads, detail_limit
+    integer(c_int) :: enabled, capture_init, capture_final, max_threads, detail_limit, clock_check_final
     integer(c_int64_t) :: step_start, step_count, buffer_bytes
     character(kind=c_char) :: output_dir(trace_path_length)
     character(kind=c_char) :: components(trace_filter_length), ranks(trace_filter_length), nodes(trace_filter_length)
+  end type
+
+  integer(c_int), parameter, public :: trace_clock_exchanges = 5
+  type, bind(C), public :: trace_clock_sample
+    integer(c_int64_t) :: local_ns, reference_ns, uncertainty_ns, roundtrip_ns
+    integer(c_int) :: samples
   end type
 
   type, bind(C), public :: trace_process
@@ -34,12 +40,40 @@ module trace_mod
   end type
 
   public :: trace_config_default, trace_validate_config, trace_initialize, trace_finalize
+  public :: trace_clock_now, trace_clock_resolution, trace_clock_estimate, trace_set_clock_calibration
   public :: trace_set_step, trace_is_enabled, trace_get_statistics
   public :: trace_register_name, trace_span_begin, trace_span_end, trace_set_string
   public :: trace_register_component, trace_register_communicator
   public :: trace_callback_begin, trace_context_snapshot, trace_span_begin_context, trace_set_phase
 
   interface
+    function trace_clock_now(timestamp) result(status) bind(C, name='trace_clock_now')
+      import c_int, c_int64_t
+      integer(c_int64_t), intent(out) :: timestamp
+      integer(c_int) :: status
+    end function
+
+    function trace_clock_resolution(resolution) result(status) bind(C, name='trace_clock_resolution')
+      import c_int, c_int64_t
+      integer(c_int64_t), intent(out) :: resolution
+      integer(c_int) :: status
+    end function
+
+    function trace_clock_estimate(send_ns, local_ns, receive_ns, resolution_ns, sample) &
+        result(status) bind(C, name='trace_clock_estimate')
+      import c_int, c_int64_t, trace_clock_sample
+      integer(c_int64_t), value :: send_ns, local_ns, receive_ns, resolution_ns
+      type(trace_clock_sample), intent(out) :: sample
+      integer(c_int) :: status
+    end function
+
+    function trace_set_clock_calibration(phase, reference_world_rank, driver_size, sample) &
+        result(status) bind(C, name='trace_set_clock_calibration')
+      import c_int, trace_clock_sample
+      integer(c_int), value :: phase, reference_world_rank, driver_size
+      type(trace_clock_sample), intent(in) :: sample
+      integer(c_int) :: status
+    end function
     subroutine trace_config_default(config) bind(C, name='trace_config_default')
       import trace_config
       type(trace_config), intent(out) :: config

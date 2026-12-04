@@ -28,7 +28,7 @@ contains
     integer, intent(out) :: status
     character(len=*), intent(out) :: message
     integer, optional, intent(in) :: communicator
-    logical :: trace_enable, trace_capture_init, trace_capture_final
+    logical :: trace_enable, trace_capture_init, trace_capture_final, trace_clock_check_final
     integer(c_int64_t) :: trace_step_start, trace_step_count, trace_buffer_bytes
     ! An extra character detects values exceeding the null-terminated API limits.
     character(len=trace_path_length) :: trace_output_dir
@@ -37,13 +37,14 @@ contains
     character(len=256) :: read_message
     namelist /trace_inparm/ trace_enable, trace_output_dir, trace_step_start, trace_step_count, &
          trace_capture_init, trace_capture_final, trace_components, trace_ranks, trace_nodes, trace_buffer_bytes, &
-         trace_detail_limit
+         trace_detail_limit, trace_clock_check_final
 
     call trace_config_default(startup_config)
     config_read = .true.
     trace_enable = .false.
     trace_capture_init = .false.
     trace_capture_final = .false.
+    trace_clock_check_final = .false.
     trace_step_start = startup_config%step_start
     trace_step_count = startup_config%step_count
     trace_buffer_bytes = startup_config%buffer_bytes
@@ -100,6 +101,8 @@ contains
       if (ierr /= MPI_SUCCESS) goto 900
       call MPI_Bcast(trace_step_count, 1, MPI_INTEGER8, 0, communicator, ierr)
       if (ierr /= MPI_SUCCESS) goto 900
+      call MPI_Bcast(trace_clock_check_final, 1, MPI_LOGICAL, 0, communicator, ierr)
+      if (ierr /= MPI_SUCCESS) goto 900
       call MPI_Bcast(trace_detail_limit, 1, MPI_INTEGER, 0, communicator, ierr)
       if (ierr /= MPI_SUCCESS) goto 900
       call MPI_Bcast(trace_buffer_bytes, 1, MPI_INTEGER8, 0, communicator, ierr)
@@ -122,6 +125,7 @@ contains
     startup_config%step_count = trace_step_count
     startup_config%buffer_bytes = trace_buffer_bytes
     startup_config%detail_limit = trace_detail_limit
+    startup_config%clock_check_final = merge(1, 0, trace_clock_check_final)
     status = trace_set_string(startup_config%output_dir, trace_output_dir)
     if (status /= trace_success) then
       message = 'trace_inparm: trace_output_dir exceeds 1023 bytes'

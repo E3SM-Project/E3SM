@@ -68,6 +68,37 @@ static int output_close(FILE *output)
   return failed ? TRACE_IO : TRACE_SUCCESS;
 }
 
+static void write_clock_sample(FILE *output, const trace_clock_sample *sample, int recorded)
+{
+  if (!recorded) {
+    fputs("null", output);
+    return;
+  }
+  fprintf(output, "{\"status\":\"%s\",\"local_ns\":%" PRId64 ",\"reference_ns\":%" PRId64
+          ",\"offset_ns\":%" PRId64 ",\"uncertainty_ns\":%" PRId64
+          ",\"roundtrip_ns\":%" PRId64 ",\"samples\":%d}",
+          sample->samples ? "ok" : "failed", sample->local_ns, sample->reference_ns,
+          sample->reference_ns - sample->local_ns, sample->uncertainty_ns, sample->roundtrip_ns, sample->samples);
+}
+
+static void write_clock(FILE *output, const trace_collector *collector)
+{
+  int calibrated = collector->clock_startup_recorded && collector->clock_startup.samples > 0;
+  int drift_checked = calibrated && collector->clock_final_recorded && collector->clock_final.samples > 0;
+  fprintf(output, ",\"clock\":{\"domain\":\"host-monotonic\",\"units\":\"ns\","
+          "\"origin_ns\":%" PRId64 ",\"resolution_ns\":%" PRId64 ",\"cross_rank_calibrated\":%s,"
+          "\"method\":\"%s\",\"reference_world_rank\":%d,\"driver_size\":%d,"
+          "\"exchanges_per_peer\":%d,\"final_check_requested\":%s,\"drift_checked\":%s,\"startup\":",
+          collector->origin, collector->resolution, calibrated ? "true" : "false",
+          collector->process.driver_rank == 0 ? "identity" : "root-roundtrip-midpoint",
+          collector->clock_reference_world_rank, collector->clock_driver_size, TRACE_CLOCK_EXCHANGES,
+          collector->config.clock_check_final ? "true" : "false", drift_checked ? "true" : "false");
+  write_clock_sample(output, &collector->clock_startup, collector->clock_startup_recorded);
+  fputs(",\"final\":", output);
+  write_clock_sample(output, &collector->clock_final, collector->clock_final_recorded);
+  fputc('}', output);
+}
+
 int trace_writer_manifest(trace_collector *collector, int finished)
 {
   char temporary[TRACE_PATH_LENGTH];
@@ -117,14 +148,14 @@ int trace_writer_manifest(trace_collector *collector, int finished)
             metadata->id, metadata->local_rank, metadata->size, metadata->nthreads);
   }
   fputc(']', output);
-  fprintf(output, ",\"clock\":{\"domain\":\"host-monotonic\",\"units\":\"ns\","
-          "\"origin_ns\":%" PRId64 ",\"resolution_ns\":%" PRId64 ",\"cross_rank_calibrated\":false},"
-          "\"configuration\":{\"step_start\":%" PRId64 ",\"step_count\":%" PRId64 ","
+  write_clock(output, collector);
+  fprintf(output, ",\"configuration\":{\"step_start\":%" PRId64 ",\"step_count\":%" PRId64 ","
           "\"capture_init\":%s,\"capture_final\":%s,\"max_threads\":%d,"
-          "\"detail_limit\":%d,\"buffer_bytes\":%" PRId64 ",\"components\":",
-          collector->origin, collector->resolution, collector->config.step_start,
+          "\"clock_check_final\":%s,\"detail_limit\":%d,\"buffer_bytes\":%" PRId64 ",\"components\":",
+          collector->config.step_start,
           collector->config.step_count, collector->config.capture_init ? "true" : "false",
           collector->config.capture_final ? "true" : "false", collector->config.max_threads,
+          collector->config.clock_check_final ? "true" : "false",
           collector->config.detail_limit, collector->config.buffer_bytes);
   write_string(output, collector->config.components);
   fputs(",\"ranks\":", output);

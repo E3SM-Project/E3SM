@@ -30,6 +30,8 @@ module driver_trace_mod
   integer, save :: current_phase=driver_trace_init
   integer, save :: output_unit=6
 #ifdef E3SM_HAVE_COMPONENT_TRACE
+  integer, save :: clock_communicator = MPI_COMM_NULL
+  logical, save :: final_clock_check = .false.
   character(len=256), save :: component_models(10)='unknown'
   character(len=3), parameter :: component_slots(10) = &
        [character(len=3) :: 'atm', 'lnd', 'rof', 'ocn', 'ice', 'glc', 'wav', 'esp', 'iac', 'cpl']
@@ -114,6 +116,15 @@ contains
     current_step = 0
     current_phase = driver_trace_init
     active = .true.
+    final_clock_check = config%clock_check_final /= 0
+    ! A private communicator isolates calibration tags from model traffic.
+    call MPI_Comm_dup(communicator, clock_communicator, ierr)
+    call check_clock_mpi(ierr)
+    call calibrate_clock(driver_trace_init)
+    if (.not. final_clock_check) then
+      call MPI_Comm_free(clock_communicator, ierr)
+      call check_clock_mpi(ierr)
+    endif
     if (rank == 0) write(output_unit, *) 'Component trace capture: ', trim(run_id)
 #else
     call require_disabled(filename, communicator)
@@ -158,11 +169,24 @@ contains
   subroutine driver_trace_register_communicator(id, group, nthreads)
     integer, intent(in) :: id, group, nthreads
 #ifdef E3SM_HAVE_COMPONENT_TRACE
-    integer :: local_rank, group_size, ierr, status
+    integer :: local_rank, group_size, status
+#ifndef E3SM_TRACE_SERIAL_MPI
+    integer :: ierr
+#endif
     if (.not. active) return
     if (group == MPI_GROUP_NULL) then
       local_rank = -1
       group_size = 0
+#ifdef E3SM_TRACE_SERIAL_MPI
+    else if (group == MPI_GROUP_EMPTY) then
+      local_rank = -1
+      group_size = 0
+    else
+      ! The bundled serial MPI has no group-rank/size queries. Its only
+      ! nonempty group contains the single process, at local rank zero.
+      local_rank = 0
+      group_size = 1
+#else
     else
       ! Existing driver groups are valid on nonmembers too. These are local
       ! MPI operations; no new communicator creation or collective is needed.
@@ -171,6 +195,7 @@ contains
       if (local_rank == MPI_UNDEFINED) local_rank = -1
       call MPI_Group_size(group, group_size, ierr)
       if (ierr /= MPI_SUCCESS) call shr_sys_abort('driver trace: group size query failed')
+#endif
     endif
     status = trace_register_communicator(int(id,c_int), int(local_rank,c_int), &
          int(group_size,c_int), int(nthreads,c_int))
@@ -179,6 +204,87 @@ contains
   end subroutine
 
 #ifdef E3SM_HAVE_COMPONENT_TRACE
+  subroutine check_clock_mpi(status)
+    integer, intent(in) :: status
+    ! A failed exchange cannot safely leave peers waiting for protocol messages.
+    if (status /= MPI_SUCCESS) call shr_sys_abort('driver trace: clock calibration communication failed')
+  end subroutine
+
+  subroutine calibrate_clock(phase)
+    integer, intent(in) :: phase
+    integer, parameter :: request_tag=101, response_tag=102, result_tag=103
+    integer :: rank, ranks, reference, peer, trial, ierr, valid_samples
+    integer(c_int) :: resolution_status, start_status, end_status, status
+    integer(c_int64_t) :: resolution, sent, received, request(1), response(3), result(5)
+    type(trace_clock_sample) :: best, candidate
+
+    call MPI_Comm_rank(clock_communicator, rank, ierr)
+    call check_clock_mpi(ierr)
+    call MPI_Comm_size(clock_communicator, ranks, ierr)
+    call check_clock_mpi(ierr)
+    reference = 0
+    if (rank == 0) then
+      call MPI_Comm_rank(MPI_COMM_WORLD, reference, ierr)
+      call check_clock_mpi(ierr)
+    endif
+    call MPI_Bcast(reference, 1, MPI_INTEGER, 0, clock_communicator, ierr)
+    call check_clock_mpi(ierr)
+    resolution_status = trace_clock_resolution(resolution)
+    best = trace_clock_sample(0_c_int64_t, 0_c_int64_t, 0_c_int64_t, 0_c_int64_t, 0_c_int)
+
+    if (rank == 0) then
+      status = trace_clock_now(sent)
+      if (status == trace_success .and. resolution_status == trace_success) then
+        best%local_ns = sent
+        best%reference_ns = sent
+        best%samples = 1
+      endif
+      status = trace_set_clock_calibration(int(phase,c_int), int(reference,c_int), int(ranks,c_int), best)
+      if (status == -1 .or. status == -2) call shr_sys_abort('driver trace: invalid clock calibration metadata')
+      do peer = 1, ranks-1
+        best = trace_clock_sample(0_c_int64_t, 0_c_int64_t, 0_c_int64_t, 0_c_int64_t, 0_c_int)
+        valid_samples = 0
+        do trial = 1, trace_clock_exchanges
+          start_status = trace_clock_now(sent)
+          request(1) = trial
+          call MPI_Send(request, 1, MPI_INTEGER8, peer, request_tag, clock_communicator, ierr)
+          call check_clock_mpi(ierr)
+          call MPI_Recv(response, 3, MPI_INTEGER8, peer, response_tag, clock_communicator, MPI_STATUS_IGNORE, ierr)
+          call check_clock_mpi(ierr)
+          end_status = trace_clock_now(received)
+          if (start_status /= trace_success .or. end_status /= trace_success .or. &
+              resolution_status /= trace_success .or. response(3) /= trace_success) cycle
+          if (response(2) < 0 .or. response(2) > huge(resolution)-resolution) cycle
+          status = trace_clock_estimate(sent, response(1), received, resolution+response(2), candidate)
+          if (status /= trace_success) cycle
+          valid_samples = valid_samples + 1
+          if (best%samples == 0 .or. candidate%uncertainty_ns < best%uncertainty_ns) best = candidate
+        enddo
+        result = [best%local_ns, best%reference_ns, best%uncertainty_ns, best%roundtrip_ns, &
+                  int(valid_samples,c_int64_t)]
+        call MPI_Send(result, 5, MPI_INTEGER8, peer, result_tag, clock_communicator, ierr)
+        call check_clock_mpi(ierr)
+      enddo
+    else
+      do trial = 1, trace_clock_exchanges
+        call MPI_Recv(request, 1, MPI_INTEGER8, 0, request_tag, clock_communicator, MPI_STATUS_IGNORE, ierr)
+        call check_clock_mpi(ierr)
+        status = trace_clock_now(response(1))
+        response(2) = resolution
+        response(3) = merge(status, resolution_status, status /= trace_success)
+        call MPI_Send(response, 3, MPI_INTEGER8, 0, response_tag, clock_communicator, ierr)
+        call check_clock_mpi(ierr)
+      enddo
+      call MPI_Recv(result, 5, MPI_INTEGER8, 0, result_tag, clock_communicator, MPI_STATUS_IGNORE, ierr)
+      call check_clock_mpi(ierr)
+      best = trace_clock_sample(result(1), result(2), result(3), result(4), int(result(5),c_int))
+      status = trace_set_clock_calibration(int(phase,c_int), int(reference,c_int), int(ranks,c_int), best)
+      if (status == -1 .or. status == -2) call shr_sys_abort('driver trace: invalid clock calibration metadata')
+    endif
+    ! Clock read/measurement loss is retained in each rank's collector metadata
+    ! and statistics; all protocol messages complete before model work resumes.
+  end subroutine
+
   subroutine read_component_models(filename, communicator, rank)
     character(len=*), intent(in) :: filename
     integer, intent(in) :: communicator, rank
@@ -317,6 +423,11 @@ contains
     type(trace_statistics) :: statistics
     integer :: status
     if (.not. active) return
+    if (final_clock_check) then
+      call calibrate_clock(driver_trace_final)
+      call MPI_Comm_free(clock_communicator, status)
+      call check_clock_mpi(status)
+    endif
     status = trace_finalize()
     active = .false.
     if (status /= 0) call shr_sys_abort('driver trace: requested capture output failed')
@@ -334,14 +445,14 @@ contains
     character(len=*), intent(in) :: filename
     integer, intent(in) :: communicator
     ! Read only startup settings; this fallback imports no collector interfaces.
-    logical :: trace_enable=.false., trace_capture_init, trace_capture_final
+    logical :: trace_enable=.false., trace_capture_init, trace_capture_final, trace_clock_check_final
     integer(c_int64_t) :: trace_step_start, trace_step_count, trace_buffer_bytes
     character(len=1024) :: trace_output_dir
     character(len=512) :: trace_components, trace_ranks, trace_nodes
-    integer :: rank, ierr, unit, status
+    integer :: rank, ierr, unit, status, trace_detail_limit
     namelist /trace_inparm/ trace_enable, trace_capture_init, trace_capture_final, &
          trace_step_start, trace_step_count, trace_buffer_bytes, trace_output_dir, &
-         trace_components, trace_ranks, trace_nodes
+         trace_components, trace_ranks, trace_nodes, trace_detail_limit, trace_clock_check_final
     trace_enable = .false.
     status = 0
     call MPI_Comm_rank(communicator, rank, ierr)

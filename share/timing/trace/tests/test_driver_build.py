@@ -27,6 +27,8 @@ class DriverBuildTests(unittest.TestCase):
             if modules:
                 for name in ("trace_mod.mod", "trace_config_mod.mod"):
                     shutil.copy(MODULES / name, include)
+            if SERIAL_LIBRARY:
+                shutil.copy(Path(SERIAL_LIBRARY).parent / "mpi.mod", include)
             library_path = lib / "libgptl.a"
             if library:
                 shutil.copy(LIBRARY, library_path)
@@ -58,9 +60,11 @@ file(WRITE "${{CMAKE_BINARY_DIR}}/driver_definitions.txt" "${{driver_definitions
             definitions = (root / "build/definitions.txt").read_text()
             self.assertEqual("E3SM_HAVE_COMPONENT_TRACE" in definitions, library and modules,
                              result.stdout + result.stderr)
+            self.assertEqual("E3SM_TRACE_SERIAL_MPI" in definitions, bool(SERIAL_LIBRARY and library and modules))
             self.assertEqual((root / "build/supported.txt").read_text() == "TRUE", library and modules)
             definitions = (root / "build/driver_definitions.txt").read_text()
             self.assertEqual("E3SM_HAVE_COMPONENT_TRACE" in definitions, library and modules)
+            self.assertEqual("E3SM_TRACE_SERIAL_MPI" in definitions, bool(SERIAL_LIBRARY and library and modules))
 
     def test_selected_collector(self):
         self.probe()

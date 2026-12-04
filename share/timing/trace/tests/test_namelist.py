@@ -52,7 +52,7 @@ class TraceNamelistTests(unittest.TestCase):
                 self.assertEqual(generator.get_value("trace_step_count"), "5")
                 self.assertEqual(generator.get_value("trace_buffer_bytes"), "67108864")
                 self.assertEqual(generator.get_value("trace_detail_limit"), "0")
-                for name in ("trace_capture_init", "trace_capture_final"):
+                for name in ("trace_capture_init", "trace_capture_final", "trace_clock_check_final"):
                     self.assertEqual(generator.get_value(name), ".false.")
                 for name in ("trace_components", "trace_ranks", "trace_nodes"):
                     self.assertEqual(generator.get_value(name), "*")
@@ -81,7 +81,7 @@ class TraceNamelistTests(unittest.TestCase):
             root = ET.parse(ROOT / driver / "cime_config/namelist_definition_drv.xml").getroot()
             definitions.append([ET.tostring(entry) for entry in root
                                 if entry.findtext("group") == "trace_inparm"])
-        self.assertEqual(len(definitions[0]), 11)
+        self.assertEqual(len(definitions[0]), 12)
         self.assertEqual(definitions[0], definitions[1])
 
     def test_case_owned_metadata(self):
