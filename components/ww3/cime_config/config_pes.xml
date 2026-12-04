@@ -189,7 +189,7 @@
         </rootpe>
       </pes>
       <pes compset=".*EAM.+ELM.+MPASSI.+MPASO.+MOSART.+SGLC+WW3." pesize="any">
-        <comment>WCYCL* + WW3 ~4.8 SYPD </COMment>
+        <comment>WCYCL* + WW3 ~4.8 SYPD </comment>
         <ntasks>
           <ntasks_atm>675</ntasks_atm>
           <ntasks_lnd>192</ntasks_lnd>
