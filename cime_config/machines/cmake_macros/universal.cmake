@@ -5,6 +5,9 @@
 # Later macros can override these with another set().
 # The compilers and CMAKE_INSTALL_PREFIX are handled automatically by CIME.
 set(Kokkos_ENABLE_SERIAL On)
+# Do not build deprecated Kokkos API, nor pre-instantiate Kokkos templates
+set(Kokkos_ENABLE_DEPRECATED_CODE_4 OFF)
+set(Kokkos_ENABLE_EXPLICIT_INSTANTIATION OFF)
 if (compile_threaded)
   set(Kokkos_ENABLE_OPENMP On)
 endif()
