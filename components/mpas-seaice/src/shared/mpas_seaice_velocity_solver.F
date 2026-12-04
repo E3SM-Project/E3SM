@@ -69,6 +69,21 @@ module seaice_velocity_solver
        seaiceAreaMinimum, &
        seaiceMassMinimum
 
+  ! communication-avoiding EVP: one halo exchange (velocity + stress) per two
+  ! elastic subcycles, using the second halo layer for redundant computation
+  logical, private :: &
+       useCommAvoidingEVP = .false., &
+       reuseCommAvoidingExch = .false.
+
+  integer, private :: &
+       nCellsHalo1EVP, &
+       nVerticesHalo1EVP, &
+       evpSolverCallCount = 0
+
+  ! convergence diagnostics frequency (in velocity solver calls, 0 = off)
+  integer, parameter, private :: &
+       evpConvergenceDiagFreq = 36
+
 contains
 
 !-----------------------------------------------------------------------
@@ -365,7 +380,134 @@ contains
 
     endif ! config_aggregate_halo_exch
 
+    call init_comm_avoiding_evp(domain)
+
   end subroutine seaice_init_velocity_solver!}}}
+
+!|||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+!
+!  init_comm_avoiding_evp
+!
+!> \details
+!>  Set up the communication-avoiding EVP subcycling. On odd subcycles
+!>  stresses are computed on all cells and velocities are solved on owned
+!>  plus first-halo-layer vertices, so the halo exchange (of velocities
+!>  and of the stress state of halo cells) is only needed every second
+!>  subcycle. Redundant halo computation uses identical arithmetic.
+!
+!-----------------------------------------------------------------------
+
+  subroutine init_comm_avoiding_evp(domain)
+
+    use seaice_velocity_solver_constitutive_relation, only: &
+         constitutiveRelationType, &
+         EVP_CONSTITUTIVE_RELATION
+
+    type (domain_type), intent(inout) :: &
+         domain
+
+    logical, pointer :: &
+         config_use_velocity_solver, &
+         config_use_halo_exch, &
+         config_aggregate_halo_exch, &
+         config_reuse_halo_exch, &
+         config_use_special_boundaries_velocity
+
+    integer, pointer :: &
+         config_num_halos
+
+    integer, dimension(:), pointer :: &
+         nCellsArray, &
+         nVerticesArray
+
+    integer :: &
+         ierr
+
+    useCommAvoidingEVP = .false.
+
+    call MPAS_pool_get_config(domain % configs, "config_use_velocity_solver", config_use_velocity_solver)
+    if (.not. config_use_velocity_solver) return
+    call MPAS_pool_get_config(domain % configs, "config_use_halo_exch", config_use_halo_exch)
+    call MPAS_pool_get_config(domain % configs, "config_aggregate_halo_exch", config_aggregate_halo_exch)
+    call MPAS_pool_get_config(domain % configs, "config_reuse_halo_exch", config_reuse_halo_exch)
+    call MPAS_pool_get_config(domain % configs, "config_num_halos", config_num_halos)
+
+    if (.not. (config_use_halo_exch .and. config_aggregate_halo_exch)) return
+    if (config_num_halos < 2) return
+    call MPAS_pool_get_config(domain % configs, "config_use_special_boundaries_velocity", config_use_special_boundaries_velocity)
+    if (config_use_special_boundaries_velocity) return
+    if (strainSchemeType /= VARIATIONAL_STRAIN_SCHEME) return
+    if (stressDivergenceSchemeType /= VARIATIONAL_STRESS_DIVERGENCE_SCHEME) return
+    if (averageVariationalStrains) return
+    if (constitutiveRelationType /= EVP_CONSTITUTIVE_RELATION) return
+    if (.not. associated(domain % blocklist)) return
+    if (associated(domain % blocklist % next)) return ! single block per rank only
+
+    call MPAS_pool_get_dimension(domain % blocklist % dimensions, "nCellsArray", nCellsArray)
+    call MPAS_pool_get_dimension(domain % blocklist % dimensions, "nVerticesArray", nVerticesArray)
+    nCellsHalo1EVP    = nCellsArray(2)
+    nVerticesHalo1EVP = nVerticesArray(2)
+
+    call mpas_dmpar_exch_group_create(domain, 'evpVelocityStressExchangeGroup', iErr=ierr)
+    call mpas_dmpar_exch_group_add_field(domain, 'evpVelocityStressExchangeGroup', 'uVelocity', iErr=ierr)
+    call mpas_dmpar_exch_group_add_field(domain, 'evpVelocityStressExchangeGroup', 'vVelocity', iErr=ierr)
+    call mpas_dmpar_exch_group_add_field(domain, 'evpVelocityStressExchangeGroup', 'stress11var', iErr=ierr)
+    call mpas_dmpar_exch_group_add_field(domain, 'evpVelocityStressExchangeGroup', 'stress22var', iErr=ierr)
+    call mpas_dmpar_exch_group_add_field(domain, 'evpVelocityStressExchangeGroup', 'stress12var', iErr=ierr)
+    if (ierr /= MPAS_DMPAR_NOERR) then
+       call MPAS_log_write("init_comm_avoiding_evp: failed to create evpVelocityStressExchangeGroup", MPAS_LOG_CRIT)
+    endif
+
+    call mpas_dmpar_exch_group_create(domain, 'evpSolveInputsExchangeGroup', iErr=ierr)
+    call mpas_dmpar_exch_group_add_field(domain, 'evpSolveInputsExchangeGroup', 'totalMassVertex', iErr=ierr)
+    call mpas_dmpar_exch_group_add_field(domain, 'evpSolveInputsExchangeGroup', 'totalMassVertexfVertex', iErr=ierr)
+    call mpas_dmpar_exch_group_add_field(domain, 'evpSolveInputsExchangeGroup', 'iceAreaVertex', iErr=ierr)
+    call mpas_dmpar_exch_group_add_field(domain, 'evpSolveInputsExchangeGroup', 'airStressVertexU', iErr=ierr)
+    call mpas_dmpar_exch_group_add_field(domain, 'evpSolveInputsExchangeGroup', 'airStressVertexV', iErr=ierr)
+    call mpas_dmpar_exch_group_add_field(domain, 'evpSolveInputsExchangeGroup', 'surfaceTiltForceU', iErr=ierr)
+    call mpas_dmpar_exch_group_add_field(domain, 'evpSolveInputsExchangeGroup', 'surfaceTiltForceV', iErr=ierr)
+    call mpas_dmpar_exch_group_add_field(domain, 'evpSolveInputsExchangeGroup', 'oceanStressU', iErr=ierr)
+    call mpas_dmpar_exch_group_add_field(domain, 'evpSolveInputsExchangeGroup', 'oceanStressV', iErr=ierr)
+    call mpas_dmpar_exch_group_add_field(domain, 'evpSolveInputsExchangeGroup', 'uOceanVelocityVertex', iErr=ierr)
+    call mpas_dmpar_exch_group_add_field(domain, 'evpSolveInputsExchangeGroup', 'vOceanVelocityVertex', iErr=ierr)
+    if (ierr /= MPAS_DMPAR_NOERR) then
+       call MPAS_log_write("init_comm_avoiding_evp: failed to create evpSolveInputsExchangeGroup", MPAS_LOG_CRIT)
+    endif
+
+    reuseCommAvoidingExch = config_reuse_halo_exch
+    if (reuseCommAvoidingExch) then
+       call mpas_dmpar_exch_group_build_reusable_buffers(domain, 'evpVelocityStressExchangeGroup', iErr=ierr)
+       call mpas_dmpar_exch_group_build_reusable_buffers(domain, 'evpSolveInputsExchangeGroup', iErr=ierr)
+    endif
+
+    useCommAvoidingEVP = .true.
+    call MPAS_log_write("Communication-avoiding EVP subcycling enabled")
+
+  end subroutine init_comm_avoiding_evp
+
+!|||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+
+  subroutine evp_group_exchange(domain, groupName)
+
+    type (domain_type), intent(inout) :: &
+         domain
+
+    character(len=*), intent(in) :: &
+         groupName
+
+    integer :: &
+         ierr
+
+    if (reuseCommAvoidingExch) then
+       call mpas_dmpar_exch_group_reuse_halo_exch(domain, groupName, iErr=ierr)
+    else
+       call mpas_dmpar_exch_group_full_halo_exch(domain, groupName, iErr=ierr)
+    endif
+    if (ierr /= MPAS_DMPAR_NOERR) then
+       call MPAS_log_write("failure to perform halo exchange for "//trim(groupName), MPAS_LOG_CRIT)
+    endif
+
+  end subroutine evp_group_exchange
 
 !|||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
 !
@@ -2411,6 +2553,9 @@ contains
     integer :: &
          iElasticSubcycle
 
+    logical :: &
+         diagConvergence
+
 #if defined(MPAS_OPENMP_OFFLOAD) || defined(MPAS_OPENACC)
     type (MPAS_pool_type), pointer :: &
          velocityVariationalPool
@@ -2434,6 +2579,35 @@ contains
 
     call MPAS_pool_get_config(domain % configs, "config_elastic_subcycle_number", config_elastic_subcycle_number)
 
+    if (useCommAvoidingEVP) then
+
+       evpSolverCallCount = evpSolverCallCount + 1
+       diagConvergence = .false.
+       if (evpConvergenceDiagFreq > 0) diagConvergence = (mod(evpSolverCallCount-1, evpConvergenceDiagFreq) == 0)
+
+       ! make the fixed solve inputs valid on the first vertex halo layer
+       call mpas_timer_start("Velocity solver halo")
+       call evp_group_exchange(domain, 'evpSolveInputsExchangeGroup')
+       call mpas_timer_stop("Velocity solver halo")
+
+       do iElasticSubcycle = 1, config_elastic_subcycle_number
+
+          if (diagConvergence) call evp_convergence_diagnostic(domain, iElasticSubcycle, config_elastic_subcycle_number)
+
+          if (mod(iElasticSubcycle,2) == 1 .and. iElasticSubcycle < config_elastic_subcycle_number) then
+             ! all halo data valid: stresses on all cells, velocities on owned + halo 1 vertices
+             call single_subcycle_velocity_solver_ca(domain, -1, nVerticesHalo1EVP, .false.)
+          else
+             ! stresses on owned + halo 1 cells, velocities on owned vertices, then exchange
+             call single_subcycle_velocity_solver_ca(domain, nCellsHalo1EVP, -1, .true.)
+          endif
+
+       enddo
+
+       if (diagConvergence) call evp_convergence_diagnostic(domain, config_elastic_subcycle_number+1, config_elastic_subcycle_number)
+
+    else
+
     do iElasticSubcycle = 1, config_elastic_subcycle_number
 
        call single_subcycle_velocity_solver(&
@@ -2447,11 +2621,171 @@ contains
 
     enddo
 
+    endif
+
 #if defined(MPAS_OPENMP_OFFLOAD) || defined(MPAS_OPENACC)
 !$GPU DATA_END
 #endif
 
   end subroutine subcycle_velocity_solver!}}}
+
+!|||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+!
+!  single_subcycle_velocity_solver_ca
+!
+!> \details
+!>  One EVP elastic subcycle (variational strain/stress divergence, EVP)
+!>  on an explicit index range. nCellsCompute/nVerticesCompute < 0 means
+!>  the default range (all cells / owned vertices).
+!
+!-----------------------------------------------------------------------
+
+  subroutine single_subcycle_velocity_solver_ca(domain, nCellsCompute, nVerticesCompute, doExchange)
+
+    use seaice_velocity_solver_variational, only: &
+         seaice_strain_tensor_variational, &
+         seaice_stress_tensor_variational, &
+         seaice_stress_divergence_variational
+
+    use seaice_diagnostics, only: &
+         seaice_load_balance_timers
+
+    type(domain_type), intent(inout) :: &
+         domain
+
+    integer, intent(in) :: &
+         nCellsCompute, &
+         nVerticesCompute
+
+    logical, intent(in) :: &
+         doExchange
+
+    call mpas_timer_start("Velocity solver internal stress")
+
+    call mpas_timer_start("Velocity solver strain tensor")
+    if (nCellsCompute >= 0) then
+       call seaice_strain_tensor_variational(domain, nCellsCompute)
+    else
+       call seaice_strain_tensor_variational(domain)
+    endif
+    call mpas_timer_stop("Velocity solver strain tensor")
+
+    call mpas_timer_start("Velocity solver stress tensor")
+    if (nCellsCompute >= 0) then
+       call seaice_stress_tensor_variational(domain, nCellsCompute)
+    else
+       call seaice_stress_tensor_variational(domain)
+    endif
+    call mpas_timer_stop("Velocity solver stress tensor")
+
+    call mpas_timer_start("Velocity solver stress divergence")
+    if (nVerticesCompute >= 0) then
+       call seaice_stress_divergence_variational(domain, nVerticesCompute)
+    else
+       call seaice_stress_divergence_variational(domain)
+    endif
+    call mpas_timer_stop("Velocity solver stress divergence")
+
+    call mpas_timer_stop("Velocity solver internal stress")
+
+    call mpas_timer_start("ocn stress coef")
+    if (nVerticesCompute >= 0) then
+       call ocean_stress_coefficient(domain, nVerticesCompute)
+    else
+       call ocean_stress_coefficient(domain)
+    endif
+    call mpas_timer_stop("ocn stress coef")
+
+    call mpas_timer_start("Velocity solver compute")
+    if (nVerticesCompute >= 0) then
+       call solve_velocity(domain, nVerticesCompute)
+    else
+       call solve_velocity(domain)
+    endif
+    call mpas_timer_stop("Velocity solver compute")
+
+    if (doExchange) then
+       call seaice_load_balance_timers(domain, "vel before")
+       call mpas_timer_start("Velocity solver halo")
+       call evp_group_exchange(domain, 'evpVelocityStressExchangeGroup')
+       call mpas_timer_stop("Velocity solver halo")
+       call seaice_load_balance_timers(domain, "vel after")
+    endif
+
+  end subroutine single_subcycle_velocity_solver_ca
+
+!|||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+!
+!  evp_convergence_diagnostic
+!
+!> \details
+!>  Global max / rms of the velocity change over the previous two
+!>  elastic subcycles (owned solve vertices), written to the log.
+!
+!-----------------------------------------------------------------------
+
+  subroutine evp_convergence_diagnostic(domain, iElasticSubcycle, nElasticSubcycles)
+
+    use seaice_mesh_pool, only: &
+         nVerticesSolve, &
+         solveVelocity, &
+         uVelocity, &
+         vVelocity
+
+    type(domain_type), intent(inout) :: &
+         domain
+
+    integer, intent(in) :: &
+         iElasticSubcycle, &
+         nElasticSubcycles
+
+    real(kind=RKIND), dimension(:), allocatable, save :: &
+         uPrev, vPrev
+
+    real(kind=RKIND), dimension(3) :: &
+         localSum, globalSum
+
+    real(kind=RKIND) :: &
+         localMax, globalMax, du2
+
+    integer :: &
+         iVertex
+
+    if (iElasticSubcycle == 1) then
+       if (allocated(uPrev)) deallocate(uPrev, vPrev)
+       allocate(uPrev(nVerticesSolve), vPrev(nVerticesSolve))
+       uPrev(:) = uVelocity(1:nVerticesSolve)
+       vPrev(:) = vVelocity(1:nVerticesSolve)
+       return
+    endif
+
+    if (mod(iElasticSubcycle-1, 2) /= 0) return
+
+    localSum(:) = 0.0_RKIND
+    localMax = 0.0_RKIND
+    do iVertex = 1, nVerticesSolve
+       if (solveVelocity(iVertex) == 1) then
+          du2 = (uVelocity(iVertex) - uPrev(iVertex))**2 + (vVelocity(iVertex) - vPrev(iVertex))**2
+          localSum(1) = localSum(1) + du2
+          localSum(2) = localSum(2) + uVelocity(iVertex)**2 + vVelocity(iVertex)**2
+          localSum(3) = localSum(3) + 1.0_RKIND
+          localMax = max(localMax, du2)
+       endif
+       uPrev(iVertex) = uVelocity(iVertex)
+       vPrev(iVertex) = vVelocity(iVertex)
+    enddo
+
+    if (mod(iElasticSubcycle-1, 10) == 0 .or. iElasticSubcycle > nElasticSubcycles - 2 .or. iElasticSubcycle <= 9) then
+       call mpas_dmpar_sum_real_array(domain % dminfo, 3, localSum, globalSum)
+       call mpas_dmpar_max_real(domain % dminfo, localMax, globalMax)
+       if (globalSum(3) > 0.0_RKIND) then
+          call MPAS_log_write("EVPCONV call $i sub $i max|du| $r rms|du| $r rms|u| $r", &
+               intArgs=(/evpSolverCallCount, iElasticSubcycle-1/), &
+               realArgs=(/sqrt(globalMax), sqrt(globalSum(1)/globalSum(3)), sqrt(globalSum(2)/globalSum(3))/))
+       endif
+    endif
+
+  end subroutine evp_convergence_diagnostic
 
 !|||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
 !
@@ -2812,7 +3146,7 @@ contains
 !
 !-----------------------------------------------------------------------
 
-  subroutine ocean_stress_coefficient(domain)
+  subroutine ocean_stress_coefficient(domain, nVerticesCompute)
 
     use seaice_constants, only: &
          seaiceDensitySeaWater
@@ -2848,7 +3182,11 @@ contains
          nVerticesSolve
 
     integer :: &
-         iVertex
+         iVertex, &
+         nVerticesLoop
+
+    integer, intent(in), optional :: &
+         nVerticesCompute
 
     blockPtr => domain % blocklist
     do while (associated(blockPtr))
@@ -2857,6 +3195,8 @@ contains
        call MPAS_pool_get_config(blockPtr % configs, "config_ice_ocean_drag_coefficient", configIceOceanDragCoeff)
 
        call MPAS_pool_get_dimension(blockPtr % dimensions, "nVerticesSolve", nVerticesSolve)
+       nVerticesLoop = nVerticesSolve
+       if (present(nVerticesCompute)) nVerticesLoop = nVerticesCompute
 
        call MPAS_pool_get_subpool(blockPtr % structs, "icestate", icestatePool)
        call MPAS_pool_get_subpool(blockPtr % structs, "velocity_solver", velocitySolverPool)
@@ -2875,7 +3215,7 @@ contains
 
           if (oceanStressType == QUADRATIC_OCEAN_STRESS) then
 
-             do iVertex = 1, nVerticesSolve
+             do iVertex = 1, nVerticesLoop
 
                 if (solveVelocity(iVertex) == 1) then
 
@@ -2890,7 +3230,7 @@ contains
 
           else if (oceanStressType == LINEAR_OCEAN_STRESS) then
 
-             do iVertex = 1, nVerticesSolve
+             do iVertex = 1, nVerticesLoop
 
                 if (solveVelocity(iVertex) == 1) then
 
@@ -2927,7 +3267,7 @@ contains
 !
 !-----------------------------------------------------------------------
 
-  subroutine solve_velocity(domain)
+  subroutine solve_velocity(domain, nVerticesCompute)
 
     type(domain_type), intent(inout) :: &
          domain
@@ -2973,12 +3313,18 @@ contains
          nVerticesSolve
 
     integer :: &
-         iVertex
+         iVertex, &
+         nVerticesLoop
+
+    integer, intent(in), optional :: &
+         nVerticesCompute
 
     blockPtr => domain % blocklist
     do while (associated(blockPtr))
 
        call MPAS_pool_get_dimension(blockPtr % dimensions, "nVerticesSolve", nVerticesSolve)
+       nVerticesLoop = nVerticesSolve
+       if (present(nVerticesCompute)) nVerticesLoop = nVerticesCompute
 
        call MPAS_pool_get_subpool(blockPtr % structs, "velocity_solver", velocitySolverPool)
        call MPAS_pool_get_subpool(blockPtr % structs, "icestate", icestatePool)
@@ -3003,7 +3349,7 @@ contains
 #ifdef MPAS_OPENMP
 !$omp parallel do default(shared) private(iVertex, leftMatrix, rightHandSide, solutionDenominator)
 #endif
-       do iVertex = 1, nVerticesSolve
+       do iVertex = 1, nVerticesLoop
 
           if (solveVelocity(iVertex) == 1) then
 
