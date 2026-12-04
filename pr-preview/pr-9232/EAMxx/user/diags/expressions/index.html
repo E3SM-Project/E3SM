@@ -5223,7 +5223,7 @@ diagnostics use but that are not written), need no name of their own.</p>
 </tr>
 <tr>
 <td><code>a ** p</code></td>
-<td><code>a</code> to the power <code>p</code>, a number or a fraction of integers (<code>1/3</code>); same as <code>pow(a, p)</code></td>
+<td><code>a</code> to the power <code>p</code>, an integer, a fraction of integers (<code>1/3</code>) or a decimal; same as <code>pow(a, p)</code></td>
 </tr>
 <tr>
 <td><code>&gt;</code>, <code>&gt;=</code>, <code>&lt;</code>, <code>&lt;=</code>, <code>==</code>, <code>!=</code></td>
@@ -5571,27 +5571,26 @@ saying how to write them.</p>
     enabled, the run stops right there, which is the point.</li>
 <li><code>'mask'</code> leaves it out: the entry is missing (the fill value) in the output,
     as <code>where(..)</code> would make it.</li>
-<li><strong><code>units='check'</code> or <code>'ignore'</code></strong> (<code>log</code>, <code>exp</code>, <code>pow</code>): with <code>'check'</code>, the
-  default, <code>log</code> and <code>exp</code> take a dimensionless, unscaled <code>X</code> only (<code>kg/kg</code> is
-  fine, <code>g/kg</code> and <code>K</code> are not), and the units of <code>pow(X, p)</code> are <code>u^p</code>, which
-  needs <code>p</code> to be a fraction (see below), unless <code>X</code> is dimensionless. <code>'ignore'</code>
-  skips the check, and the output is unitless: <code>log(T_mid, units='ignore')</code> is
-  the log of the number in kelvin.</li>
+<li><strong><code>units='check'</code> or <code>'ignore'</code></strong> (<code>log</code>, <code>exp</code>): with <code>'check'</code>, the
+  default, <code>X</code> must be dimensionless and unscaled (<code>kg/kg</code> is fine, <code>g/kg</code> and
+  <code>K</code> are not). <code>'ignore'</code> skips the check, and the output is unitless:
+  <code>log(T_mid, units='ignore')</code> is the log of the number in kelvin. <code>pow</code> has
+  no <code>units</code>: its output always has the units <code>u^p</code>.</li>
 </ul>
 <p>Notes:</p>
 <ul>
-<li>The exponent of <code>pow</code> is a number (<code>2</code>, <code>-0.5</code>, <code>1e-3</code>) or a fraction of two
-  integers (<code>1/3</code>, <code>-2/3</code>), not a field or another expression. A fraction is
-  taken exactly. A decimal is matched to a fraction <code>n/d</code> with <code>d</code> up to 12, to
-  work out the units: <code>0.5</code> and <code>-1.5</code> are, but <code>0.2857</code> and <code>0.3333333</code> are
-  not, and then need <code>units='ignore'</code> or a dimensionless <code>X</code>. Write <code>1/3</code> to
-  get units, as in <code>pm**(1/3)</code>.</li>
+<li>The exponent of <code>pow</code> is an integer (<code>2</code>, <code>-1</code>), a fraction of two integers
+  (<code>1/3</code>, <code>-2/3</code>) or a decimal (<code>0.5</code>, <code>1e-3</code>), not a field or another
+  expression. The output has units <code>u^p</code>, and a unit can only be raised to an
+  integer or a fraction. So if <code>X</code> is not dimensionless and unscaled, write a
+  decimal as a fraction: <code>pm**(1/2)</code>, not <code>pm**0.5</code>. We do not guess one for
+  you. That is not needed for a dimensionless <code>X</code> (<code>kg/kg</code>, or <code>p_mid/P0</code>),
+  where any exponent works: <code>pow(p_mid/P0, 0.2857)</code>.</li>
 <li><strong><code>X**1/3</code> is <code>(X**1)/3</code></strong>, as <code>**</code> binds tighter than <code>/</code>. For a cube root,
   write <code>X**(1/3)</code>.</li>
 <li>The exponent cannot be 0, since <code>0^0</code> is not defined.</li>
-<li><code>X**2</code>, <code>X**3</code> and <code>X**-1</code> are computed with multiplications and a division,
-  not as general powers. <code>pow(X, 2)</code> and <code>X**2</code> are the same diagnostic, but two
-  expressions: requesting both computes it twice.</li>
+<li><code>pow(X, 2)</code> and <code>X**2</code> are the same diagnostic, but two expressions:
+  requesting both computes it twice.</li>
 <li>Entries that are already missing in <code>X</code> stay missing, and are not computed.</li>
 </ul>
 <p>Named quantities are not operations, and stay plain names in an expression:
