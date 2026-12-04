@@ -159,6 +159,10 @@ protected:
   // Does NOT update the time stamp.
   static void set_constant_field (const Field& f, const std::vector<double>& values);
 
+  // Whether the field is in the IC file (false if there is no IC file). The file is opened on
+  // the fly (and released right away), so only call this when you really need to know.
+  bool in_ic_file (const std::string& field_name) const;
+
   // Read the fields from the file (on the given grid). Optionally, rename some layout
   // tags (e.g., to account for a different dimension name on file). Does NOT update
   // the time stamps. If an IOP data manager is present (and use_iop=true), use it to
