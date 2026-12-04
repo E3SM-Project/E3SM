@@ -5088,6 +5088,7 @@ contains
 
     type(ESMF_Time)       :: etime_curr           ! Current model time
     real(r8)              :: tbnds1_offset        ! Time offset for call to seq_hist_writeaux
+    integer(c_int64_t) :: trace_history
 
     if (iamin_CPLID) then
 
@@ -5325,8 +5326,6 @@ contains
        call t_drvstopf  ('CPL:HISTORY',cplrun=.true.)
 
     end if
-
-    integer(c_int64_t) :: trace_history
 
 104 format( A, i10.8, i8)
   end subroutine cime_run_write_history

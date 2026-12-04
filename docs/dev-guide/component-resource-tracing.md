@@ -524,6 +524,13 @@ selection, component filtering, and disabled capture. A source comparison
 verified that existing model statements and participation guards were preserved.
 This validation does not replace a coupled rebuild/run of the added phases.
 
+The `trace_driver_source` test additionally compiles reduced tracing declarations
+and calls in their original order from both drivers. It guards against placing
+local token declarations after executable statements, including routines whose
+`FORMAT` statements appear at the end. Intel and GNU checks pass after correcting
+the history token declaration; the check reproduces the error in the preceding
+source. Full driver compilation still requires the coupled build dependencies.
+
 ### Component selection
 
 Component filters are comma-separated patterns matching a registered component

@@ -25,6 +25,10 @@ add_test(NAME trace_collector
   COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_collector.py
           $<TARGET_FILE:trace_collector_test> $<TARGET_FILE:trace_fortran_test>)
 
+add_test(NAME trace_driver_source
+  COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_driver_source.py
+          "${CMAKE_Fortran_COMPILER}")
+
 if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../../../../cime/CIME/nmlgen.py")
   add_test(NAME trace_namelist
     COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_namelist.py)
