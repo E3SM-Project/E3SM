@@ -110,6 +110,28 @@ struct RiverRunoffProfile {
              Absorbed;
    }
 };
+/// Fraction of the surface shortwave flux that penetrates below Depth (m),
+/// using the three-band (near-infrared, red, blue) exponential profile.
+KOKKOS_INLINE_FUNCTION Real sfcShortWaveTransmission(
+    Real Depth, Real NearIrFraction, Real NearIrCoeff, Real RedFraction,
+    Real Kr, Real BlueFraction, Real Kb) {
+   return NearIrFraction * Math::exp(-NearIrCoeff * Depth) +
+          RedFraction * Math::exp(-Kr * Depth) +
+          BlueFraction * Math::exp(-Kb * Depth);
+}
+
+/// Fraction of the surface shortwave flux that penetrates below
+/// SurfaceBuoyancyDepth (m) in a column of thickness ColumnDepth (m).  All of
+/// the shortwave is absorbed in columns shallower than SurfaceBuoyancyDepth.
+KOKKOS_INLINE_FUNCTION Real sfcShortWaveTransmissionBelowDepth(
+    Real SurfaceBuoyancyDepth, Real ColumnDepth, Real NearIrFraction,
+    Real NearIrCoeff, Real RedFraction, Real Kr, Real BlueFraction, Real Kb) {
+   if (ColumnDepth <= SurfaceBuoyancyDepth)
+      return 0.0_Real;
+   return sfcShortWaveTransmission(SurfaceBuoyancyDepth, NearIrFraction,
+                                   NearIrCoeff, RedFraction, Kr, BlueFraction,
+                                   Kb);
+}
 
 } // namespace OMEGA
 

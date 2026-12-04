@@ -91,6 +91,13 @@ class KPPSurfaceForcingOnCell {
    /// Vertical profile of river runoff; only the top layer's share of river
    /// runoff counts toward the surface buoyancy flux
    RiverRunoffProfile RiverRunoff;
+   /// When true, only shortwave absorbed above SurfaceBuoyancyDepth enters B0
+   bool UsePenetratingShortwave = false;
+   Real SurfaceBuoyancyDepth    = KPP::SurfaceBuoyancyDepth;
+   Real NearIrFraction          = 0.58_Real;
+   Real NearIrCoeff             = 2.86_Real;
+   Real RedFraction             = 0.21_Real;
+   Real BlueFraction            = 0.21_Real;
 
    KPPSurfaceForcingOnCell(const HorzMesh *Mesh, const VertCoord *VCoord,
                            const Eos *EosInst);
@@ -109,7 +116,9 @@ class KPPSurfaceForcingOnCell {
        const Array1DReal &EvaporationFlux,
        const Array1DReal &SeaIceFreshWaterFlux,
        const Array1DReal &IceRunoffFlux, const Array1DReal &RiverRunoffFlux,
-       const Array1DReal &SeaIceSaltFlux) const {
+       const Array1DReal &SeaIceSaltFlux,
+       const Array1DReal &ExtinctionCoeffRed  = Array1DReal(),
+       const Array1DReal &ExtinctionCoeffBlue = Array1DReal()) const {
       const I4 KTop = MinLayerCell(ICell);
       if (KTop < 0 || KTop >= NVertLayers)
          return;
@@ -121,16 +130,29 @@ class KPPSurfaceForcingOnCell {
       if (!UseTracerForcing)
          return;
 
-      const Real SaTop    = AbsSalinity(ICell, KTop);
-      const Real CtTop    = ConservTemp(ICell, KTop);
-      const Real PTop     = PressureMid(ICell, KTop);
-      const Real HeatFlux = sfcHeatFluxWithoutMassEnthalpy(
+      const Real SaTop                = AbsSalinity(ICell, KTop);
+      const Real CtTop                = ConservTemp(ICell, KTop);
+      const Real PTop                 = PressureMid(ICell, KTop);
+      const Real HeatFluxAllShortWave = sfcHeatFluxWithoutMassEnthalpy(
           ICell, SaTop, PTop, EosChoice, LongWaveHeatFluxUp,
           LongWaveHeatFluxDown, ShortWaveHeatFlux, SensibleHeatFlux,
           SeaIceHeatFlux, SeaIceFreshWaterFlux, SeaIceSaltFlux,
           LatentHeatFluxEvap, SnowFlux, IceRunoffFlux);
       const Real RiverFracTop = RiverRunoff.fraction(
           ICell, KTop, KTop, MaxLayerCell(ICell), GeomZInterface);
+      Real HeatFlux = HeatFluxAllShortWave;
+      if (UsePenetratingShortwave) {
+         // Remove the shortwave that penetrates below SurfaceBuoyancyDepth, so
+         // B0 counts only the shortwave absorbed near the surface.
+         const I4 KBot          = MaxLayerCell(ICell);
+         const Real ColumnDepth = Math::abs(GeomZInterface(ICell, KBot + 1) -
+                                            GeomZInterface(ICell, KTop));
+         HeatFlux -= ShortWaveHeatFlux(ICell) *
+                     sfcShortWaveTransmissionBelowDepth(
+                         SurfaceBuoyancyDepth, ColumnDepth, NearIrFraction,
+                         NearIrCoeff, RedFraction, ExtinctionCoeffRed(ICell),
+                         BlueFraction, ExtinctionCoeffBlue(ICell));
+      }
       const Real FreshWaterFlux = sfcFreshWaterFlux(
           ICell, SnowFlux, RainFlux, EvaporationFlux, SeaIceFreshWaterFlux,
           IceRunoffFlux, RiverRunoffFlux, RiverFracTop);
@@ -1036,6 +1058,9 @@ class KPPMix {
    Real IceFractionThresholdForMinimumOSBL = KPP::IceSuppressThresh;
    /// Min OSBL depth under sea ice (m)
    Real MinimumOSBLUnderSeaIce = KPP::MinOSBLUnderIce;
+   /// Depth (m) above which absorbed penetrating shortwave enters the surface
+   /// buoyancy flux
+   Real SurfaceBuoyancyDepth = KPP::SurfaceBuoyancyDepth;
 
    // KPP matching/profile controls (CVMix-style semantics)
    KPPMatchType MatchTechnique = KPPMatchType::SimpleShapes;
