@@ -1,5 +1,4 @@
 include(EkatUtils)
-include(EkatSetCompilerFlags)
 include(ScreamUtils)
 
 ##################################
