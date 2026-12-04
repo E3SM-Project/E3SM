@@ -702,6 +702,7 @@ contains
     mpoid = -1    ! iMOAB id for ocn comp
     mlnid = -1    ! iMOAB id for land comp
     mphaid = -1   ! iMOAB id for phys grid on atm pes
+    mhpgid = -1   ! iMOAB id for atm pgx grid on atm pes (registered only by EAM)
     mbaxid = -1 ! iMOAB id for atm migrated mesh to coupler pes
     mb_scm_atm = .false.
     mboxid = -1  ! iMOAB id for mpas ocean migrated mesh to coupler pes

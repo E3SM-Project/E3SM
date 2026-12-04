@@ -268,6 +268,14 @@ subroutine  copy_aream_from_area(mbappid)
 
   end subroutine cplcomp_moab_compute_comm_graph
 
+  integer function cplcomp_moab_inst_app(appid, mpicom_old)
+      ! A component app id names the app of the instance a task belongs to. On the joint
+      ! communicator of instance k, return it only on the tasks of instance k, else -1.
+      integer, intent(in) :: appid, mpicom_old
+      cplcomp_moab_inst_app = -1
+      if (mpicom_old /= MPI_COMM_NULL) cplcomp_moab_inst_app = appid
+  end function cplcomp_moab_inst_app
+
   subroutine cplcomp_moab_clone_point_cloud(src_appid, dst_appid, subname)
       use iMOAB, only: iMOAB_GetMeshInfo, iMOAB_GetDoubleTagStorage, iMOAB_GetIntTagStorage, &
            iMOAB_CreateVertices, iMOAB_SetIntTagStorage, iMOAB_ResolveSharedEntities, iMOAB_UpdateMeshInfo
@@ -402,7 +410,7 @@ subroutine  copy_aream_from_area(mbappid)
       mb_scm_atm = single_column .or. scm_multcols
 
 !!!!!!!! ON ATM COMPONENT
-      if (mphaid >= 0) then  ! component atm procs
+      if (mphaid >= 0 .and. MPI_COMM_NULL /= mpicom_old) then  ! component atm procs
          ierr  = iMOAB_GetMeshInfo ( mphaid, nvert, nvise, nbl, nsurf, nvisBC )
          comp%mbApCCid = mphaid ! phys atm
          ! Auto-detect: dead FV ATM creates a full RLL mesh with cells,
@@ -468,7 +476,7 @@ if (single_column .and. .not. scm_multcols) then
       !  iMOAB_FreeSenderBuffers needs to be called after receiving the mesh
 
 !!!!!!!!  ATM COMPONENT
-      if (mphaid .ge. 0) then  ! we are on component atm pes
+      if (mphaid .ge. 0 .and. MPI_COMM_NULL /= mpicom_old) then  ! we are on component atm pes
 !!!!! FULL ATM
          if (trim(atm_mesh) == 'none' .and. .not. mb_scm_atm) then  ! full non-SCM atmosphere
             if (atm_pg_active) then! we send mesh from mhpgid app
@@ -489,7 +497,8 @@ if (single_column .and. .not. scm_multcols) then
 
       ! this is not needed for migrating point cloud to point cloud !
       ! it is needed only after migrating pg2 mesh to cpupler
-      call cplcomp_moab_compute_comm_graph(mphaid, mbaxid, mpicom_join, mpigrp_old, mpigrp_cplid, &
+      call cplcomp_moab_compute_comm_graph(cplcomp_moab_inst_app(mphaid, mpicom_old), &
+           mbaxid, mpicom_join, mpigrp_old, mpigrp_cplid, &
           dead_comps, ((.not. mb_scm_atm) .and. (atm_pg_active .or. dead_comps)), &
           ATM_PHYS_CID, id_join, subname, 'atm model')
 
@@ -639,7 +648,7 @@ if (single_column .and. .not. scm_multcols) then
 #endif
       endif
 !!!!!!  OCEAN COMPONENT
-      if (mpoid .ge. 0) then  ! we are on component ocn pes
+      if (mpoid .ge. 0 .and. MPI_COMM_NULL /= mpicom_old) then  ! we are on component ocn pes
          if (migrate_ocn_component_mesh) then
             call moab_free_sender_buffers(mpoid, id_join, subname)
          endif
@@ -655,11 +664,13 @@ if (single_column .and. .not. scm_multcols) then
          ! migrated with iMOAB_SendMesh. Build the communication graph here
          ! by matching GLOBAL_IDs so DOCN fields and domain data can be sent
          ! from mpoid to the independently registered mboxid application.
-         call cplcomp_moab_compute_comm_graph(mpoid, mboxid, mpicom_join, mpigrp_old, mpigrp_cplid, &
+         call cplcomp_moab_compute_comm_graph(cplcomp_moab_inst_app(mpoid, mpicom_old), &
+           mboxid, mpicom_join, mpigrp_old, mpigrp_cplid, &
             .false., .false., id_old, id_join, subname, 'SCM data ocn model')
       else if (trim(ocn_domain) /= 'none') then
          ! we are now on joint pes, compute comm graph between data ocn and coupler model ocn
-         call cplcomp_moab_compute_comm_graph(mpoid, mboxid, mpicom_join, mpigrp_old, mpigrp_cplid, &
+         call cplcomp_moab_compute_comm_graph(cplcomp_moab_inst_app(mpoid, mpicom_old), &
+           mboxid, mpicom_join, mpigrp_old, mpigrp_cplid, &
             dead_comps, .true., id_old, id_join, subname, 'data ocn model')
       endif
       ! The communication graph does not populate the coupler-side domain
@@ -807,7 +818,7 @@ if (single_column .and. .not. scm_multcols) then
 
       endif ! end of coupler pes
 
-      if (mlnid >= 0) then
+      if (mlnid >= 0 .and. MPI_COMM_NULL /= mpicom_old) then
          ierr  = iMOAB_GetMeshInfo ( mlnid, nvert, nvise, nbl, nsurf, nvisBC )
          if (ierr .ne. 0) then
             write(logunit,*) subname,' error in getting mesh info for lnd on coupler '
@@ -824,7 +835,8 @@ if (single_column .and. .not. scm_multcols) then
       endif
       if ( .not. mb_scm_land ) then
          ! compute comm graph for tag exchange between land component and coupler
-         call cplcomp_moab_compute_comm_graph(mlnid, mblxid, mpicom_join, mpigrp_old, mpigrp_cplid, &
+         call cplcomp_moab_compute_comm_graph(cplcomp_moab_inst_app(mlnid, mpicom_old), &
+           mblxid, mpicom_join, mpigrp_old, mpigrp_cplid, &
             dead_comps, .true., id_old, id_join, subname, 'lnd model')
       endif
       call moab_exchange_domain_tags(comp, mlnid, mblxid, 'lat:lon:area:frac:mask', 'doml')
@@ -885,7 +897,7 @@ if (single_column .and. .not. scm_multcols) then
          endif
 #endif
 ! start copy from ocean code
-         if (MPSIID >= 0) then
+         if (MPSIID >= 0 .and. MPI_COMM_NULL /= mpicom_old) then
             ierr  = iMOAB_GetMeshInfo ( MPSIID, nvert, nvise, nbl, nsurf, nvisBC )
             comp%mbApCCid = MPSIID ! ice imoab app id
          endif
@@ -937,17 +949,19 @@ if (single_column .and. .not. scm_multcols) then
 
       endif
 
-      if (MPSIID .ge. 0 .and. migrate_ice_component_mesh) then  ! we are on component sea ice pes
+      if (MPSIID .ge. 0 .and. MPI_COMM_NULL /= mpicom_old .and. migrate_ice_component_mesh) then  ! we are on component sea ice pes
           call moab_free_sender_buffers(MPSIID, id_join, subname)
       endif
 
      ! in case of ice domain read, we need to compute the comm graph
      if (use_atm_coupler_mesh) then
-         call cplcomp_moab_compute_comm_graph(MPSIID, mbixid, mpicom_join, mpigrp_old, mpigrp_cplid, &
+         call cplcomp_moab_compute_comm_graph(cplcomp_moab_inst_app(MPSIID, mpicom_old), &
+           mbixid, mpicom_join, mpigrp_old, mpigrp_cplid, &
             .false., .false., id_old, id_join, subname, 'SCM ice model')
      else if (trim(ice_domain) /= 'none') then
          ! we are now on joint pes, compute comm graph between data ice and coupler model ice
-         call cplcomp_moab_compute_comm_graph(MPSIID, mbixid, mpicom_join, mpigrp_old, mpigrp_cplid, &
+         call cplcomp_moab_compute_comm_graph(cplcomp_moab_inst_app(MPSIID, mpicom_old), &
+           mbixid, mpicom_join, mpigrp_old, mpigrp_cplid, &
             dead_comps, .true., id_old, id_join, subname, 'data ice model')
       endif
       ! Mesh migration does not copy the initialized domain-tag values.
@@ -1003,7 +1017,7 @@ if (single_column .and. .not. scm_multcols) then
             call shr_sys_abort(subname//' ERROR in writing glc mesh')
          endif
 #endif
-         if (mbglid >= 0) then
+         if (mbglid >= 0 .and. MPI_COMM_NULL /= mpicom_old) then
             ierr  = iMOAB_GetMeshInfo ( mbglid, nvert, nvise, nbl, nsurf, nvisBC )
             comp%mbApCCid = mbglid ! glc imoab app id
             comp%mbGridType = 1 ! 0 or 1, pc or cells
@@ -1023,7 +1037,7 @@ if (single_column .and. .not. scm_multcols) then
          call moab_define_double_tag(mbgxid, trim(seq_flds_dom_fields)//":norm8wt", subname)
       endif
 
-      if (mbglid .ge. 0) then  ! we are on component glc pes
+      if (mbglid .ge. 0 .and. MPI_COMM_NULL /= mpicom_old) then  ! we are on component glc pes
           call moab_free_sender_buffers(mbglid, id_join, subname)
       endif
 
@@ -1139,7 +1153,7 @@ if (single_column .and. .not. scm_multcols) then
       call seq_infodata_GetData(infodata,rof_domain=rof_domain,rof_mesh=rtm_mesh)
 
       ! Component side: send mesh to coupler (BEFORE coupler registers and receives)
-      if (mrofid >= 0) then  ! component pes
+      if (mrofid >= 0 .and. MPI_COMM_NULL /= mpicom_old) then  ! component pes
          ierr  = iMOAB_GetMeshInfo ( mrofid, nvert, nvise, nbl, nsurf, nvisBC )
          comp%mbApCCid = mrofid !
          if (dead_comps) then
@@ -1211,14 +1225,15 @@ if (single_column .and. .not. scm_multcols) then
       endif  ! coupler pes
 
       ! Free buffers on component side after send completes
-      if (mrofid >= 0 .and. dead_comps) then
+      if (mrofid >= 0 .and. MPI_COMM_NULL /= mpicom_old .and. dead_comps) then
          call moab_free_sender_buffers(mrofid, id_join, subname)
       endif
 
       ! we are now on joint pes, compute comm graph between rof and coupler model
       ! typeA=3 for dead comps (full mesh), typeA=2 for regular rof (point cloud)
       ! typeB=3 always: coupler always has full mesh (loaded from file or received from dead comp)
-      call cplcomp_moab_compute_comm_graph(mrofid, mbrxid, mpicom_join, mpigrp_old, mpigrp_cplid, &
+      call cplcomp_moab_compute_comm_graph(cplcomp_moab_inst_app(mrofid, mpicom_old), &
+           mbrxid, mpicom_join, mpigrp_old, mpigrp_cplid, &
          dead_comps, .true., id_old, id_join, subname, 'rof model')
 
       ! initialize aream from area; it may have different values in the end, or reset again
@@ -1309,6 +1324,8 @@ if (single_column .and. .not. scm_multcols) then
       case default
          return
       end select
+      ! Component ids are per task: on tasks of another instance they name that instance's app.
+      if (.not. seq_comm_iamin(id_old)) comp_app = -1
       if (mb_scm_atm .or. mb_scm_ocn .or. mb_scm_ice .or. mb_scm_land) &
          call shr_sys_abort(subname//' ERROR: single-column / DP cases are not supported with NINST>1')
 
@@ -1541,7 +1558,7 @@ if (single_column .and. .not. scm_multcols) then
     endif
   end subroutine component_exch_moab_all
 
-  subroutine component_exch_moab(comp, mbAPPid1, mbAppid2, direction, fields, context_exch, &
+  subroutine component_exch_moab(comp, mbAPPid1_in, mbAppid2_in, direction, fields, context_exch, &
        infodata, infodata_string, mpicom_barrier, run_barriers, &
        timer_barrier, timer_comp_exch, timer_map_exch, timer_infodata_exch)
 
@@ -1555,7 +1572,7 @@ if (single_column .and. .not. scm_multcols) then
 
     type(component_type)     , intent(in)           :: comp
     ! direction 'c2x' is from component to coupler; 'x2c' is from coupler to component
-    integer,                   intent(in)           :: mbAPPid1, mbAppid2
+    integer,                   intent(in)           :: mbAPPid1_in, mbAppid2_in
     character(len=*)         , intent(in)           :: direction
     character(len=*)         , intent(in)           :: fields
     character(len=*)        ,  intent(in), optional :: context_exch
@@ -1573,6 +1590,15 @@ if (single_column .and. .not. scm_multcols) then
     integer :: mpicom_join
     character(CXX)              :: tagname
     character*100 outfile, wopts, lnum
+    integer :: mbAPPid1, mbAppid2
+    ! The component-side app id names the app of the instance this task belongs to; on the
+    ! joint communicator of another instance it must not take part.
+    mbAPPid1 = mbAPPid1_in
+    mbAppid2 = mbAppid2_in
+    if (.not. comp%iamin_compid) then
+       if (direction .eq. 'c2x') mbAPPid1 = -1
+       if (direction .eq. 'x2c') mbAppid2 = -1
+    endif
 
     !---------------------------------------------------------------------------
     ! Optional barrier timing for performance analysis
