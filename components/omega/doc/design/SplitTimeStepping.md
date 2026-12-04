@@ -1249,9 +1249,6 @@ Missing keys retain the defaults in `SplitExplicitConfig`.
   positive and is ignored by `UnsplitRK2`.
 - `BtrTimeStepper`: Barotropic subcycle algorithm.  The initial implementation
   supports `Predictor-Corrector`.
-- `BarotropicHaloWidth`: Number of cell halo layers used by the barotropic
-  decomposition. The default `Auto` selects the default mesh halo width on host
-  and eight times that width on device. Explicit widths must be at least 3.
 - `SplitFactor`: Internal factor multiplying the barotropic pressure-anomaly
   contribution to the baroclinic velocity tendency.  It is 1 for
   `SplitExplicitRK2` and 0 for unsplit stepping.
@@ -1281,7 +1278,6 @@ TimeIntegration:
   ModeSplitShare:
     BtrTimeStepper: Predictor-Corrector
     BtrTimeStep: 0000_00:00:20
-    BarotropicHaloWidth: Auto
     NTimeStepIteration: 2
     NBclCoriolisIteration: 2
     ReinitSplitVelocity: false
