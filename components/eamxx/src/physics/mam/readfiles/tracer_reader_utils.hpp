@@ -6,6 +6,8 @@
 #include "share/util/eamxx_time_stamp.hpp"
 #include "share/algorithm/eamxx_time_interpolation.hpp"
 
+#include <ekat_assert.hpp>
+
 namespace scream::mam_coupling {
 
 // We have a similar version in MAM4xx.
@@ -56,32 +58,45 @@ inline void create_linoz_chlorine_reader(
   for(int itime = 0; itime < nlevs_time; ++itime) {
     int date;
     scorpio::read_var(linoz_chlorine_file, "date", &date, itime);
-    if(date >= chlorine_loading_ymd) {
-      Real value;
-      scorpio::read_var(linoz_chlorine_file, "chlorine_loading", &value, itime);
-      values.push_back(value);
-      auto time_stamp = convert_date(date);
-      time_secs.push_back(compute_number_days_from_zero(time_stamp) -
-                          offset_time);
-    }
+    // Keep all records so that the interval bracketing the (shifted)
+    // model time can always be found, including the one containing
+    // chlorine_loading_ymd.
+    Real value;
+    scorpio::read_var(linoz_chlorine_file, "chlorine_loading", &value, itime);
+    values.push_back(value);
+    auto time_stamp = convert_date(date);
+    time_secs.push_back(compute_number_days_from_zero(time_stamp) -
+                        offset_time);
   }  // end itime
   scorpio::release_file(linoz_chlorine_file);
+  EKAT_REQUIRE_MSG(!values.empty(),
+                   "Error! No chlorine loading records found in file: " +
+                       linoz_chlorine_file + "\n");
 }
 inline Real chlorine_loading_advance(const util::TimeStamp &ts,
                                      std::vector<Real> &values,
                                      std::vector<int> &time_secs) {
   const int current_time = compute_number_days_from_zero(ts);
-  int index              = 0;
-  // update index
-  for(int i = 0; i < int(values.size()); i++) {
-    if(current_time > time_secs[i]) {
+  const int ntimes       = static_cast<int>(values.size());
+  // Outside the data range, hold the first/last record.
+  if(ntimes == 1 || current_time <= time_secs[0]) {
+    return values[0];
+  }
+  if(current_time >= time_secs[ntimes - 1]) {
+    return values[ntimes - 1];
+  }
+  // Find the bracketing interval: last index with time_secs[index] <= current_time.
+  int index = 0;
+  for(int i = 0; i < ntimes - 1; ++i) {
+    if(time_secs[i] <= current_time) {
       index = i;
+    } else {
       break;
     }
-  }  //
+  }
 
-  const Real delt = (current_time - time_secs[index]) /
-                    (time_secs[index + 1] - time_secs[index]);
+  const Real delt = static_cast<Real>(current_time - time_secs[index]) /
+                    static_cast<Real>(time_secs[index + 1] - time_secs[index]);
   return values[index] + delt * (values[index + 1] - values[index]);
 }
 
