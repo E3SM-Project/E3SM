@@ -132,6 +132,15 @@ void DataInterpolation::run (const util::TimeStamp& ts)
     reconstruct_p_from_ps();
   }
 
+  // The vertical remapper uses the time stamp of the source pressure to decide whether
+  // it needs to recompute log(p), so we must update it. Since we may be asked to run at
+  // a time that is not later than the previous one, invalidate the old stamp first.
+  if (m_vr_type==Dynamic3D or m_vr_type==Dynamic3DRef) {
+    auto& tracking = m_helper_pressure_fields["p_data"].get_header().get_tracking();
+    tracking.invalidate_time_stamp();
+    tracking.update_time_stamp(ts);
+  }
+
   m_vert_remapper->remap_fwd();
 }
 
@@ -845,7 +854,11 @@ create_vert_remapper (const VertRemapData& data)
       auto gids = m_grid_after_hremap->get_partitioned_dim_gids();
       read_fields(m_time_database.files.front(),fields);
     }
-    vremap->set_source_pressure (p_data);
+    // The source pressure is static if it is loaded only once (Static1D), or if
+    // the data is time-independent (in which case, any pressure we reconstruct is too).
+    // Otherwise, we update its time stamp every time we update it (see 'run(ts)').
+    const bool p_is_static = m_vr_type==Static1D or not m_time_dependent;
+    vremap->set_source_pressure (p_data,p_is_static);
 
     if (data.pint.is_allocated()) {
       vremap->set_target_pressure(data.pint);

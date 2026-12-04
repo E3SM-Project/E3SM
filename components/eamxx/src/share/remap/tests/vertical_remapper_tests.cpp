@@ -71,13 +71,15 @@ create_field(const std::string& name,
 
 // Helper function to set variable data
 Real data_func(const int col, const int vec, const Real pres) {
-  // Using a linear function dependent on 
+  // Using a function that is linear in log(p), and depends on
   //   - col, the horizontal column,
   //   - vec, the vector dimension, and
   //   - pres, the current pressure
-  // Should ensure that the interpolated values match exactly, since vertical interp is also a linear interpolator.
-  // Note, we don't use the level, because here the vertical interpolation is over pressure, so it represents the level.
-  return (col+1)*pres + vec*100.0;
+  // Should ensure that the interpolated values match exactly, since vertical interp is a linear interpolator in log(p).
+  // Note, we don't use the level, because here the vertical interpolation is over log(p), so it represents the level.
+  // Note: the pressures in these tests are large enough so that the result is always positive
+  //       (we divide by the expected value to compute relative errors)
+  return (col+1)*std::log(pres) + vec*100.0;
 }
 
 void compute_field (const Field& f, const Field& p)
@@ -551,7 +553,8 @@ TEST_CASE ("vertical_remapper") {
             // -------------------------------------- //
 
             using namespace Catch::Matchers;
-            Real tol = 10*std::numeric_limits<Real>::epsilon();
+            // NOTE: weights depend on differences of log(p), so we allow for a bit more roundoff
+            Real tol = 100*std::numeric_limits<Real>::epsilon();
 
             auto check = [&](const Field& computed, Field& expected) {
               // Only compare where the expected field is valid
@@ -736,6 +739,157 @@ TEST_CASE ("vertical_remapper_filled_src") {
       check(tgt_vec_m, pint_src,true ,true);
       // The plain field has the layout of the masked one, but must not get its mask
       check(tgt_plain, pmid_src,false,plain_has_mask);
+    }
+  }
+}
+
+// The interpolation must be linear in log(p) (NOT in p), and log(p) must be
+// recomputed when (and only when) needed. Pressure must be strictly positive.
+TEST_CASE ("vertical_remapper_log_pressure") {
+  using namespace ShortFieldTagsNames;
+
+  ekat::Comm comm(MPI_COMM_WORLD);
+
+  const int ncols = 2;
+  const int nlevs_src = 2;
+  const int nlevs_tgt = 1;
+
+  auto src_grid = build_grid(comm, ncols, nlevs_src);
+  auto tgt_grid = src_grid->clone("tgt",true);
+  tgt_grid->reset_vertical_configuration(nlevs_tgt, AbstractGrid::VKind::Pressure);
+
+  // 1d pressure profiles, so that the data can be set by hand
+  auto create_p = [&](const std::string& name, const std::shared_ptr<const AbstractGrid>& grid,
+                      const FieldTag tag, const std::vector<Real>& vals) {
+    FieldIdentifier fid(name,grid->get_vertical_layout(tag),ekat::units::Pa,grid->name());
+    Field p(fid);
+    p.allocate_view();
+    auto pv = p.get_view<Real*,Host>();
+    for (int k=0; k<static_cast<int>(vals.size()); ++k) {
+      pv(k) = vals[k];
+    }
+    p.sync_to_dev();
+    return p;
+  };
+  auto set_p = [](const Field& p, const std::vector<Real>& vals) {
+    auto pv = p.get_view<Real*,Host>();
+    for (int k=0; k<static_cast<int>(vals.size()); ++k) {
+      pv(k) = vals[k];
+    }
+    p.sync_to_dev();
+  };
+
+  auto p_src = create_p("p_mid",src_grid,LEV, {100,400});
+  auto p_tgt = create_p("p_tgt",tgt_grid,LEVP,{200});
+
+  auto src = create_field("f",src_grid,false,false,false,LEV, 1);
+  auto tgt = create_field("f",tgt_grid,false,false,false,LEVP,1);
+  auto set_src = [&](const Real f0, const Real f1) {
+    auto v = src.get_view<Real**,Host>();
+    for (int i=0; i<ncols; ++i) {
+      v(i,0) = f0;
+      v(i,1) = f1;
+    }
+    src.sync_to_dev();
+  };
+  auto check_tgt = [&](const Real expected) {
+    tgt.sync_to_host();
+    auto v = tgt.get_view<const Real**,Host>();
+    const Real tol = 100*std::numeric_limits<Real>::epsilon();
+    for (int i=0; i<ncols; ++i) {
+      REQUIRE (std::abs(v(i,0)-expected)<=tol*std::abs(expected));
+    }
+  };
+
+  auto build_remap = [&](const bool src_static) {
+    auto remap = std::make_shared<VerticalRemapper>(src_grid,tgt_grid);
+    remap->set_source_pressure (p_src,src_static);
+    remap->set_target_pressure (p_tgt);
+    remap->register_field(src,tgt);
+    remap->registration_ends();
+    return remap;
+  };
+
+  SECTION ("linear_in_log_p") {
+    // p=200 is the geometric mean of 100 and 400: linear interp in log(p) gives
+    // the average of the two values (while linear interp in p would give 1/3 of the way)
+    auto remap = build_remap(false);
+    set_src(1,3);
+    remap->remap_fwd();
+    check_tgt(2);
+
+    // Another weight: p=100*4^0.25 should be 1/4 of the way
+    set_p(p_tgt,{100*std::pow(Real(4),Real(0.25))});
+    remap->remap_fwd();
+    check_tgt(1.5);
+  }
+
+  SECTION ("recompute_when_needed") {
+    set_src(1,3);
+
+    // Invalid time stamp: we cannot tell if p changed, so log(p) is recomputed at every call
+    {
+      auto remap = build_remap(false);
+      remap->remap_fwd();
+      check_tgt(2);
+      // p=200 is now 1/4 of the way (in log) between 100 and 1600
+      set_p(p_src,{100,1600});
+      remap->remap_fwd();
+      check_tgt(1.5);
+      set_p(p_src,{100,400});
+      remap->remap_fwd();
+      check_tgt(2);
+    }
+
+    // Valid time stamp, which we update when changing p
+    {
+      set_p(p_src,{100,400});
+      set_p(p_tgt,{200});
+      auto remap = build_remap(false);
+      auto& tracking = p_src.get_header().get_tracking();
+      tracking.update_time_stamp(util::TimeStamp(2000,1,1,0,0,0));
+      remap->remap_fwd();
+      check_tgt(2);
+
+      // Same ts, same p: nothing to recompute (and the result is the same)
+      remap->remap_fwd();
+      check_tgt(2);
+
+      // New ts and new p: must recompute
+      set_p(p_src,{100,1600});
+      tracking.update_time_stamp(util::TimeStamp(2000,1,1,0,0,1));
+      remap->remap_fwd();
+      check_tgt(1.5);
+    }
+  }
+
+  SECTION ("static_pressure") {
+    set_p(p_src,{100,400});
+    set_p(p_tgt,{200});
+    set_src(1,3);
+    auto remap = build_remap(true);
+    remap->remap_fwd();
+    check_tgt(2);
+
+    // Data changes, but p does not. This must not be an issue
+    set_src(2,6);
+    remap->remap_fwd();
+    check_tgt(4);
+  }
+
+  SECTION ("non_positive_pressure") {
+    set_src(1,3);
+    for (Real bad : {Real(0),Real(-1)}) {
+      set_p(p_src,{bad,400});
+      set_p(p_tgt,{200});
+      auto remap = build_remap(false);
+      REQUIRE_THROWS (remap->remap_fwd());
+    }
+    set_p(p_src,{100,400});
+    for (Real bad : {Real(0),Real(-1)}) {
+      set_p(p_tgt,{bad});
+      auto remap = build_remap(false);
+      REQUIRE_THROWS (remap->remap_fwd());
     }
   }
 }

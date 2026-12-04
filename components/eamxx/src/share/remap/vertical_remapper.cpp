@@ -4,6 +4,7 @@
 #include "share/field/field_tag.hpp"
 #include "share/field/field_identifier.hpp"
 #include "share/field/field_reader.hpp"
+#include "share/field/field_utils.hpp"
 #include "share/util/eamxx_timing.hpp"
 #include "share/util/eamxx_universal_constants.hpp"
 #include "share/scorpio_interface/eamxx_scorpio_interface.hpp"
@@ -46,7 +47,8 @@ VerticalRemapper (const grid_ptr_type& src_grid,
                   const std::string& map_file)
  : VerticalRemapper(src_grid,create_tgt_grid(src_grid,map_file))
 {
-  set_target_pressure (m_tgt_grid->get_geometry_data("p_levs"));
+  // The tgt pressure was read from file, so it never changes
+  set_target_pressure (m_tgt_grid->get_geometry_data("p_levs"),true);
   std::filesystem::path p(map_file);
 
   set_name("VRemap " + p.filename().string());
@@ -81,19 +83,19 @@ set_extrapolation_type (const ExtrapType etype, const TopBot where)
 }
 
 void VerticalRemapper::
-set_source_pressure (const Field& p)
+set_source_pressure (const Field& p, const bool is_static)
 {
-  set_pressure (p, "source");
+  set_pressure (p, "source", is_static);
 }
 
 void VerticalRemapper::
-set_target_pressure (const Field& p)
+set_target_pressure (const Field& p, const bool is_static)
 {
-  set_pressure (p, "target");
+  set_pressure (p, "target", is_static);
 }
 
 void VerticalRemapper::
-set_pressure (const Field& p, const std::string& src_or_tgt)
+set_pressure (const Field& p, const std::string& src_or_tgt, const bool is_static)
 {
   using namespace ShortFieldTagsNames;
   using PackT = ekat::Pack<Real,SCREAM_PACK_SIZE>;
@@ -118,10 +120,18 @@ set_pressure (const Field& p, const std::string& src_or_tgt)
       " - pressure layout: " + p_layout.to_string() + "\n");
 
   const auto vtag = p_layout.tags().back();
-  if (src)
+
+  // NOTE: log(p) is allocated/computed lazily, so here we only (re)set the book-keeping info.
+  //       If p was already set for this vtag, this resets the log(p) info too.
+  LogP lp;
+  lp.is_static = is_static;
+  if (src) {
     m_src_pressure[vtag] = p;
-  else
+    m_src_logp[vtag] = lp;
+  } else {
     m_tgt_pressure[vtag] = p;
+    m_tgt_logp[vtag] = lp;
+  }
 
   // If already in the map, do &=, otherwise set.
   // Equivalent to inserting 'true' (if missing) and doing &= after
@@ -166,6 +176,11 @@ registration_ends_impl ()
       // tgt levels interpolated from a filled src level.
 
       ft.li_vtag = ft.src_vtag == LEVP ? ft.tgt_vtag : ft.src_vtag;
+
+      // Flag the pressure profiles we need log(p) for. This way, we don't compute
+      // log(p) for profiles that are set but not used (e.g., p_int if only LEV fields are remapped)
+      m_src_logp.at(ft.src_vtag).needed = true;
+      m_tgt_logp.at(ft.tgt_vtag).needed = true;
 
       // Packs are supported if both src and tgt fields do, and if src/tgt pressures also do
       ft.packs_supported = src.get_header().get_alloc_properties().is_compatible<PackT>() and
@@ -370,6 +385,87 @@ create_layout (const FieldLayout& from_layout,
   return to_layout;
 }
 
+int VerticalRemapper::
+compute_log_pressure (const Field& p, const Field& logp) const
+{
+  const int nlevs = p.get_header().get_identifier().get_layout().dims().back();
+  int nbad = 0;
+  if (p.rank()==1) {
+    auto p_v = p.get_view<const Real*>();
+    auto l_v = logp.get_view<Real*>();
+    Kokkos::parallel_reduce("VerticalRemapper::compute_log_pressure",
+      Kokkos::RangePolicy<DefaultDevice::execution_space>(0,nlevs),
+      KOKKOS_LAMBDA(const int k, int& n) {
+        const auto x = p_v(k);
+        if (x>0) {
+          l_v(k) = Kokkos::log(x);
+        } else {
+          l_v(k) = 0;
+          ++n;
+        }
+      }, nbad);
+  } else {
+    const int ncols = p.get_header().get_identifier().get_layout().dim(0);
+    auto p_v = p.get_view<const Real**>();
+    auto l_v = logp.get_view<Real**>();
+    // NOTE: we only loop over the actual levels, not the padding (if p is packed).
+    //       This avoids taking the log of uninitialized/zero entries (and FPEs).
+    Kokkos::parallel_reduce("VerticalRemapper::compute_log_pressure",
+      Kokkos::RangePolicy<DefaultDevice::execution_space>(0,ncols*nlevs),
+      KOKKOS_LAMBDA(const int idx, int& n) {
+        const int icol = idx / nlevs;
+        const int ilev = idx % nlevs;
+        const auto x = p_v(icol,ilev);
+        if (x>0) {
+          l_v(icol,ilev) = Kokkos::log(x);
+        } else {
+          l_v(icol,ilev) = 0;
+          ++n;
+        }
+      }, nbad);
+  }
+  return nbad;
+}
+
+void VerticalRemapper::
+update_log_pressure (const Field& p, LogP& lp) const
+{
+  const auto& ts = p.get_header().get_tracking().get_time_stamp();
+
+  // log(p) is stale if never computed, or if p can change and its time stamp
+  // is either invalid (so we can't tell) or different from the one we used last
+  bool recompute = not lp.computed;
+  if (not recompute and not lp.is_static) {
+    recompute = not ts.is_valid() or ts!=lp.ts;
+  }
+
+  if (not lp.logp.is_allocated()) {
+    lp.logp = p.clone(p.name()+"_log",CloneFlags::MatchPacking);
+  }
+
+  if (recompute) {
+    const int nbad = compute_log_pressure(p,lp.logp);
+    EKAT_REQUIRE_MSG (nbad==0,
+        "[VerticalRemapper::update_log_pressure] Error! Pressure must be strictly positive.\n"
+        " - pressure field name: " + p.name() + "\n"
+        " - num non-positive entries (on this rank): " + std::to_string(nbad) + "\n");
+    lp.computed = true;
+    lp.ts = ts;
+  }
+#ifndef NDEBUG
+  else {
+    // Sanity check: if we trusted the time stamp (or the static flag), p must not have changed.
+    auto tmp = lp.logp.clone(p.name()+"_log_check",CloneFlags::MatchPacking);
+    compute_log_pressure(p,tmp);
+    tmp.update(lp.logp,Real(-1),Real(1));
+    EKAT_REQUIRE_MSG (inf_norm(tmp).as<Real>()==0,
+        "[VerticalRemapper::update_log_pressure] Error! Pressure changed, but log(p) was not recomputed.\n"
+        " - pressure field name: " + p.name() + "\n"
+        " - Did you forget to update the time stamp of p (or wrongly flag it as static)?\n");
+  }
+#endif
+}
+
 void VerticalRemapper::remap_fwd_impl ()
 {
   using namespace ShortFieldTagsNames;
@@ -381,13 +477,24 @@ void VerticalRemapper::remap_fwd_impl ()
   bool src_grid_levp = m_src_grid->get_vkind()==AbstractGrid::VKind::Pressure;
   bool tgt_grid_levp = m_tgt_grid->get_vkind()==AbstractGrid::VKind::Pressure;
 
+  // Make sure log(p) is up to date for all the profiles we need
+  for (auto& [vtag,lp] : m_src_logp) {
+    if (lp.needed)
+      update_log_pressure(m_src_pressure.at(vtag),lp);
+  }
+  for (auto& [vtag,lp] : m_tgt_logp) {
+    if (lp.needed)
+      update_log_pressure(m_tgt_pressure.at(vtag),lp);
+  }
+
+  // The interpolation is linear in log(p), so all the methods below use log(p) as vertical coordinate.
   // For a Pressure grid, there is a single pressure (keyed LEVP) used for all fields.
   // For a Model grid, the pressure key matches the field's vtag (LEV or ILEV).
   auto src_pressure = [&](FieldTag vtag) -> const Field& {
-    return src_grid_levp ? m_src_pressure.at(LEVP) : m_src_pressure.at(vtag);
+    return src_grid_levp ? m_src_logp.at(LEVP).logp : m_src_logp.at(vtag).logp;
   };
   auto tgt_pressure = [&](FieldTag vtag) -> const Field& {
-    return tgt_grid_levp ? m_tgt_pressure.at(LEVP) : m_tgt_pressure.at(vtag);
+    return tgt_grid_levp ? m_tgt_logp.at(LEVP).logp : m_tgt_logp.at(vtag).logp;
   };
 
   for (auto& [vtag, li] : m_lin_interp_packed) {
