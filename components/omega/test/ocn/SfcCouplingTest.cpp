@@ -436,6 +436,13 @@ int testUpdateExportFields(const I4 NSteps) {
    HostArray1DReal ExpectedSalin =
        makeCellVarryingArray("ExpectedSalin", NCells, SalinBase + StepOffset);
 
+   // copyToHost() converts absolute to practical salinity with the per-cell
+   // TEOS-10 conversion from Eos, which EosTest checks against GSW-C
+   const SalinityConversion &SalinityConv = Eos::getInstance()->SalinityConv;
+   HostArray1DReal SpSlopeH = createHostMirrorCopy(SalinityConv.SpFromSaSlope);
+   HostArray1DReal SpOffsetH =
+       createHostMirrorCopy(SalinityConv.SpFromSaOffset);
+
    I4 TempErr  = 0;
    I4 SalinErr = 0;
 
@@ -444,8 +451,9 @@ int testUpdateExportFields(const I4 NSteps) {
          TempErr++;
       }
 
-      if (!Math::isApprox(AvgSalinH(Cell), ExpectedSalin(Cell) / Psu2Gpkg,
-                          RTol)) {
+      const Real ExpectedSp =
+          SpSlopeH(Cell) * ExpectedSalin(Cell) + SpOffsetH(Cell);
+      if (!Math::isApprox(AvgSalinH(Cell), ExpectedSp, RTol)) {
          SalinErr++;
       }
    }
@@ -510,6 +518,15 @@ int testExportToCoupler(const CouplingLayout Layout) {
    HostArray1DReal ExpectedSsh =
        makeCellVarryingArray("ExpectedSsh", NCells, Real(SshIdx));
 
+   // Expected practical salinity from the per-cell TEOS-10 conversion. The
+   // device may fuse the multiply-add, so compare within roundoff rather than
+   // exactly.
+   const SalinityConversion &SalinityConv = Eos::getInstance()->SalinityConv;
+   HostArray1DReal SpSlopeH = createHostMirrorCopy(SalinityConv.SpFromSaSlope);
+   HostArray1DReal SpOffsetH =
+       createHostMirrorCopy(SalinityConv.SpFromSaOffset);
+   const Real SpRTol = sizeof(Real) == 4 ? 1e-6 : 1e-14;
+
    // Seed the averages through the public API: at NAccumSteps == 0,
    // Welford's update reduces to AvgSfc* := mocked value, so one call sets
    // the averages to exactly ExpectedTemp/ExpectedSalin.
@@ -548,8 +565,11 @@ int testExportToCoupler(const CouplingLayout Layout) {
           ExpectedTemp(Cell) + TkFrz) {
          PackErr++;
       }
-      if (OcnToCplData[flatIdx(Layout, Cell, SalinIdx, NCells, NExports)] !=
-          ExpectedSalin(Cell) / Psu2Gpkg) {
+      const Real ExpectedSp =
+          SpSlopeH(Cell) * ExpectedSalin(Cell) + SpOffsetH(Cell);
+      if (!Math::isApprox(
+              OcnToCplData[flatIdx(Layout, Cell, SalinIdx, NCells, NExports)],
+              ExpectedSp, SpRTol)) {
          PackErr++;
       }
       if (OcnToCplData[flatIdx(Layout, Cell, SshIdx, NCells, NExports)] !=

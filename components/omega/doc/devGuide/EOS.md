@@ -234,7 +234,9 @@ Practical Salinity.
 
 Latitudes south of 86 S (`SalinityConversion::MinLatDeg`), beyond the TEOS-10
 SAAR atlas, are clamped to 86 S before calling GSW-C; without the clamp, GSW-C
-returns an error value. On a planar mesh (`OnSphere` false), every cell uses
+returns an error value. Latitudes are likewise clamped to 90 N
+(`SalinityConversion::MaxLatDeg`), since in single precision a pole cell's
+latitude can round to just past 90 N, which GSW-C also rejects. On a planar mesh (`OnSphere` false), every cell uses
 the constant `Sp = Sa / Psu2Gpkg`. The static method
 `SalinityConversion::calcCoeffs(LonCell, LatCell, Slope, Offset)` computes
 the coefficients at one location, with longitude and latitude in radians.

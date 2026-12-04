@@ -1003,8 +1003,8 @@ class LinearBruntVaisalaFreqSq {
 /// code is needed on the device.
 ///
 /// The SAAR atlas does not extend south of 86 S, so latitudes there are
-/// clamped to 86 S. On a planar mesh, the conversion falls back to the
-/// constant Sp = Sa / Psu2Gpkg.
+/// clamped to 86 S (and to 90 N at the other end, against roundoff). On a
+/// planar mesh, the conversion falls back to the constant Sp = Sa / Psu2Gpkg.
 class SalinityConversion {
  public:
    /// Compute the per-cell coefficients for all cells of a mesh
@@ -1026,8 +1026,11 @@ class SalinityConversion {
    static void calcCoeffs(const Real LonCell, const Real LatCell, Real &Slope,
                           Real &Offset);
 
-   /// Southernmost latitude [degrees] covered by the TEOS-10 SAAR atlas
+   /// Latitude range [degrees] that GSW-C accepts: the TEOS-10 SAAR atlas
+   /// does not extend south of 86 S, and the upper bound guards against a
+   /// pole cell whose latitude rounds past 90 N in single precision
    static constexpr Real MinLatDeg = -86.0_Real;
+   static constexpr Real MaxLatDeg = 90.0_Real;
 
    Array1DReal SpFromSaSlope;  ///< d(Sp)/d(Sa) per cell [(g/kg)^-1]
    Array1DReal SpFromSaOffset; ///< Sp at Sa = 0 per cell [unitless]
