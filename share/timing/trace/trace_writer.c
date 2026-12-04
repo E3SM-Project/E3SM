@@ -121,11 +121,11 @@ int trace_writer_manifest(trace_collector *collector, int finished)
           "\"origin_ns\":%" PRId64 ",\"resolution_ns\":%" PRId64 ",\"cross_rank_calibrated\":false},"
           "\"configuration\":{\"step_start\":%" PRId64 ",\"step_count\":%" PRId64 ","
           "\"capture_init\":%s,\"capture_final\":%s,\"max_threads\":%d,"
-          "\"buffer_bytes\":%" PRId64 ",\"components\":",
+          "\"detail_limit\":%d,\"buffer_bytes\":%" PRId64 ",\"components\":",
           collector->origin, collector->resolution, collector->config.step_start,
           collector->config.step_count, collector->config.capture_init ? "true" : "false",
           collector->config.capture_final ? "true" : "false", collector->config.max_threads,
-          collector->config.buffer_bytes);
+          collector->config.detail_limit, collector->config.buffer_bytes);
   write_string(output, collector->config.components);
   fputs(",\"ranks\":", output);
   write_string(output, collector->config.ranks);
@@ -133,17 +133,22 @@ int trace_writer_manifest(trace_collector *collector, int finished)
   write_string(output, collector->config.nodes);
   fputs(",\"output_dir\":", output);
   write_string(output, collector->config.output_dir);
-  fprintf(output, "},\"backends\":{\"gptl_observer\":\"unavailable\",\"cpu_sampler\":\"unavailable\","
+  fprintf(output, "},\"backends\":{\"gptl_observer\":\"%s\",\"cpu_sampler\":\"unavailable\","
           "\"cupti\":\"unavailable\",\"rocprofiler\":\"unavailable\"},\"statistics\":{"
           "\"records\":%" PRId64 ",\"dropped_records\":%" PRId64 ",\"context_errors\":%" PRId64 ","
           "\"incomplete_spans\":%" PRId64 ",\"thread_limit_hits\":%" PRId64 ","
           "\"name_limit_hits\":%" PRId64 ",\"clock_errors\":%" PRId64 ","
           "\"event_bytes\":%" PRId64 ",\"metadata_bytes\":%" PRId64 ","
-          "\"metadata_limit_hits\":%" PRId64 "}}\n",
+          "\"metadata_limit_hits\":%" PRId64 ",\"aggregate_timers\":%" PRId64 "}}\n",
+#ifdef E3SM_TRACE_GPTL
+          collector->gptl_observer_attached ? "enabled" : "disabled",
+#else
+          "unavailable",
+#endif
           statistics->records, statistics->dropped_records, statistics->context_errors,
           statistics->incomplete_spans, statistics->thread_limit_hits, statistics->name_limit_hits,
           statistics->clock_errors, statistics->event_bytes, statistics->metadata_bytes,
-          statistics->metadata_limit_hits);
+          statistics->metadata_limit_hits, statistics->aggregate_timers);
   if (output_close(output) != TRACE_SUCCESS)
     return TRACE_IO;
   if (finished && rename(temporary, collector->manifest_path) != 0)
@@ -201,11 +206,12 @@ static void write_record(FILE *output, const trace_record *record, int thread_id
   fprintf(output, "{\"kind\":\"%s\",\"timestamp_ns\":%" PRId64 ",\"span_id\":%" PRId64 ","
           "\"parent_id\":%" PRId64 ",\"thread_id\":%d,\"name_id\":%d,\"component_id\":%d,"
           "\"component_instance\":%d,\"communicator_id\":%d,\"phase\":%d,\"invocation\":%d,"
-          "\"step\":%" PRId64 ",\"model_date\":%d,\"model_seconds\":%d,\"flags\":%d}\n",
+          "\"region_kind\":\"%s\",\"gptl_thread_id\":%d,\"step\":%" PRId64 ",\"model_date\":%d,\"model_seconds\":%d,\"flags\":%d}\n",
           record->kind == TRACE_BEGIN ? "span_begin" : record->kind == TRACE_END ? "span_end" : "step",
           record->timestamp,
           record->span, record->parent, thread_id, record->name, record->component,
           record->instance, record->communicator, record->phase, record->invocation,
+          record->gptl ? "gptl" : "driver", record->gptl_thread,
           record->step, record->model_date, record->model_seconds, record->flags);
 }
 

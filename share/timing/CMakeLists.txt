@@ -97,6 +97,7 @@ set_property(TARGET gptl PROPERTY C_STANDARD 11)
 set_property(TARGET gptl PROPERTY C_STANDARD_REQUIRED ON)
 target_include_directories(gptl PRIVATE ${TIMING_INCLUDE_DIRS})
 target_compile_definitions(gptl PRIVATE ${CPPDEFS_LIST})
+target_compile_definitions(gptl PRIVATE E3SM_TRACE_GPTL)
 set_target_properties(gptl PROPERTIES PUBLIC_HEADER "gptl.h;trace/trace.h;${CMAKE_BINARY_DIR}/perf_mod.mod;${CMAKE_BINARY_DIR}/perf_utils.mod;${CMAKE_BINARY_DIR}/trace_mod.mod;${CMAKE_BINARY_DIR}/trace_config_mod.mod;")
 
 install(TARGETS gptl

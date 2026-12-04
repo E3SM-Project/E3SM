@@ -3618,6 +3618,16 @@
     </values>
   </entry>
 
+  <entry id="trace_detail_limit">
+    <type>integer</type>
+    <category>performance</category>
+    <group>trace_inparm</group>
+    <desc>GPTL trace depth beneath each driver/component scope: 0 keeps driver spans only, positive values limit nested timer levels, -1 captures all available levels. Independent of GPTL summary controls.</desc>
+    <values>
+      <value>0</value>
+    </values>
+  </entry>
+
   <entry id="trace_buffer_bytes">
     <type>integer</type>
     <category>performance</category>

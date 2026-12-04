@@ -36,6 +36,7 @@ typedef struct {
   int capture_init;
   int capture_final;
   int max_threads;
+  int detail_limit; /* 0: driver spans only; -1: all GPTL; positive: nested levels */
   int64_t step_start;
   int64_t step_count;
   int64_t buffer_bytes;
@@ -77,6 +78,7 @@ typedef struct {
   int64_t event_bytes;
   int64_t metadata_bytes;
   int64_t metadata_limit_hits;
+  int64_t aggregate_timers; /* Observed aggregate submissions without intervals */
 } trace_statistics;
 
 void trace_config_default(trace_config *config);

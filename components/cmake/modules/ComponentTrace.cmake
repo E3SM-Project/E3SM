@@ -19,10 +19,14 @@ function(e3sm_configure_component_trace target gptl_library)
   # Recheck on reconfiguration: an installed library can change at the same path.
   unset(E3SM_COMPONENT_TRACE_LINKS CACHE)
   check_c_source_compiles("#include <trace.h>
+#include <gptl.h>
 int main(void) {
   trace_config c; trace_process p = {0}; trace_statistics s; trace_context context;
   int id; int64_t token;
   trace_config_default(&c);
+  c.detail_limit = 0;
+  GPTLobserver_register((GPTLobserver)0, 0);
+  GPTLobserver_unregister((GPTLobserver)0, 0);
   trace_initialize(&c, &p);
   trace_register_name(\"test\", 4, &id);
   trace_register_component(id, id, 1, 1);
@@ -55,6 +59,7 @@ int main(void) {
   integer(c_int64_t) :: token
   integer :: status
   call trace_get_config(config)
+  config%detail_limit = 0
   status = trace_register_component(1, 1, 1, 1)
   status = trace_register_communicator(1, 0, 1, 1)
   status = trace_callback_begin(1, 1, 1, 1, 2, 1, token)
