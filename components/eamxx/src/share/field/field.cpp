@@ -274,9 +274,8 @@ subfield (const std::string& sf_name, const ekat::units::Units& sf_units,
     sf.initialize_contiguous_helper_field();
   }
 
-  // A slice of constant data is constant. Sync it first, since a constant field is not synced
+  // A slice of constant data is constant (and already synced, since the parent was)
   if (m_header->is_constant()) {
-    sf.sync_to_host();
     sf.m_header->set_constant();
   }
 
@@ -343,9 +342,8 @@ Field Field::subfield(const std::string& sf_name,
     sf.initialize_contiguous_helper_field();
   }
 
-  // A slice of constant data is constant. Sync it first, since a constant field is not synced
+  // A slice of constant data is constant (and already synced, since the parent was)
   if (m_header->is_constant()) {
-    sf.sync_to_host();
     sf.m_header->set_constant();
   }
 
