@@ -6,7 +6,7 @@ program driver_test
   implicit none
   type(driver_trace_component) :: atm1, atm2, ocn
   integer :: rank, ierr, instance, step, communicator, local_rank
-  integer(c_int64_t) :: token
+  integer(c_int64_t) :: token, phase_token, nested_token
   character(len=2048) :: filename
   character(len=16) :: argument, mode
 
@@ -31,6 +31,10 @@ program driver_test
   call driver_trace_register(atm2, 'atm', 2, 12)
   call driver_trace_register(ocn, 'ocn', 1, 13)
   call driver_trace_clock(20000101, 0)
+  if (trim(mode) == 'phases') then
+    call driver_trace_phase_begin('CPL:test_init', 7, phase_token)
+    call driver_trace_end(phase_token)
+  endif
 
   call driver_trace_begin(atm1, driver_trace_init, token)
   call driver_trace_end(token)
@@ -40,6 +44,12 @@ program driver_test
   call driver_trace_end(token)
   do step = 1, 4
     call driver_trace_step(20000101, step*60)
+    if (trim(mode) == 'phases') then
+      call driver_trace_phase_begin('CPL:test_exchange', 7, phase_token)
+      call driver_trace_phase_begin('CPL:test_mapping', 8, nested_token)
+      call driver_trace_end(nested_token)
+      call driver_trace_end(phase_token)
+    endif
     ! Mimic participating-rank guards: atmosphere and ocean use disjoint ranks.
     if (rank == 0) then
       call driver_trace_begin(atm1, driver_trace_run, token, callback_phase=0)
@@ -55,6 +65,11 @@ program driver_test
   enddo
   ! Terminal step marker, after the final loop and before finalization work.
   call driver_trace_step(20000101, 240)
+  call driver_trace_set_phase(driver_trace_final)
+  if (trim(mode) == 'phases') then
+    call driver_trace_phase_begin('CPL:test_final', 7, phase_token)
+    call driver_trace_end(phase_token)
+  endif
   call driver_trace_begin(atm1, driver_trace_final, token)
   call driver_trace_end(token)
   call driver_trace_begin(atm2, driver_trace_final, token)

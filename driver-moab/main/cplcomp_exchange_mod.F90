@@ -1,4 +1,6 @@
 module cplcomp_exchange_mod
+  use, intrinsic :: iso_c_binding, only: c_int64_t
+  use driver_trace_mod, only: driver_trace_phase_begin, driver_trace_end
 
   use shr_kind_mod, only: R8 => SHR_KIND_R8, IN=>SHR_KIND_IN
   use shr_kind_mod, only: CL => SHR_KIND_CL, CX => SHR_KIND_CX, CXX => SHR_KIND_CXX
@@ -1402,6 +1404,7 @@ if (single_column .and. .not. scm_multcols) then
 
     character(*), parameter :: subname = '(component_exch_moab)'
     integer :: id_join, source_id, target_id, ierr
+    integer(c_int64_t) :: trace_exchange_token, trace_map_token, trace_io_token, trace_info_token
     integer :: mpicom_join
     character(CXX)              :: tagname
     character*100 outfile, wopts, lnum
@@ -1422,6 +1425,9 @@ if (single_column .and. .not. scm_multcols) then
     !---------------------------------------------------------------------------
     ! Start performance timers for component exchange and mapping
     !---------------------------------------------------------------------------
+    call driver_trace_phase_begin('CPL:exchange.'//comp%ntype//'.'//direction, &
+         comp%cplallcompid, trace_exchange_token)
+
     if (present(timer_comp_exch)) then
       if (present(mpicom_barrier)) then
          call t_drvstartf (trim(timer_comp_exch), cplcom=.true., barrier=mpicom_barrier)
@@ -1436,6 +1442,8 @@ if (single_column .and. .not. scm_multcols) then
        !---------------------------------------------------------------------------
        ! Get joint communicator spanning both component and coupler PEs
        !---------------------------------------------------------------------------
+       call driver_trace_phase_begin('CPL:map_exchange.'//comp%ntype//'.'//direction, &
+            comp%cplcompid, trace_map_token)
        id_join = comp%cplcompid
        call seq_comm_getinfo(ID_join,mpicom=mpicom_join)
 
@@ -1475,7 +1483,10 @@ if (single_column .and. .not. scm_multcols) then
        ! Only PEs with valid mbAPPid1 participate in sending
        !---------------------------------------------------------------------------
        if (mbAPPid1 .ge. 0) then !  we are on the sending pes
+          call driver_trace_phase_begin('CPL:moab_send.'//comp%ntype//'.'//direction, &
+               comp%cplcompid, trace_io_token)
            ierr = iMOAB_SendElementTag(mbAPPid1, trim(tagName)//C_NULL_CHAR, mpicom_join, target_id)
+          call driver_trace_end(trace_io_token)
           if (ierr .ne. 0) then
              call shr_sys_abort(subname//' cannot send element tag: '//trim(tagName))
           endif
@@ -1486,7 +1497,10 @@ if (single_column .and. .not. scm_multcols) then
        ! Only PEs with valid mbAPPid2 participate in receiving
        !---------------------------------------------------------------------------
        if ( mbAPPid2 .ge. 0 ) then !  we are on receiving end
+          call driver_trace_phase_begin('CPL:moab_receive.'//comp%ntype//'.'//direction, &
+               comp%cplcompid, trace_io_token)
            ierr = iMOAB_ReceiveElementTag(mbAPPid2, trim(tagName)//C_NULL_CHAR, mpicom_join, source_id)
+          call driver_trace_end(trace_io_token)
           if (ierr .ne. 0) then
              call shr_sys_abort(subname//' cannot receive element tag: '//trim(tagName))
           endif
@@ -1506,6 +1520,7 @@ if (single_column .and. .not. scm_multcols) then
        !---------------------------------------------------------------------------
        ! Stop map exchange timer
        !---------------------------------------------------------------------------
+       call driver_trace_end(trace_map_token)
        if (present(timer_map_exch)) then
           call t_drvstopf (trim(timer_map_exch))
        end if
@@ -1524,11 +1539,17 @@ if (single_column .and. .not. scm_multcols) then
     if (present(infodata) .and. present(infodata_string)) then
        if (direction == 'c2x') then  ! component to coupler
           if (comp%iamin_cplcompid) then
+             call driver_trace_phase_begin('CPL:infodata_exchange.'//comp%ntype//'.'//direction, &
+                  comp%cplcompid, trace_info_token)
              call seq_infodata_exchange(infodata, comp%cplcompid, trim(infodata_string))
+             call driver_trace_end(trace_info_token)
           end if
        else  ! x2c: coupler to component
           if (comp%iamin_cplallcompid) then
+             call driver_trace_phase_begin('CPL:infodata_exchange.'//comp%ntype//'.'//direction, &
+                  comp%cplallcompid, trace_info_token)
              call seq_infodata_exchange(infodata, comp%cplallcompid, trim(infodata_string))
+             call driver_trace_end(trace_info_token)
           end if
        endif
     end if
@@ -1545,6 +1566,8 @@ if (single_column .and. .not. scm_multcols) then
           call t_drvstopf (trim(timer_comp_exch), cplcom=.true.)
        end if
     end if
+
+    call driver_trace_end(trace_exchange_token)
 
     !---------------------------------------------------------------------------
     ! Debug output: write mesh files when MOABDEBUG is defined

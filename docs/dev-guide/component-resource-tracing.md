@@ -6,18 +6,21 @@ intervals. Existing GPTL summaries will continue to report aggregate timing.
 
 ## Implementation status
 
-The bounded collector, JSONL writer, C interface, and Fortran bindings are
-implemented. Namelist/startup integration, driver callback instrumentation,
-GPTL observer hooks, exporters, and CPU/GPU activity backends remain under
-development. A coupled run does not produce component traces yet.
+The bounded collector, JSONL writer, C interface, Fortran bindings, namelist
+controls, and driver callback instrumentation are implemented. Both drivers also
+record coupler run phases and component exchange work. Component implementation
+and communicator membership metadata, worker-thread context, GPTL observer
+hooks, exporters, and CPU/GPU activity backends remain under development.
 
 The initial implementation targets coupled MCT and MOAB runs using
 repository-built GPTL. Standalone tracing and support for unmodified preinstalled
 GPTL are deferred. Component callback spans are the first timing deliverable;
 actual GPU kernel and transfer intervals will be added by the vendor activity
 backends in a later stage. The build facts below describe the current source
-tree. The shared timing library and collector tests have been built separately;
-the integration has not yet been validated in a coupled model executable.
+tree. A two-rank MOAB F2010-SCREAMv1 case built and ran successfully with Intel
+oneAPI 2025.2. Its initial callback capture contained five coupling steps and
+19 paired spans per rank, with no reported collector loss. The additional
+coupler phases require a new coupled run; MCT coupled validation remains pending.
 
 ## Portable output
 
@@ -282,7 +285,8 @@ The collector and startup configuration have been checked with GNU builds of
 shared GPTL using MPI, serial MPI, and OpenMP, including an installed-module
 consumer. The interactive-node startup suite passed all nine tests, including
 two-rank configuration distribution and startup with GPTL summaries disabled.
-Coupled model builds/runs and CPU/GPU activity backends remain unvalidated.
+The initial MOAB coupled callback capture has also been validated as described
+above. CPU/GPU activity backends remain unvalidated.
 
 The component callback wrapper has passed local synthetic tests with MPI,
 serial MPI, and OpenMP. Build probes verify the selected collector's C symbols
@@ -296,10 +300,10 @@ Collector configuration can be supplied through the C or Fortran API.
 Both coupled drivers now generate `trace_inparm`, and repository-built
 `perf_mod` reads and distributes it during startup. Both drivers now initialize
 the collector and wrap component initialization, run, and finalization callbacks.
-The shared wrapper has synthetic test coverage; coupled model build/run
-validation is still pending. Component implementation metadata, the wider
-coupler phase coverage, and worker-thread context are the remaining parts of
-checkpoint 2. Viewer export follows in a later checkpoint.
+The shared wrapper has synthetic test coverage and the initial MOAB callback
+capture has coupled validation. Coupler phase coverage is the first checkpoint
+2b subtask; its coupled validation, implementation/membership metadata, and
+worker-thread context remain pending. Viewer export follows in a later checkpoint.
 `trace_config_default` provides these values:
 
 | Field | Default |
@@ -410,6 +414,55 @@ and GPU launches. They do not measure scheduled CPU time or asynchronous GPU
 execution, and they do not assign worker-thread events to a component yet.
 Implementation names such as EAMxx and Omega will be added as explicit metadata;
 the slot name alone does not establish the implementation.
+
+### Coupler phase spans
+
+Both drivers record existing run-phase boundaries for component preparation and
+postprocessing, atmosphere/ocean mapping and fluxes, albedos, land/glacier
+averaging, fractions, budgets, history, and restart work. These spans retain
+existing names such as `CPL:ATMPREP`, `CPL:OCNPRE1`, `CPL:HISTORY`, and
+`CPL:RESTART`. They begin after the corresponding driver timer starts and end
+before it stops. Explicit barriers outside those boundaries are excluded; any
+waits inside the phase contribute to its wall time. The history phase includes
+the routine's checks even when no history output is due.
+
+MCT and MOAB exchanges add `CPL:exchange.SLOT.FLOW` spans with nested
+`CPL:map_exchange.SLOT.FLOW` and `CPL:infodata_exchange.SLOT.FLOW` spans.
+Here `x2c` means coupler-to-component and `c2x` means component-to-coupler,
+following the existing driver convention. Mapping and metadata spans run inside
+their original participation guards. MOAB additionally records
+`CPL:moab_send.SLOT.FLOW` and `CPL:moab_receive.SLOT.FLOW` around actual tag
+transfers, on ranks with valid source or destination application IDs.
+
+All these spans belong to coupler work: `component_id` and
+`component_instance` are zero, and `communicator_id` is the driver's logical
+coupler or exchange communicator ID. They match the `cpl` filter rather than
+the destination component filter. `invocation` is zero for coupler phases;
+unique span IDs distinguish repeated calls. Nested durations are inclusive, so
+summing parent and child durations double-counts their overlap.
+
+The wrapper selects initialization before the first run step, run during the
+coupling loop, and finalization on entry to finalization work. Coupler spans
+obey the same step window and init/final controls as callbacks. Disabled capture
+skips name registration and event recording. No new model barriers, GPU fences,
+MPI collectives, or changes to GPTL accounting are introduced.
+
+To test the added coverage, rebuild the existing case with `./case.build`, keep
+`trace_enable = .true.` in `user_nl_cpl`, and submit another short run. Inspect
+the new run's manifests for `finished: true`, `complete: true`, and zero loss
+counters. Check paired `CPL:` regions in the shards alongside the unchanged
+component callback regions. An atmosphere-only component filter intentionally
+omits the coupler regions; use `trace_components = '*'` or include `cpl` to
+capture them. Viewer export is still pending.
+
+The shared GPTL library and enabled/disabled driver wrappers built with Intel
+Classic 2021.6 for this subtask. All five CTest suites passed, including added
+checks for nested coupler spans, initialization/finalization and run-window
+selection, component filtering, and disabled capture. A source comparison
+verified that existing model statements and participation guards were preserved.
+This validation does not replace a coupled rebuild/run of the added phases.
+
+### Component selection
 
 Component filters are comma-separated patterns matching a registered component
 type, such as `atm`, or a type/instance pair, such as `ocn:2`. Coupler spans with
