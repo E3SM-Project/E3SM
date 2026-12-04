@@ -203,8 +203,8 @@ TEST_CASE("binary_op_literals")
   REQUIRE (units_of("T_mid","times","2")==K);
   REQUIRE (units_of("T_mid","over","100")==K);
   REQUIRE (units_of("2","over","T_mid")==none/K);
-  // Two literals have no units to take
-  REQUIRE (units_of("2","plus","3")==none);
+  // Two literals have no units to take: the result is a literal too
+  REQUIRE (units_of("2","plus","3")==Units::invalid());
 
   // Named constants keep their units: Tmelt is in K
   REQUIRE (units_of("T_mid","minus","Tmelt")==K);
@@ -263,11 +263,14 @@ TEST_CASE("binary_op_constant_fields")
     d->initialize();
     return d;
   };
-  // The Quantity<Real> in the header of a constant (key as in binary_op.cpp), if any
+  // The value (in the data) and units (in the identifier) of a constant field, if it is one
   auto constant_of = [](const Field& f) {
-    const auto& h = f.get_header();
-    const bool is = h.has_extra_data("constant_value");
-    return std::make_pair(is,is ? h.get_extra_data<Quantity<Real>>("constant_value") : Quantity<Real>());
+    const bool is = f.get_header().is_constant();
+    Quantity<Real> q;
+    if (is) {
+      q = Quantity<Real>(f.get_internal_view_data<const Real,Host>()[0],f.get_header().get_identifier().get_units());
+    }
+    return std::make_pair(is,q);
   };
 
   // Rair/Cpair: a constant, with units (none here)
@@ -300,11 +303,10 @@ TEST_CASE("binary_op_constant_fields")
   auto kappa2 = make(kappa.name(),"times","2",{kappa})->get();
   REQUIRE (constant_of(kappa2).second.value==Approx(2*kappa_v));
 
-  // Literals alone make a literal: invalid units in the header, none on the field. So T_mid+(2+3) is in K.
+  // Literals alone make a literal: invalid units, on the field too. So T_mid+(2+3) is in K.
   auto five = make("2","plus","3",{})->get();
   REQUIRE (constant_of(five).second.value==5);
   REQUIRE (constant_of(five).second.units==Units::invalid());
-  REQUIRE (five.get_header().get_identifier().get_units()==none);
   auto d3 = make("T_mid","plus",five.name(),{T,five});
   d3->compute(t0);
   expected.deep_copy(T);

@@ -141,6 +141,24 @@ Field::get_const() const {
   return f;
 }
 
+void Field::set_constant () const {
+  // The data must have no other way in, so that nothing can change it after this: only a field
+  // that owns its data, with no subfields (yet), can be constant. A subfield of a constant
+  // field is constant, see subfield().
+  EKAT_REQUIRE_MSG (m_header->get_parent()==nullptr,
+      "Error! Only a field that is not a subfield can be set constant.\n"
+      " - field name: " + name() + "\n");
+  for (const auto& c : m_header->get_children()) {
+    EKAT_REQUIRE_MSG (c.expired(),
+        "Error! A field with subfields cannot be set constant.\n"
+        " - field name: " + name() + "\n");
+  }
+
+  // Host and device must agree before the data is locked, since syncing is not possible after
+  sync_to_host();
+  m_header->set_constant();
+}
+
 Field
 Field::clone(const int flags) const {
   return clone(name(),flags);
@@ -256,6 +274,12 @@ subfield (const std::string& sf_name, const ekat::units::Units& sf_units,
     sf.initialize_contiguous_helper_field();
   }
 
+  // A slice of constant data is constant. Sync it first, since a constant field is not synced
+  if (m_header->is_constant()) {
+    sf.sync_to_host();
+    sf.m_header->set_constant();
+  }
+
   if (has_valid_mask()) {
     EKAT_REQUIRE_MSG (not dynamic,
         "Error! We do not support getting a dynamic subview of a masked field. It's too much work...\n"
@@ -317,6 +341,12 @@ Field Field::subfield(const std::string& sf_name,
     // share a memory space, we must initialize the helper field
     // for sync_to functions.
     sf.initialize_contiguous_helper_field();
+  }
+
+  // A slice of constant data is constant. Sync it first, since a constant field is not synced
+  if (m_header->is_constant()) {
+    sf.sync_to_host();
+    sf.m_header->set_constant();
   }
 
   return sf;
