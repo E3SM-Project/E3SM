@@ -596,6 +596,13 @@ int testExportToCoupler(const CouplingLayout Layout) {
    HostArray1DReal ZeroTempArray("ZeroTempArray", NCells);
    deepCopy(ZeroTempArray, TkFrz);
 
+   // AvgSfcSalinityH holds Practical Salinity, so a reset (Sa = 0) mirrors to
+   // the conversion's offset, which is nonzero in the Baltic Sea
+   HostArray1DReal ZeroSalinArray("ZeroSalinArray", NCells);
+   for (int Cell = 0; Cell < NCells; Cell++) {
+      ZeroSalinArray(Cell) = SpOffsetH(Cell);
+   }
+
    // Refresh OcnToCpl's own host mirrors post-reset, rather than creating
    // separate test-only mirrors
    DefCoupling->OcnToCpl.copyToHost();
@@ -603,7 +610,7 @@ int testExportToCoupler(const CouplingLayout Layout) {
    int ResetErr = 0;
    if (!arraysEqual(DefCoupling->OcnToCpl.AvgSfcTemperatureH, ZeroTempArray))
       ResetErr++;
-   if (!arraysEqual(DefCoupling->OcnToCpl.AvgSfcSalinityH, ZeroArray))
+   if (!arraysEqual(DefCoupling->OcnToCpl.AvgSfcSalinityH, ZeroSalinArray))
       ResetErr++;
    if (!arraysEqual(DefCoupling->OcnToCpl.AvgSfcVelocityZonalH, ZeroArray))
       ResetErr++;
