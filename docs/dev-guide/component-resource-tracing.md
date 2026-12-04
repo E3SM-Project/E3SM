@@ -11,7 +11,8 @@ controls, and driver callback instrumentation are implemented. Both drivers also
 record coupler run phases, component exchange work, implementation identities,
 and local communicator membership. Callback context publication and worker
 snapshot/propagation APIs, opt-in GPTL observer hooks, and startup clock
-calibration are implemented. Exporters and CPU/GPU activity backends remain under development.
+calibration are implemented. Offline merge, inclusive timing tables, and Chrome
+Trace Event JSON export are available. CPU/GPU activity backends remain under development.
 
 The initial implementation targets coupled MCT and MOAB runs using
 repository-built GPTL. Standalone tracing and support for unmodified preinstalled
@@ -22,8 +23,8 @@ tree. A two-rank MOAB F2010-SCREAMv1 case built and ran successfully with Intel
 oneAPI 2025.2. Its initial callback capture contained five coupling steps and
 19 paired spans per rank, with no reported collector loss. The user subsequently
 reported successful coupled rebuilds/runs through checkpoint 2b (coupler phases,
-metadata, and worker context) and checkpoint 3 (GPTL detail). Clock calibration requires a new coupled run; MCT coupled
-validation remains pending.
+metadata, and worker context), checkpoint 3 (GPTL detail), and checkpoint 4a
+(clock calibration). MCT coupled validation remains pending.
 
 ## Portable output
 
@@ -32,15 +33,122 @@ rank writes buffered records to its own shard. A manifest identifies the shards,
 run and driver instances, resource metadata, clock calibration, configuration,
 and capture completeness.
 
-Offline processing will merge new calibrated captures and generate
-`summary.json` without a viewer installation. An optional exporter will write Chrome Trace Event JSON
-for Perfetto or other compatible viewers on an analysis machine. E3SM execution
-will have no dependency on Perfetto. A future compact format can retain the same
-logical schema if JSON serialization or file size becomes limiting.
+Offline processing merges new calibrated captures and produces inclusive timing
+tables without a viewer installation. The optional exporter writes Chrome Trace
+Event JSON for Perfetto or other compatible viewers on an analysis machine.
+E3SM execution has no dependency on Perfetto. Broader resource summaries,
+including `summary.json`, follow in checkpoint 7. A future compact format can
+retain the same logical schema if JSON serialization or file size becomes limiting.
 
 gprof can provide complementary function-level CPU profiling. Its aggregate
 profile does not provide the cross-rank timeline or asynchronous GPU activity
 needed to determine component overlap and resource gaps.
+
+### Merge, summarize, and visualize a capture
+
+Use Python 3.6 or newer with its standard-library `sqlite3` module. These commands
+run offline on the model system or on an analysis machine with a copy of the
+trace directory. No model rebuild, MPI launcher, or installed viewer is required:
+
+```bash
+python3 share/timing/trace/trace_merge.py summary /path/to/trace -o timings.tsv
+python3 share/timing/trace/trace_merge.py merge /path/to/trace -o merged.jsonl
+python3 share/timing/trace/trace_export.py /path/to/trace -o timeline.json
+```
+
+Open `timeline.json` in a Chrome Trace Event compatible viewer. For example,
+visit [ui.perfetto.dev](https://ui.perfetto.dev) on an analysis machine, choose
+**Open trace file**, and select the exported file. Expand the rank and host-thread
+tracks and zoom into the recorded steps. Component callbacks and GPTL timers
+appear as named intervals with their component, phase, invocation, model time,
+and parent span IDs available in event arguments. GPTL detail requires the
+capture's opt-in `trace_detail_limit` setting; export cannot recover unrecorded
+timers. The **Capture quality and clock** track displays calibration and loss
+markers. Actual GPU kernel/transfer intervals require the future GPU backends.
+
+If the directory contains several runs or driver instances, specify both selectors:
+
+```bash
+python3 share/timing/trace/trace_export.py /path/to/trace \
+  --run-id LID_YOUR_RUN --driver-instance 1 -o timeline.json
+```
+
+The merge and summary commands accept the same selectors. An ambiguous selection
+lists available run/instance identities and exits with an error. Each command
+handles one driver clock domain; separate driver communicators cannot be aligned
+using their independent startup calibrations. Keep all manifests for that domain,
+including excluded ranks and the reference rank, beside the selected shards.
+
+Processing streams JSONL into a temporary SQLite database to pair endpoints,
+resolve metadata, and order events. It uses a 4 MiB database page cache and
+disk-backed sorting; Python does not retain the full capture or all open spans.
+Disk usage grows with capture size and can exceed the input size. Supply
+`--temp-dir /path/to/scratch` to place the database on suitable scratch storage.
+Output files must be new: the commands refuse to overwrite files and publish
+file output only after successful processing. Without `-o`, merge and summary
+write to standard output. Primary captures remain unchanged.
+
+`timings.tsv` reports span counts, incomplete counts, and inclusive integer
+nanoseconds grouped by world rank, component slot/instance, exact timer name,
+driver/GPTL region kind, and phase (1 init, 2 run, 3 final). String columns use
+JSON quoting so tabs, newlines, and quotation marks cannot split table rows.
+Convert `inclusive_ns` to seconds by dividing by 1,000,000,000. Nested timers and
+recursive invocations overlap; summing rows does not give exclusive time or CPU
+utilization. Missing endpoints and unresolved clipping boundaries contribute
+incomplete counts but no invented duration. Broader overlap and resource metrics
+remain checkpoint 7 work.
+
+`merged.jsonl` begins with a version-1 `e3sm-resource-trace-merged` header, followed
+by rank manifests and host-thread metadata, then time-ordered normalized events,
+and a `merge_end` quality count. Events retain observed endpoints, span/parent
+identities, context flags, and component/timer names. Paired spans have
+`timestamp_ns` and `duration_ns`; incomplete spans have null duration. Times use
+the startup offset and a common zero equal to the minimum mapped origin among
+the supplied rank manifests. `reference_origin_ns` records that zero in the
+reference clock domain. Integer arithmetic precedes all unit conversion. Viewer
+`ts` and `dur` numbers use exact decimal microseconds; viewers may apply their
+own floating-point precision limits. Raw integer nanoseconds remain in arguments
+and in merged JSONL.
+
+Run-phase spans are clipped to recorded `step_start` and
+`step_start + step_count` boundaries where available. Flags 1/2 identify endpoints
+outside the window. A fully observed span outside those boundaries has an empty
+intersection: zero duration and `outside_window: true`, with observed endpoints
+preserved. If a required boundary is missing, the observed endpoints
+remain available and the span is marked incomplete. Init/final phase crossings
+without a recorded boundary are likewise incomplete. Future GPU activity must
+use independent physical-device and stream/queue tracks, identified by backend,
+device, and stream/queue rather than host-thread IDs; it must preserve launch
+context and clip to the capture window without clipping to enclosing host spans.
+The current reader rejects unknown record kinds so a future backend cannot be
+silently discarded by an older exporter.
+
+Missing rank manifests, missing shards, unfinished captures, collector loss,
+unpaired spans, an unavailable final capture-clock timestamp, and unavailable
+requested final calibration produce warnings on
+standard error and visible quality markers. Markers describe reported loss, not
+its exact occurrence time. Successful output still exits zero when these gaps
+are reported; inspect the warnings and `merge_end.complete` before analysis.
+Malformed records, duplicate IDs, unsupported versions/units, inconsistent clock
+domains, truncated JSONL lines, and failed startup calibration exit with status 2.
+No compatibility option for earlier uncalibrated development captures is provided.
+
+Clock uncertainty applies at startup calibration, not as a guaranteed whole-run
+error bound. Optional final samples retain their uncertainty and endpoint drift
+in rank metadata; the exporter does not interpolate clock drift. Overlap shorter
+than the participating clocks' uncertainty cannot establish execution ordering.
+
+Offline tests cover controlled two-rank overlap, nesting and thread identity,
+clipping and missing boundaries, excluded reference ranks, selection, clock/loss
+markers, malformed inputs, integer precision, and bounded Python memory on a
+larger shard. All seven GNU isolated CTest suites pass. Driver integration tests
+merge/export compiled runtime output with GPTL detail and coupler phases using
+both GNU serial MPI and Intel Classic/MVAPICH2 builds. A single-process synthetic
+10,000-span benchmark on dane1 processed a 6.3 MB shard in about 0.65 seconds and
+wrote 6.1 MB of viewer JSON in about 0.17 seconds, using a 13.3 MB temporary
+database. These offline measurements do not establish runtime capture overhead
+or performance at scale. Visual importer checks on a real calibrated coupled
+capture and performance measurements at scale remain to be completed.
 
 ## Build ownership
 
@@ -526,12 +634,12 @@ null and empty groups as local rank -1, size 0, and nonempty serial groups as
 local rank 0, size 1. This avoids group-query routines missing from the bundled
 serial MPI without changing the external library. Full MPI builds retain their
 group queries. Two-rank protocol checks are available in `test_driver.py` for an
-interactive node. Coupled
-calibration, cross-node accuracy, and large-rank-count overhead remain pending.
+interactive node. Cross-node accuracy and large-rank-count overhead remain
+pending; the user reported a successful coupled build/run with checkpoint 4a.
 
-The offline merge/export subtask follows this commit. It will target new
-calibrated captures; compatibility with earlier development captures and an
-`--allow-uncalibrated` option are not part of the requested scope.
+Checkpoint 4b provides offline merge/export for new calibrated captures;
+compatibility with earlier development captures and an `--allow-uncalibrated`
+option are not part of the requested scope.
 
 ## Using the collector interface
 
@@ -544,8 +652,9 @@ capture has coupled validation. Coupler phases and implementation/membership
 metadata and worker context are implemented checkpoint 2b subtasks, with a
 user-reported successful coupled run. GPTL hooks are implemented checkpoint 3
 work, also with a user-reported successful coupled run. Clock calibration is
-implemented checkpoint 4a work; coupled calibration and broader layout/instance
-testing remain pending. Viewer export follows in checkpoint 4b.
+implemented checkpoint 4a work, with a user-reported successful coupled run;
+broader layout/instance testing remains pending. Offline merge and viewer export
+are implemented checkpoint 4b work.
 `trace_config_default` provides these values:
 
 | Field | Default |
@@ -839,7 +948,7 @@ the new run's manifests for `finished: true`, `complete: true`, and zero loss
 counters. Check paired `CPL:` regions in the shards alongside the unchanged
 component callback regions. An atmosphere-only component filter intentionally
 omits the coupler regions; use `trace_components = '*'` or include `cpl` to
-capture them. Viewer export is still pending.
+capture them. Offline export preserves their parent IDs and host-thread tracks.
 
 The shared GPTL library and enabled/disabled driver wrappers built with Intel
 Classic 2021.6 for this subtask. All five CTest suites passed, including added
@@ -963,8 +1072,8 @@ ancestry due to window selection or capture loss. Missing start/stop records are
 not invented intervals.
 
 Readers must report a missing shard, unfinished manifest, unsupported version,
-or truncated final JSONL line explicitly. Viewer export and the summarized
-resource metrics will be implemented in later checkpoints.
+or truncated final JSONL line explicitly. The offline commands above implement
+these checks; broader resource metrics follow in checkpoint 7.
 
 ### Running collector tests
 
@@ -1047,7 +1156,8 @@ world rank separately from driver-local rank. Clock tests cover two-rank startup
 calibration, optional final measurements, a reordered communicator whose
 reference world rank is nonzero, and an excluded reference rank. It does not run the coupled model
 or validate a GPU backend. Synthetic output is held in temporary directories and
-removed by the tests; viewer export is not available yet.
+removed by the tests. The separate `trace_export_driver` suite verifies offline
+merge/export of the compiled driver's captures without running a coupled model.
 
 If MVAPICH reports a hardware-topology cache error during `MPI_Init`, retry with
 `MV2_BCAST_HWLOC_TOPOLOGY=0` in the test environment. This affects the MPI test
