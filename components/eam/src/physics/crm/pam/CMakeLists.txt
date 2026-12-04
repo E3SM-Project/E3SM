@@ -41,12 +41,6 @@ set(PAM_SGS     shoc)
 set(PAM_RAD     forced)
 set(PAM_SCREAM_USE_CXX True)
 
-# removing this once the cime cmake_macros aren't using obsolete
-# Kokkos settings like KOKKOS_OPTIONS.
-if (KOKKOS_OPTIONS)
-   unset(KOKKOS_OPTIONS)
-endif()
-
 if (PAM_SCREAM_USE_CXX)
   message(STATUS "*** building WITH C++ scream interface ***")
   target_compile_definitions(pam_driver PUBLIC "-DP3_CXX -DSHOC_CXX")

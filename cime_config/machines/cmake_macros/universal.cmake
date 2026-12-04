@@ -1,13 +1,16 @@
-# Default guess at KOKKOS_OPTIONS. These can be overridden by
-# appending -D${OPTION_NAME}=Off. The CMAKE_CXX_COMPILER will
-# be handled automatically by CIME unless explicitly set in
-# KOKKOS_OPTIONS. CMAKE_INSTALL_PREFIX will be handled automatically
-# by CIME always.
-set(KOKKOS_OPTIONS "-DKokkos_ENABLE_SERIAL=On")
+# Default guess at the Kokkos settings used when building Kokkos/EKAT.
+# Any variable named Kokkos_ENABLE_XYZ or Kokkos_ARCH_XYZ is passed to the
+# Kokkos/EKAT builds as a cache variable. Anything else that those builds
+# need (e.g., CMAKE_CXX_FLAGS) can be set as KOKKOS_BUILD_<CMAKE_VAR_NAME>.
+# Later macros can override these with another set().
+# The compilers and CMAKE_INSTALL_PREFIX are handled automatically by CIME.
+set(Kokkos_ENABLE_SERIAL On)
+# Do not build deprecated Kokkos API, nor pre-instantiate Kokkos templates
+set(Kokkos_ENABLE_DEPRECATED_CODE_4 OFF)
+set(Kokkos_ENABLE_EXPLICIT_INSTANTIATION OFF)
 if (compile_threaded)
-  string(APPEND KOKKOS_OPTIONS " -DKokkos_ENABLE_OPENMP=On")
+  set(Kokkos_ENABLE_OPENMP On)
 endif()
-set(KOKKOS_USE_EKAT_MACH_FILE "FALSE")
 
 # Unless told otherwise, set has_contiguous to FALSE
 set(HAS_F2008_CONTIGUOUS "FALSE")
