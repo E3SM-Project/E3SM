@@ -96,11 +96,21 @@ public:
   // Whether this header belongs to a field that is a broadcast of another
   bool is_broadcast () const { return has_extra_data("bcast_src"); }
 
+  // Whether this header belongs to a constant field: one whose value is final as soon as it
+  // is allocated (e.g., the result of Rair/Cpair), so that it can be read at initialization.
+  // See Field::set_constant, the only way to make a field constant (subfields of a constant
+  // field are, too).
+  bool is_constant () const { return has_extra_data("constant"); }
+
 
   // Create the header of a field representing the same field as this header, but broadcasted
   // to a higher rank layout.
   std::shared_ptr<FieldHeader> broadcast(const FieldLayout& tgt);
 protected:
+
+  // Only Field::set_constant can set this, since it syncs the data first. Once set, it stays.
+  friend class Field;
+  void set_constant () { set_extra_data("constant",true); }
 
   // Friend this function, so it can set up a subfield header
   friend std::shared_ptr<FieldHeader>

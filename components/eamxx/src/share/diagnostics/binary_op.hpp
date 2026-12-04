@@ -3,6 +3,7 @@
 
 #include "share/diagnostics/abstract_diagnostic.hpp"
 
+#include "share/physics/physics_constants.hpp"
 #include "share/util/eamxx_quantity.hpp"
 
 #include <optional>

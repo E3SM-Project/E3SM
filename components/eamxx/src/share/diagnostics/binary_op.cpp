@@ -15,47 +15,6 @@ namespace {
 
 namespace scream {
 
-namespace {
-// Key, in the header of a rank-0 field made of constants alone, of its Quantity<Real>
-constexpr auto constant_key = "constant_value";
-
-// A non-field operand is a named physical constant (Rgas, P0, ...) or a numeric
-// literal. Only expressions can write a literal -- (qc+qv)*2 -- but accept both.
-// NOTE: strtod because from_chars for floating point is missing on some
-//       compilers we support (e.g. compy).
-bool str2real (const std::string& s, Real& value) {
-  if (s.empty()) return false;
-
-  char* endptr;
-  const char* startptr = s.c_str();
-  const double d = std::strtod(startptr,&endptr);
-
-  if (endptr==startptr or *endptr!='\0') return false;
-  // strtod also takes "nan"/"inf"; those are field names to us, not numbers.
-  if (not std::isfinite(d)) return false;
-
-  value = static_cast<Real>(d);
-  return true;
-}
-
-// Resolves 's' as a scalar operand, if it is one. A numeric literal has no units
-// of its own, so it gets invalid units (see apply_binary_op). The dictionary is
-// checked first: a lookup is cheaper than a strtod, and named constants are the
-// common case. Called once per operand, from the constructor.
-std::optional<Quantity<Real>> scalar_operand (const std::string& s) {
-  const auto& dict = physics::Constants<Real>::dictionary();
-  auto it = dict.find(s);
-  if (it!=dict.end()) {
-    return it->second;
-  }
-  Real value;
-  if (str2real(s,value)) {
-    return Quantity<Real>(value);
-  }
-  return std::nullopt;
-}
-} // anonymous namespace
-
 // parse string to get the operator code
 int get_binary_operator_code(const std::string& op) {
   if (op == "plus") return OP_PLUS; // addition
@@ -239,8 +198,8 @@ BinaryOp(const ekat::Comm &comm,
 
   // A non-field operand's value/units never change, so resolve them here rather
   // than on every compute_impl call.
-  m_arg1_scalar = scalar_operand(m_arg1_name);
-  m_arg2_scalar = scalar_operand(m_arg2_name);
+  m_arg1_scalar = physics::parse_constant<Real>(m_arg1_name);
+  m_arg2_scalar = physics::parse_constant<Real>(m_arg2_name);
   if (not m_arg1_scalar)
     m_field_in_names.push_back(m_arg1_name);
   if (not m_arg2_scalar)
@@ -252,16 +211,24 @@ void BinaryOp::initialize_impl()
   auto fid = [&](const std::string& name) -> const FieldIdentifier& {
     return m_fields_in.at(name).get_header().get_identifier();
   };
-  auto constant_of = [&](const std::string& name) -> const Quantity<Real>* {
-    const auto& h = m_fields_in.at(name).get_header();
-    return h.has_extra_data(constant_key) ? &h.get_extra_data<Quantity<Real>>(constant_key) : nullptr;
+  // A rank-0 constant field has the value in its data (it is final once the field is allocated), and the
+  // units in its identifier. Those are invalid for a literal (see below), as they are for an operand.
+  // A constant field of any other rank is still a field.
+  auto constant_of = [&](const std::string& name) {
+    std::optional<Quantity<Real>> c;
+    const auto& f = m_fields_in.at(name);
+    if (f.get_header().is_constant() and f.rank()==0) {
+      c = Quantity<Real>(f.get_internal_view_data<const Real,Host>()[0],f.get_header().get_identifier().get_units());
+    }
+    return c;
   };
 
   // A rank-0 field made of constants alone is a scalar (it is still an input, so computed first).
   // Next to a non-constant field with the same layout it stays a field, as before (so, bfb).
-  const auto* c1 = m_arg1_scalar ? nullptr : constant_of(m_arg1_name);
-  const auto* c2 = m_arg2_scalar ? nullptr : constant_of(m_arg2_name);
-  const bool keep_fields = not m_arg1_scalar and not m_arg2_scalar and (c1==nullptr)!=(c2==nullptr) and
+  std::optional<Quantity<Real>> c1, c2;
+  if (not m_arg1_scalar) c1 = constant_of(m_arg1_name);
+  if (not m_arg2_scalar) c2 = constant_of(m_arg2_name);
+  const bool keep_fields = not m_arg1_scalar and not m_arg2_scalar and c1.has_value()!=c2.has_value() and
                            fid(m_arg1_name).get_layout()==fid(m_arg2_name).get_layout();
   if (c1 and not keep_fields) m_arg1_scalar = *c1;
   if (c2 and not keep_fields) m_arg2_scalar = *c2;
@@ -301,11 +268,8 @@ void BinaryOp::initialize_impl()
                           : fid(m_arg1_name).get_layout();
   auto u1 = m_arg1_scalar ? m_arg1_scalar->units : fid(m_arg1_name).get_units();
   auto u2 = m_arg2_scalar ? m_arg2_scalar->units : fid(m_arg2_name).get_units();
-  // The units of an operation on literals alone are invalid, but a field needs units
-  auto diag_units = apply_binary_op(u1, u2, m_binary_op_code);
-  if (diag_units==ekat::units::Units::invalid()) {
-    diag_units = ekat::units::none;
-  }
+  // The units of an operation on literals alone are invalid: the result is a literal too
+  const auto diag_units = apply_binary_op(u1, u2, m_binary_op_code);
   auto gn = m_params.get<std::string>("grid_name");
   auto diag_name = m_arg1_name + "_" + m_binary_op_str + "_" + m_arg2_name;
   FieldIdentifier d_fid(diag_name, dl, diag_units, gn);
@@ -315,7 +279,7 @@ void BinaryOp::initialize_impl()
     // We can pre-compute the diag now. It is a constant, which others use as a scalar.
     const auto q = scalar_op(*m_arg1_scalar, *m_arg2_scalar, m_binary_op_code);
     get().deep_copy(q.value);
-    get().get_header().set_extra_data(constant_key,q);
+    get().set_constant();
   } else {
     m_arg1_has_mask = not m_arg1_scalar and m_fields_in.at(m_arg1_name).has_valid_mask();
     m_arg2_has_mask = not m_arg2_scalar and m_fields_in.at(m_arg2_name).has_valid_mask();
