@@ -16,6 +16,7 @@ module driver_trace_mod
   public :: driver_trace_clock
   public :: driver_trace_enabled
   public :: driver_trace_register, driver_trace_begin, driver_trace_end
+  public :: driver_trace_phase_begin, driver_trace_set_phase
   public :: driver_trace_component, driver_trace_init, driver_trace_run, driver_trace_final
 
   integer, parameter :: driver_trace_init=1, driver_trace_run=2, driver_trace_final=3
@@ -25,6 +26,7 @@ module driver_trace_mod
   end type
   logical, save :: active=.false.
   integer(c_int64_t), save :: current_step=0
+  integer, save :: current_phase=driver_trace_init
   integer, save :: output_unit=6
 
 contains
@@ -103,6 +105,7 @@ contains
       call shr_sys_abort('driver trace: unable to initialize requested capture')
     endif
     current_step = 0
+    current_phase = driver_trace_init
     active = .true.
     if (rank == 0) write(output_unit, *) 'Component trace capture: ', trim(run_id)
 #else
@@ -137,6 +140,7 @@ contains
     integer, intent(in) :: model_date, model_seconds
     if (.not. active) return
     current_step = current_step + 1
+    current_phase = driver_trace_run
     call driver_trace_clock(model_date, model_seconds)
   end subroutine
 
@@ -148,6 +152,36 @@ contains
     ! Step changes are control operations, outside component callbacks.
     status = trace_set_step(current_step, model_date, model_seconds)
     if (status == -1 .or. status == -2) call shr_sys_abort('driver trace: invalid step metadata or collector state')
+#endif
+  end subroutine
+
+  subroutine driver_trace_set_phase(phase)
+    integer, intent(in) :: phase
+    if (.not. active) return
+    if (phase < driver_trace_init .or. phase > driver_trace_final) then
+      call shr_sys_abort('driver trace: invalid lifecycle phase')
+    endif
+    current_phase = phase
+  end subroutine
+
+  subroutine driver_trace_phase_begin(name, communicator, token)
+    character(len=*), intent(in) :: name
+    integer, intent(in) :: communicator
+    integer(c_int64_t), intent(out) :: token
+#ifdef E3SM_HAVE_COMPONENT_TRACE
+    integer(c_int) :: region
+    integer :: status
+#endif
+    token = 0
+    if (.not. active) return
+#ifdef E3SM_HAVE_COMPONENT_TRACE
+    ! Names are interned in the collector's bounded table. Coupler spans use
+    ! component zero (the cpl filter), never the destination component slot.
+    status = trace_register_name(trim(name), region)
+    if (status < 0) call shr_sys_abort('driver trace: invalid coupler region name')
+    if (region == 0) return
+    status = trace_span_begin(region, 0_c_int, 0_c_int, int(communicator,c_int), &
+         int(current_phase,c_int), 0_c_int, token)
 #endif
   end subroutine
 

@@ -63,7 +63,7 @@ class DriverTraceTests(unittest.TestCase):
             for field in ("component_id", "component_instance", "communicator_id", "phase", "step", "invocation"):
                 self.assertEqual(start[field], end[field])
             start["region_name"] = names[start["name_id"]]
-            start["component_name"] = names[start["component_id"]]
+            start["component_name"] = names[start["component_id"]] if start["component_id"] else "cpl"
         return starts
 
     def test_disabled(self):
@@ -92,6 +92,41 @@ class DriverTraceTests(unittest.TestCase):
             self.assertEqual([s["region_name"] for s in first], ["atm.run.phase0", "atm.run.phase1"])
             self.assertEqual({s["communicator_id"] for s in first}, {11})
             self.assertEqual({s["model_seconds"] for s in first}, {step*60})
+
+    def test_coupler_phases(self):
+        manifests, shards = self.success(mode="phases", settings="trace_enable=.true.\n"
+                                        "trace_step_start=2\ntrace_step_count=2\n"
+                                        "trace_capture_init=.true.\ntrace_capture_final=.true.\n"
+                                        "trace_components='cpl'")
+        self.assertTrue(manifests[0]["complete"])
+        starts = self.begins(manifests[0], shards)
+        self.assertEqual(len(starts), 6)
+        self.assertEqual({s["component_name"] for s in starts}, {"cpl"})
+        self.assertEqual({s["component_instance"] for s in starts}, {0})
+        self.assertEqual({s["invocation"] for s in starts}, {0})
+        self.assertEqual([(s["region_name"], s["phase"], s["step"]) for s in starts], [
+            ("CPL:test_init", 1, 0),
+            ("CPL:test_exchange", 2, 2), ("CPL:test_mapping", 2, 2),
+            ("CPL:test_exchange", 2, 3), ("CPL:test_mapping", 2, 3),
+            ("CPL:test_final", 3, 5),
+        ])
+        for mapping in (s for s in starts if s["region_name"] == "CPL:test_mapping"):
+            exchange = next(s for s in starts if s["region_name"] == "CPL:test_exchange"
+                            and s["step"] == mapping["step"])
+            self.assertEqual(mapping["parent_id"], exchange["span_id"])
+            self.assertEqual(mapping["communicator_id"], 8)
+
+    def test_coupler_filter_and_disabled_path(self):
+        manifests, shards = self.success(mode="phases", settings="trace_enable=.true.\n"
+                                        "trace_components='atm'")
+        starts = self.begins(manifests[0], shards)
+        self.assertTrue(starts)
+        self.assertEqual({s["component_name"] for s in starts}, {"atm"})
+        self.assertFalse(any(s["region_name"].startswith("CPL:") for s in starts))
+        for backend in (ENABLED, DISABLED):
+            manifests, shards = self.success(mode="phases", backend=backend)
+            self.assertEqual(manifests, [])
+            self.assertEqual(shards, {})
 
     def test_init_final_and_instance_filter(self):
         manifests, shards = self.success(settings="trace_enable=.true.\ntrace_step_count=0\n"

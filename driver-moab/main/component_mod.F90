@@ -1,7 +1,7 @@
 module component_mod
   use, intrinsic :: iso_c_binding, only: c_int64_t
   use driver_trace_mod, only: driver_trace_register, driver_trace_begin, driver_trace_end, &
-       driver_trace_init, driver_trace_run, driver_trace_final
+       driver_trace_init, driver_trace_run, driver_trace_final, driver_trace_phase_begin
 
   !----------------------------------------------------------------------------
   ! share code & libs
@@ -955,6 +955,7 @@ subroutine component_init_areacor_moab (comp, samegrid, mbccid, mbcxid, seq_flds
     !
     ! Local Variables
     integer :: eci
+    integer(c_int64_t) :: trace_exchange_token, trace_map_token, trace_info_token
     integer :: ierr
     integer :: mpi_tag
     character(*), parameter :: subname = '(component_exch)'
@@ -968,6 +969,9 @@ subroutine component_init_areacor_moab (comp, samegrid, mbccid, mbcxid, seq_flds
        endif
     end if
 
+    call driver_trace_phase_begin('CPL:exchange.'//comp(1)%ntype//'.'//flow, &
+         comp(1)%cplallcompid, trace_exchange_token)
+
     if (present(timer_comp_exch)) then
        if (present(mpicom_barrier)) then
           call t_drvstartf (trim(timer_comp_exch), cplcom=.true., barrier=mpicom_barrier)
@@ -980,6 +984,8 @@ subroutine component_init_areacor_moab (comp, samegrid, mbccid, mbcxid, seq_flds
              call t_drvstartf (trim(timer_map_exch), barrier=comp(eci)%mpicom_cplcompid)
           end if
 
+          call driver_trace_phase_begin('CPL:map_exchange.'//comp(eci)%ntype//'.'//flow, &
+               comp(eci)%cplcompid, trace_map_token)
           if (flow == 'x2c') then ! coupler to component
              if ( size(comp) > 1) then
                 mpi_tag = comp(eci)%cplcompid*100+eci*10+2
@@ -996,6 +1002,7 @@ subroutine component_init_areacor_moab (comp, samegrid, mbccid, mbcxid, seq_flds
              call seq_map_map(comp(eci)%mapper_Cc2x, comp(eci)%c2x_cc, comp(eci)%c2x_cx, msgtag=mpi_tag)
           end if
 
+          call driver_trace_end(trace_map_token)
           if (present(timer_map_exch)) then
              call t_drvstopf (trim(timer_map_exch))
           end if
@@ -1007,11 +1014,17 @@ subroutine component_init_areacor_moab (comp, samegrid, mbccid, mbcxid, seq_flds
     end if
     if (flow == 'c2x') then
        if (comp(1)%iamin_cplcompid) then
+          call driver_trace_phase_begin('CPL:infodata_exchange.'//comp(1)%ntype//'.'//flow, &
+               comp(1)%cplcompid, trace_info_token)
           call seq_infodata_exchange(infodata, comp(1)%cplcompid, trim(infodata_string))
+          call driver_trace_end(trace_info_token)
        end if
     else if (flow == 'x2c') then
        if (comp(1)%iamin_cplallcompid) then
+          call driver_trace_phase_begin('CPL:infodata_exchange.'//comp(1)%ntype//'.'//flow, &
+               comp(1)%cplallcompid, trace_info_token)
           call seq_infodata_exchange(infodata, comp(1)%cplallcompid, trim(infodata_string))
+          call driver_trace_end(trace_info_token)
        end if
     endif
     if (present(timer_infodata_exch)) then
@@ -1023,6 +1036,8 @@ subroutine component_init_areacor_moab (comp, samegrid, mbccid, mbcxid, seq_flds
           call t_drvstopf (trim(timer_comp_exch), cplcom=.true.)
        end if
     end if
+
+    call driver_trace_end(trace_exchange_token)
 
   end subroutine component_exch
 

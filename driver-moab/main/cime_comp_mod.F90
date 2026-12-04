@@ -1,6 +1,8 @@
 module cime_comp_mod
   use driver_trace_mod, only: driver_trace_initialize, driver_trace_finalize, driver_trace_step, driver_trace_clock
-  use driver_trace_mod, only: driver_trace_enabled
+  use driver_trace_mod, only: driver_trace_enabled, driver_trace_phase_begin, driver_trace_end, &
+       driver_trace_set_phase, driver_trace_final
+  use, intrinsic :: iso_c_binding, only: c_int64_t
 
   !-------------------------------------------------------------------------------
   !
@@ -2761,6 +2763,10 @@ contains
     character(len=28)     :: c_mprof_file
     integer               :: cur_step_no ! step number
 
+    integer(c_int64_t) :: trace_ocnpre1
+    integer(c_int64_t) :: trace_rofpost
+    integer(c_int64_t) :: trace_restart_read
+
 101 format( A, i10.8, i8, 12A, A, F8.2, A, F8.2 )
 102 format( A, i10.8, i8, A, 10L3 )
 103 format( 5A )
@@ -2772,6 +2778,7 @@ contains
 111 format( A,   999999999(:, A12, i0, A12, i0) )
 112 format( A14, 999999999(:, ',', f13.3) )
 113 format( A14, 999999999(:, ',', f13.3) )
+
 
     call t_startf ('CPL:cime_run_init')
     hashint = 0
@@ -3123,6 +3130,7 @@ contains
        if (iamin_CPLID .and. (atm_c2_ocn .or. atm_c2_ice)) then
           call cime_comp_barriers(mpicom=mpicom_CPLID, timer='CPL:OCNPRE1_BARRIER')
           call t_drvstartf ('CPL:OCNPRE1',cplrun=.true.,barrier=mpicom_CPLID,hashint=hashint(3))
+          call driver_trace_phase_begin('CPL:OCNPRE1', CPLID, trace_ocnpre1)
           if (drv_threading) call seq_comm_setnthreads(nthreads_CPLID)
 
           ! save current values of a2x fields on ocean mesh
@@ -3153,6 +3161,7 @@ contains
           endif
 
           if (drv_threading) call seq_comm_setnthreads(nthreads_GLOID)
+          call driver_trace_end(trace_ocnpre1)
           call t_drvstopf  ('CPL:OCNPRE1',cplrun=.true.,hashint=hashint(3))
        endif
 
@@ -3191,12 +3200,14 @@ contains
        if (iamin_CPLID .and. (atm_c2_ocn .or. atm_c2_ice)) then
           call cime_comp_barriers(mpicom=mpicom_CPLID, timer='CPL:OCNPRE1_BARRIER')
           call t_drvstartf ('CPL:OCNPRE1',cplrun=.true.,barrier=mpicom_CPLID,hashint=hashint(3))
+          call driver_trace_phase_begin('CPL:OCNPRE1', CPLID, trace_ocnpre1)
           if (drv_threading) call seq_comm_setnthreads(nthreads_CPLID)
 
           ! restore the previously saved post-mapping values; no re-mapping needed
           call mbSetCellTagVals(mboxid, seq_flds_a2x_fields,a2x_ox_new_tag_vals,a2x_ox_size)
 
           if (drv_threading) call seq_comm_setnthreads(nthreads_GLOID)
+          call driver_trace_end(trace_ocnpre1)
           call t_drvstopf  ('CPL:OCNPRE1',cplrun=.true.,hashint=hashint(3))
        endif
        endif
@@ -3377,6 +3388,7 @@ contains
 
              call cime_comp_barriers(mpicom=mpicom_CPLID, timer='CPL:ROFPOST_BARRIER')
              call t_drvstartf  ('CPL:ROFPOST',cplrun=.true.,barrier=mpicom_CPLID)
+             call driver_trace_phase_begin('CPL:ROFPOST', CPLID, trace_rofpost)
              if (drv_threading) call seq_comm_setnthreads(nthreads_CPLID)
              if (do_hist_r2x) then
                 ! Write coupler's hr2x file at 24 hour marks,
@@ -3393,6 +3405,7 @@ contains
                 call t_stopf('CPL:seq_hist_writeaux-r2x')
 
              endif
+             call driver_trace_end(trace_rofpost)
              call t_drvstopf  ('CPL:ROFPOST', cplrun=.true.)
 
           endif
@@ -3647,6 +3660,7 @@ contains
           if (iamin_CPLID) then
              call cime_comp_barriers(mpicom=mpicom_CPLID, timer='CPL:RESTART_READ_BARRIER')
              call t_drvstartf ('CPL:RESTART_READ',cplrun=.true.,barrier=mpicom_CPLID)
+             call driver_trace_phase_begin('CPL:RESTART_READ', CPLID, trace_restart_read)
              call t_startf('CPL:seq_rest_read')
 
              if (iamroot_CPLID) then
@@ -3656,6 +3670,7 @@ contains
              call seq_rest_mb_read(drv_resume_file, infodata, samegrid_al, samegrid_lr)
 
              call t_stopf('CPL:seq_rest_read')
+             call driver_trace_end(trace_restart_read)
              call t_drvstopf  ('CPL:RESTART_READ',cplrun=.true.)
           end if
           ! Clear the resume file so we don't try to read it again
@@ -3877,6 +3892,7 @@ contains
     !------------------------------------------------------------------------
 
     call t_barrierf ('CPL:FINAL_BARRIER', mpicom_GLOID)
+    call driver_trace_set_phase(driver_trace_final)
     call t_startf ('CPL:FINAL')
     call t_adj_detailf(+1)
 
@@ -4110,12 +4126,16 @@ contains
     !----------------------------------------------------------
     !| atm/ocn flux on atm grid
     !----------------------------------------------------------
+    integer(c_int64_t) :: trace_atmocna_fluxa
+    integer(c_int64_t) :: trace_atmocnp_fluxo
+
     if (trim(aoflux_grid) == 'atm') then
        ! compute o2x_ax for flux_atmocn, will be updated before atm merge
        ! do not use fractions because fractions here are NOT consistent with fractions in atm_mrg
        if (ocn_c2_atm) call prep_atm_calc_o2x_ax(timer='CPL:atmoca_ocn2atm')
 
        call t_drvstartf ('CPL:atmocna_fluxa',barrier=mpicom_CPLID, hashint=hashint(6))
+       call driver_trace_phase_begin('CPL:atmocna_fluxa', CPLID, trace_atmocna_fluxa)
        do exi = 1,num_inst_xao
           eai = mod((exi-1),num_inst_atm) + 1
           eoi = mod((exi-1),num_inst_ocn) + 1
@@ -4126,6 +4146,7 @@ contains
           ! TODO:  Fix this so it works with fluxes on atm mesh.  Need mbafxid
           call seq_flux_atmocn_moab(infodata, tod, dtime, a2x_ax, o2x_ax(eoi), xao_ax(exi), mbaxid, mbofxid)
        enddo
+       call driver_trace_end(trace_atmocna_fluxa)
        call t_drvstopf  ('CPL:atmocna_fluxa',hashint=hashint(6))
 
        if (atm_c2_ocn) call prep_aoflux_calc_xao_ox(timer='CPL:atmocna_atm2ocn')
@@ -4136,6 +4157,7 @@ contains
     !----------------------------------------------------------
     if (trim(aoflux_grid) == 'ocn') then
        call t_drvstartf ('CPL:atmocnp_fluxo',barrier=mpicom_CPLID, hashint=hashint(6))
+       call driver_trace_phase_begin('CPL:atmocnp_fluxo', CPLID, trace_atmocnp_fluxo)
        do exi = 1,num_inst_xao
           eai = mod((exi-1),num_inst_atm) + 1
           eoi = mod((exi-1),num_inst_ocn) + 1
@@ -4145,6 +4167,7 @@ contains
           xao_ox => prep_aoflux_get_xao_ox()
           call seq_flux_atmocn_moab(infodata, tod, dtime, a2x_ox(eai), o2x_ox, xao_ox(exi), mboxid, mbofxid)
        enddo
+       call driver_trace_end(trace_atmocnp_fluxo)
        call t_drvstopf  ('CPL:atmocnp_fluxo',hashint=hashint(6))
     endif  ! aoflux_grid
 
@@ -4155,7 +4178,10 @@ contains
   subroutine cime_run_ocn_albedos(hashint)
     integer, intent(inout) :: hashint(:)
 
+    integer(c_int64_t) :: trace_atmocnp_ocnalb
+
     call t_drvstartf ('CPL:atmocnp_ocnalb', barrier=mpicom_CPLID, hashint=hashint(5))
+    call driver_trace_phase_begin('CPL:atmocnp_ocnalb', CPLID, trace_atmocnp_ocnalb)
     do exi = 1,num_inst_xao
        efi = mod((exi-1),num_inst_frc) + 1
        eai = mod((exi-1),num_inst_atm) + 1
@@ -4163,6 +4189,7 @@ contains
        a2x_ox => prep_ocn_get_a2x_ox()
        call seq_flux_ocnalb(infodata, ocn(1), a2x_ox(eai), fractions_ox(efi), xao_ox(exi))
     enddo
+    call driver_trace_end(trace_atmocnp_ocnalb)
     call t_drvstopf  ('CPL:atmocnp_ocnalb', hashint=hashint(5))
 
   end subroutine cime_run_ocn_albedos
@@ -4176,9 +4203,12 @@ contains
     !| atm prep-merge
     !----------------------------------------------------------
 
+    integer(c_int64_t) :: trace_atmprep
+
     if (iamin_CPLID .and. atm_prognostic) then
        call cime_comp_barriers(mpicom=mpicom_CPLID, timer='CPL:ATMPREP_BARRIER')
        call t_drvstartf ('CPL:ATMPREP',cplrun=.true.,barrier=mpicom_CPLID)
+       call driver_trace_phase_begin('CPL:ATMPREP', CPLID, trace_atmprep)
        if (drv_threading) call seq_comm_setnthreads(nthreads_CPLID)
 
        if (ocn_c2_atm) then
@@ -4210,6 +4240,7 @@ contains
        call component_diag(infodata, atm, flow='x2c', comment= 'send atm', info_debug=info_debug, &
             timer_diag='CPL:atmprep_diagav')
 
+       call driver_trace_end(trace_atmprep)
        call t_drvstopf  ('CPL:ATMPREP',cplrun=.true.)
        if (drv_threading) call seq_comm_setnthreads(nthreads_GLOID)
     endif
@@ -4237,6 +4268,8 @@ contains
     !----------------------------------------------------------
     !| atm -> cpl
     !----------------------------------------------------------
+    integer(c_int64_t) :: trace_atmpost
+
     if (iamin_CPLALLATMID) then
        ! will migrate the tag from component pes to coupler pes, on atm mesh
        call component_exch_moab(atm(1), mphaid, mbaxid, 'c2x', seq_flds_a2x_fields, &
@@ -4252,6 +4285,7 @@ contains
     if (iamin_CPLID) then
        call cime_comp_barriers(mpicom=mpicom_CPLID, timer='CPL:ATMPOST_BARRIER')
        call t_drvstartf ('CPL:ATMPOST',cplrun=.true.,barrier=mpicom_CPLID)
+       call driver_trace_phase_begin('CPL:ATMPOST', CPLID, trace_atmpost)
        if (drv_threading) call seq_comm_setnthreads(nthreads_CPLID)
 
        if (atm_c2_rof) then
@@ -4262,6 +4296,7 @@ contains
             info_debug=info_debug, timer_diag='CPL:atmpost_diagav')
 
        if (drv_threading) call seq_comm_setnthreads(nthreads_GLOID)
+       call driver_trace_end(trace_atmpost)
        call t_drvstopf  ('CPL:ATMPOST',cplrun=.true.)
     endif
 
@@ -4275,6 +4310,8 @@ contains
     !----------------------------------------------------
     ! "startup" wait
     !----------------------------------------------------
+    integer(c_int64_t) :: trace_ocnprep
+
     if (iamin_CPLALLOCNID .and. cpl2ocn_first) then
        ! want to know the time the ocean pes waited for the cpl pes
        ! at the first ocnrun_alarm, min ocean wait is wait time
@@ -4295,6 +4332,7 @@ contains
     if (iamin_CPLID .and. ocn_prognostic) then
        call cime_comp_barriers(mpicom=mpicom_CPLID, timer='CPL:OCNPREP_BARRIER')
        call t_drvstartf ('CPL:OCNPREP',cplrun=.true.,barrier=mpicom_CPLID)
+       call driver_trace_phase_begin('CPL:OCNPREP', CPLID, trace_ocnprep)
        if (drv_threading) call seq_comm_setnthreads(nthreads_CPLID)
 
        ! finish accumulating ocean inputs
@@ -4305,6 +4343,7 @@ contains
             info_debug=info_debug, timer_diag='CPL:ocnprep_diagav')
 
        if (drv_threading) call seq_comm_setnthreads(nthreads_GLOID)
+       call driver_trace_end(trace_ocnprep)
        call t_drvstopf  ('CPL:OCNPREP',cplrun=.true.)
     endif
 
@@ -4331,6 +4370,8 @@ contains
     !----------------------------------------------------------
     ! ocn -> cpl
     !----------------------------------------------------------
+    integer(c_int64_t) :: trace_ocnpostt
+
     if (iamin_CPLALLOCNID) then
        call component_exch_moab(ocn(1), mpoid, mboxid, 'c2x', seq_flds_o2x_fields, &
             infodata=infodata, infodata_string='ocn2cpl_run', &
@@ -4345,6 +4386,7 @@ contains
     if (iamin_CPLID) then
        call cime_comp_barriers(mpicom=mpicom_CPLID, timer='CPL:OCNPOSTT_BARRIER')
        call t_drvstartf  ('CPL:OCNPOSTT',cplrun=.true.,barrier=mpicom_CPLID)
+       call driver_trace_phase_begin('CPL:OCNPOSTT', CPLID, trace_ocnpostt)
        if (drv_threading) call seq_comm_setnthreads(nthreads_CPLID)
 
        call component_diag(infodata, ocn, flow='c2x', comment= 'recv ocn', &
@@ -4355,6 +4397,7 @@ contains
        call cime_run_ocnglc_coupling()
 
        if (drv_threading) call seq_comm_setnthreads(nthreads_GLOID)
+       call driver_trace_end(trace_ocnpostt)
        call t_drvstopf  ('CPL:OCNPOSTT',cplrun=.true.)
     endif
 
@@ -4367,10 +4410,13 @@ contains
     ! | iac prep-merge
     !-------------------------------------------------------
 
+    integer(c_int64_t) :: trace_iacprep
+
     if (iamin_CPLID .and. iac_prognostic) then
        call cime_comp_barriers(mpicom=mpicom_CPLID, timer='CPL:IACPREP_BARRIER')
 
        call t_drvstartf ('CPL:IACPREP', cplrun=.true., barrier=mpicom_CPLID)
+       call driver_trace_phase_begin('CPL:IACPREP', CPLID, trace_iacprep)
        if (drv_threading) call seq_comm_setnthreads(nthreads_CPLID)
 
        ! Average our accumulators
@@ -4389,6 +4435,7 @@ contains
             info_debug=info_debug, timer_diag='CPL:iacprep_diagav')
 
        if (drv_threading) call seq_comm_setnthreads(nthreads_GLOID)
+       call driver_trace_end(trace_iacprep)
        call t_drvstopf  ('CPL:IACPREP',cplrun=.true.)
     endif
 
@@ -4413,6 +4460,8 @@ contains
     !| iac -> cpl
     !----------------------------------------------------------
 
+    integer(c_int64_t) :: trace_iacpost
+
     if (iamin_CPLALLIACID) then
        call component_exch(rof, flow='c2x', &
             infodata=infodata, infodata_string='iac2cpl_run', &
@@ -4428,6 +4477,7 @@ contains
     if (iamin_CPLID) then
        call cime_comp_barriers(mpicom=mpicom_CPLID, timer='CPL:IACPOST_BARRIER')
        call t_drvstartf  ('CPL:IACPOST',cplrun=.true.,barrier=mpicom_CPLID)
+       call driver_trace_phase_begin('CPL:IACPOST', CPLID, trace_iacpost)
        if (drv_threading) call seq_comm_setnthreads(nthreads_CPLID)
 
        call component_diag(infodata, iac, flow='c2x', comment= 'recv iac', &
@@ -4442,6 +4492,7 @@ contains
           call prep_atm_calc_z2x_ax(fractions_zx, timer='CPL:iacpost_iac2atm')
        endif
 
+       call driver_trace_end(trace_iacpost)
        call t_drvstopf  ('CPL:IACPOST', cplrun=.true.)
     endif
 
@@ -4452,9 +4503,12 @@ contains
   subroutine cime_run_atmocn_setup(hashint)
     integer, intent(inout) :: hashint(:)
 
+    integer(c_int64_t) :: trace_atmocnp
+
     if (iamin_CPLID) then
        call cime_comp_barriers(mpicom=mpicom_CPLID, timer='CPL:ATMOCNP_BARRIER')
        call t_drvstartf ('CPL:ATMOCNP',cplrun=.true.,barrier=mpicom_CPLID,hashint=hashint(7))
+       call driver_trace_phase_begin('CPL:ATMOCNP', CPLID, trace_atmocnp)
        if (drv_threading) call seq_comm_setnthreads(nthreads_CPLID)
 
        if (ocn_prognostic) then
@@ -4493,6 +4547,7 @@ contains
        endif
 
        if (drv_threading) call seq_comm_setnthreads(nthreads_GLOID)
+       call driver_trace_end(trace_atmocnp)
        call t_drvstopf  ('CPL:ATMOCNP',cplrun=.true.,hashint=hashint(7))
     end if
 
@@ -4547,9 +4602,12 @@ contains
     !----------------------------------------------------
     !| lnd prep-merge
     !----------------------------------------------------
+    integer(c_int64_t) :: trace_lndprep
+
     if (iamin_CPLID) then
        call cime_comp_barriers(mpicom=mpicom_CPLID, timer='CPL:LNDPREP_BARRIER')
        call t_drvstartf ('CPL:LNDPREP',cplrun=.true.,barrier=mpicom_CPLID)
+       call driver_trace_phase_begin('CPL:LNDPREP', CPLID, trace_lndprep)
        if (drv_threading) call seq_comm_setnthreads(nthreads_CPLID)
 
        if (atm_c2_lnd) call prep_lnd_calc_a2x_lx(timer='CPL:lndprep_atm2lnd')
@@ -4567,6 +4625,7 @@ contains
        endif
 
        if (drv_threading) call seq_comm_setnthreads(nthreads_GLOID)
+       call driver_trace_end(trace_lndprep)
        call t_drvstopf  ('CPL:LNDPREP',cplrun=.true.)
     endif
 
@@ -4592,6 +4651,8 @@ contains
     !----------------------------------------------------------
     !| lnd -> cpl
     !----------------------------------------------------------
+    integer(c_int64_t) :: trace_lndpost
+
     if (iamin_CPLALLLNDID) then
        ! send from land to coupler,
        call component_exch_moab(lnd(1), mlnid, mblxid, 'c2x', seq_flds_l2x_fields, &
@@ -4607,6 +4668,7 @@ contains
     if (iamin_CPLID) then
        call cime_comp_barriers(mpicom=mpicom_CPLID, timer='CPL:LNDPOST_BARRIER')
        call t_drvstartf  ('CPL:LNDPOST',cplrun=.true.,barrier=mpicom_CPLID)
+       call driver_trace_phase_begin('CPL:LNDPOST', CPLID, trace_lndpost)
        if (drv_threading) call seq_comm_setnthreads(nthreads_CPLID)
 
        call component_diag(infodata, lnd, flow='c2x', comment='recv lnd', &
@@ -4618,6 +4680,7 @@ contains
        if (lnd_c2_iac) call prep_iac_accum(timer='CPL:lndpost_accl2z')
 
        if (drv_threading) call seq_comm_setnthreads(nthreads_GLOID)
+       call driver_trace_end(trace_lndpost)
        call t_drvstopf  ('CPL:LNDPOST',cplrun=.true.)
     endif
 
@@ -4636,9 +4699,12 @@ contains
     !----------------------------------------------------
     !| glc prep-merge
     !----------------------------------------------------
+    integer(c_int64_t) :: trace_glcprep
+
     if (iamin_CPLID .and. glc_prognostic) then
        call cime_comp_barriers(mpicom=mpicom_CPLID, timer='CPL:GLCPREP_BARRIER')
        call t_drvstartf ('CPL:GLCPREP',cplrun=.true.,barrier=mpicom_CPLID)
+       call driver_trace_phase_begin('CPL:GLCPREP', CPLID, trace_glcprep)
        if (drv_threading) call seq_comm_setnthreads(nthreads_CPLID)
 
        ! NOTE - only create appropriate input to glc if the avg_alarm is on
@@ -4665,6 +4731,7 @@ contains
        end if ! lnd_c2_glc or ocn_c2_glcshelf
 
        if (drv_threading) call seq_comm_setnthreads(nthreads_GLOID)
+       call driver_trace_end(trace_glcprep)
        call t_drvstopf  ('CPL:GLCPREP',cplrun=.true.)
 
     end if  ! iamin_CPLID .and. glc_prognostic
@@ -4699,8 +4766,11 @@ contains
     logical, intent(inout) :: lnd2glc_averaged_now ! Set to .true. if lnd2glc averages were taken this timestep (otherwise left unchanged)
     logical, intent(inout) :: prep_glc_accum_avg_called ! Set to .true. if prep_glc_accum_avg is called here (otherwise left unchanged)
 
+    integer(c_int64_t) :: trace_avg_l2x1yrg
+
     call cime_comp_barriers(mpicom=mpicom_CPLID, timer='CPL:AVG_L2X1YRG_BARRIER')
     call t_drvstartf ('CPL:AVG_L2X1YRG',cplrun=.true.,barrier=mpicom_CPLID)
+    call driver_trace_phase_begin('CPL:AVG_L2X1YRG', CPLID, trace_avg_l2x1yrg)
     if (drv_threading) call seq_comm_setnthreads(nthreads_CPLID)
 
     call prep_glc_accum_avg(timer='CPL:glcprep_avg', &
@@ -4708,6 +4778,7 @@ contains
     prep_glc_accum_avg_called = .true.
 
     if (drv_threading) call seq_comm_setnthreads(nthreads_GLOID)
+    call driver_trace_end(trace_avg_l2x1yrg)
     call t_drvstopf  ('CPL:AVG_L2X1YRG',cplrun=.true.)
   end subroutine cime_run_glc_accum_avg
 
@@ -4721,6 +4792,8 @@ contains
     !----------------------------------------------------------
     ! glc -> cpl
     !----------------------------------------------------------
+    integer(c_int64_t) :: trace_glcpost
+
     if (iamin_CPLALLGLCID) then
        call component_exch_moab(glc(1), mbglid, mbgxid, 'c2x', seq_flds_g2x_fields, &
             infodata=infodata, infodata_string='glc2cpl_run', &
@@ -4735,6 +4808,7 @@ contains
     if (iamin_CPLID) then
        call cime_comp_barriers(mpicom=mpicom_CPLID, timer='CPL:GLCPOST_BARRIER')
        call t_drvstartf  ('CPL:GLCPOST',cplrun=.true.,barrier=mpicom_CPLID)
+       call driver_trace_phase_begin('CPL:GLCPOST', CPLID, trace_glcpost)
        if (drv_threading) call seq_comm_setnthreads(nthreads_CPLID)
 
        call component_diag(infodata, glc, flow='c2x', comment= 'recv glc', &
@@ -4745,6 +4819,7 @@ contains
        if (glc_c2_ice) call prep_ice_calc_g2x_ix(timer='CPL:glcpost_glc2ice')
 
        if (drv_threading) call seq_comm_setnthreads(nthreads_GLOID)
+       call driver_trace_end(trace_glcpost)
        call t_drvstopf  ('CPL:GLCPOST',cplrun=.true.)
     endif
 
@@ -4759,10 +4834,13 @@ contains
     !----------------------------------------------------
     ! rof prep-merge
     !----------------------------------------------------
+    integer(c_int64_t) :: trace_rofprep
+
     if (iamin_CPLID .and. rof_prognostic) then
        call cime_comp_barriers(mpicom=mpicom_CPLID, timer='CPL:ROFPREP_BARRIER')
 
        call t_drvstartf ('CPL:ROFPREP', cplrun=.true., barrier=mpicom_CPLID)
+       call driver_trace_phase_begin('CPL:ROFPREP', CPLID, trace_rofprep)
        if (drv_threading) call seq_comm_setnthreads(nthreads_CPLID)
 
        call prep_rof_accum_avg_moab(timer='CPL:rofprep_l2xavg', ocn_c2_rof=ocn_c2_rof)
@@ -4777,6 +4855,7 @@ contains
             info_debug=info_debug, timer_diag='CPL:rofprep_diagav')
 
        if (drv_threading) call seq_comm_setnthreads(nthreads_GLOID)
+       call driver_trace_end(trace_rofprep)
        call t_drvstopf  ('CPL:ROFPREP',cplrun=.true.)
     endif
 
@@ -4802,6 +4881,8 @@ contains
     !----------------------------------------------------------
     ! rof -> cpl
     !----------------------------------------------------------
+    integer(c_int64_t) :: trace_rofrunpost
+
     if (iamin_CPLALLROFID) then
        call component_exch_moab(rof(1), mrofid, mbrxid, 'c2x', seq_flds_r2x_fields, &
             infodata=infodata, infodata_string='rof2cpl_run', &
@@ -4817,6 +4898,7 @@ contains
 
        call cime_comp_barriers(mpicom=mpicom_CPLID, timer='CPL:ROFRUNPOST_BARRIER')
        call t_drvstartf ('CPL:ROFRUNPOST',cplrun=.true.,barrier=mpicom_CPLID)
+       call driver_trace_phase_begin('CPL:ROFRUNPOST', CPLID, trace_rofrunpost)
 
        if (drv_threading) call seq_comm_setnthreads(nthreads_CPLID)
 
@@ -4827,6 +4909,7 @@ contains
        if (rof_c2_ice) call prep_ice_calc_r2x_ix(timer='CPL:rofpost_rof2ice')
        if (rof_c2_ocn) call prep_ocn_calc_r2x_ox(timer='CPL:rofpost_rof2ocn')
 
+       call driver_trace_end(trace_rofrunpost)
        call t_drvstopf  ('CPL:ROFRUNPOST', cplrun=.true.)
 
     endif
@@ -4846,10 +4929,13 @@ contains
     !----------------------------------------------------
     ! ice prep-merge
     !----------------------------------------------------
+    integer(c_int64_t) :: trace_iceprep
+
     if (iamin_CPLID .and. ice_prognostic) then
        call cime_comp_barriers(mpicom=mpicom_CPLID, timer='CPL:ICEPREP_BARRIER')
 
        call t_drvstartf ('CPL:ICEPREP',cplrun=.true.,barrier=mpicom_CPLID)
+       call driver_trace_phase_begin('CPL:ICEPREP', CPLID, trace_iceprep)
        if (drv_threading) call seq_comm_setnthreads(nthreads_CPLID)
 
        if (ocn_c2_ice) call prep_ice_calc_o2x_ix(timer='CPL:iceprep_ocn2ice')
@@ -4869,6 +4955,7 @@ contains
             info_debug=info_debug, timer_diag='CPL:iceprep_diagav')
 
        if (drv_threading) call seq_comm_setnthreads(nthreads_GLOID)
+       call driver_trace_end(trace_iceprep)
        call t_drvstopf  ('CPL:ICEPREP',cplrun=.true.)
     endif
 
@@ -4895,6 +4982,8 @@ contains
     !----------------------------------------------------------
     use seq_flds_mod , only : seq_flds_i2x_fields
     use seq_comm_mct , only : mpsiid, mbixid !
+    integer(c_int64_t) :: trace_icepost
+
     if (iamin_CPLALLICEID) then
        call component_exch_moab(ice(1), mpsiid, mbixid, 'c2x', seq_flds_i2x_fields, &
             infodata=infodata, infodata_string='ice2cpl_run', &
@@ -4909,12 +4998,14 @@ contains
     if (iamin_CPLID) then
        call cime_comp_barriers(mpicom=mpicom_CPLID, timer='CPL:ICEPOST_BARRIER')
        call t_drvstartf  ('CPL:ICEPOST',cplrun=.true.,barrier=mpicom_CPLID)
+       call driver_trace_phase_begin('CPL:ICEPOST', CPLID, trace_icepost)
        if (drv_threading) call seq_comm_setnthreads(nthreads_CPLID)
 
        call component_diag(infodata, ice, flow='c2x', comment= 'recv ice', &
             info_debug=info_debug, timer_diag='CPL:icepost_diagav')
 
        if (drv_threading) call seq_comm_setnthreads(nthreads_GLOID)
+       call driver_trace_end(trace_icepost)
        call t_drvstopf  ('CPL:ICEPOST',cplrun=.true.)
     endif
 
@@ -4927,10 +5018,13 @@ contains
     !----------------------------------------------------------
     ! wav prep-merge
     !----------------------------------------------------------
+    integer(c_int64_t) :: trace_wavprep
+
     if (iamin_CPLID .and. wav_prognostic) then
        call cime_comp_barriers(mpicom=mpicom_CPLID, timer='CPL:WAVPREP_BARRIER')
 
        call t_drvstartf ('CPL:WAVPREP',cplrun=.true.,barrier=mpicom_CPLID)
+       call driver_trace_phase_begin('CPL:WAVPREP', CPLID, trace_wavprep)
        if (drv_threading) call seq_comm_setnthreads(nthreads_CPLID)
 
        if (atm_c2_wav) call prep_wav_calc_a2x_wx(timer='CPL:wavprep_atm2wav')
@@ -4943,6 +5037,7 @@ contains
             info_debug=info_debug, timer_diag='CPL:wavprep_diagav')
 
        if (drv_threading) call seq_comm_setnthreads(nthreads_GLOID)
+       call driver_trace_end(trace_wavprep)
        call t_drvstopf  ('CPL:WAVPREP',cplrun=.true.)
     endif
 
@@ -4966,6 +5061,8 @@ contains
     !----------------------------------------------------------
     ! wav -> cpl
     !----------------------------------------------------------
+    integer(c_int64_t) :: trace_wavpost
+
     if (iamin_CPLALLWAVID) then
        call component_exch(wav, flow='c2x', infodata=infodata, infodata_string='wav2cpl_run', &
             mpicom_barrier=mpicom_CPLALLWAVID, run_barriers=run_barriers, &
@@ -4979,12 +5076,14 @@ contains
     if (iamin_CPLID) then
        call cime_comp_barriers(mpicom=mpicom_CPLID, timer='CPL:WAVPOST_BARRIER')
        call t_drvstartf  ('CPL:WAVPOST',cplrun=.true.,barrier=mpicom_CPLID)
+       call driver_trace_phase_begin('CPL:WAVPOST', CPLID, trace_wavpost)
        if (drv_threading) call seq_comm_setnthreads(nthreads_CPLID)
 
        call component_diag(infodata, wav, flow='c2x', comment= 'recv wav', &
             info_debug=info_debug, timer_diag='CPL:wavpost_diagav')
 
        if (drv_threading) call seq_comm_setnthreads(nthreads_GLOID)
+       call driver_trace_end(trace_wavpost)
        call t_drvstopf  ('CPL:WAVPOST',cplrun=.true.)
     endif
 
@@ -4994,19 +5093,26 @@ contains
 
   subroutine cime_run_update_fractions()
 
+    integer(c_int64_t) :: trace_fracset
+    integer(c_int64_t) :: trace_fracset_fracset
+
     if (iamin_CPLID) then
        call cime_comp_barriers(mpicom=mpicom_CPLID, timer='CPL:FRACSET_BARRIER')
        call t_drvstartf ('CPL:FRACSET',cplrun=.true.,barrier=mpicom_CPLID)
+       call driver_trace_phase_begin('CPL:FRACSET', CPLID, trace_fracset)
        if (drv_threading) call seq_comm_setnthreads(nthreads_CPLID)
        call t_drvstartf ('CPL:fracset_fracset',barrier=mpicom_CPLID)
+       call driver_trace_phase_begin('CPL:fracset_fracset', CPLID, trace_fracset_fracset)
 
        do efi = 1,num_inst_frc
           eii = mod((efi-1),num_inst_ice) + 1
           call seq_frac_set(infodata, ice(eii), ocn(1), fractions_ax(efi), fractions_ix(efi), fractions_ox(efi))
        enddo
+       call driver_trace_end(trace_fracset_fracset)
        call t_drvstopf  ('CPL:fracset_fracset')
 
        if (drv_threading) call seq_comm_setnthreads(nthreads_GLOID)
+       call driver_trace_end(trace_fracset)
        call t_drvstopf  ('CPL:FRACSET',cplrun=.true.)
     endif
 
@@ -5034,6 +5140,8 @@ contains
     logical :: lcplrun
     !-------------------------------------------------------------------------------
 
+    integer(c_int64_t) :: trace_budget1
+
     lcplrun  = .true.
     if (present(in_cplrun)) then
        lcplrun = .not. in_cplrun
@@ -5042,6 +5150,7 @@ contains
     if (iamin_CPLID) then
        call cime_comp_barriers(mpicom=mpicom_CPLID, timer='CPL:BUDGET1_BARRIER')
        call t_drvstartf ('CPL:BUDGET1',cplrun=lcplrun,budget=.true.,barrier=mpicom_CPLID)
+       call driver_trace_phase_begin('CPL:BUDGET1', CPLID, trace_budget1)
        if (lnd_present) then
           call seq_diag_lnd_moab(lnd(ens1), infodata, do_l2x=.true., do_x2l=.true.)
        endif
@@ -5059,6 +5168,7 @@ contains
              call seq_diagBGC_rof_moab(rof(ens1), infodata)
           endif
        endif
+       call driver_trace_end(trace_budget1)
        call t_drvstopf  ('CPL:BUDGET1',cplrun=lcplrun,budget=.true.)
     end if
   end subroutine cime_run_calc_budgets1
@@ -5078,6 +5188,10 @@ contains
     logical :: lcplrun
     !-------------------------------------------------------------------------------
 
+    integer(c_int64_t) :: trace_budget2
+    integer(c_int64_t) :: trace_budget3
+    integer(c_int64_t) :: trace_budgetf
+
     lcplrun  = .true.
     if (present(in_cplrun)) then
        lcplrun = .not. in_cplrun
@@ -5087,6 +5201,7 @@ contains
        call cime_comp_barriers(mpicom=mpicom_CPLID, timer='CPL:BUDGET2_BARRIER')
 
        call t_drvstartf ('CPL:BUDGET2',cplrun=lcplrun,budget=.true.,barrier=mpicom_CPLID)
+       call driver_trace_phase_begin('CPL:BUDGET2', CPLID, trace_budget2)
        if (atm_present) then
           call seq_diag_atm_moab(atm(ens1), infodata, do_a2x=.true., do_x2a=.true.)
        endif
@@ -5110,16 +5225,20 @@ contains
              call seq_diagBGC_ocn_moab(ocn(ens1), infodata, do_o2x=.true., do_x2o=.true.)
           endif
        endif
+       call driver_trace_end(trace_budget2)
        call t_drvstopf  ('CPL:BUDGET2',cplrun=lcplrun,budget=.true.)
 
        call t_drvstartf ('CPL:BUDGET3',cplrun=lcplrun,budget=.true.,barrier=mpicom_CPLID)
+       call driver_trace_phase_begin('CPL:BUDGET3', CPLID, trace_budget3)
        call seq_diag_accum_moab()
        if (do_bgc_budgets) then
           call seq_diagBGC_accum_moab()
        endif
+       call driver_trace_end(trace_budget3)
        call t_drvstopf  ('CPL:BUDGET3',cplrun=lcplrun,budget=.true.)
 
        call t_drvstartf ('CPL:BUDGETF',cplrun=lcplrun,budget=.true.,barrier=mpicom_CPLID)
+       call driver_trace_phase_begin('CPL:BUDGETF', CPLID, trace_budgetf)
        if (.not. dead_comps) then
           call seq_diag_print_moab(EClock_d,stop_alarm,do_bgc_budgets, budget_inst, &
                budget_daily, budget_month, budget_ann, budget_ltann, &
@@ -5130,6 +5249,7 @@ contains
           call seq_diagBGC_zero_moab(EClock=EClock_d)
        endif
 
+       call driver_trace_end(trace_budgetf)
        call t_drvstopf  ('CPL:BUDGETF',cplrun=lcplrun,budget=.true.)
     end if
   end subroutine cime_run_calc_budgets2
@@ -5149,6 +5269,8 @@ contains
     logical :: lcplrun
     !-------------------------------------------------------------------------------
 
+    integer(c_int64_t) :: trace_budget0
+
     lcplrun  = .true.
     if (present(in_cplrun)) then
        lcplrun = .not. in_cplrun
@@ -5157,8 +5279,10 @@ contains
     if (iamin_CPLID) then
        call cime_comp_barriers(mpicom=mpicom_CPLID, timer='CPL:BUDGET0_BARRIER')
        call t_drvstartf ('CPL:BUDGET0',cplrun=lcplrun,budget=.true.,barrier=mpicom_CPLID)
+       call driver_trace_phase_begin('CPL:BUDGET0', CPLID, trace_budget0)
        xao_ox => prep_aoflux_get_xao_ox() ! array over all instances
        call seq_diag_ocn_moab(ocn(ens1), infodata, do_o2x=.true., do_x2o=.true., do_xao=.true.)
+       call driver_trace_end(trace_budget0)
        call t_drvstopf ('CPL:BUDGET0',cplrun=lcplrun,budget=.true.)
     end if
   end subroutine cime_run_calc_budgets3
@@ -5177,10 +5301,12 @@ contains
     real(r8)              :: tbnds1_offset        ! Time offset for call to seq_hist_writeaux
     real(r8), pointer     :: p_l2gacc_lm(:,:)     ! averaged lnd->glc accumulator (moab)
 
+
     if (iamin_CPLID) then
 
        call cime_comp_barriers(mpicom=mpicom_CPLID, timer='CPL:HISTORY_BARRIER')
        call t_drvstartf ('CPL:HISTORY',cplrun=.true.,barrier=mpicom_CPLID)
+       call driver_trace_phase_begin('CPL:HISTORY', CPLID, trace_history)
        call t_startf('CPL:cime_run_write_history')
 
        if ( history_alarm) then
@@ -5407,9 +5533,12 @@ contains
        endif
 
        call t_stopf('CPL:cime_run_write_history')
+       call driver_trace_end(trace_history)
        call t_drvstopf  ('CPL:HISTORY',cplrun=.true.)
 
     end if
+
+    integer(c_int64_t) :: trace_history
 
 104 format( A, i10.8, i8)
   end subroutine cime_run_write_history
@@ -5426,13 +5555,17 @@ contains
     logical         , intent(in)    :: write_restart
     character(len=*), intent(inout) :: drv_resume_file ! Driver resets state from restart file
 
+    integer(c_int64_t) :: trace_restart
+
 103 format( 5A )
 104 format( A, i10.8, i8)
+
 
     if (iamin_CPLID) then
        if ( (restart_alarm .or. drv_pause)) then
           call cime_comp_barriers(mpicom=mpicom_CPLID, timer='CPL:RESTART_BARRIER')
           call t_drvstartf ('CPL:RESTART',cplrun=.true.,barrier=mpicom_CPLID)
+          call driver_trace_phase_begin('CPL:RESTART', CPLID, trace_restart)
           call t_startf('CPL:cime_run_write_restart')
 
           if (drv_threading) call seq_comm_setnthreads(nthreads_CPLID)
@@ -5458,6 +5591,7 @@ contains
           if (drv_threading) call seq_comm_setnthreads(nthreads_GLOID)
 
           call t_stopf('CPL:cime_run_write_restart')
+          call driver_trace_end(trace_restart)
           call t_drvstopf  ('CPL:RESTART',cplrun=.true.)
        else
           drv_resume_file = ' '
