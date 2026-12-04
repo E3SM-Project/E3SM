@@ -10,7 +10,6 @@
 #include <field_types.hpp>
 
 #include <coupler.hpp>
-#include <cstdint>
 #include <field_registry.hpp>
 #include <inference_backend.hpp>
 #include <moab_adapter.hpp>
@@ -23,7 +22,6 @@
 #include <optional>
 #include <span>
 #include <string>
-#include <variant>
 #include <vector>
 
 namespace e3sm::emulator {
@@ -60,6 +58,10 @@ public:
   void initialize();
   void run(const ProcessRunOpts opts);
   void finalize();
+
+  // Write out/read in the model's exact state to/from the given path.
+  void write_restart(const std::string& path);
+  void read_restart(const std::string& path);
 
   // Accessors
   std::string_view name() const { return name_; }

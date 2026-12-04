@@ -37,8 +37,6 @@
 
 #include <map>
 
-#include <optional>
-
 namespace e3sm::emulator {
 
 using namespace coupler;
@@ -78,8 +76,11 @@ public:
   /// Call once per base step.
   /// A process with a coupling_interval of N imports, runs, and exports on
   /// every Nth call.
+  /// @param the name of the process to call
+  /// @param ymd the model date (YYYYMMDD) at the start of the base step (0: no clock)
+  /// @param tod the time of day [s] at the start of the base step (0: no clock)
   /// @return whether the process ran
-  bool run_process(std::string_view name);
+  bool run_process(std::string_view name, int ymd = 0, int tod = 0);
   void add_process(ProcessDescriptor desc);
   void import_to_external();
   void export_from_external();

@@ -44,3 +44,32 @@ class Model:
                 marker.write("finalized")
         if self.fail_finalize:
             raise RuntimeError("deliberate failure in finalize")
+
+def create_clocked(config):
+    return Clocked()
+
+
+class Clocked:
+    """Writes the time it was last given: [ymd, tod, number of set_time calls]."""
+
+    def __init__(self):
+        self.time = (0, 0)
+        self.calls = 0
+
+    def set_time(self, ymd, tod):
+        if not (isinstance(ymd, int) and isinstance(tod, int)):
+            raise AssertionError("set_time takes two ints")
+        self.time = (ymd, tod)
+        self.calls += 1
+
+    def infer(self, inputs, outputs):
+        outputs["time"][:] = [self.time[0], self.time[1], self.calls]
+
+    def write_restart(self, path):
+        with open(path, "w") as f:
+            f.write(f"{self.time[0]} {self.time[1]} {self.calls}")
+
+    def read_restart(self, path):
+        with open(path) as f:
+            ymd, tod, calls = (int(x) for x in f.read().split())
+        self.time, self.calls = (ymd, tod), calls

@@ -50,13 +50,20 @@ class PythonBackend : public InferenceBackend {
 public:
   /// @throws InferenceError if the module or its factory fails
   explicit PythonBackend(const InferenceConfig &config);
-  /// Calls finalize() if it hasn't been called. A failure is logged to stderr.
   ~PythonBackend() override;
 
   using InferenceBackend::infer;
 
+  void set_time(int ymd, int tod) override;
+
   /// @copydoc InferenceBackend::infer
   bool infer(const TensorMap &inputs, TensorMap &outputs) override;
+
+  /// @copydoc InferenceBackend::write_restart
+  void write_restart(const std::string &path) override;
+
+  /// @copydoc InferenceBackend::read_restart
+  void read_restart(const std::string &path) override;
 
   /// @copydoc InferenceBackend::finalize
   void finalize() override;

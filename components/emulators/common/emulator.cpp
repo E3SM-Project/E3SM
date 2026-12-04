@@ -322,6 +322,9 @@ void Emulator::run(const ProcessRunOpts opts) {
     }
   }
   try {
+    if (opts.model_time.ymd > 0) {
+      backend_->set_time(opts.model_time.ymd, opts.model_time.tod);
+    }
     if (!backend_->infer(inputs, outputs)) {
       throw std::runtime_error("the backend reported a failure");
     }
@@ -332,6 +335,24 @@ void Emulator::run(const ProcessRunOpts opts) {
   }
 
   step_count_++;
+}
+
+void Emulator::write_restart(const std::string& path) {
+  try {
+    backend_->write_restart(path);
+  } catch (const std::exception& e) {
+    throw std::runtime_error("Emulator '" + name_ + "': writing restart " +
+                             path + " failed: " + e.what());
+  }
+}
+
+void Emulator::read_restart(const std::string& path) {
+  try {
+    backend_->read_restart(path);
+  } catch (const std::exception& e) {
+    throw std::runtime_error("Emulator '" + name_ + "': reading restart " +
+                             path + " failed: " + e.what());
+  }
 }
 
 void Emulator::finalize() {

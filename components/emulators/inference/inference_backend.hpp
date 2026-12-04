@@ -45,6 +45,19 @@ public:
   const InferenceConfig& config() const { return config_; }
 
   /**
+   * @brief Tell the model the time at the start of the next inference.
+   *
+   * Called before infer() when the host has a clock. The default does
+   * nothing: most models are time-independent.
+   * @param ymd date as yyyymmdd
+   * @param tod seconds since 00Z
+   */
+  virtual void set_time(int ymd, int tod) {
+    (void)ymd;
+    (void)tod;
+  }
+
+  /**
    * @brief Run inference.
    * @param inputs  Input tensors (usually const views of model memory)
    * @param outputs Output tensors, written in place
@@ -65,6 +78,20 @@ public:
    * @return true if inference succeeded
    */
   bool infer(ConstFieldView inputs, FieldView outputs, int batch_size = 1);
+
+  /**
+   * @brief Save everything the model needs to continue exactly as if it had
+   *        not stopped (state, counters, random number generators).
+   *
+   * The default does nothing: a backend whose model has no state between
+   * calls (LibTorch modules, the stub) restarts from nothing.
+   * @param path file to write; the backend chooses the format
+   */
+  virtual void write_restart(const std::string &path) { (void)path; }
+
+  /// @brief Restore the state of the emulator previously written by
+  ///        write_restart.
+  virtual void read_restart(const std::string &path) { (void)path; }
 
   /**
    * @brief Release resources and finalize the backend.

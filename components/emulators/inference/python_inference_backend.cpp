@@ -219,6 +219,13 @@ PythonBackend::PythonBackend(const InferenceConfig& config)
                          "The Python backend needs the python_module option.");
 
   if (Py_IsInitialized() == 0) {
+    // A relocatable interpreter (uv, conda) cannot find its standard library
+    // when embedded unless told where it lives. The option saves every host
+    // job from having to export PYTHONHOME.
+    const std::string home = config.get("python_home");
+    if (!home.empty()) {
+      setenv("PYTHONHOME", home.c_str(), 1);
+    }
     // 0: leave signal handling to the host model
     Py_InitializeEx(0);
   }
@@ -253,6 +260,17 @@ PythonBackend::~PythonBackend() {
   }
 }
 
+void PythonBackend::set_time(int ymd, int tod) {
+  EMULATOR_INFER_REQUIRE(impl_, "The Python backend was finalized.");
+  GilGuard gil;
+  if (PyObject_HasAttrString(impl_->model.get(), "set_time") == 0) {
+    return;
+  }
+  FpeGuard no_fpe;
+  checked(PyObject_CallMethod(impl_->model.get(), "set_time", "ii", ymd, tod),
+          "calling set_time(ymd, tod)");
+}
+
 bool PythonBackend::infer(const TensorMap& inputs, TensorMap& outputs) {
   EMULATOR_INFER_REQUIRE(impl_, "The Python backend was finalized.");
 
@@ -274,6 +292,31 @@ bool PythonBackend::infer(const TensorMap& inputs, TensorMap& outputs) {
                               out.get()),
           "calling infer(inputs, outputs)");
   return true;
+}
+
+namespace {
+
+void call_restart_method(PyObject *model, const char *method,
+                         const std::string &path) {
+  GilGuard gil;
+  EMULATOR_INFER_REQUIRE(PyObject_HasAttrString(model, method) != 0,
+                         std::string("The Python model has no ") + method +
+                             "(path), so it cannot be restarted.");
+  FpeGuard no_fpe;
+  checked(PyObject_CallMethod(model, method, "s", path.c_str()),
+          std::string("calling ") + method + "('" + path + "')");
+}
+
+} // anonymous namespace
+
+void PythonBackend::write_restart(const std::string &path) {
+  EMULATOR_INFER_REQUIRE(impl_, "The Python backend was finalized.");
+  call_restart_method(impl_->model.get(), "write_restart", path);
+}
+
+void PythonBackend::read_restart(const std::string &path) {
+  EMULATOR_INFER_REQUIRE(impl_, "The Python backend was finalized.");
+  call_restart_method(impl_->model.get(), "read_restart", path);
 }
 
 void PythonBackend::finalize() {
