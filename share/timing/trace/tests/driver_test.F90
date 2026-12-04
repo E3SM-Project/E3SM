@@ -1,5 +1,5 @@
 program driver_test
-  use, intrinsic :: iso_c_binding, only: c_int64_t
+  use, intrinsic :: iso_c_binding, only: c_int, c_int64_t
   use mpi
   use perf_mod, only: t_initf, t_finalizef
   use driver_trace_mod
@@ -10,6 +10,14 @@ program driver_test
   integer(c_int64_t) :: token, phase_token, nested_token
   character(len=2048) :: filename
   character(len=16) :: argument, mode
+  interface
+    function check_driver_worker_context(component, parent) bind(C) result(status)
+      import c_int, c_int64_t
+      integer(c_int), value :: component
+      integer(c_int64_t), value :: parent
+      integer(c_int) :: status
+    end function
+  end interface
 
   call MPI_Init(ierr)
   call MPI_Comm_rank(MPI_COMM_WORLD, rank, ierr)
@@ -65,6 +73,9 @@ program driver_test
     ! Mimic participating-rank guards: atmosphere and ocean use disjoint ranks.
     if (rank == 0) then
       call driver_trace_begin(atm1, driver_trace_run, token, callback_phase=0)
+      if (trim(mode) == 'context' .and. driver_trace_enabled()) then
+        if (check_driver_worker_context(atm1%component, token) /= 0) stop 1
+      endif
       call driver_trace_end(token)
       call driver_trace_begin(atm1, driver_trace_run, token, callback_phase=1)
       call driver_trace_end(token)

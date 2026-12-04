@@ -20,7 +20,8 @@ function(e3sm_configure_component_trace target gptl_library)
   unset(E3SM_COMPONENT_TRACE_LINKS CACHE)
   check_c_source_compiles("#include <trace.h>
 int main(void) {
-  trace_config c; trace_process p = {0}; trace_statistics s; int id; int64_t token;
+  trace_config c; trace_process p = {0}; trace_statistics s; trace_context context;
+  int id; int64_t token;
   trace_config_default(&c);
   trace_initialize(&c, &p);
   trace_register_name(\"test\", 4, &id);
@@ -28,6 +29,10 @@ int main(void) {
   trace_register_communicator(1, 0, 1, 1);
   trace_span_begin(id, id, 1, 1, TRACE_PHASE_RUN, 1, &token);
   trace_span_end(token);
+  trace_callback_begin(id, id, 1, 1, TRACE_PHASE_RUN, 1, &token);
+  trace_context_snapshot(&context);
+  trace_span_begin_context(id, &context, &token);
+  trace_set_phase(TRACE_PHASE_FINAL);
   trace_set_step(1, 20000101, 0);
   trace_finalize();
   return trace_get_statistics(&s);
@@ -41,12 +46,21 @@ int main(void) {
     endif()
     check_fortran_source_compiles("program trace_probe
   use trace_mod, only: trace_config, trace_register_component, trace_register_communicator
+  use trace_mod, only: trace_context, trace_context_snapshot, trace_callback_begin, trace_span_begin_context
+  use trace_mod, only: trace_set_phase
+  use, intrinsic :: iso_c_binding, only: c_int64_t
   use trace_config_mod, only: trace_get_config
   type(trace_config) :: config
+  type(trace_context) :: context
+  integer(c_int64_t) :: token
   integer :: status
   call trace_get_config(config)
   status = trace_register_component(1, 1, 1, 1)
   status = trace_register_communicator(1, 0, 1, 1)
+  status = trace_callback_begin(1, 1, 1, 1, 2, 1, token)
+  status = trace_context_snapshot(context)
+  status = trace_span_begin_context(1, token, context)
+  status = trace_set_phase(3)
 end program" E3SM_COMPONENT_TRACE_FORTRAN_LINKS SRC_EXT F90)
   endif()
   cmake_pop_check_state()

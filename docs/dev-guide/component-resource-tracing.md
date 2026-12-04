@@ -9,8 +9,9 @@ intervals. Existing GPTL summaries will continue to report aggregate timing.
 The bounded collector, JSONL writer, C interface, Fortran bindings, namelist
 controls, and driver callback instrumentation are implemented. Both drivers also
 record coupler run phases, component exchange work, implementation identities,
-and local communicator membership. Worker-thread context, GPTL observer hooks,
-exporters, and CPU/GPU activity backends remain under development.
+and local communicator membership. Callback context publication and worker
+snapshot/propagation APIs are implemented. GPTL observer hooks, exporters, and
+CPU/GPU activity backends remain under development.
 
 The initial implementation targets coupled MCT and MOAB runs using
 repository-built GPTL. Standalone tracing and support for unmodified preinstalled
@@ -20,8 +21,8 @@ backends in a later stage. The build facts below describe the current source
 tree. A two-rank MOAB F2010-SCREAMv1 case built and ran successfully with Intel
 oneAPI 2025.2. Its initial callback capture contained five coupling steps and
 19 paired spans per rank, with no reported collector loss. The additional
-coupler phases and metadata require a new coupled run; MCT coupled validation
-remains pending.
+coupler phases, metadata, and callback context require a new coupled run; MCT
+coupled validation remains pending.
 
 ## Portable output
 
@@ -158,7 +159,8 @@ API rather than a cast.
 
 The installed `trace.h` and `trace_mod` module define the implemented interfaces.
 Thread registration is automatic on the first span or captured step event.
-The snapshot/activity and GPTL observer interfaces below are future work.
+Snapshot and context-aware span interfaces are implemented. Activity submission
+and GPTL observer interfaces below are future work.
 
 | Operation | Responsibility |
 | --- | --- |
@@ -170,7 +172,10 @@ The snapshot/activity and GPTL observer interfaces below are future work.
 | Automatic thread registration | Assign a collector-local thread ID and record available OS thread identity; OpenMP/placement metadata follows later |
 | `trace_set_step` | Update invocation-relative coupling step, model date/time, and window state |
 | `trace_span_begin` / `trace_span_end` | Record callback or phase intervals using a stable span token and parent context |
+| `trace_callback_begin` | Begin a component callback span and publish its context for worker inheritance |
 | `trace_context_snapshot` | Preserve immutable launch context for later asynchronous activity attribution |
+| `trace_span_begin_context` | Begin a host span from local/rank inheritance or a supplied launch snapshot |
+| `trace_set_phase` | Set the lifecycle phase for unknown context outside local nesting |
 | `trace_submit_activity` | Accept backend-timestamped CPU/GPU records, clock-domain identity, and correlation context |
 | GPTL observer registration | Attach one collector observer without changing GPTL summary accounting |
 
@@ -305,8 +310,9 @@ Both coupled drivers now generate `trace_inparm`, and repository-built
 the collector and wrap component initialization, run, and finalization callbacks.
 The shared wrapper has synthetic test coverage and the initial MOAB callback
 capture has coupled validation. Coupler phases and implementation/membership
-metadata are implemented checkpoint 2b subtasks; their coupled validation and
-worker-thread context remain pending. Viewer export follows in a later checkpoint.
+metadata and worker context are implemented checkpoint 2b subtasks. Their coupled
+validation and broader layout/instance testing remain pending. GPTL hooks and
+viewer export follow in later checkpoints.
 `trace_config_default` provides these values:
 
 | Field | Default |
@@ -414,9 +420,89 @@ driver's fatal error path.
 
 These are elapsed host callback spans. They can include CPU work, internal waits,
 and GPU launches. They do not measure scheduled CPU time or asynchronous GPU
-execution, and they do not assign worker-thread events to a component yet.
+execution. The context APIs below support worker spans submitted to the collector;
+existing GPTL worker timers will start using them when observer hooks are added.
 Implementation identities come from case metadata, as described below; the slot
 name alone does not establish the implementation.
+
+### Worker context and explicit propagation
+
+Both drivers now start component callbacks with `trace_callback_begin` through
+the common wrapper. A callback publishes its component/instance, communicator,
+phase, invocation, and exported parent identity for workers on the same rank.
+Its span ends on the originating thread using the existing `trace_span_end`.
+Coupler phase spans use the ordinary span API and do not claim component callback
+ownership for unrelated workers.
+
+`trace_context_snapshot` first uses the calling thread's own span nesting.
+Without local nesting, it inherits exactly one active callback on the rank.
+Zero active callbacks yield unknown ownership; two or more yield ambiguous,
+unknown ownership. This includes nested callbacks: the originating thread has
+its own precise nesting, while another worker cannot choose between the active
+callbacks. Once only one remains, automatic worker inheritance resumes.
+
+Published contexts are copied under a collector mutex; workers never inspect
+another thread's mutable timer stack. Storage is bounded by the existing thread
+and nesting limits, with per-thread published context included in
+`metadata_bytes`. No new workers, model barriers, MPI calls, or GPU fences are
+created. Disabled capture skips publication and returns empty snapshots.
+
+For synchronous host detail, `trace_span_begin_context` can inherit automatically.
+For queued work that runs after its originating callback, take a snapshot at
+submission and copy it into the job's owned storage. Supply that snapshot when
+the job starts. It preserves the original component, parent, invocation, and
+model-step attribution even if another component is running by then. Nested
+context-aware timers within the job retain that original step as well:
+
+```c
+trace_context launch;
+trace_context_snapshot(&launch);
+/* Copy launch into the submitted job; do not retain a pointer to this local. */
+/* In the worker, using the job's copied context: */
+int64_t token;
+trace_span_begin_context(region_id, &job.launch, &token);
+/* Perform the worker's host work. */
+trace_span_end(token);
+```
+
+The C API accepts a null context pointer for automatic inheritance. The Fortran
+wrapper uses `trace_span_begin_context(region_id, token, context)` for explicit
+propagation, or omits the optional context argument to inherit automatically.
+Callers must check returned status codes. Each worker ends its own span token
+on the same thread; the parent callback token is a logical attribution link and
+must not be ended by a worker. An explicitly propagated child's time interval
+can extend beyond, or start after, its parent callback interval.
+
+Snapshots are process-local values and remain usable through callback completion
+within the same collector invocation. They carry a generation identity and are
+rejected after collector reinitialization, with a visible context error. All
+producers must finish before collector finalization. Snapshot propagation is
+not GPU activity capture; device backends will need their own activity delivery
+and clock handling later.
+
+Context-aware spans use these additional flag values:
+
+| Value | Meaning |
+| --- | --- |
+| 16 | Component ownership unknown |
+| 32 | Multiple active callbacks caused ambiguity; also sets 16 |
+| 64 | Context inherited from a rank-level callback |
+| 128 | Explicit snapshot supplied to the span API |
+
+Unknown ownership uses component/instance/communicator zero, with flag 16, and
+matches the `unknown` component filter rather than `cpl`. Use `*` to retain both.
+Ambiguity is an attribution limitation, not automatically event loss; readers
+must examine flags even when `complete` is true. A filtered or unavailable parent
+retains flags 4 or 8 and the nearest exported ancestor where available. Snapshots
+remain immutable and do not invent or retrospectively repair missing parent IDs.
+
+The worker-context tests pass with pthreads using Intel Classic and GNU. They
+exercise automatic inheritance, local nesting, simultaneous/nested callbacks,
+recovery from ambiguity, explicit propagation after callback completion while
+another component is active, filtering, window admission, overflow, stale
+snapshots, and disabled capture. The Fortran bindings and driver wrapper also
+pass context tests. All seven Intel shared-GPTL CTest suites and four GNU isolated
+suites pass; coupled build/run validation of the current driver remains pending.
 
 ### Implementation identity and membership
 

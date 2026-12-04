@@ -32,6 +32,8 @@ typedef struct {
   int recorded;
   int selected;
   int overlapped;
+  int callback;
+  int uses_context;
 } trace_frame;
 
 typedef struct {
@@ -44,6 +46,9 @@ typedef struct {
   int depth;
   trace_frame stack[TRACE_CONTEXT_DEPTH];
   trace_statistics statistics;
+  /* Accessed only under context_lock; never inspect another thread's stack. */
+  int callback_depth;
+  trace_context callback_context;
 } trace_thread;
 
 typedef struct {
@@ -72,6 +77,8 @@ typedef struct {
   int communicator_count;
   trace_thread *threads;
   int thread_count;
+  int active_callbacks;
+  trace_context current_callback;
   trace_record *records;
   size_t record_count;
   int64_t origin;
@@ -82,6 +89,7 @@ typedef struct {
   uint64_t generation;
   atomic_llong next_span;
   atomic_llong step;
+  atomic_int phase;
   atomic_int model_date;
   atomic_int model_seconds;
   atomic_llong thread_limit_hits;

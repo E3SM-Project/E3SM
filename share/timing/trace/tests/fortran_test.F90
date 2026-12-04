@@ -5,9 +5,10 @@ program fortran_test
   type(trace_config) :: config
   type(trace_process) :: process
   type(trace_statistics) :: statistics
+  type(trace_context) :: context
   character(len=1024) :: output_dir
   integer(c_int) :: status, region, component
-  integer(c_int64_t) :: span
+  integer(c_int64_t) :: span, child
 
   call get_command_argument(1, output_dir)
   call trace_config_default(config)
@@ -28,12 +29,22 @@ program fortran_test
   if (status /= trace_success) stop 5
   status = trace_register_name('lnd', component)
   if (status /= trace_success) stop 6
-  status = trace_span_begin(region, component, 1_c_int, 4_c_int, trace_phase_run, 0_c_int, span)
+  status = trace_callback_begin(region, component, 1_c_int, 4_c_int, trace_phase_run, 0_c_int, span)
   if (status /= trace_success) stop 7
+  status = trace_context_snapshot(context)
+  if (status /= trace_success .or. context%parent_id /= span .or. context%component_id /= component) stop 11
+  status = trace_span_begin_context(region, child, context)
+  if (status /= trace_success) stop 12
+  status = trace_span_end(child)
+  if (status /= trace_success) stop 13
+  status = trace_span_begin_context(region, child)
+  if (status /= trace_success) stop 14
+  status = trace_span_end(child)
+  if (status /= trace_success) stop 15
   status = trace_span_end(span)
   if (status /= trace_success) stop 8
   status = trace_finalize()
   if (status /= trace_success) stop 9
   status = trace_get_statistics(statistics)
-  if (status /= trace_success .or. statistics%records /= 3 .or. statistics%dropped_records /= 0) stop 10
+  if (status /= trace_success .or. statistics%records /= 7 .or. statistics%dropped_records /= 0) stop 10
 end program
