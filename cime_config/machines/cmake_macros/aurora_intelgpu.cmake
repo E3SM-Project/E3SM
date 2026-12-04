@@ -4,7 +4,6 @@ if (compile_threaded)
   string(APPEND CMAKE_EXE_LINKER_FLAGS " -fiopenmp -fopenmp-targets=spir64")
 endif()
 
-set(Kokkos_ENABLE_SERIAL On)
 set(Kokkos_ARCH_INTEL_PVC On)
 set(Kokkos_ENABLE_SYCL On)
 set(KOKKOS_BUILD_CMAKE_POSITION_INDEPENDENT_CODE ON)

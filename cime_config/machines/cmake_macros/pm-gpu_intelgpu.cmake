@@ -8,7 +8,6 @@ string(APPEND CPPDEFS " -DTHRUST_IGNORE_CUB_VERSION_CHECK")
 set(Kokkos_ARCH_AMPERE80 On)
 set(Kokkos_ENABLE_CUDA On)
 set(Kokkos_ENABLE_CUDA_LAMBDA On)
-set(Kokkos_ENABLE_SERIAL ON)
 set(Kokkos_ENABLE_OPENMP Off)
 set(Kokkos_ENABLE_IMPL_CUDA_MALLOC_ASYNC Off)
 # Workaround for Intel oneAPI 2025.3+ (clang/21) + NVCC 12.9 incompatibility:
