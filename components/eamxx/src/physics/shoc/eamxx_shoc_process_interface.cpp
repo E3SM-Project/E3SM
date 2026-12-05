@@ -291,6 +291,9 @@ void SHOCMacrophysics::initialize_impl (const RunType run_type)
   runtime_options.shoc_1p5tke   = m_params.get<bool>("shoc_1p5tke");
   runtime_options.do_3d_turb    = m_params.get<bool>("do_3d_turbulence_shoc", false);
   runtime_options.alt_eddy_form = m_params.get<bool>("alt_eddy_form", false);
+  runtime_options.alt_eddy_ri_crit = m_params.get<double>("alt_eddy_ri_crit", 0.25);
+  runtime_options.alt_eddy_ri_exponent = m_params.get<double>("alt_eddy_ri_exponent", 1.0);
+  runtime_options.alt_eddy_ri_pblh_max = m_params.get<double>("alt_eddy_ri_pblh_max", 300.0);
   runtime_options.extra_diags   = m_params.get<bool>("extra_shoc_diags");
   // Initialize all of the structures that are passed to shoc_main in run_impl.
   // Note: Some variables in the structures are not stored in the field manager.  For these

@@ -297,17 +297,18 @@ struct AdvSgsTkeData : public PhysicsTestData {
 struct EddyDiffusivitiesData : public PhysicsTestData {
   // Inputs
   Int shcol, nlev;
-  bool alt_eddy_form;
-  Real *pblh, *zt_grid, *tabs, *shoc_mix, *sterm_zt, *isotropy, *stab_cor, *tke;
+  bool alt_eddy_form, do_3d_turb;
+  Real *pblh, *zt_grid, *tabs, *shoc_mix, *sterm_zt, *isotropy, *stab_cor, *brunt, *shear_strain3d, *tke;
 
   // Outputs
   Real *tkh, *tk;
 
-  EddyDiffusivitiesData(Int shcol_, Int nlev_, bool alt_eddy_form_ = false) :
-    PhysicsTestData({{ shcol_ }, { shcol_, nlev_ }}, {{ &pblh }, { &zt_grid, &tabs, &shoc_mix, &sterm_zt, &isotropy, &stab_cor, &tke, &tkh, &tk }}),
-    shcol(shcol_), nlev(nlev_), alt_eddy_form(alt_eddy_form_) {}
+  EddyDiffusivitiesData(Int shcol_, Int nlev_, bool alt_eddy_form_ = false,
+                        bool do_3d_turb_ = true) :
+    PhysicsTestData({{ shcol_ }, { shcol_, nlev_ }}, {{ &pblh }, { &zt_grid, &tabs, &shoc_mix, &sterm_zt, &isotropy, &stab_cor, &brunt, &shear_strain3d, &tke, &tkh, &tk }}),
+    shcol(shcol_), nlev(nlev_), alt_eddy_form(alt_eddy_form_), do_3d_turb(do_3d_turb_) {}
 
-  PTD_STD_DEF(EddyDiffusivitiesData, 3, shcol, nlev, alt_eddy_form);
+  PTD_STD_DEF(EddyDiffusivitiesData, 4, shcol, nlev, alt_eddy_form, do_3d_turb);
 };
 
 struct ShocLengthData : public ShocTestGridDataBase {
@@ -1140,8 +1141,8 @@ void pblintd_check_pblh_host(Int shcol, Int nlev, Int nlevi, Int npbl, Real* z, 
 
 void pblintd_host(Int shcol, Int nlev, Int nlevi, Int npbl, Real* z, Real* zi, Real* thl, Real* ql, Real* q, Real* u, Real* v, Real* ustar, Real* obklen, Real* kbfs, Real* cldn, Real* pblh);
 void shoc_grid_host(Int shcol, Int nlev, Int nlevi, Real* zt_grid, Real* zi_grid, Real* pdel, Real* dz_zt, Real* dz_zi, Real* rho_zt);
-void eddy_diffusivities_host(Int nlev, Int shcol, bool alt_eddy_form, Real* pblh, Real* zt_grid, Real* tabs, Real* shoc_mix, Real* sterm_zt, Real* isotropy,
-                          Real* stab_cor, Real* tke, Real* tkh, Real* tk);
+void eddy_diffusivities_host(Int nlev, Int shcol, bool alt_eddy_form, bool do_3d_turb, Real* pblh, Real* zt_grid, Real* tabs, Real* shoc_mix, Real* sterm_zt, Real* isotropy,
+                          Real* stab_cor, Real* brunt, Real* shear_strain3d, Real* tke, Real* tkh, Real* tk);
 void shoc_tke_host(Int shcol, Int nlev, Int nlevi, Real dtime, bool shoc_1p5tke, bool alt_eddy_form, Real* wthv_sec, Real* shoc_mix, Real* dz_zi, Real* dz_zt, Real* pres,
                 Real* u_wind, Real* v_wind, Real* brunt, Real* obklen, Real* zt_grid, Real* zi_grid, Real* pblh, Real* tke,
                 Real* tk, Real* tkh, Real* isotropy);

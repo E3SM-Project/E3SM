@@ -96,7 +96,7 @@ void adv_sgs_tke(AdvSgsTkeData& d)
 
 void eddy_diffusivities(EddyDiffusivitiesData& d)
 {
-  eddy_diffusivities_host(d.nlev, d.shcol, d.alt_eddy_form, d.pblh, d.zt_grid, d.tabs, d.shoc_mix, d.sterm_zt, d.isotropy, d.stab_cor, d.tke, d.tkh, d.tk);
+  eddy_diffusivities_host(d.nlev, d.shcol, d.alt_eddy_form, d.do_3d_turb, d.pblh, d.zt_grid, d.tabs, d.shoc_mix, d.sterm_zt, d.isotropy, d.stab_cor, d.brunt, d.shear_strain3d, d.tke, d.tkh, d.tk);
 }
 
 void shoc_length(ShocLengthData& d)
@@ -2851,8 +2851,8 @@ void shoc_grid_host(Int shcol, Int nlev, Int nlevi, Real* zt_grid, Real* zi_grid
   ekat::device_to_host({dz_zt, dz_zi, rho_zt}, std::vector<int>{shcol, shcol, shcol}, std::vector<int>{nlev, nlevi, nlev}, inout_views);
 }
 
-void eddy_diffusivities_host(Int nlev, Int shcol, bool alt_eddy_form, Real* pblh, Real* zt_grid, Real* tabs, Real* shoc_mix, Real* sterm_zt,
-                          Real* isotropy, Real* stab_cor, Real* tke, Real* tkh, Real* tk)
+void eddy_diffusivities_host(Int nlev, Int shcol, bool alt_eddy_form, bool do_3d_turb, Real* pblh, Real* zt_grid, Real* tabs, Real* shoc_mix, Real* sterm_zt,
+                          Real* isotropy, Real* stab_cor, Real* brunt, Real* shear_strain3d, Real* tke, Real* tkh, Real* tk)
 {
   using SHF = Functions<Real, DefaultDevice>;
 
@@ -2866,13 +2866,14 @@ void eddy_diffusivities_host(Int nlev, Int shcol, bool alt_eddy_form, Real* pblh
   using MemberType = typename SHF::MemberType;
 
   static constexpr Int num_1d_arrays = 1;
-  static constexpr Int num_2d_arrays = 9;
+  static constexpr Int num_2d_arrays = 11;
 
   std::vector<view_1d> temp_1d_d(num_1d_arrays);
   std::vector<view_2d> temp_2d_d(num_2d_arrays);
 
-  std::vector<const Real*> ptr_array = {zt_grid,  tabs, shoc_mix, sterm_zt,
-                                        isotropy, stab_cor, tke,  tkh,      tk};
+  std::vector<const Real*> ptr_array = {zt_grid, tabs, shoc_mix, sterm_zt,
+                                        isotropy, stab_cor, brunt, shear_strain3d,
+                                        tke, tkh, tk};
 
   // Sync to device
   ekat::host_to_device({pblh}, shcol, temp_1d_d);
@@ -2887,9 +2888,11 @@ void eddy_diffusivities_host(Int nlev, Int shcol, bool alt_eddy_form, Real* pblh
     sterm_zt_d(temp_2d_d[3]),
     isotropy_d(temp_2d_d[4]),
     stab_cor_d(temp_2d_d[5]),
-    tke_d(temp_2d_d[6]),
-    tkh_d(temp_2d_d[7]),
-    tk_d(temp_2d_d[8]);
+    brunt_d(temp_2d_d[6]),
+    shear_strain3d_d(temp_2d_d[7]),
+    tke_d(temp_2d_d[8]),
+    tkh_d(temp_2d_d[9]),
+    tk_d(temp_2d_d[10]);
 
   const Int nk_pack = ekat::npack<Pack>(nlev);
   const auto policy = TPF::get_default_team_policy(shcol, nk_pack);
@@ -2904,6 +2907,8 @@ void eddy_diffusivities_host(Int nlev, Int shcol, bool alt_eddy_form, Real* pblh
     const auto sterm_zt_s = ekat::subview(sterm_zt_d, i);
     const auto isotropy_s = ekat::subview(isotropy_d, i);
     const auto stab_cor_s = ekat::subview(stab_cor_d, i);
+    const auto brunt_s = ekat::subview(brunt_d, i);
+    const auto shear_strain3d_s = ekat::subview(shear_strain3d_d, i);
     const auto tke_s = ekat::subview(tke_d, i);
     const auto tkh_s = ekat::subview(tkh_d, i);
     const auto tk_s = ekat::subview(tk_d, i);
@@ -2912,7 +2917,10 @@ void eddy_diffusivities_host(Int nlev, Int shcol, bool alt_eddy_form, Real* pblh
     const Real Ckh = 0.1;
     const Real Ckm = 0.1;
 
-    SHF::eddy_diffusivities(team, nlev, Ckh, Ckm, alt_eddy_form, pblh_s, zt_grid_s, tabs_s, shoc_mix_s, sterm_zt_s, isotropy_s, stab_cor_s, tke_s, tkh_s, tk_s);
+    SHF::eddy_diffusivities(team, nlev, Ckh, Ckm, 0.1, alt_eddy_form, do_3d_turb, 0.25, 1.0, true,
+                            pblh_s, zt_grid_s, tabs_s, shoc_mix_s, sterm_zt_s,
+                            isotropy_s, stab_cor_s, brunt_s, shear_strain3d_s,
+                            tke_s, tkh_s, tk_s);
   });
 
   // Sync back to host
@@ -3196,7 +3204,7 @@ void shoc_tke_host(Int shcol, Int nlev, Int nlevi, Real dtime, bool shoc_1p5tke,
     const bool do_3d_turb    = false;
     
     SHF::shoc_tke(team,nlev,nlevi,dtime,lambda_low,lambda_high,lambda_slope,lambda_thresh,
-                  Ckh, Ckm, Ck_sh, shoc_1p5tke, do_3d_turb, alt_eddy_form,
+                  Ckh, Ckm, Ck_sh, shoc_1p5tke, do_3d_turb, alt_eddy_form, 0.25, 1.0, true,
 		  wthv_sec_s,shear_strain3d_components_s,shear_strain3d_s,shoc_mix_s,dz_zi_s,dz_zt_s,pres_s,
                   tabs_s,u_wind_s,v_wind_s,w_field_s,brunt_s,zt_grid_s,zi_grid_s,pblh_s,
                   workspace,

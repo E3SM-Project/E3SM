@@ -20,7 +20,12 @@ void Functions<S,D>::eddy_diffusivities(
   const Int&                   nlev,
   const Scalar&                 Ckh,
   const Scalar&                 Ckm,
+  const Scalar&                 Ck_sh,
   const bool&                  alt_eddy_form,
+  const bool&                  do_3d_turb,
+  const Scalar&                alt_eddy_ri_crit,
+  const Scalar&                alt_eddy_ri_exponent,
+  const bool&                  apply_alt_eddy_ri_damping,
   const Scalar&                pblh,
   const uview_1d<const Pack>& zt_grid,
   const uview_1d<const Pack>& tabs,
@@ -28,6 +33,8 @@ void Functions<S,D>::eddy_diffusivities(
   const uview_1d<const Pack>& sterm_zt,
   const uview_1d<const Pack>& isotropy,
   const uview_1d<const Pack>& stab_cor,
+  const uview_1d<const Pack>& brunt,
+  const uview_1d<const Pack>& shear_strain3d,
   const uview_1d<const Pack>& tke,
   const uview_1d<Pack>&       tkh,
   const uview_1d<Pack>&       tk)
@@ -42,6 +49,11 @@ void Functions<S,D>::eddy_diffusivities(
   // Eddy coefficients for stable PBL diffusivities
   const Scalar Ckh_s = 0.1;
   const Scalar Ckm_s = 0.1;
+  // A small positive shear floor keeps the local gradient Richardson number
+  // finite in quiescent stable layers.
+  const Scalar min_shear2 = 1e-12;
+  const Scalar ri_crit = alt_eddy_ri_crit > min_shear2 ? alt_eddy_ri_crit : min_shear2;
+  const Scalar Ck_sh_safe = Ck_sh > min_shear2 ? Ck_sh : min_shear2;
 
   const auto s_tabs = ekat::scalarize(tabs);
 
@@ -55,9 +67,21 @@ void Functions<S,D>::eddy_diffusivities(
     tk(k).set(condition,  Ckm_s*ekat::square(shoc_mix(k))*ekat::sqrt(sterm_zt(k)));
 
     if (alt_eddy_form) {
-      // alternative (but generally "traditional") eddy formulation
-      tkh(k).set(!condition, Ckh*stab_cor(k)*shoc_mix(k)*ekat::sqrt(tke(k)));
-      tk(k).set(!condition,  Ckm*stab_cor(k)*shoc_mix(k)*ekat::sqrt(tke(k)));
+      // Apply an additional local stable-boundary-layer constraint to the
+      // alternate formulation. Use the full 3-D strain invariant when it is
+      // available; otherwise recover the legacy vertical-shear magnitude
+      // from sterm_zt, which contains Ck_sh times that magnitude.
+      const Pack shear2 = do_3d_turb
+                        ? shear_strain3d(k)
+                        : sterm_zt(k) / Ck_sh_safe;
+      const Pack ri = ekat::max(Pack(0), brunt(k)) /
+                      ekat::max(shear2, Pack(min_shear2));
+      const Mask ri_damping_mask = (zt_grid(k) < pblh) && apply_alt_eddy_ri_damping;
+      Pack ri_factor(1);
+      ri_factor.set(ri_damping_mask,
+                    Pack(1) / (Pack(1) + ekat::pow(ri / ri_crit, alt_eddy_ri_exponent)));
+      tkh(k).set(!condition, Ckh*stab_cor(k)*ri_factor*shoc_mix(k)*ekat::sqrt(tke(k)));
+      tk(k).set(!condition,  Ckm*stab_cor(k)*ri_factor*shoc_mix(k)*ekat::sqrt(tke(k)));
     } else {
       // default shoc eddy formulation
       tkh(k).set(!condition, Ckh*isotropy(k)*tke(k));

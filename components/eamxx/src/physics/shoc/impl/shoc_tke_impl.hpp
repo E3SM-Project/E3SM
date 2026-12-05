@@ -34,6 +34,9 @@ void Functions<S,D>::shoc_tke(
   const bool&                  shoc_1p5tke,
   const bool&                  do_3d_turb,
   const bool&                  alt_eddy_form,
+  const Scalar&                alt_eddy_ri_crit,
+  const Scalar&                alt_eddy_ri_exponent,
+  const bool&                  apply_alt_eddy_ri_damping,
   const uview_1d<const Pack>& wthv_sec,
   const uview_2d<const Pack>& shear_strain3d_components,
   const uview_1d<Pack>&       shear_strain3d,
@@ -111,7 +114,11 @@ void Functions<S,D>::shoc_tke(
   isotropic_ts(team,nlev,lambda_low,lambda_high,lambda_slope,lambda_thresh,brunt_int,tke,a_diss,brunt,isotropy,stab_cor);
 
   // Compute eddy diffusivity for heat and momentum
-  eddy_diffusivities(team,nlev,Ckh,Ckm,alt_eddy_form,pblh,zt_grid,tabs,shoc_mix,sterm_zt,isotropy,stab_cor,tke,tkh,tk);
+  eddy_diffusivities(team,nlev,Ckh,Ckm,Ck_sh,alt_eddy_form,do_3d_turb,
+                     alt_eddy_ri_crit,alt_eddy_ri_exponent,apply_alt_eddy_ri_damping,
+                     pblh,zt_grid,tabs,
+                     shoc_mix,sterm_zt,isotropy,stab_cor,brunt,shear_strain3d,
+                     tke,tkh,tk);
 
   // Release temporary variables from the workspace
   workspace.template release_many_contiguous<7>(

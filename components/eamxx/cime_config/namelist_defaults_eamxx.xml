@@ -293,6 +293,9 @@ be lost if SCREAM_HACK_XML is not enabled.
       <coeff_kh_horiz type="real" doc="Horizontal eddy diffusivity coefficient for heat">0.1</coeff_kh_horiz>
       <coeff_km_horiz type="real" doc="Horizontal eddy diffusivity coefficient for momentum">0.1</coeff_km_horiz>
       <alt_eddy_form type="logical" doc="Use the alternative SHOC eddy diffusivity formulation">false</alt_eddy_form>
+      <alt_eddy_ri_crit type="real" doc="Critical gradient Richardson number for alternate eddy diffusivity damping">0.25</alt_eddy_ri_crit>
+      <alt_eddy_ri_exponent type="real" doc="Gradient Richardson-number damping exponent for alternate eddy diffusivity">1.0</alt_eddy_ri_exponent>
+      <alt_eddy_ri_pblh_max type="real" doc="Maximum PBL height for alternate eddy Richardson damping">300.0</alt_eddy_ri_pblh_max>
       <extra_shoc_diags type="logical" doc="Extra SHOC diagnostics">false</extra_shoc_diags>
       <shoc_1p5tke type="logical" doc="turn off SGS variability in SHOC, effectively reducing it to a 1.5 TKE closure">false</shoc_1p5tke>
     </shoc>

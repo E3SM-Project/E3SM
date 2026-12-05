@@ -254,15 +254,52 @@ struct UnitWrap::UnitTest<D>::TestShocEddyDiff : public UnitWrap::UnitTest<D>::B
     SDS.alt_eddy_form = true;
     for (Int s = 0; s < shcol; ++s) {
       const auto offset = s * nlev;
+      SDS.pblh[s] = 10000;
+      SDS.zt_grid[offset] = 0;
       SDS.tabs[offset] = 300;
       SDS.shoc_mix[offset] = 100;
       SDS.stab_cor[offset] = 0.5;
+      SDS.brunt[offset] = 0;
+      SDS.shear_strain3d[offset] = 1;
       SDS.tke[offset] = 4;
     }
     eddy_diffusivities(SDS);
     for (Int s = 0; s < shcol; ++s) {
       const auto offset = s * nlev;
       const Real expected = 0.1 * SDS.stab_cor[offset] *
+                            SDS.shoc_mix[offset] * std::sqrt(SDS.tke[offset]);
+      REQUIRE(SDS.tkh[offset] == Approx(expected));
+      REQUIRE(SDS.tk[offset] == Approx(expected));
+    }
+
+    // The alternate limiter also uses legacy vertical shear when 3-D
+    // turbulence is disabled.
+    SDS.do_3d_turb = false;
+    for (Int s = 0; s < shcol; ++s) {
+      const auto offset = s * nlev;
+      SDS.sterm_zt[offset] = 0.1; // Ck_sh=0.1 times unit vertical shear.
+      SDS.brunt[offset] = 0.25;
+    }
+    eddy_diffusivities(SDS);
+    for (Int s = 0; s < shcol; ++s) {
+      const auto offset = s * nlev;
+      const Real expected = 0.5 * 0.1 * SDS.stab_cor[offset] *
+                            SDS.shoc_mix[offset] * std::sqrt(SDS.tke[offset]);
+      REQUIRE(SDS.tkh[offset] == Approx(expected));
+      REQUIRE(SDS.tk[offset] == Approx(expected));
+    }
+
+    // Positive local Richardson number damps only the alternate formulation.
+    SDS.do_3d_turb = true;
+    for (Int s = 0; s < shcol; ++s) {
+      const auto offset = s * nlev;
+      SDS.brunt[offset] = 0.25;
+      SDS.shear_strain3d[offset] = 1;
+    }
+    eddy_diffusivities(SDS);
+    for (Int s = 0; s < shcol; ++s) {
+      const auto offset = s * nlev;
+      const Real expected = 0.5 * 0.1 * SDS.stab_cor[offset] *
                             SDS.shoc_mix[offset] * std::sqrt(SDS.tke[offset]);
       REQUIRE(SDS.tkh[offset] == Approx(expected));
       REQUIRE(SDS.tk[offset] == Approx(expected));
