@@ -470,6 +470,12 @@ contains
     call mpas_dmpar_exch_group_add_field(domain, 'evpSolveInputsExchangeGroup', 'oceanStressV', iErr=ierr)
     call mpas_dmpar_exch_group_add_field(domain, 'evpSolveInputsExchangeGroup', 'uOceanVelocityVertex', iErr=ierr)
     call mpas_dmpar_exch_group_add_field(domain, 'evpSolveInputsExchangeGroup', 'vOceanVelocityVertex', iErr=ierr)
+    ! outer halo cells need the owner's stress mask and stress state: the
+    ! locally computed solveStress is wrong where cellsOnCell leaves the halo
+    call mpas_dmpar_exch_group_add_field(domain, 'evpSolveInputsExchangeGroup', 'solveStress', iErr=ierr)
+    call mpas_dmpar_exch_group_add_field(domain, 'evpSolveInputsExchangeGroup', 'stress11var', iErr=ierr)
+    call mpas_dmpar_exch_group_add_field(domain, 'evpSolveInputsExchangeGroup', 'stress22var', iErr=ierr)
+    call mpas_dmpar_exch_group_add_field(domain, 'evpSolveInputsExchangeGroup', 'stress12var', iErr=ierr)
     if (ierr /= MPAS_DMPAR_NOERR) then
        call MPAS_log_write("init_comm_avoiding_evp: failed to create evpSolveInputsExchangeGroup", MPAS_LOG_CRIT)
     endif
@@ -2597,6 +2603,7 @@ contains
           if (mod(iElasticSubcycle,2) == 1 .and. iElasticSubcycle < config_elastic_subcycle_number) then
              ! all halo data valid: stresses on all cells, velocities on owned + halo 1 vertices
              call single_subcycle_velocity_solver_ca(domain, -1, nVerticesHalo1EVP, .false.)
+             if (diagConvergence .and. iElasticSubcycle <= 3) call evp_halo_consistency_check(domain)
           else
              ! stresses on owned + halo 1 cells, velocities on owned vertices, then exchange
              call single_subcycle_velocity_solver_ca(domain, nCellsHalo1EVP, -1, .true.)
@@ -2713,6 +2720,65 @@ contains
     endif
 
   end subroutine single_subcycle_velocity_solver_ca
+
+!|||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+!
+!  evp_halo_consistency_check
+!
+!> \details
+!>  Debug check of the communication-avoiding EVP: after a redundant
+!>  (no-exchange) subcycle, exchange velocities/stresses and report the
+!>  global max difference between locally computed first-halo-layer
+!>  values and the owners' values (should be exactly zero).
+!
+!-----------------------------------------------------------------------
+
+  subroutine evp_halo_consistency_check(domain)
+
+    use seaice_mesh_pool, only: &
+         nVerticesSolve, &
+         uVelocity, &
+         vVelocity, &
+         stress11
+
+    type(domain_type), intent(inout) :: &
+         domain
+
+    real(kind=RKIND), dimension(:), allocatable :: &
+         uLocal, vLocal
+
+    real(kind=RKIND), dimension(:,:), allocatable :: &
+         s11Local
+
+    real(kind=RKIND) :: &
+         localMax(2), globalMax(2)
+
+    integer :: &
+         iVertex, iCell
+
+    allocate(uLocal(nVerticesHalo1EVP), vLocal(nVerticesHalo1EVP))
+    allocate(s11Local(size(stress11,1), nCellsHalo1EVP))
+    uLocal(:) = uVelocity(1:nVerticesHalo1EVP)
+    vLocal(:) = vVelocity(1:nVerticesHalo1EVP)
+    s11Local(:,:) = stress11(:,1:nCellsHalo1EVP)
+
+    call evp_group_exchange(domain, 'evpVelocityStressExchangeGroup')
+
+    localMax(:) = 0.0_RKIND
+    do iVertex = nVerticesSolve+1, nVerticesHalo1EVP
+       localMax(1) = max(localMax(1), abs(uLocal(iVertex) - uVelocity(iVertex)), abs(vLocal(iVertex) - vVelocity(iVertex)))
+    enddo
+    do iCell = 1, nCellsHalo1EVP
+       localMax(2) = max(localMax(2), maxval(abs(s11Local(:,iCell) - stress11(:,iCell))))
+    enddo
+    call mpas_dmpar_max_real(domain % dminfo, localMax(1), globalMax(1))
+    call mpas_dmpar_max_real(domain % dminfo, localMax(2), globalMax(2))
+    call MPAS_log_write("EVPHALOCHECK call $i max|u_local-u_owner| $r max|s11_local-s11_owner| $r", &
+         intArgs=(/evpSolverCallCount/), realArgs=(/globalMax(1), globalMax(2)/))
+
+    deallocate(uLocal, vLocal, s11Local)
+
+  end subroutine evp_halo_consistency_check
 
 !|||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
 !
