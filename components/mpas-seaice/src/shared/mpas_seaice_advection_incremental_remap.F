@@ -4304,7 +4304,8 @@ contains
        if (maskCell(iCell) == 1) then  ! ice is present in the cell
 
           ! initialize gradient components
-          normalGrad(:,:) = 0.0_RKIND
+          ! only the entries for the edges of this cell are used
+          normalGrad(:,1:nEdgesOnCell(iCell)) = 0.0_RKIND
           globalGrad(:,:) = 0.0_RKIND
 
           ! loop over edges of this cell
@@ -4499,12 +4500,15 @@ contains
 
     integer :: iCell, iEdge, iEdgeOnCell, iCellNeighbor
 
-    real(kind=RKIND), dimension(:,:,:), allocatable ::   &
-         normalGrad,     & ! normal components of the gradient, defined on cell edges
-         globalGrad        ! gradient at cell center, in global x/y/z coordinates
+    real(kind=RKIND), dimension(:,:), allocatable ::   &
+         gradX, gradY, gradZ  ! gradient at cell center, in global x/y/z coordinates
 
     real(kind=RKIND) :: &
-         signGradient      ! = 1 or -1, depending on which direction is taken as positive at a given edge
+         signGradient,  &  ! = 1 or -1, depending on which direction is taken as positive at a given edge
+         normalGrad,    &  ! normal component of the gradient on an edge
+         dcEdgeCur,     &  ! dcEdge of the current edge
+         c1, c2, c3,    &  ! reconstruction coefficients for the current edge
+         tempGrad
 
     !real(kind=RKIND), dimension(:,:), allocatable :: &
     !     zGrad             ! diagnostic only; should be much smaller than xGrad and yGrad
@@ -4512,64 +4516,75 @@ contains
     ! find dimensions and allocate arrays
     nLayers = size(field,1)
     nCategories = size(field,2)
-    !allocate(zGrad(nLayers,nCategories))
-    allocate(normalGrad(nLayers,nCategories,maxEdges))
-    allocate(globalGrad(nLayers,nCategories,3))
+    allocate(gradX(nLayers,nCategories))
+    allocate(gradY(nLayers,nCategories))
+    allocate(gradZ(nLayers,nCategories))
 
     ! initialize the gradient
     xGrad(:,:,:) = 0.0_RKIND
     yGrad(:,:,:) = 0.0_RKIND
-    !zGrad(:,:) = 0.0_RKIND     ! diagnostic only
+
+    ! Note: The normal gradient on each edge is computed as a scalar and immediately accumulated
+    !       into the global x/y/z gradient components (gradX/Y/Z). Edges without a neighbor or with
+    !       masked values contribute a zero normal gradient, as in the original formulation.
 
 #if !defined(__GFORTRAN__) && !defined(CPRGNU)
-    !$omp parallel do default(shared) firstprivate(normalGrad,globalGrad) private(iEdgeOnCell,iCellNeighbor,iEdge,iCat,iLayer,signGradient)
+    !$omp parallel do default(shared) firstprivate(gradX,gradY,gradZ) &
+    !$omp&  private(iEdgeOnCell,iCellNeighbor,iEdge,iCat,iLayer,signGradient,dcEdgeCur,c1,c2,c3,normalGrad,tempGrad)
 #endif
     do iCell = 1, nCells
 
        if (maskCell(iCell) == 1) then  ! ice is present in the cell
 
           ! initialize gradient components
-          normalGrad(:,:,:) = 0.0_RKIND
-          globalGrad(:,:,:) = 0.0_RKIND
+          gradX(:,:) = 0.0_RKIND
+          gradY(:,:) = 0.0_RKIND
+          gradZ(:,:) = 0.0_RKIND
 
           ! loop over edges of this cell
           do iEdgeOnCell = 1, nEdgesOnCell(iCell)
 
              iCellNeighbor = cellsOnCell(iEdgeOnCell, iCell)
 
-             ! compute the normal component of the gradient on this edge
+             c1 = coeffsReconstruct(1,iEdgeOnCell,iCell)
+             c2 = coeffsReconstruct(2,iEdgeOnCell,iCell)
+             c3 = coeffsReconstruct(3,iEdgeOnCell,iCell)
+
+             ! compute the normal component of the gradient on this edge and add its contribution
+             ! to the reconstructed gradient at the cell center (in global x/y/z coordinates)
 
              if (iCellNeighbor >= 1 .and. iCellNeighbor <= nCells) then ! there is a cell neighbor on this edge
 
                 iEdge = edgesOnCell(iEdgeOnCell,iCell)
 
+                if (iCell == cellsOnEdge(1,iEdge)) then
+                   signGradient =  1.0_RKIND
+                else
+                   signGradient = -1.0_RKIND
+                end if
+                dcEdgeCur = dcEdge(iEdge)
+
                 do iCat = 1, nCategories
                    do iLayer = 1, nLayers
-
                       if (mask(iLayer,iCat,iCell) == 1 .and. mask(iLayer,iCat,iCellNeighbor) == 1) then
-
-                         ! field values in cell and its neighbor have physical meaning; set the normal gradient
-                         if (iCell == cellsOnEdge(1,iEdge)) then
-                            signGradient =  1.0_RKIND
-                         else
-                            signGradient = -1.0_RKIND
-                         end if
-
-                         normalGrad(iLayer,iCat,iEdgeOnCell) = &
-                              signGradient * (field(iLayer,iCat,iCellNeighbor) - field(iLayer,iCat,iCell)) / dcEdge(iEdge)
-
+                         normalGrad = signGradient * (field(iLayer,iCat,iCellNeighbor) - field(iLayer,iCat,iCell)) / dcEdgeCur
+                      else
+                         normalGrad = 0.0_RKIND
                       endif
+                      gradX(iLayer,iCat) = gradX(iLayer,iCat) + c1 * normalGrad
+                      gradY(iLayer,iCat) = gradY(iLayer,iCat) + c2 * normalGrad
+                      gradZ(iLayer,iCat) = gradZ(iLayer,iCat) + c3 * normalGrad
+                   enddo   ! iLayer
+                enddo      ! iCat
 
-                   enddo   ! iCat
-                enddo      ! iLayer
+             else
+
+                normalGrad = 0.0_RKIND
+                gradX(:,:) = gradX(:,:) + c1 * normalGrad
+                gradY(:,:) = gradY(:,:) + c2 * normalGrad
+                gradZ(:,:) = gradZ(:,:) + c3 * normalGrad
 
              endif
-
-             ! add the contribution of this normal component to the reconstructed gradient
-             ! at the cell center (in global x/y/z coordinates)
-             globalGrad(:,:,1) = globalGrad(:,:,1) + coeffsReconstruct(1,iEdgeOnCell,iCell) * normalGrad(:,:,iEdgeOnCell)
-             globalGrad(:,:,2) = globalGrad(:,:,2) + coeffsReconstruct(2,iEdgeOnCell,iCell) * normalGrad(:,:,iEdgeOnCell)
-             globalGrad(:,:,3) = globalGrad(:,:,3) + coeffsReconstruct(3,iEdgeOnCell,iCell) * normalGrad(:,:,iEdgeOnCell)
 
           enddo  ! iEdgeOnCell
 
@@ -4577,36 +4592,32 @@ contains
           ! If on a rotated grid, then rotate the vector by 90 degrees, such that
           !  the true North Pole goes to (-1,0,0) and the true South Pole to (1,0,0).
 
-          !TODO - Rotate the gradient vector if on a plane?
-
           if (config_rotate_cartesian_grid .and. on_a_sphere) then
-             ! reusing normalGrad as a temporary variable to rotate globalGrad
-             normalGrad(:,:,1) =  globalGrad(:,:,1)   ! temp
-             globalGrad(:,:,1) = -globalGrad(:,:,3)   ! xR = -z
-             globalGrad(:,:,3) =  normalGrad(:,:,1)   ! zR = x
+             do iCat = 1, nCategories
+                do iLayer = 1, nLayers
+                   tempGrad = gradX(iLayer,iCat)
+                   gradX(iLayer,iCat) = -gradZ(iLayer,iCat)   ! xR = -z
+                   gradZ(iLayer,iCat) =  tempGrad             ! zR = x
+                enddo
+             enddo
           endif
 
           ! transform from global x/y/z coordinates to local east/west coordinates
 
           if (on_a_sphere) then
 
-             xGrad(:,:,iCell) = transGlobalToCell(1,1,iCell) * globalGrad(:,:,1)  &
-                              + transGlobalToCell(1,2,iCell) * globalGrad(:,:,2)  &
-                              + transGlobalToCell(1,3,iCell) * globalGrad(:,:,3)
+             xGrad(:,:,iCell) = transGlobalToCell(1,1,iCell) * gradX(:,:)  &
+                              + transGlobalToCell(1,2,iCell) * gradY(:,:)  &
+                              + transGlobalToCell(1,3,iCell) * gradZ(:,:)
 
-             yGrad(:,:,iCell) = transGlobalToCell(2,1,iCell) * globalGrad(:,:,1)  &
-                              + transGlobalToCell(2,2,iCell) * globalGrad(:,:,2)  &
-                              + transGlobalToCell(2,3,iCell) * globalGrad(:,:,3)
-
-             ! Note: The zGrad component is never used; it is simply computed as a diagnostic
-             !zGrad(:,:) = transGlobalToCell(3,1,iCell) * globalGrad(:,:,1)  &
-             !           + transGlobalToCell(3,2,iCell) * globalGrad(:,:,2)  &
-             !           + transGlobalToCell(3,3,iCell) * globalGrad(:,:,3)
+             yGrad(:,:,iCell) = transGlobalToCell(2,1,iCell) * gradX(:,:)  &
+                              + transGlobalToCell(2,2,iCell) * gradY(:,:)  &
+                              + transGlobalToCell(2,3,iCell) * gradZ(:,:)
 
           else  ! on a plane; do a simple copy
 
-             xGrad(:,:,iCell) = globalGrad(:,:,1)
-             yGrad(:,:,iCell) = globalGrad(:,:,2)
+             xGrad(:,:,iCell) = gradX(:,:)
+             yGrad(:,:,iCell) = gradY(:,:)
 
           endif
 
@@ -4621,8 +4632,8 @@ contains
              do iEdgeOnCell = 1, nEdgesOnCell(iCell)
                 iCellNeighbor = cellsOnCell(iEdgeOnCell,iCell)
                 iEdge = edgesOnCell(iEdgeOnCell,iCell)
-                call mpas_log_write('$i $i $r $r', intArgs=(/iEdgeOnCell, indexToEdgeID(iEdge)/), &
-                     realArgs=(/field(iLayerTest,iCatTest,iCellNeighbor), normalGrad(iLayerTest,iCatTest,iEdgeOnCell)/))
+                call mpas_log_write('$i $i $r', intArgs=(/iEdgeOnCell, indexToEdgeID(iEdge)/), &
+                     realArgs=(/field(iLayerTest,iCatTest,iCellNeighbor)/))
              enddo
              call mpas_log_write(' ')
              call mpas_log_write('Unlimited center gradient: $r $r', &
@@ -4635,9 +4646,9 @@ contains
     enddo  ! iCell
 
     ! cleanup
-    !deallocate(zGrad)
-    deallocate(normalGrad)
-    deallocate(globalGrad)
+    deallocate(gradX)
+    deallocate(gradY)
+    deallocate(gradZ)
 
   end subroutine compute_gradient_3d
 
@@ -6727,15 +6738,10 @@ contains
          storeValues       ! if true, store QP values in triangleValue2D/3D
 
     real(kind=RKIND) :: &
-         xqp, yqp, wqp, qpValue, parentValue
+         qpValue, qpSum, cc, gx, gy, areaTri
 
-    real(kind=RKIND), dimension(:), allocatable ::   &
-         tracerIntegral2D         ! integral over a triangle of mass, mass*tracer, etc.
-                                  ! for each category
-
-    real(kind=RKIND), dimension(:,:), allocatable ::   &
-         tracerIntegral3D         ! integral over a triangle of mass, mass*tracer, etc.
-                                  ! for each category and layer
+    real(kind=RKIND), dimension(6) :: &
+         xq, yq, pq          ! QP coordinates and parent QP values for one triangle (nQuadPoints <= 6)
 
     nTriPerEdgeRemap = size(triangleArea,1)
 
@@ -6759,14 +6765,12 @@ contains
 
           thisTracer % edgeFlux2D(:,:) = 0.0_RKIND
           nCategories = size(thisTracer % array2D, 1)
-          allocate(tracerIntegral2D(nCategories))
 
        elseif (thisTracer % ndims == 3) then
 
           thisTracer % edgeFlux3D(:,:,:) = 0.0_RKIND
           nLayers = size(thisTracer % array3D, 1)
           nCategories = size(thisTracer % array3D, 2)
-          allocate(tracerIntegral3D(nLayers,nCategories))
 
        endif
 
@@ -6794,6 +6798,9 @@ contains
        ! If nParents = 2, this is mass*tracer1*tracer2
        ! If nParents = 3, this is mass*tracer1*tracer2*tracer3
 
+       ! For each triangle and each category (and layer), the QP values are evaluated and summed
+       ! over QPs in order, then the area-weighted integral is added to the edge flux.
+
        if (thisTracer % ndims == 2) then
 
           do iEdge = 1, nEdges
@@ -6805,39 +6812,35 @@ contains
 
                       ! identify the cell where the triangle is located
                       iCell = iCellTriangle(iTri,iEdge)
+                      areaTri = triangleArea(iTri,iEdge)
+                      xq(1:nQuadPoints) = xTriangle(1:nQuadPoints,iTri,iEdge)
+                      yq(1:nQuadPoints) = yTriangle(1:nQuadPoints,iTri,iEdge)
 
-                      tracerIntegral2D(:) = 0.0_RKIND
-                      do iqp = 1, nQuadPoints
-                         xqp = xTriangle(iqp,iTri,iEdge)
-                         yqp = yTriangle(iqp,iTri,iEdge)
-                         wqp = weightQuadPoint(iqp)
+                      do iCat = 1, nCategories
                          if (parentNDims == 0) then
-                            do iCat = 1, nCategories
-                               qpValue = ( thisTracer % center2D(iCat,iCell)  &
-                                         + thisTracer %  xGrad2D(iCat,iCell) * xqp  &
-                                         + thisTracer %  yGrad2D(iCat,iCell) * yqp  )
-                               if (storeValues) thisTracer % triangleValue2D(iCat,iqp,iTri,iEdge) = qpValue
-                               tracerIntegral2D(iCat) = tracerIntegral2D(iCat) + wqp * qpValue
-                            enddo
+                            pq(1:nQuadPoints) = 1.0_RKIND
                          else
-                            do iCat = 1, nCategories
-                               qpValue = parentTracer % triangleValue2D(iCat,iqp,iTri,iEdge) * &
-                                         ( thisTracer % center2D(iCat,iCell)  &
-                                         + thisTracer %  xGrad2D(iCat,iCell) * xqp  &
-                                         + thisTracer %  yGrad2D(iCat,iCell) * yqp  )
-                               if (storeValues) thisTracer % triangleValue2D(iCat,iqp,iTri,iEdge) = qpValue
-                               tracerIntegral2D(iCat) = tracerIntegral2D(iCat) + wqp * qpValue
-                            enddo
+                            pq(1:nQuadPoints) = parentTracer % triangleValue2D(iCat,1:nQuadPoints,iTri,iEdge)
                          endif
-                      enddo    ! iqp
-                      ! increment the area-weighted flux across the edge
-                      thisTracer % edgeFlux2D(:,iEdge) = thisTracer % edgeFlux2D(:,iEdge) &
-                                                       + triangleArea(iTri,iEdge) * tracerIntegral2D(:)
+                         cc = thisTracer % center2D(iCat,iCell)
+                         gx = thisTracer %  xGrad2D(iCat,iCell)
+                         gy = thisTracer %  yGrad2D(iCat,iCell)
+                         qpSum = 0.0_RKIND
+                         do iqp = 1, nQuadPoints
+                            ! eval the product mass*tracer at each quadrature point (using parent tracer info computed already)
+                            qpValue = pq(iqp) * (cc + gx * xq(iqp) + gy * yq(iqp))
+                            if (storeValues) thisTracer % triangleValue2D(iCat,iqp,iTri,iEdge) = qpValue
+                            ! integrate over the triangle by summing over quadrature points
+                            qpSum = qpSum + weightQuadPoint(iqp) * qpValue
+                         enddo
+                         ! increment the area-weighted flux across the edge
+                         thisTracer % edgeFlux2D(iCat,iEdge) = thisTracer % edgeFlux2D(iCat,iEdge) + areaTri * qpSum
+                      enddo ! iCat
+
                    endif ! triangleArea /= 0
                 enddo    ! nTriPerEdgeRemap
              endif       ! maskEdge = 1
           enddo          ! nEdges
-          deallocate(tracerIntegral2D)
 
        elseif (thisTracer % ndims == 3) then
 
@@ -6850,56 +6853,39 @@ contains
 
                       ! identify the cell where the triangle is located
                       iCell = iCellTriangle(iTri,iEdge)
+                      areaTri = triangleArea(iTri,iEdge)
+                      xq(1:nQuadPoints) = xTriangle(1:nQuadPoints,iTri,iEdge)
+                      yq(1:nQuadPoints) = yTriangle(1:nQuadPoints,iTri,iEdge)
 
-                      tracerIntegral3D(:,:) = 0.0_RKIND
-                      do iqp = 1, nQuadPoints
-                         xqp = xTriangle(iqp,iTri,iEdge)
-                         yqp = yTriangle(iqp,iTri,iEdge)
-                         wqp = weightQuadPoint(iqp)
-                         if (parentNDims == 2) then
-                            ! Note: Parent tracer can have ndims = 2 or 3
-                            do iCat = 1, nCategories
-                               parentValue = parentTracer % triangleValue2D(iCat,iqp,iTri,iEdge)
-                               do iLayer = 1, nLayers
-                                  qpValue = parentValue * &
-                                            ( thisTracer % center3D(iLayer,iCat,iCell) &
-                                            + thisTracer %  xGrad3D(iLayer,iCat,iCell) * xqp  &
-                                            + thisTracer %  yGrad3D(iLayer,iCat,iCell) * yqp  )
-                                  if (storeValues) thisTracer % triangleValue3D(iLayer,iCat,iqp,iTri,iEdge) = qpValue
-                                  tracerIntegral3D(iLayer,iCat) = tracerIntegral3D(iLayer,iCat) + wqp * qpValue
-                               enddo ! iLayer
-                            enddo    ! iCat
-                         elseif (parentNDims == 3) then
-                            do iCat = 1, nCategories
-                               do iLayer = 1, nLayers
-                                  qpValue = parentTracer % triangleValue3D(iLayer,iCat,iqp,iTri,iEdge) * &
-                                            ( thisTracer % center3D(iLayer,iCat,iCell) &
-                                            + thisTracer %  xGrad3D(iLayer,iCat,iCell) * xqp  &
-                                            + thisTracer %  yGrad3D(iLayer,iCat,iCell) * yqp  )
-                                  if (storeValues) thisTracer % triangleValue3D(iLayer,iCat,iqp,iTri,iEdge) = qpValue
-                                  tracerIntegral3D(iLayer,iCat) = tracerIntegral3D(iLayer,iCat) + wqp * qpValue
-                               enddo ! iLayer
-                            enddo    ! iCat
-                         else  ! no parent
-                            do iCat = 1, nCategories
-                               do iLayer = 1, nLayers
-                                  qpValue = ( thisTracer % center3D(iLayer,iCat,iCell) &
-                                            + thisTracer %  xGrad3D(iLayer,iCat,iCell) * xqp  &
-                                            + thisTracer %  yGrad3D(iLayer,iCat,iCell) * yqp  )
-                                  if (storeValues) thisTracer % triangleValue3D(iLayer,iCat,iqp,iTri,iEdge) = qpValue
-                                  tracerIntegral3D(iLayer,iCat) = tracerIntegral3D(iLayer,iCat) + wqp * qpValue
-                               enddo ! iLayer
-                            enddo    ! iCat
+                      do iCat = 1, nCategories
+                         ! Note: Parent tracer can have ndims = 2 or 3
+                         if (parentNDims == 0) then
+                            pq(1:nQuadPoints) = 1.0_RKIND
+                         elseif (parentNDims == 2) then
+                            pq(1:nQuadPoints) = parentTracer % triangleValue2D(iCat,1:nQuadPoints,iTri,iEdge)
                          endif
-                      enddo       ! iqp
-                      ! increment the area-weighted flux across the edge
-                      thisTracer % edgeFlux3D(:,:,iEdge) = thisTracer % edgeFlux3D(:,:,iEdge) &
-                                                         + triangleArea(iTri,iEdge) * tracerIntegral3D(:,:)
+                         do iLayer = 1, nLayers
+                            if (parentNDims == 3) then
+                               pq(1:nQuadPoints) = parentTracer % triangleValue3D(iLayer,iCat,1:nQuadPoints,iTri,iEdge)
+                            endif
+                            cc = thisTracer % center3D(iLayer,iCat,iCell)
+                            gx = thisTracer %  xGrad3D(iLayer,iCat,iCell)
+                            gy = thisTracer %  yGrad3D(iLayer,iCat,iCell)
+                            qpSum = 0.0_RKIND
+                            do iqp = 1, nQuadPoints
+                               qpValue = pq(iqp) * (cc + gx * xq(iqp) + gy * yq(iqp))
+                               if (storeValues) thisTracer % triangleValue3D(iLayer,iCat,iqp,iTri,iEdge) = qpValue
+                               qpSum = qpSum + weightQuadPoint(iqp) * qpValue
+                            enddo
+                            thisTracer % edgeFlux3D(iLayer,iCat,iEdge) = thisTracer % edgeFlux3D(iLayer,iCat,iEdge) &
+                                                                       + areaTri * qpSum
+                         enddo ! iLayer
+                      enddo    ! iCat
+
                    endif ! triangleArea /= 0
                 enddo    ! nTriPerEdgeRemap
              endif       ! maskEdge = 1
           enddo          ! nEdges
-          deallocate(tracerIntegral3D)
 
        endif   ! ndims
 
