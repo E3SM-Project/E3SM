@@ -20,12 +20,19 @@ void Functions<S,D>::eddy_diffusivities(
   const Int&                   nlev,
   const Scalar&                 Ckh,
   const Scalar&                 Ckm,
+  const Scalar&                 Ck_sh,
+  const bool&                  do_3d_turb,
+  const bool&                  apply_ri_damping,
+  const Scalar&                ri_damping_crit,
+  const Scalar&                ri_damping_exponent,
   const Scalar&                pblh,
   const uview_1d<const Pack>& zt_grid,
   const uview_1d<const Pack>& tabs,
   const uview_1d<const Pack>& shoc_mix,
   const uview_1d<const Pack>& sterm_zt,
   const uview_1d<const Pack>& isotropy,
+  const uview_1d<const Pack>& brunt,
+  const uview_1d<const Pack>& shear_strain3d,
   const uview_1d<const Pack>& tke,
   const uview_1d<Pack>&       tkh,
   const uview_1d<Pack>&       tk)
@@ -40,6 +47,9 @@ void Functions<S,D>::eddy_diffusivities(
   // Dddy coefficients for stable PBL diffusivities
   const Scalar Ckh_s = 0.1;
   const Scalar Ckm_s = 0.1;
+  const Scalar min_shear2 = 1e-12;
+  const Scalar ri_crit = ri_damping_crit > min_shear2 ? ri_damping_crit : min_shear2;
+  const Scalar Ck_sh_safe = Ck_sh > min_shear2 ? Ck_sh : min_shear2;
 
   const auto s_tabs = ekat::scalarize(tabs);
 
@@ -52,8 +62,14 @@ void Functions<S,D>::eddy_diffusivities(
     tkh(k).set(condition, Ckh_s*ekat::square(shoc_mix(k))*ekat::sqrt(sterm_zt(k)));
     tk(k).set(condition,  Ckm_s*ekat::square(shoc_mix(k))*ekat::sqrt(sterm_zt(k)));
 
-    tkh(k).set(!condition, Ckh*isotropy(k)*tke(k));
-    tk(k).set(!condition,  Ckm*isotropy(k)*tke(k));
+    const Pack shear2 = do_3d_turb ? shear_strain3d(k) : sterm_zt(k) / Ck_sh_safe;
+    const Pack ri = ekat::max(Pack(0), brunt(k)) / ekat::max(shear2, Pack(min_shear2));
+    const Mask ri_damping_mask = (zt_grid(k) < pblh) && apply_ri_damping;
+    Pack ri_factor(1);
+    ri_factor.set(ri_damping_mask,
+                  Pack(1) / (Pack(1) + ekat::pow(ri / ri_crit, ri_damping_exponent)));
+    tkh(k).set(!condition, Ckh*ri_factor*isotropy(k)*tke(k));
+    tk(k).set(!condition,  Ckm*ri_factor*isotropy(k)*tke(k));
   });
 }
 
