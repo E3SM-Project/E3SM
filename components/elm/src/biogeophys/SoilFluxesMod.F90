@@ -466,10 +466,129 @@ contains
       call p2c(bounds, num_nolakec, filter_nolakec, &
            errsoi_patch(bounds%begp:bounds%endp), &
            errsoi_col(bounds%begc:bounds%endc))
+
+      ! DBGSOI begin: diagnose the soil energy balance error (temporary)
+      call dbgsoi_print(bounds, num_nolakec, filter_nolakec, egirat, tinc, t_grnd0, dtime)
+      ! DBGSOI end
+
       call t_stopf('bgp2_loop_4')
 
     end associate
 
   end subroutine SoilFluxes
+
+  !------------------------------------------------------------------------
+  ! DBGSOI begin: temporary diagnostics for the soil energy balance error
+  subroutine dbgsoi_print(bounds, num_nolakec, filter_nolakec, egirat, tinc, t_grnd0, dtime)
+    !
+    ! Every 48 steps, print per clump the number of columns with |errsoi_col| above
+    ! 1e-5 and 5e-5 and the largest |errsoi_col|. For every column with
+    ! |errsoi_col| > dbg_thresh, print each term of errsoi_col (see the
+    ! "Soil Energy balance check" loop in SoilFluxes) and each patch.
+    !
+    ! errsoi_col = sum_{p: wtcol>0} wtcol(p)*errsoi_patch(p)               (p2c_1d_filter)
+    ! errsoi_patch(p) = eflx_soil_grnd(p) - xmf - xmf_h2osfc - h2osfc_stor
+    !                   + eflx_h2osfc_to_snow - sno_stor - soi_stor [+ building heat]
+    !
+    use elm_time_manager , only : get_nstep
+    use decompMod        , only : ldecomp
+    use LandunitType     , only : lun_pp
+    !
+    type(bounds_type), intent(in) :: bounds
+    integer , intent(in) :: num_nolakec
+    integer , intent(in) :: filter_nolakec(:)
+    real(r8), intent(in) :: egirat(bounds%begc:)
+    real(r8), intent(in) :: tinc(bounds%begc:)
+    real(r8), intent(in) :: t_grnd0(bounds%begc:)
+    real(r8), intent(in) :: dtime
+    !
+    real(r8), parameter :: dbg_thresh = 7.e-5_r8
+    integer  :: fc, c, p, g, l, j, nstep, n1, n5
+    real(r8) :: emax, sno_stor, soi_stor, h2osfc_stor, sumw_all, sumw_act
+    real(r8) :: flx_all, flx_act, gnet_act
+    !-----------------------------------------------------------------------
+
+
+    nstep = get_nstep()
+
+    ! ---- summary every 48 steps (daily)
+    if (mod(nstep, 48) == 0) then
+       n1 = 0; n5 = 0; emax = 0._r8
+       do fc = 1, num_nolakec
+          c = filter_nolakec(fc)
+          if (abs(col_ef%errsoi(c)) > 1.e-5_r8) n1 = n1 + 1
+          if (abs(col_ef%errsoi(c)) > 5.e-5_r8) n5 = n5 + 1
+          emax = max(emax, abs(col_ef%errsoi(c)))
+       end do
+       if (n1 > 0) then
+          write(iulog,'(a,i8,a,i8,a,i6,a,i6,a,i6,a,es12.4)') 'DBGSOI SUM nstep=', nstep, &
+               ' begc=', bounds%begc, ' ncol=', num_nolakec, ' n>1e-5=', n1, ' n>5e-5=', n5, &
+               ' max=', emax
+       end if
+    end if
+
+    ! ---- detail for large errors
+    do fc = 1, num_nolakec
+       c = filter_nolakec(fc)
+       if (abs(col_ef%errsoi(c)) <= dbg_thresh) cycle
+
+       g = col_pp%gridcell(c)
+       l = col_pp%landunit(c)
+
+       h2osfc_stor = col_ws%frac_h2osfc(c) * (col_es%t_h2osfc(c) - col_es%t_h2osfc_bef(c)) * (col_es%c_h2osfc(c)/dtime)
+       sno_stor = 0._r8
+       do j = col_pp%snl(c)+1, 0
+          sno_stor = sno_stor + col_ws%frac_sno_eff(c)*(col_es%t_soisno(c,j)-col_es%t_ssbef(c,j))/col_es%fact(c,j)
+       end do
+       soi_stor = 0._r8
+       do j = 1, nlevgrnd
+          soi_stor = soi_stor + (col_es%t_soisno(c,j)-col_es%t_ssbef(c,j))/col_es%fact(c,j)
+       end do
+
+       sumw_all = 0._r8; sumw_act = 0._r8; flx_all = 0._r8; flx_act = 0._r8; gnet_act = 0._r8
+       do p = col_pp%pfti(c), col_pp%pftf(c)
+          if (veg_pp%wtcol(p) > 0._r8) then
+             sumw_all = sumw_all + veg_pp%wtcol(p)
+             flx_all  = flx_all  + veg_pp%wtcol(p)*veg_ef%eflx_soil_grnd(p)
+          end if
+          if (veg_pp%active(p)) then
+             sumw_act = sumw_act + veg_pp%wtcol(p)
+             flx_act  = flx_act  + veg_pp%wtcol(p)*veg_ef%eflx_soil_grnd(p)
+             gnet_act = gnet_act + veg_pp%wtcol(p)*veg_ef%eflx_gnet(p)
+          end if
+       end do
+
+       write(iulog,'(a,i8,a,i9,a,i9,2(a,f9.3),a,i3,a,i3,a,l2,a,i3,a,i3)') 'DBGSOI COL nstep=', nstep, &
+            ' c=', c, ' gglo=', ldecomp%gdc2glo(g), ' lat=', grc_pp%latdeg(g), ' lon=', grc_pp%londeg(g), &
+            ' ltype=', lun_pp%itype(l), ' ctype=', col_pp%itype(c), ' active=', col_pp%active(c), &
+            ' snl=', col_pp%snl(c), ' npfts=', col_pp%npfts(c)
+       write(iulog,'(a,i8,a,es23.15,a,es23.15,a,es23.15)') 'DBGSOI ERR nstep=', nstep, &
+            ' errsoi_col=', col_ef%errsoi(c), ' sumw_all=', sumw_all, ' sumw_act=', sumw_act
+       write(iulog,'(a,i8,8(a,es16.8))') 'DBGSOI TRM nstep=', nstep, &
+            ' flx_all=', flx_all, ' flx_act=', flx_act, ' gnet_act=', gnet_act, &
+            ' xmf=', col_ef%xmf(c), ' xmf_h2osfc=', col_ef%xmf_h2osfc(c), ' h2osfc_stor=', h2osfc_stor, &
+            ' h2osfc2sno=', col_ef%eflx_h2osfc_to_snow(c), ' sno_stor=', sno_stor
+       write(iulog,'(a,i8,a,es16.8,a,es23.15)') 'DBGSOI TRM nstep=', nstep, &
+            ' soi_stor=', soi_stor, &
+            ' resid(flx_all-xmf-xmfh-h2osfc+h2o2sno-sno-soi)=', &
+            flx_all - sumw_all*(col_ef%xmf(c) + col_ef%xmf_h2osfc(c) + h2osfc_stor &
+            - col_ef%eflx_h2osfc_to_snow(c) + sno_stor + soi_stor)
+       write(iulog,'(a,i8,11(a,es14.6))') 'DBGSOI STA nstep=', nstep, &
+            ' fsno_eff=', col_ws%frac_sno_eff(c), ' fsno=', col_ws%frac_sno(c), &
+            ' fh2osfc=', col_ws%frac_h2osfc(c), ' h2osno=', col_ws%h2osno(c), ' h2osfc=', col_ws%h2osfc(c), &
+            ' t_grnd=', col_es%t_grnd(c), ' t_grnd0=', t_grnd0(c), ' tinc=', tinc(c), &
+            ' tsno_top=', col_es%t_soisno(c,col_pp%snl(c)+1), ' tsoi1=', col_es%t_soisno(c,1), &
+            ' egirat=', egirat(c)
+       do p = col_pp%pfti(c), col_pp%pftf(c)
+          write(iulog,'(a,i8,a,i9,a,i3,a,l2,4(a,es16.8))') 'DBGSOI PFT nstep=', nstep, &
+               ' p=', p, ' itype=', veg_pp%itype(p), ' active=', veg_pp%active(p), &
+               ' wtcol=', veg_pp%wtcol(p), ' eflx_soil_grnd=', veg_ef%eflx_soil_grnd(p), &
+               ' eflx_gnet=', veg_ef%eflx_gnet(p), ' errsoi_p=', veg_ef%errsoi(p)
+       end do
+    end do
+
+
+  end subroutine dbgsoi_print
+  ! DBGSOI end
 
 end module SoilFluxesMod
