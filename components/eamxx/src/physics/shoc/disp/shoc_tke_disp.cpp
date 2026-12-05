@@ -59,7 +59,7 @@ void Functions<Real,DefaultDevice>
 
     shoc_tke(team, nlev, nlevi, dtime,
              lambda_low, lambda_high, lambda_slope, lambda_thresh,
-             Ckh, Ckm, Ck_sh, shoc_1p5tke, do_3d_turb,
+             Ckh, Ckm, Ck_sh, shoc_1p5tke, do_3d_turb, false, 0.25, 1.0,
              ekat::subview(wthv_sec, i),
              shear_strain3d_components_s,
              ekat::subview(shear_strain3d, i),
