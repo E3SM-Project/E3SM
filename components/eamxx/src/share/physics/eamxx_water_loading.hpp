@@ -34,9 +34,10 @@ namespace scream {
 
 // The condensates included in the water loading, as set by the AD.
 // Empty if water loading is off (the default).
-// The AD sets the list in setup_water_loading, before grids, processes and
-// diagnostics are created. Processes and diagnostics read it once, when they are
-// created, so anything created before the AD sets it gets an empty list.
+// The AD sets the list in setup_water_loading (in create_grids), before any
+// diagnostic is created. Diagnostics read it once, in create_requests, so one
+// created before the AD sets it would get an empty list. Atmosphere processes do
+// not read it: they get water_loading and the condensates from their parameters.
 inline std::vector<std::string>& water_loading_condensates_impl () {
   static std::vector<std::string> names;
   return names;
