@@ -3,9 +3,11 @@
 #include "share/physics/physics_constants.hpp"
 #include "share/field/field_utils.hpp"
 #include "share/physics/eamxx_common_physics_functions.hpp"
+#include "share/physics/eamxx_water_loading.hpp"
 #include "share/util/eamxx_universal_constants.hpp"
 
 #include <ekat_team_policy_utils.hpp>
+#include <ekat_std_utils.hpp>
 
 namespace scream {
 
@@ -50,6 +52,12 @@ VertContract(const ekat::Comm &comm,
   } else if (m_weighting_method == "dz") {
     m_field_in_names.push_back("pseudo_density");
     m_field_in_names.push_back("qv");
+    m_q_cond_names = get_water_loading_condensates();
+    for (const auto& n : m_q_cond_names) {
+      if (not ekat::contains(m_field_in_names,n)) {
+        m_field_in_names.push_back(n);
+      }
+    }
     m_field_in_names.push_back("p_mid");
     m_field_in_names.push_back("T_mid");
   }
@@ -191,6 +199,8 @@ void VertContract::compute_impl()
 
     auto dz_v = m_weight.get_view<Real **>();
     auto dp_v = m_fields_in.at("pseudo_density").get_view<const Real **>();
+    compute_q_dry(m_q_dry,m_q_cond_names,[&](const std::string& n) { return m_fields_in.at(n); });
+    auto q_dry_v = m_q_dry.get_view<const Real **>();
     auto pm_v = m_fields_in.at("p_mid").get_view<const Real **>();
     auto tm_v = m_fields_in.at("T_mid").get_view<const Real **>();
     auto qv_v = m_fields_in.at("qv").get_view<const Real **>();
@@ -199,10 +209,12 @@ void VertContract::compute_impl()
           const int icol = team.league_rank();
           auto dz_icol   = ekat::subview(dz_v, icol);
           auto dp_icol   = ekat::subview(dp_v, icol);
+          auto q_dry_icol = ekat::subview(q_dry_v, icol);
           auto pm_icol   = ekat::subview(pm_v, icol);
           auto tm_icol   = ekat::subview(tm_v, icol);
           auto qv_icol   = ekat::subview(qv_v, icol);
-          PF::calculate_dz(team, dp_icol, pm_icol, tm_icol, qv_icol, dz_icol);
+          // R* uses q_dry = 1 - qv - q_cond and qv (see eamxx_water_loading.hpp)
+          PF::calculate_dz(team, dp_icol, pm_icol, tm_icol, q_dry_icol, qv_icol, dz_icol);
         });
   }
 

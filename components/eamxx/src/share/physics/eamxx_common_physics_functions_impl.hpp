@@ -223,6 +223,36 @@ ScalarT PhysicsFunctions<DeviceT>::calculate_virtual_temperature(const ScalarT& 
 }
 
 template<typename DeviceT>
+template<typename ScalarT>
+KOKKOS_INLINE_FUNCTION
+ScalarT PhysicsFunctions<DeviceT>::
+calculate_virtual_temperature(const ScalarT& temperature, const ScalarT& q_dry, const ScalarT& qv)
+{
+  using C = scream::physics::Constants<Real>;
+
+  static constexpr auto ep_2  = C::ep_2.value;
+  static constexpr auto one   = C::ONE;
+  static constexpr auto rv_rd = one/ep_2;
+
+  return temperature * ( q_dry + rv_rd*qv );
+}
+
+template<typename DeviceT>
+template<typename ScalarT>
+KOKKOS_INLINE_FUNCTION
+ScalarT PhysicsFunctions<DeviceT>::
+calculate_temperature_from_virtual_temperature(const ScalarT& T_virtual, const ScalarT& q_dry, const ScalarT& qv)
+{
+  using C = scream::physics::Constants<Real>;
+
+  static constexpr auto ep_2  = C::ep_2.value;
+  static constexpr auto one   = C::ONE;
+  static constexpr auto rv_rd = one/ep_2;
+
+  return T_virtual / ( q_dry + rv_rd*qv );
+}
+
+template<typename DeviceT>
 template<typename ScalarT, typename InputProviderT, typename InputProviderQ>
 KOKKOS_INLINE_FUNCTION
 void PhysicsFunctions<DeviceT>::
@@ -301,7 +331,16 @@ template<typename DeviceT>
 template<typename ScalarT>
 KOKKOS_INLINE_FUNCTION
 ScalarT PhysicsFunctions<DeviceT>::
-calculate_wetmmr_from_drymmr(const ScalarT& drymmr, const ScalarT& qv_dry)
+calculate_wetmmr_from_drymmr_q_dry(const ScalarT& drymmr, const ScalarT& q_dry)
+{
+  return drymmr*q_dry;
+}
+
+template<typename DeviceT>
+template<typename ScalarT>
+KOKKOS_INLINE_FUNCTION
+ScalarT PhysicsFunctions<DeviceT>::
+calculate_wetmmr_from_drymmr_legacy(const ScalarT& drymmr, const ScalarT& qv_dry)
 {
   return drymmr/(1+qv_dry);
 }
@@ -309,14 +348,14 @@ calculate_wetmmr_from_drymmr(const ScalarT& drymmr, const ScalarT& qv_dry)
 template<typename DeviceT>
 template<typename ScalarT, typename InputProviderX, typename InputProviderQ>
 KOKKOS_INLINE_FUNCTION
-void PhysicsFunctions<DeviceT>::calculate_wetmmr_from_drymmr(const MemberType& team,
-                                                             const InputProviderX& drymmr,
-                                                             const InputProviderQ& qv_dry,
-                                                             const view_1d<ScalarT>& wetmmr)
+void PhysicsFunctions<DeviceT>::calculate_wetmmr_from_drymmr_q_dry(const MemberType& team,
+                                                                   const InputProviderX& drymmr,
+                                                                   const InputProviderQ& q_dry,
+                                                                   const view_1d<ScalarT>& wetmmr)
 {
   Kokkos::parallel_for(Kokkos::TeamVectorRange(team,wetmmr.extent(0)),
                        [&] (const int k) {
-                         wetmmr(k) = calculate_wetmmr_from_drymmr(drymmr(k),qv_dry(k));
+                         wetmmr(k) = calculate_wetmmr_from_drymmr_q_dry(drymmr(k),q_dry(k));
                        });
 }
 
@@ -349,22 +388,22 @@ template<typename DeviceT>
 template<typename ScalarT>
 KOKKOS_INLINE_FUNCTION
 ScalarT PhysicsFunctions<DeviceT>::
-calculate_drymmr_from_wetmmr(const ScalarT& wetmmr, const ScalarT& qv_wet)
+calculate_drymmr_from_wetmmr_q_dry(const ScalarT& wetmmr, const ScalarT& q_dry)
 {
-  return wetmmr/(1-qv_wet);
+  return wetmmr/q_dry;
 }
 
 template<typename DeviceT>
 template<typename ScalarT, typename InputProviderX, typename InputProviderQ>
 KOKKOS_INLINE_FUNCTION
-void PhysicsFunctions<DeviceT>::calculate_drymmr_from_wetmmr(const MemberType& team,
-                                                             const InputProviderX& wetmmr,
-                                                             const InputProviderQ& qv_wet,
-                                                             const view_1d<ScalarT>& drymmr)
+void PhysicsFunctions<DeviceT>::calculate_drymmr_from_wetmmr_q_dry(const MemberType& team,
+                                                                   const InputProviderX& wetmmr,
+                                                                   const InputProviderQ& q_dry,
+                                                                   const view_1d<ScalarT>& drymmr)
 {
   Kokkos::parallel_for(Kokkos::TeamVectorRange(team,drymmr.extent(0)),
                        [&] (const int k) {
-                         drymmr(k) = calculate_drymmr_from_wetmmr(wetmmr(k),qv_wet(k));
+                         drymmr(k) = calculate_drymmr_from_wetmmr_q_dry(wetmmr(k),q_dry(k));
                        });
 }
 
@@ -428,6 +467,80 @@ void PhysicsFunctions<DeviceT>::calculate_dz(const MemberType& team,
 }
 
 template<typename DeviceT>
+template<typename ScalarT>
+KOKKOS_INLINE_FUNCTION
+ScalarT PhysicsFunctions<DeviceT>::
+calculate_dz(const ScalarT& pseudo_density, const ScalarT& p_mid, const ScalarT& T_mid,
+             const ScalarT& q_dry, const ScalarT& qv)
+{
+  using C = scream::physics::Constants<Real>;
+
+  const ScalarT& T_virtual = calculate_virtual_temperature(T_mid,q_dry,qv);
+
+  static constexpr auto rd = C::RD.value;
+  static constexpr auto g  = C::gravit.value;
+  return (rd/g)*pseudo_density*T_virtual / p_mid;
+}
+
+template<typename DeviceT>
+template<typename ScalarT,
+         typename InputProviderPD, typename InputProviderP,
+         typename InputProviderT,  typename InputProviderQD, typename InputProviderQ,
+         typename MT>
+KOKKOS_INLINE_FUNCTION
+void PhysicsFunctions<DeviceT>::calculate_dz(const MemberType& team,
+                                             const InputProviderPD& pseudo_density,
+                                             const InputProviderP& p_mid,
+                                             const InputProviderT& T_mid,
+                                             const InputProviderQD& q_dry,
+                                             const InputProviderQ& qv,
+                                             const view_1d<ScalarT, MT>& dz)
+{
+  Kokkos::parallel_for(Kokkos::TeamVectorRange(team,dz.extent(0)),
+                       [&] (const int k) {
+    dz(k) = calculate_dz(pseudo_density(k),p_mid(k),T_mid(k),q_dry(k),qv(k));
+  });
+}
+
+template<typename DeviceT>
+template<typename ScalarT>
+KOKKOS_INLINE_FUNCTION
+ScalarT PhysicsFunctions<DeviceT>::
+calculate_dz(const ScalarT& pseudo_density, const ScalarT& p_mid, const ScalarT& T_mid,
+             const ScalarT& q_dry, const ScalarT& qv, const bool water_loading)
+{
+  if (not water_loading) {
+    // BFB-only: legacy qv-only form, kept so water_loading=false matches baselines; remove in follow-up PR
+    return calculate_dz(pseudo_density,p_mid,T_mid,qv);
+  }
+  return calculate_dz(pseudo_density,p_mid,T_mid,q_dry,qv);
+}
+
+template<typename DeviceT>
+template<typename ScalarT,
+         typename InputProviderPD, typename InputProviderP,
+         typename InputProviderT,  typename InputProviderQD, typename InputProviderQ,
+         typename MT>
+KOKKOS_INLINE_FUNCTION
+void PhysicsFunctions<DeviceT>::calculate_dz(const MemberType& team,
+                                             const InputProviderPD& pseudo_density,
+                                             const InputProviderP& p_mid,
+                                             const InputProviderT& T_mid,
+                                             const InputProviderQD& q_dry,
+                                             const InputProviderQ& qv,
+                                             const bool water_loading,
+                                             const view_1d<ScalarT, MT>& dz)
+{
+  if (not water_loading) {
+    // BFB-only: legacy qv-only form, kept so water_loading=false matches baselines; remove in follow-up PR
+    // (branch outside the loop, so the compiled legacy loop is unchanged)
+    calculate_dz(team,pseudo_density,p_mid,T_mid,qv,dz);
+    return;
+  }
+  calculate_dz(team,pseudo_density,p_mid,T_mid,q_dry,qv,dz);
+}
+
+template<typename DeviceT>
 template<typename ScalarT, typename InputProviderZ, typename MT>
 KOKKOS_INLINE_FUNCTION
 void PhysicsFunctions<DeviceT>::calculate_z_int(const MemberType& team,
@@ -457,55 +570,55 @@ void PhysicsFunctions<DeviceT>::calculate_z_mid(const MemberType& team,
 template<typename DeviceT>
 template<typename ScalarT>
 KOKKOS_INLINE_FUNCTION
-ScalarT PhysicsFunctions<DeviceT>::calculate_vmr_from_mmr(const Real& gas_mol_weight, const ScalarT& qv, const ScalarT& mmr)
+ScalarT PhysicsFunctions<DeviceT>::
+calculate_vmr_from_mmr_q_dry(const Real& gas_mol_weight, const ScalarT& q_dry, const ScalarT& mmr)
 {
   using C = scream::physics::Constants<Real>;
   constexpr Real air_mol_weight   = C::MWdry.value;
 
-  return mmr / (sp(1.0) - qv) * air_mol_weight/gas_mol_weight;
-
+  return mmr / q_dry * air_mol_weight/gas_mol_weight;
 }
 
 template<typename DeviceT>
 template<typename ScalarT, typename InputProviderQ, typename InputProviderX>
 KOKKOS_INLINE_FUNCTION
-void PhysicsFunctions<DeviceT>::calculate_vmr_from_mmr(const MemberType& team,
-                                                       const Real gas_mol_weight,
-                                                       const InputProviderQ& qv,
-                                                       const InputProviderX& mmr,
-                                                       const view_1d<ScalarT>& vmr)
+void PhysicsFunctions<DeviceT>::calculate_vmr_from_mmr_q_dry(const MemberType& team,
+                                                             const Real gas_mol_weight,
+                                                             const InputProviderQ& q_dry,
+                                                             const InputProviderX& mmr,
+                                                             const view_1d<ScalarT>& vmr)
 {
   Kokkos::parallel_for(Kokkos::TeamVectorRange(team,vmr.extent(0)),
                        [&] (const int k) {
-    vmr(k) = calculate_vmr_from_mmr(gas_mol_weight,qv(k),mmr(k));
+    vmr(k) = calculate_vmr_from_mmr_q_dry(gas_mol_weight,q_dry(k),mmr(k));
   });
 }
 
 template<typename DeviceT>
 template<typename ScalarT>
 KOKKOS_INLINE_FUNCTION
-ScalarT PhysicsFunctions<DeviceT>::calculate_mmr_from_vmr(const Real& gas_mol_weight, const ScalarT& qv, const ScalarT& vmr)
+ScalarT PhysicsFunctions<DeviceT>::calculate_mmr_from_vmr_q_dry(const Real& gas_mol_weight, const ScalarT& q_dry, const ScalarT& vmr)
 {
   using C = scream::physics::Constants<Real>;
   constexpr Real air_mol_weight   = C::MWdry.value;
   const Real mol_weight_ratio = gas_mol_weight/air_mol_weight;
 
-  return mol_weight_ratio * vmr * (sp(1.0) - qv);
+  return mol_weight_ratio * vmr * q_dry;
 
 }
 
 template<typename DeviceT>
 template<typename ScalarT, typename InputProviderQ, typename InputProviderX>
 KOKKOS_INLINE_FUNCTION
-void PhysicsFunctions<DeviceT>::calculate_mmr_from_vmr(const MemberType& team,
-                                                       const Real gas_mol_weight,
-                                                       const InputProviderQ& qv,
-                                                       const InputProviderX& vmr,
-                                                       const view_1d<ScalarT>& mmr)
+void PhysicsFunctions<DeviceT>::calculate_mmr_from_vmr_q_dry(const MemberType& team,
+                                                             const Real gas_mol_weight,
+                                                             const InputProviderQ& q_dry,
+                                                             const InputProviderX& vmr,
+                                                             const view_1d<ScalarT>& mmr)
 {
   Kokkos::parallel_for(Kokkos::TeamVectorRange(team,mmr.extent(0)),
                        [&] (const int k) {
-    mmr(k) = calculate_mmr_from_vmr(gas_mol_weight,qv(k),vmr(k));
+    mmr(k) = calculate_mmr_from_vmr_q_dry(gas_mol_weight,q_dry(k),vmr(k));
   });
 }
 

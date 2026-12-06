@@ -1,6 +1,7 @@
 #include <physics/mam/eamxx_mam_generic_process_interface.hpp>
 #include <physics/mam/physical_limits.hpp>
 #include <share/property_checks/field_within_interval_check.hpp>
+#include <share/physics/eamxx_water_loading.hpp>
 
 #include <ekat_team_policy_utils.hpp>
 
@@ -343,6 +344,11 @@ void MAMGenericInterface::populate_wet_atm(
 
   // geopotential height above surface at mid levels (m)
   wet_atm.z_mid = buffer.z_mid;
+
+  // Dry-air mass fraction q_dry = 1 - qv - q_cond, for the wet<->dry
+  // conversions and (with water loading) dz
+  wet_atm.water_loading = m_params.get<bool>("water_loading", false);
+  wet_atm.q_dry = get_q_dry_view();
 }
 void MAMGenericInterface::populate_dry_atm(mam_coupling::DryAtmosphere &dry_atm,
                                            mam_coupling::Buffer &buffer) {
@@ -353,6 +359,11 @@ void MAMGenericInterface::populate_dry_atm(mam_coupling::DryAtmosphere &dry_atm,
   dry_atm.p_int  = get_field_in("p_int").get_view<const Real **>();
   dry_atm.p_del  = get_field_in("pseudo_density").get_view<const Real **>();
   dry_atm.omega  = get_field_in("omega").get_view<const Real **>();
+
+  // Dry-air mass fraction q_dry = 1 - qv - q_cond, for the wet<->dry
+  // conversions
+  dry_atm.water_loading = m_params.get<bool>("water_loading", false);
+  dry_atm.q_dry = get_q_dry_view();
 
   // store fields converted to dry mmr from wet mmr in dry_atm
   dry_atm.qv = buffer.qv_dry;
@@ -423,6 +434,7 @@ void MAMGenericInterface::add_fields_dry_atm() {
   // Layer thickness(pdel) [Pa] at midpoints
   add_field<Required>("pseudo_density", scalar3d_mid, Pa, grid_name);
 
+
   // planetary boundary layer height
   add_field<Required>("pbl_height", scalar2d_layout_col, m, grid_name);
 
@@ -431,6 +443,16 @@ void MAMGenericInterface::add_fields_dry_atm() {
 
   // geopotential height above surface at interface levels (m)
   add_field<Updated>("z_mam4_int", scalar3d_int, m, grid_name);
+
+  // Condensate water loading: the condensates for the dry-air mass fraction
+  // q_dry = 1 - qv - q_cond (see share/physics/eamxx_water_loading.hpp)
+  if (m_params.get<bool>("water_loading", false)) {
+    for (const auto& n : m_params.get<std::vector<std::string>>("water_loading_condensates")) {
+      if (not is_field_requested(get_field_requests(),n)) {
+        add_field<Required>(n, scalar3d_mid, kg/kg, grid_name);
+      }
+    }
+  }
 }
 
 // ================================================================
@@ -464,10 +486,32 @@ void MAMGenericInterface::add_interval_checks() {
   }
 }
 
+// ================================================================
+mam_coupling::const_view_2d MAMGenericInterface::get_q_dry_view() {
+  if(not m_q_dry.is_allocated()) {
+    m_q_dry = get_field_in("qv").clone("q_dry");
+  }
+  return m_q_dry.get_view<const Real **>();
+}
+
+// ================================================================
+void MAMGenericInterface::update_q_dry() {
+  // Without water loading there are no condensates, and q_dry = 1 - qv
+  std::vector<std::string> q_cond_names;
+  if(m_params.get<bool>("water_loading", false)) {
+    q_cond_names =
+        m_params.get<std::vector<std::string>>("water_loading_condensates");
+  }
+  get_q_dry_view();  // allocate, if needed
+  compute_q_dry(m_q_dry, q_cond_names,
+                [&](const std::string &n) { return get_field_in(n); });
+}
+
 void MAMGenericInterface::pre_process(mam_coupling::AerosolState &wet_aero,
                                       mam_coupling::AerosolState &dry_aero,
                                       mam_coupling::WetAtmosphere &wet_atm,
                                       mam_coupling::DryAtmosphere &dry_atm) {
+  update_q_dry();
   using TPF = ekat::TeamPolicyFactory<KT::ExeSpace>;
   const auto scan_policy = TPF::get_thread_range_parallel_scan_team_policy(ncol_, nlev_);
   Kokkos::parallel_for(

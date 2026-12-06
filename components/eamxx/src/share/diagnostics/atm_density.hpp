@@ -22,6 +22,10 @@ public:
 #endif
   void compute_impl ();
   void initialize_impl ();
+
+  // Dry-air mass fraction q_dry = 1 - qv - q_cond, and the condensates in q_cond
+  Field m_q_dry;
+  std::vector<std::string> m_q_cond_names;
 };
 
 } //namespace scream

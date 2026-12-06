@@ -8,6 +8,7 @@
 #include "share/core/eamxx_setup_random_test.hpp"
 #include "share/physics/eamxx_common_physics_functions.hpp"
 #include "share/field/field_utils.hpp"
+#include "share/physics/eamxx_water_loading.hpp"
 
 #include <ekat_pack.hpp>
 #include <ekat_team_policy_utils.hpp>
@@ -23,6 +24,7 @@ template<typename DeviceT>
 void run(std::mt19937_64& engine)
 {
   using PF         = scream::PhysicsFunctions<DeviceT>;
+  using PC         = scream::physics::Constants<Real>;
   using KT         = ekat::KokkosTypes<DeviceT>;
   using ExecSpace  = typename KT::ExeSpace;
   using MemberType = typename KT::MemberType;
@@ -53,6 +55,9 @@ void run(std::mt19937_64& engine)
   ekat::ParameterList params;
   register_diagnostics();
   auto& diag_factory = DiagnosticFactory::instance();
+  // Count qc as condensate (as with water loading), so that the dry-air mass
+  // fraction is q_dry = 1 - qv - qc, rather than 1 - qv
+  set_water_loading_condensates({"qc"});
   auto diag = diag_factory.create("VirtualTemperature",comm,params, grid);
   // Set the required fields for the diagnostic.
   std::map<std::string,Field> input_fields;
@@ -73,19 +78,29 @@ void run(std::mt19937_64& engine)
   // Initialize the diagnostic
   diag->initialize();
 
-  // Run tests
-  {
+  // Run tests, without and with condensate in the dry mass
+  for (const bool condensate : {false, true}) {
     // Construct random data to use for test
     // Get views of input data and set to random values
     const auto& T_mid_f = input_fields["T_mid"];
     const auto& T_mid_v = T_mid_f.get_view<Real**>();
     const auto& qv_mid_f = input_fields["qv"];
     const auto& qv_mid_v = qv_mid_f.get_view<Real**>();
+    const auto& qc_mid_f = input_fields["qc"];
+    const auto& qc_mid_v = qc_mid_f.get_view<Real**>();
     for (int icol=0;icol<ncols;icol++) {
       const auto& T_sub = ekat::subview(T_mid_v,icol);
       const auto& qv_sub = ekat::subview(qv_mid_v,icol);
       ekat::genRandArray(T_sub,  engine, pdf_temp);
       ekat::genRandArray(qv_sub, engine, pdf_qv);
+    }
+    // qc=0 if there is no condensate
+    qc_mid_f.deep_copy(0);
+    if (condensate) {
+      for (int icol=0;icol<ncols;icol++) {
+        const auto& qc_sub = ekat::subview(qc_mid_v,icol);
+        ekat::genRandArray(qc_sub, engine, pdf_qv);
+      }
     }
 
     // Run diagnostic and compare with manual calculation
@@ -94,16 +109,35 @@ void run(std::mt19937_64& engine)
     Field virtualT_f = diag_out.clone();
     virtualT_f.deep_copy(0);
     const auto& virtualT_v = virtualT_f.get_view<Real**>();
+    // Reference written out, Tv = T*R*/Rd = T*(q_dry + qv*Rv/Rd), rather than
+    // calling the PhysicsFunctions helper the diagnostic uses
+    const Real rv_rd = 1/PC::ep_2.value;
     Kokkos::parallel_for("", policy, KOKKOS_LAMBDA(const MemberType& team) {
       const int icol = team.league_rank();
       Kokkos::parallel_for(Kokkos::TeamVectorRange(team,nlevs), [&] (const Int& ilev) {
-        virtualT_v(icol,ilev) = PF::calculate_virtual_temperature(T_mid_v(icol,ilev),qv_mid_v(icol,ilev));
+        const Real q_dry = 1 - qv_mid_v(icol,ilev) - qc_mid_v(icol,ilev);
+        virtualT_v(icol,ilev) = T_mid_v(icol,ilev)*(q_dry + rv_rd*qv_mid_v(icol,ilev));
       });
       team.team_barrier();
     });
     Kokkos::fence();
     REQUIRE(views_are_equal(diag_out,virtualT_f));
+
+    // With condensate, the result differs from the qv-only virtual temperature
+    if (condensate) {
+      Field virtualT_qv_f = diag_out.clone();
+      const auto& virtualT_qv_v = virtualT_qv_f.get_view<Real**>();
+      Kokkos::parallel_for("", policy, KOKKOS_LAMBDA(const MemberType& team) {
+        const int icol = team.league_rank();
+        Kokkos::parallel_for(Kokkos::TeamVectorRange(team,nlevs), [&] (const Int& ilev) {
+          virtualT_qv_v(icol,ilev) = PF::calculate_virtual_temperature(T_mid_v(icol,ilev),qv_mid_v(icol,ilev));
+        });
+      });
+      Kokkos::fence();
+      REQUIRE(not views_are_equal(diag_out,virtualT_qv_f));
+    }
   }
+  set_water_loading_condensates({});
  
 } // run()
 

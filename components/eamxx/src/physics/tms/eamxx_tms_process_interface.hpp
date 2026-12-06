@@ -75,6 +75,9 @@ protected:
   int m_nlevs;
 
   std::shared_ptr<const AbstractGrid> m_grid;
+
+  // Dry-air mass fraction q_dry = 1 - qv - q_cond (with water loading only)
+  Field m_q_dry;
 }; // class TurbulentMountainStress
 
 } // namespace scream
