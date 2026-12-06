@@ -24,13 +24,19 @@ namespace scream {
  *
  * NOTE: physics does not update pseudo_density, so after a process changes qv or
  *       the condensates, pseudo_density is stale. q_dry above is the dry air
- *       fraction of that (stale) pseudo_density. This is a consistent assumption
+ *       fraction of that (stale) pseudo_density. This is a uniform approximation
  *       across physics and diagnostics until pseudo_density is updated after
- *       each parameterization.
+ *       each parameterization. During physics, pseudo_density_dry/pseudo_density
+ *       is the more accurate dry fraction; P3, MAM optics and wet scavenging, and
+ *       the RH diagnostic still use pseudo_density_dry (see
+ *       docs/developer/mixing_ratios.md).
  */
 
 // The condensates included in the water loading, as set by the AD.
 // Empty if water loading is off (the default).
+// The AD sets the list in setup_water_loading, before grids, processes and
+// diagnostics are created. Processes and diagnostics read it once, when they are
+// created, so anything created before the AD sets it gets an empty list.
 inline std::vector<std::string>& water_loading_condensates_impl () {
   static std::vector<std::string> names;
   return names;
@@ -53,6 +59,10 @@ inline bool is_field_requested (const std::list<FieldRequest>& requests,
 
 // Compute q_dry = 1 - qv - sum(q_cond). If q_dry is not allocated, it is
 // allocated with the same layout and packing as qv.
+// The condensates are subtracted one at a time, ((1-qv)-qc)-qr)-qi, while HOMME's
+// ElementOps::compute_q_dry forms (1-qv)-(qc+qr+qi). With water loading on the two
+// can differ at roundoff for the same tracers; without it (no condensates) both are
+// exactly 1-qv. Matching HOMME would need a scratch field for the condensate sum.
 inline void compute_q_dry (Field& q_dry, const Field& qv, const std::vector<Field>& q_cond) {
   if (not q_dry.is_allocated()) {
     q_dry = qv.clone("q_dry", CloneFlags::MatchPacking);

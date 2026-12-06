@@ -93,14 +93,39 @@ wet-from-dry, which is why MAM keeps a `BFB-only` branch for it.
     Physics changes $q_v$ and the condensates, but `pseudo_density` is not
     updated until the dycore recomputes it. The tracers are wet mixing ratios
     relative to this stale `pseudo_density`, so their masses
-    ($q \, \delta p$) are still right. All processes and diagnostics use
+    ($q \, \delta p$) are still right. Processes and diagnostics use
     $q_{dry} = 1 - q_v - q_{cond}$, relative to the same stale
-    `pseudo_density`, rather than `pseudo_density_dry/pseudo_density`, so that
-    they are consistent with each other. After physics,
+    `pseudo_density`, rather than `pseudo_density_dry/pseudo_density`. This is a
+    uniform approximation, not the more accurate choice: during physics,
+    `pseudo_density_dry` is still the exact dry-air mass, so
+    `pseudo_density_dry/pseudo_density` is the more accurate dry fraction. What
+    $1 - q_v - q_{cond}$ buys is one definition, used the same way with and
+    without water loading, that extends how EAMxx already treats $q_v$ with the
+    stale `pseudo_density` and so matches existing baselines. After physics,
     $q_{dry} \, \delta p = \delta p_{dry} - (\Delta q_v + \Delta q_{cond}) \, \delta p$:
     it equals the dry-air mass only if the changes conserve the water in the
     layer (such as phase changes among the listed condensates). Updating
     `pseudo_density` after each process will remove this approximation.
+
+### Exceptions
+
+These still use the dycore's dry-air mass `pseudo_density_dry` (and the dry
+pressure `p_dry_mid`), as before water loading. With water loading on,
+`pseudo_density_dry` also excludes the condensates. The two definitions agree
+at the start of physics and drift apart as earlier processes change the water.
+
+- **P3** converts between wet and dry mixing ratios with
+  $\delta p / \delta p_{dry}$ (the `*_dp_based` functions), passes
+  `pseudo_density_dry` and `p_dry_mid` to the microphysics, and rescales its
+  temperature change by $\delta p_{dry} / \delta p$ to convert its dry-air
+  heat capacity to the total-mass $c_p \, \delta p$ of the EAMxx energy. Its
+  `dz` uses $q_{dry} = 1 - q_v - q_{cond}$, so P3 uses both definitions.
+- **MAM optics** uses `pseudo_density_dry` as the layer mass for the aerosol
+  optical depth, and **MAM wet scavenging** passes it to convective transport.
+- **The relative humidity diagnostic** uses `p_dry_mid`, `pseudo_density` and
+  `pseudo_density_dry` for saturation.
+- **SHOC's** virtual potential temperature, $\theta (1 + z_{vir} q_v - q_c)$, is
+  not the $R^*$ form above and omits rain and ice.
 
 !!! warning "Pass the wet $q_v$"
     $q_{dry}$ and $q_v$ must be per unit total mass. Passing a dry vapor mixing
