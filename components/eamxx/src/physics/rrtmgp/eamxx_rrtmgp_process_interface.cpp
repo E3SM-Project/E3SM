@@ -14,6 +14,7 @@
 #include <ekat_assert.hpp>
 
 #include "cpp/rrtmgp/mo_gas_concentrations.h"
+#include "share/physics/eamxx_water_loading.hpp"
 
 namespace scream {
 
@@ -292,6 +293,16 @@ void RRTMGPRadiation::create_requests() {
       m_grid->set_geometry_data(bands);
     }
   }
+
+  // Condensate water loading: the condensates for the dry-air mass fraction
+  // q_dry = 1 - qv - q_cond (see share/physics/eamxx_water_loading.hpp)
+  if (m_params.get<bool>("water_loading", false)) {
+    for (const auto& n : m_params.get<std::vector<std::string>>("water_loading_condensates")) {
+      if (not is_field_requested(get_field_requests(),n)) {
+        add_field<Required>(n, scalar3d_mid, kg/kg, grid_name);
+      }
+    }
+  }
 }  // RRTMGPRadiation::create_requests
 
 size_t RRTMGPRadiation::requested_buffer_size_in_bytes() const
@@ -554,6 +565,15 @@ void RRTMGPRadiation::run_impl (const double dt) {
   auto d_pmid = get_field_in("p_mid").get_view<const Real**>();
   auto d_pint = get_field_in("p_int").get_view<const Real**>();
   auto d_pdel = get_field_in("pseudo_density").get_view<const Real**>();
+  // Dry-air mass fraction q_dry = 1 - qv - q_cond (q_cond = 0 without water loading)
+  const bool water_loading = m_params.get<bool>("water_loading", false);
+  std::vector<std::string> q_cond_names;
+  if (water_loading) {
+    q_cond_names = m_params.get<std::vector<std::string>>("water_loading_condensates");
+  }
+  compute_q_dry(m_q_dry, q_cond_names,
+                [&](const std::string& n) { return get_field_in(n); });
+  auto d_q_dry = m_q_dry.get_view<const Real**>();
   auto d_sfc_alb_dir_vis = get_field_in("sfc_alb_dir_vis").get_view<const Real*>();
   auto d_sfc_alb_dir_nir = get_field_in("sfc_alb_dir_nir").get_view<const Real*>();
   auto d_sfc_alb_dif_vis = get_field_in("sfc_alb_dif_vis").get_view<const Real*>();
@@ -704,7 +724,7 @@ void RRTMGPRadiation::run_impl (const double dt) {
         Kokkos::parallel_for(policy, KOKKOS_LAMBDA(const MemberType& team) {
           const int icol = team.league_rank();
           Kokkos::parallel_for(Kokkos::TeamVectorRange(team, nlay), [&] (const int& k) {
-            d_vmr(icol,k) = PF::calculate_vmr_from_mmr(gas_mol_weights[igas],d_qv(icol,k),d_qv(icol,k));
+            d_vmr(icol,k) = PF::calculate_vmr_from_mmr_q_dry(gas_mol_weights[igas],d_q_dry(icol,k),d_qv(icol,k));
           });
         });
         Kokkos::fence();
@@ -837,11 +857,12 @@ void RRTMGPRadiation::run_impl (const double dt) {
 
           // Calculate dz
           const auto pseudo_density = ekat::subview(d_pdel, icol);
+          const auto q_dry          = ekat::subview(d_q_dry, icol);
           const auto p_mid          = ekat::subview(d_pmid, icol);
           const auto T_mid          = ekat::subview(d_tmid, icol);
           const auto qv             = ekat::subview(d_qv,   icol);
           const auto dz             = ekat::subview(d_dz,   i);
-          PF::calculate_dz<Real>(team, pseudo_density, p_mid, T_mid, qv, dz);
+          PF::calculate_dz<Real>(team, pseudo_density, p_mid, T_mid, q_dry, qv, water_loading, dz);
           team.team_barrier();
 
           // Calculate T_int from longwave flux up from the surface, assuming

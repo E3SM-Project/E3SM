@@ -1,5 +1,6 @@
 #include "atmosphere_surface_coupling_exporter.hpp"
 #include "share/physics/eamxx_common_physics_functions.hpp"
+#include "share/physics/eamxx_water_loading.hpp"
 
 #include <ekat_team_policy_utils.hpp>
 #include <ekat_assert.hpp>
@@ -87,6 +88,15 @@ void SurfaceCouplingExporter::create_requests()
   create_helper_field("Sa_tau_est", scalar2d_layout, grid_name);
   create_helper_field("Sa_ugust",   scalar2d_layout, grid_name);
 
+  // Condensate water loading: the condensates for the dry-air mass fraction
+  // q_dry = 1 - qv - q_cond (see share/physics/eamxx_water_loading.hpp)
+  if (m_params.get<bool>("water_loading", false)) {
+    for (const auto& n : m_params.get<std::vector<std::string>>("water_loading_condensates")) {
+      if (not is_field_requested(get_field_requests(),n)) {
+        add_field<Required>(n, scalar3d_layout_mid, kg/kg, grid_name, ps);
+      }
+    }
+  }
 }
 // =========================================================================================
 void SurfaceCouplingExporter::create_helper_field (const std::string& name,
@@ -382,6 +392,13 @@ void SurfaceCouplingExporter::compute_eamxx_exports(const double dt, const bool 
   const auto& p_int                = get_field_in("p_int").get_view<const Real**>();
   const auto& pseudo_density       = get_field_in("pseudo_density").get_view<const Pack**>();
   const auto& qv                   = get_field_in("qv").get_view<const Pack**>();
+  // Condensate water loading: R* uses the dry-air mass fraction q_dry (not used if disabled)
+  const bool  water_loading        = m_params.get<bool>("water_loading", false);
+  if (water_loading) {
+    compute_q_dry(m_q_dry, m_params.get<std::vector<std::string>>("water_loading_condensates"),
+                  [&](const std::string& n) { return get_field_in(n); });
+  }
+  const auto  q_dry                = water_loading ? m_q_dry.get_view<const Pack**>() : pseudo_density;
   const auto& T_mid                = get_field_in("T_mid").get_view<const Pack**>();
   // TODO: This will need to change if we ever switch from horiz_winds to U and V
   const auto& horiz_winds          = get_field_in("horiz_winds").get_view<const Real***>();
@@ -467,6 +484,7 @@ void SurfaceCouplingExporter::compute_eamxx_exports(const double dt, const bool 
     const auto p_mid_i          = ekat::subview(p_mid, i);
     const auto p_int_i          = ekat::subview(p_int, i);
     const auto pseudo_density_i = ekat::subview(pseudo_density, i);
+    const auto q_dry_i          = ekat::subview(q_dry, i);
     const auto dz_i             = ekat::subview(dz, i);
 
     const auto s_p_mid_i = ekat::scalarize(p_mid_i);
@@ -482,7 +500,7 @@ void SurfaceCouplingExporter::compute_eamxx_exports(const double dt, const bool 
                                || export_source(idx_Sa_dens)==FROM_MODEL
                                || export_source(idx_Sa_pslv)==FROM_MODEL;
     if (calculate_z_vars) {
-      PF::calculate_dz(team, pseudo_density_i, p_mid_i, T_mid_i, qv_i, dz_i);
+      PF::calculate_dz(team, pseudo_density_i, p_mid_i, T_mid_i, q_dry_i, qv_i, water_loading, dz_i);
       team.team_barrier();
       const Real z_surf = 0.0;
       PF::calculate_z_int(team, num_levs, dz_i, z_surf, z_int_i);

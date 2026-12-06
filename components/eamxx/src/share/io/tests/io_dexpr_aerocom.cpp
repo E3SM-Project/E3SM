@@ -10,6 +10,7 @@
 #include "share/physics/physics_constants.hpp"
 #include "share/scorpio_interface/eamxx_scorpio_interface.hpp"
 #include "share/util/eamxx_time_stamp.hpp"
+#include "share/physics/eamxx_water_loading.hpp"
 
 #include <ekat_comm.hpp>
 #include <ekat_fpe.hpp>
@@ -42,6 +43,9 @@ constexpr Real cld = 0.5;
 constexpr Real phi = 0.75;
 constexpr Real pden = 2000;
 constexpr Real qv_val = 0.01;
+// With qc and qi counted as condensates, the dry-air mass fraction also excludes
+// qc+qi = 1e-4, so the test checks that dz uses q_dry = 1 - qv - q_cond
+constexpr Real q_dry_val = 1 - qv_val - 1e-4;
 constexpr Real nc_val = 1e8;
 Real p_at (const int k) { return 20000 + 20000*k; }
 
@@ -64,6 +68,8 @@ TEST_CASE ("io_dexpr_aerocom")
   using namespace ekat::units;
 
   register_diagnostics();
+  // Count qc and qi as condensates (as with water loading)
+  set_water_loading_condensates({"qc","qi"});
 
   ekat::Comm comm(MPI_COMM_WORLD);
   scorpio::init_subsystem(comm);
@@ -186,7 +192,7 @@ TEST_CASE ("io_dexpr_aerocom")
     for (int i=0; i<nlocal; ++i) {
       // A single cloudy layer: seen from either side, it has weight 0.5
       const int k = cloudy_level(gids(i));
-      const Real dz = PF::calculate_dz(pden,p_at(k),T_at(k),qv_val);
+      const Real dz = PF::calculate_dz(pden,p_at(k),T_at(k),q_dry_val,qv_val);
       REQUIRE (v(0,i)==Approx(cld*T_at(k)));
       REQUIRE (v(1,i)==Approx(cld*T_at(k)));
       REQUIRE (v(2,i)==Approx(cld));
@@ -196,6 +202,7 @@ TEST_CASE ("io_dexpr_aerocom")
     }
   }
 
+  set_water_loading_condensates({});
   scorpio::finalize_subsystem();
 }
 

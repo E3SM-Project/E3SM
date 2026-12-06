@@ -8,6 +8,7 @@
 #include "share/core/eamxx_setup_random_test.hpp"
 #include "share/physics/eamxx_common_physics_functions.hpp"
 #include "share/field/field_utils.hpp"
+#include "share/physics/eamxx_water_loading.hpp"
 
 #include <ekat_pack.hpp>
 #include <ekat_team_policy_utils.hpp>
@@ -56,6 +57,9 @@ void run(std::mt19937_64& engine)
   ekat::ParameterList params;
   register_diagnostics();
   auto& diag_factory = DiagnosticFactory::instance();
+  // Count qc as condensate (as with water loading), so that the dry-air mass
+  // fraction is q_dry = 1 - qv - qc, rather than 1 - qv
+  set_water_loading_condensates({"qc"});
   auto diag = diag_factory.create("AtmosphereDensity",comm,params, grid);
   // Set the required fields for the diagnostic.
   std::map<std::string,Field> input_fields;
@@ -97,6 +101,12 @@ void run(std::mt19937_64& engine)
       ekat::genRandArray(p_sub,      engine, pdf_pres);
       ekat::genRandArray(qv_sub,     engine, pdf_qv);
     } 
+    // The condensate qc, so that q_dry = 1 - qv - qc is not 1 - qv
+    const auto& qc_mid_v = input_fields["qc"].get_view<Real**>();
+    for (int icol = 0; icol<ncols;++icol) {
+      const auto& qc_sub = ekat::subview(qc_mid_v,icol);
+      ekat::genRandArray(qc_sub, engine, pdf_qv);
+    }
 
     // Run diagnostic and compare with manual calculation
     diag->compute(t0);
@@ -107,7 +117,9 @@ void run(std::mt19937_64& engine)
     Kokkos::parallel_for("", policy, KOKKOS_LAMBDA(const MemberType& team) {
       const int icol = team.league_rank();
       Kokkos::parallel_for(Kokkos::TeamVectorRange(team,nlevs), [&] (const Int& ilev) {
-        auto dz = PF::calculate_dz(pseudo_dens_v(icol,ilev),p_mid_v(icol,ilev),T_mid_v(icol,ilev),qv_mid_v(icol,ilev));
+        const Real q_dry = 1 - qv_mid_v(icol,ilev) - qc_mid_v(icol,ilev);
+        auto dz = PF::calculate_dz(pseudo_dens_v(icol,ilev),p_mid_v(icol,ilev),T_mid_v(icol,ilev),
+                                   q_dry,qv_mid_v(icol,ilev));
         atm_density_v(icol,ilev) = PF::calculate_density(pseudo_dens_v(icol,ilev),dz);
       });
       team.team_barrier();
@@ -115,6 +127,7 @@ void run(std::mt19937_64& engine)
     Kokkos::fence();
     REQUIRE(views_are_equal(diag_out,atm_density_f));
   }
+  set_water_loading_condensates({});
  
 } // run()
 

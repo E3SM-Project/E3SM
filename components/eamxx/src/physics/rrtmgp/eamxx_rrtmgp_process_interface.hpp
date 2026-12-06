@@ -78,6 +78,9 @@ public:
   Field m_lat;
   Field m_lon;
 
+  // Dry-air mass fraction q_dry = 1 - qv - q_cond
+  Field m_q_dry;
+
   // Whether we use aerosol forcing in radiation
   bool m_do_aerosol_rad;
   // Whether we do extra aerosol forcing calls

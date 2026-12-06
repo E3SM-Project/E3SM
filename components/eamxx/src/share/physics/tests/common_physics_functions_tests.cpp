@@ -204,8 +204,7 @@ void run(std::mt19937_64& engine)
   view_1d temperature("temperature",num_mid_packs),
           height("height",num_mid_packs),
           qv("qv",num_mid_packs),
-          qv_dry("qv_dry",num_mid_packs),
-          qv_wet("qv_wet",num_mid_packs),
+          q_dry("q_dry",num_mid_packs),
           pressure("pressure",num_mid_packs),
           pseudo_density("pseudo_density",num_mid_packs),
           dz_for_testing("dz_for_testing",num_mid_packs),
@@ -237,6 +236,7 @@ void run(std::mt19937_64& engine)
   // Construct random input data
   using RPDF = std::uniform_real_distribution<RealType>;
   RPDF pdf_qv(1e-6,1e-3),
+       pdf_q_dry(0.9,1.0),
        pdf_dp(1.0,100.0),
        pdf_pres(0.0,PC::P0.value),
        pdf_temp(200.0,400.0),
@@ -253,8 +253,7 @@ void run(std::mt19937_64& engine)
   ekat::genRandArray(dview_as_real(temperature),     engine,pdf_temp);
   ekat::genRandArray(dview_as_real(height),          engine,pdf_height);
   ekat::genRandArray(dview_as_real(qv),              engine,pdf_qv);
-  ekat::genRandArray(dview_as_real(qv_wet),          engine,pdf_qv);
-  ekat::genRandArray(dview_as_real(qv_dry),          engine,pdf_qv);
+  ekat::genRandArray(dview_as_real(q_dry),           engine,pdf_q_dry);
   ekat::genRandArray(dview_as_real(pressure),        engine,pdf_pres);
   ekat::genRandArray(dview_as_real(pseudo_density),  engine,pdf_dp);
   ekat::genRandArray(dview_as_real(mmr_for_testing), engine,pdf_mmr);
@@ -275,7 +274,7 @@ void run(std::mt19937_64& engine)
   const ScalarT one  = 1.0;
 
   ScalarT p, T0, theta0, tmp, qv0, dp0, mmr0, vmr0, dz0, Tv0, rho0, z0, dse0;
-  ScalarT wetmmr0, drymmr0, qv_dry0, qv_wet0;
+  ScalarT wetmmr0, drymmr0, qv_dry0, qv_wet0, q_dry0;
   RealType surf_height;
 
   // calculate density property tests:
@@ -343,6 +342,24 @@ void run(std::mt19937_64& engine)
   tmp = PF::calculate_virtual_temperature(T0,qv0);
   REQUIRE( Check::approx_equal(PF::calculate_temperature_from_virtual_temperature(tmp,qv0),T0,test_tol) );
 
+  // Dry-air mass fraction (water loading) virtual temperature property tests:
+  //  - with q_dry = 1-qv it matches the qv-only version (up to roundoff errors)
+  //  - with no vapor and q_dry = 1-qc, T_virt = T*(1-qc): condensate loading
+  //  - forward and inverse are one the inverse of the other (up to roundoff errors)
+  {
+    const ScalarT qc0 = pdf_qv(engine);
+    const ScalarT q_dry_vap  = one - qv0;
+    const ScalarT q_dry_cond = one - qv0 - qc0;
+    REQUIRE( Check::approx_equal(PF::calculate_virtual_temperature(T0,q_dry_vap,qv0),
+                                 PF::calculate_virtual_temperature(T0,qv0),test_tol) );
+    REQUIRE( Check::approx_equal(PF::calculate_temperature_from_virtual_temperature(T0,q_dry_vap,qv0),
+                                 PF::calculate_temperature_from_virtual_temperature(T0,qv0),test_tol) );
+    REQUIRE( Check::approx_equal(PF::calculate_virtual_temperature(T0,ScalarT(one-qc0),zero),
+                                 ScalarT(T0*(one-qc0)),test_tol) );
+    tmp = PF::calculate_virtual_temperature(T0,q_dry_cond,qv0);
+    REQUIRE( Check::approx_equal(PF::calculate_temperature_from_virtual_temperature(tmp,q_dry_cond,qv0),T0,test_tol) );
+  }
+
   // DSE property tests:
   //  - calculate_dse(T=0.0, z=0.0) = surf_height
   //  - calculate_dse(T=1/cp, z=1/gravity) = surf_height+2
@@ -362,26 +379,28 @@ void run(std::mt19937_64& engine)
                                z0,surf_height),T0,test_tol) );
 
   // WETMMR to DRYMMR (and vice versa) property tests
-  wetmmr0 = pdf_mmr(engine);// get initial wet mmr
-  drymmr0 = pdf_mmr(engine);// get initial dry mmr
-  qv_wet0 = pdf_qv(engine); // get initial qv in wet mmr
-  qv_dry0 = pdf_qv(engine); // get initial qv in dry mmr
+  wetmmr0 = pdf_mmr(engine);  // get initial wet mmr
+  q_dry0  = pdf_q_dry(engine);// get initial dry-air mass fraction
+  qv_wet0 = pdf_qv(engine);   // get initial qv in wet mmr
   // mmr_test1: For zero drymmr, wetmmr should be zero
   // mmr_test2: For zero wetmmr, drymmr should be zero
   // mmr_test3: Compute drymmr from wetmmr0 and then use the result to compute wetmmr, which should be approximately
-  //            equal to wetmmr0. NOTE: calculate_wetmmr_from_drymmr takes qv in dry mmr as an argument and
-  //            calculate_drymmr_from_wetmmr takes qv in wet mmr as an argument. Therefore, we need to convert
-  //            qv from wet mmr to dry mmr as well as part of these conversions
+  //            equal to wetmmr0
+  // mmr_test4: Without condensates (q_dry = 1-qv_wet), the q_dry form matches the legacy form,
+  //            which takes qv in dry mmr (qv_dry = qv_wet/(1-qv_wet))
 
-  REQUIRE( Check::equal(PF::calculate_wetmmr_from_drymmr(zero,qv_dry0),zero) ); //mmr_test1
-  REQUIRE( Check::equal(PF::calculate_drymmr_from_wetmmr(zero,qv_wet0),zero) ); //mmr_test2
+  REQUIRE( Check::equal(PF::calculate_wetmmr_from_drymmr_q_dry(zero,q_dry0),zero) ); //mmr_test1
+  REQUIRE( Check::equal(PF::calculate_drymmr_from_wetmmr_q_dry(zero,q_dry0),zero) ); //mmr_test2
 
   //mmr_test3
-  drymmr0 = PF::calculate_drymmr_from_wetmmr(wetmmr0,qv_wet0);//get drymmr from wetmmr0 using qv_wet0
-  // Now convert qv wet mmr to qv dry mmr as qv dry mmr is an input for the "calculate_wetmmr_from_drymmr" function
-  qv_dry0 = PF::calculate_drymmr_from_wetmmr(qv_wet0, qv_wet0);
-  tmp     = PF::calculate_wetmmr_from_drymmr(drymmr0, qv_dry0);//convert it back to wetmmr0
-  REQUIRE( Check::approx_equal(tmp,wetmmr0,test_tol) );// wetmmr0 should be equal to tmp
+  drymmr0 = PF::calculate_drymmr_from_wetmmr_q_dry(wetmmr0,q_dry0);
+  tmp     = PF::calculate_wetmmr_from_drymmr_q_dry(drymmr0,q_dry0);
+  REQUIRE( Check::approx_equal(tmp,wetmmr0,test_tol) );
+
+  //mmr_test4
+  qv_dry0 = PF::calculate_drymmr_from_wetmmr_q_dry(qv_wet0,ScalarT(one-qv_wet0));
+  REQUIRE( Check::approx_equal(PF::calculate_wetmmr_from_drymmr_q_dry(drymmr0,ScalarT(one-qv_wet0)),
+                               PF::calculate_wetmmr_from_drymmr_legacy(drymmr0,qv_dry0),test_tol) );
 
   // DZ property tests:
   //  - calculate_dz(pseudo_density=0) = 0
@@ -397,26 +416,42 @@ void run(std::mt19937_64& engine)
   REQUIRE( Check::equal(PF::calculate_dz(ScalarT(p0),ScalarT(p0),one,zero),ScalarT(Rd/g)) );
   REQUIRE( Check::approx_equal(PF::calculate_dz(ScalarT(g),ScalarT(Rd),T0,zero),T0,test_tol) );
 
+  // Dry-air mass fraction DZ property tests:
+  //  - with q_dry = 1-qv it matches the qv-only version (up to roundoff errors)
+  //  - with no vapor and q_dry = 1-qc, dz is (1-qc) times the dry dz
+  //  - with water_loading=false it is exactly the qv-only version
+  //  - with water_loading=true it is exactly the version without the flag
+  {
+    const ScalarT qc0 = pdf_qv(engine);
+    const ScalarT q_dry_vap  = one - qv0;
+    const ScalarT q_dry_cond = one - qv0 - qc0;
+    REQUIRE( Check::equal(PF::calculate_dz(dp0,p,T0,q_dry_cond,qv0,false),PF::calculate_dz(dp0,p,T0,qv0)) );
+    REQUIRE( Check::equal(PF::calculate_dz(dp0,p,T0,q_dry_cond,qv0,true),PF::calculate_dz(dp0,p,T0,q_dry_cond,qv0)) );
+    REQUIRE( Check::approx_equal(PF::calculate_dz(dp0,p,T0,q_dry_vap,qv0),PF::calculate_dz(dp0,p,T0,qv0),test_tol) );
+    REQUIRE( Check::approx_equal(PF::calculate_dz(dp0,p,T0,ScalarT(one-qc0),zero),
+                                 ScalarT(PF::calculate_dz(dp0,p,T0,zero)*(one-qc0)),test_tol) );
+  }
+
   // MMR and VMR property tests:
-  //  - calculate_vmr_from_mmr(mmr=0) = 0
-  //  - calculate_mmr_from_vmr(vmr=0) = 0
-  //  - calculate_vmr_from_mmr(calculate_mmr_from_vmr(gas_name="h2o",vmr0)) = vmr
-  //  - calculate_vmr_from_mmr(calculate_mmr_from_vmr(gas_name="o2",vmr0)) = vmr, test that changing gas name changes the result.
-  //  - calculate_mmr_from_vmr(calculate_vmr_from_mmr(gas_name="h2o",mmr0)) = vmr
-  //  - calculate_mmr_from_vmr(calculate_vmr_from_mmr(gas_name="o2",mmr0)) != vmr, test that changing gas name changes the result.
+  //  - calculate_vmr_from_mmr_q_dry(mmr=0) = 0
+  //  - calculate_mmr_from_vmr_q_dry(vmr=0) = 0
+  //  - calculate_vmr_from_mmr_q_dry(calculate_mmr_from_vmr_q_dry(gas_name="h2o",vmr0)) = vmr
+  //  - calculate_vmr_from_mmr_q_dry(calculate_mmr_from_vmr_q_dry(gas_name="o2",vmr0)) = vmr, test that changing gas name changes the result.
+  //  - calculate_mmr_from_vmr_q_dry(calculate_vmr_from_mmr_q_dry(gas_name="h2o",mmr0)) = vmr
+  //  - calculate_mmr_from_vmr_q_dry(calculate_vmr_from_mmr_q_dry(gas_name="o2",mmr0)) != vmr, test that changing gas name changes the result.
   mmr0 = pdf_mmr(engine);
   vmr0 = pdf_mmr(engine);
-  qv0 = pdf_qv(engine);
+  q_dry0 = pdf_q_dry(engine);
   const auto h2o_mol = PC::get_gas_mol_weight("h2o");
   const auto o2_mol  = PC::get_gas_mol_weight("o2");
-  REQUIRE( Check::equal(PF::calculate_vmr_from_mmr(h2o_mol,qv0,zero),zero) );
-  REQUIRE( Check::equal(PF::calculate_mmr_from_vmr(h2o_mol,qv0,zero),zero) );
-  tmp = PF::calculate_vmr_from_mmr(h2o_mol,qv0,mmr0);
-  REQUIRE( Check::approx_equal(PF::calculate_mmr_from_vmr(h2o_mol,qv0,tmp),mmr0,test_tol) );
-  REQUIRE( !Check::approx_equal(PF::calculate_mmr_from_vmr(o2_mol,qv0,tmp),mmr0,test_tol) );
-  tmp = PF::calculate_mmr_from_vmr(h2o_mol,qv0,vmr0);
-  REQUIRE( Check::approx_equal(PF::calculate_vmr_from_mmr(h2o_mol,qv0,tmp),vmr0,test_tol) );
-  REQUIRE( !Check::approx_equal(PF::calculate_vmr_from_mmr(o2_mol,qv0,tmp),vmr0,test_tol) );
+  REQUIRE( Check::equal(PF::calculate_vmr_from_mmr_q_dry(h2o_mol,q_dry0,zero),zero) );
+  REQUIRE( Check::equal(PF::calculate_mmr_from_vmr_q_dry(h2o_mol,q_dry0,zero),zero) );
+  tmp = PF::calculate_vmr_from_mmr_q_dry(h2o_mol,q_dry0,mmr0);
+  REQUIRE( Check::approx_equal(PF::calculate_mmr_from_vmr_q_dry(h2o_mol,q_dry0,tmp),mmr0,test_tol) );
+  REQUIRE( !Check::approx_equal(PF::calculate_mmr_from_vmr_q_dry(o2_mol,q_dry0,tmp),mmr0,test_tol) );
+  tmp = PF::calculate_mmr_from_vmr_q_dry(h2o_mol,q_dry0,vmr0);
+  REQUIRE( Check::approx_equal(PF::calculate_vmr_from_mmr_q_dry(h2o_mol,q_dry0,tmp),vmr0,test_tol) );
+  REQUIRE( !Check::approx_equal(PF::calculate_vmr_from_mmr_q_dry(o2_mol,q_dry0,tmp),vmr0,test_tol) );
 
   // --------- Run tests on full columns of data ----------- //
   auto policy = TPF::get_default_team_policy(1, 1);
@@ -449,17 +484,12 @@ void run(std::mt19937_64& engine)
     PF::calculate_z_int(team,num_levs,dz_for_testing,surf_height,z_int);
 
     // Compute vmr from mmr and vice versa
-    PF::calculate_vmr_from_mmr(team,h2o_mol,qv,mmr_for_testing,vmr);
-    PF::calculate_mmr_from_vmr(team,h2o_mol,qv,vmr,mmr);
+    PF::calculate_vmr_from_mmr_q_dry(team,h2o_mol,q_dry,mmr_for_testing,vmr);
+    PF::calculate_mmr_from_vmr_q_dry(team,h2o_mol,q_dry,vmr,mmr);
 
-    // Compute drymmr from wetmmr
-    PF::calculate_drymmr_from_wetmmr(team,wetmmr_for_testing,qv_wet,drymmr);
-
-    //convert qv_wet to qv_dry
-    PF::calculate_drymmr_from_wetmmr(team,qv_wet,qv_wet,qv_dry);
-
-    // Convert drymmr computed above to wetmmr
-    PF::calculate_wetmmr_from_drymmr(team,drymmr,qv_dry,wetmmr);
+    // Compute drymmr from wetmmr, and convert it back to wetmmr
+    PF::calculate_drymmr_from_wetmmr_q_dry(team,wetmmr_for_testing,q_dry,drymmr);
+    PF::calculate_wetmmr_from_drymmr_q_dry(team,drymmr,q_dry,wetmmr);
 
   }); // Kokkos parallel_for "test_universal_physics"
   Kokkos::fence();

@@ -38,6 +38,10 @@ protected:
   Field m_tmp_interface;
   Field m_tmp_midpoint;
 
+  // Dry-air mass fraction q_dry = 1 - qv - q_cond, and the condensates in q_cond
+  Field m_q_dry;
+  std::vector<std::string> m_q_cond_names;
+
   // The diagnostic name.
   std::string m_diag_name;
 

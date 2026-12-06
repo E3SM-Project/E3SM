@@ -2,6 +2,7 @@
 
 #include "physics/tms/tms_functions.hpp"
 #include "share/physics/eamxx_common_physics_functions.hpp"
+#include "share/physics/eamxx_water_loading.hpp"
 
 #include <ekat_team_policy_utils.hpp>
 #include <ekat_assert.hpp>
@@ -73,6 +74,16 @@ void TurbulentMountainStress::create_requests()
 
   add_field<Computed>("surf_drag_coeff_tms", scalar2d, kg/(m2*s), grid_name);
   add_field<Computed>("wind_stress_tms",     vector2d, N/m2,      grid_name);
+
+  // Condensate water loading: the condensates for the dry-air mass fraction
+  // q_dry = 1 - qv - q_cond (see share/physics/eamxx_water_loading.hpp)
+  if (m_params.get<bool>("water_loading", false)) {
+    for (const auto& n : m_params.get<std::vector<std::string>>("water_loading_condensates")) {
+      if (not is_field_requested(get_field_requests(),n)) {
+        add_field<Required>(n, scalar3d_mid, kg/kg, grid_name, ps);
+      }
+    }
+  }
 }
 
 // =================================================================================================
@@ -90,6 +101,14 @@ void TurbulentMountainStress::run_impl (const double /* dt */)
   // Helper views
   const auto pseudo_density = get_field_in("pseudo_density").get_view<const Pack**>();
   const auto qv             = get_field_in("qv").get_view<const Pack**>();
+
+  // Condensate water loading: R* uses the dry-air mass fraction q_dry (not used if disabled)
+  const bool water_loading = m_params.get<bool>("water_loading", false);
+  if (water_loading) {
+    compute_q_dry(m_q_dry, m_params.get<std::vector<std::string>>("water_loading_condensates"),
+                  [&](const std::string& n) { return get_field_in(n); });
+  }
+  const auto q_dry = water_loading ? m_q_dry.get_view<const Pack**>() : pseudo_density;
   const auto dz             = m_buffer.dz;
   const auto z_int          = m_buffer.z_int;
 
@@ -118,6 +137,7 @@ void TurbulentMountainStress::run_impl (const double /* dt */)
     const auto p_mid_i = ekat::subview(p_mid, i);
     const auto exner_i = ekat::subview(exner, i);
     const auto pseudo_density_i = ekat::subview(pseudo_density, i);
+    const auto q_dry_i = ekat::subview(q_dry, i);
     const auto T_mid_i = ekat::subview(T_mid, i);
     const auto qv_i = ekat::subview(qv, i);
     const auto dz_i = ekat::subview(dz, i);
@@ -128,7 +148,7 @@ void TurbulentMountainStress::run_impl (const double /* dt */)
     PF::exner_function<Pack>(team, p_mid_i, exner_i);
 
     // Calculate z_mid
-    PF::calculate_dz(team, pseudo_density_i, p_mid_i, T_mid_i, qv_i, dz_i);
+    PF::calculate_dz(team, pseudo_density_i, p_mid_i, T_mid_i, q_dry_i, qv_i, water_loading, dz_i);
     const Real z_surf = 0.0; // For now, set z_int(i,nlevs) = z_surf = 0
     team.team_barrier();
     PF::calculate_z_int(team, nlevs, dz_i, z_surf, z_int_i);

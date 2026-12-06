@@ -2,6 +2,7 @@
 
 #include "share/property_checks/field_lower_bound_check.hpp"
 #include "share/property_checks/field_within_interval_check.hpp"
+#include "share/physics/eamxx_water_loading.hpp"
 
 #include <ekat_assert.hpp>
 #include <ekat_team_policy_utils.hpp>
@@ -136,6 +137,16 @@ void SHOCMacrophysics::create_requests()
     add_field<Computed>("water_flux", scalar2d, m/s,     grid_name);
     add_field<Computed>("ice_flux",   scalar2d, m/s,     grid_name);
     add_field<Computed>("heat_flux",  scalar2d, W/m2,    grid_name);
+  }
+
+  // Condensate water loading: the condensates for the dry-air mass fraction
+  // q_dry = 1 - qv - q_cond (see share/physics/eamxx_water_loading.hpp)
+  if (m_params.get<bool>("water_loading", false)) {
+    for (const auto& n : m_params.get<std::vector<std::string>>("water_loading_condensates")) {
+      if (not is_field_requested(get_field_requests(),n)) {
+        add_field<Required>(n, scalar3d_mid, kg/kg, grid_name, ps);
+      }
+    }
   }
 }
 
@@ -374,6 +385,14 @@ void SHOCMacrophysics::initialize_impl (const RunType run_type)
                                 wtracer_sfc,wm_zt,inv_exner,thlm,qw, cldfrac_liq, cldfrac_liq_prev,
                                 upwp_sfc_pert, vpwp_sfc_pert, um_pert, vm_pert,
                                 um_pert_diff, vm_pert_diff);
+  shoc_preprocess.water_loading = m_params.get<bool>("water_loading", false);
+  if (shoc_preprocess.water_loading) {
+    // Computed in run_impl, before the preprocessing
+    m_q_dry = get_field_in("qv").clone("q_dry",CloneFlags::MatchPacking);
+  }
+  shoc_preprocess.q_dry = shoc_preprocess.water_loading
+                        ? m_q_dry.get_view<const Pack**>()
+                        : pseudo_density;
 
   // Input Variables:
   input.zt_grid     = shoc_preprocess.zt_grid;
@@ -548,6 +567,11 @@ void SHOCMacrophysics::run_impl (const double dt)
   const auto nlev_packs  = ekat::npack<Pack>(m_num_levs);
   const auto scan_policy    = TPF::get_thread_range_parallel_scan_team_policy(m_num_cols, nlev_packs);
   const auto default_policy = TPF::get_default_team_policy(m_num_cols, nlev_packs);
+
+  if (shoc_preprocess.water_loading) {
+    compute_q_dry(m_q_dry, m_params.get<std::vector<std::string>>("water_loading_condensates"),
+                  [&](const std::string& n) { return get_field_in(n); });
+  }
 
   // Preprocessing of SHOC inputs. Kernel contains a parallel_scan,
   // so a special TeamPolicy is required.

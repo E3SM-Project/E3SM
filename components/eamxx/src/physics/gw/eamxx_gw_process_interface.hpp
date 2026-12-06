@@ -124,6 +124,9 @@ class GWDrag : public AtmosphereProcess
 
     Field m_lat;
 
+    // Dry-air mass fraction q_dry = 1 - qv - q_cond (with water loading only)
+    Field m_q_dry;
+
 }; // class GWDrag
 
 } // namespace scream

@@ -146,6 +146,28 @@ struct PhysicsFunctions
   static ScalarT calculate_virtual_temperature(const ScalarT& temperature, const ScalarT& qv);
 
   //-----------------------------------------------------------------------------------------------//
+  // Virtual temperature from the dry-air mass fraction. R* involves only dry air and vapor,
+  // R* = Rd*q_dry + Rv*qv, so
+  //   T_virtual = temperature * R*/Rd = temperature * (q_dry + qv/ep_2)
+  // where
+  //   q_dry is the dry-air mass fraction, 1 - qv - q_cond, [kg/kg]
+  //   qv    is the water vapor mass mixing ratio, [kg/kg]
+  // q_cond is the sum of the condensates included in the condensate water loading (zero
+  // without water loading), see eamxx_water_loading.hpp. The condensates do not contribute
+  // to R*. With q_dry = 1-qv this equals the two-argument version.
+  //-----------------------------------------------------------------------------------------------//
+  template<typename ScalarT>
+  KOKKOS_INLINE_FUNCTION
+  static ScalarT calculate_virtual_temperature(const ScalarT& temperature, const ScalarT& q_dry,
+                                               const ScalarT& qv);
+
+  // Inverse of the dry-air mass fraction calculate_virtual_temperature above.
+  template<typename ScalarT>
+  KOKKOS_INLINE_FUNCTION
+  static ScalarT calculate_temperature_from_virtual_temperature(const ScalarT& T_virtual, const ScalarT& q_dry,
+                                                                const ScalarT& qv);
+
+  //-----------------------------------------------------------------------------------------------//
   // Compute dry static energy (DSE).
   //   DSE = Cp*temperature + g*z + surf_geopotential
   // where
@@ -176,34 +198,39 @@ struct PhysicsFunctions
   static ScalarT calculate_temperature_from_dse(const ScalarT& dse, const ScalarT& z, const Real surf_geopotential);
 
   //-----------------------------------------------------------------------------------------------//
-  // Computes drymmr (mass of a constituent divided by mass of dry air; commonly known as mixing ratio)
-  // for any wetmmr constituent (mass of a constituent divided by mass of dry air plus water
-  // vapor) using qv_wet (mass of water vapor divided by mass of dry air plus
-  // water vapor; see specific humidity):
-  //   drymmr = wetmmr / (1 - qv_wet)
+  // Computes drymmr (mass of a constituent divided by mass of dry air) for any wetmmr
+  // constituent (mass of a constituent divided by total mass) using the dry-air mass
+  // fraction q_dry:
+  //   drymmr = wetmmr / q_dry
   // where
   //   drymmr         is the dry mass mixing ratio of a species
   //   wetmmr         is the wet mass mixing ratio of a species
-  //   qv_wet         is water vapor wet mass mixing ratio
+  //   q_dry          is the dry-air mass fraction, 1 - qv - q_cond (see compute_q_dry
+  //                  in eamxx_water_loading.hpp; q_cond = 0 without water loading)
   //-----------------------------------------------------------------------------------------------//
   template<typename ScalarT>
   KOKKOS_INLINE_FUNCTION
-  static ScalarT calculate_drymmr_from_wetmmr(const ScalarT& wetmmr, const ScalarT& qv_wet);
+  static ScalarT calculate_drymmr_from_wetmmr_q_dry(const ScalarT& wetmmr, const ScalarT& q_dry);
 
   //-----------------------------------------------------------------------------------------------//
-  // Computes wetmmr (mass of a constituent divided by mass of dry air plus water vapor)
-  // for any drymmr constituent (mass of a constituent divided by mass of dry air;
-  // commonly known as mixing ratio) using qv_dry (mass of water vapor divided by mass
-  // of dry air):
-  //   wetmmr = drymmr / (1 + qv_dry)
-  // where
-  //   wetmmr         is the wet mass mixing ratio of a species
-  //   drymmr         is the dry mass mixing ratio of a species
-  //   qv_dry         is specific humidity of water vapor
+  // Computes wetmmr (mass of a constituent divided by total mass) for any drymmr
+  // constituent (mass of a constituent divided by mass of dry air) using the dry-air
+  // mass fraction q_dry (as in calculate_drymmr_from_wetmmr_q_dry):
+  //   wetmmr = drymmr * q_dry
   //-----------------------------------------------------------------------------------------------//
   template<typename ScalarT>
   KOKKOS_INLINE_FUNCTION
-  static ScalarT calculate_wetmmr_from_drymmr(const ScalarT& drymmr, const ScalarT& qv_dry);
+  static ScalarT calculate_wetmmr_from_drymmr_q_dry(const ScalarT& drymmr, const ScalarT& q_dry);
+
+  //-----------------------------------------------------------------------------------------------//
+  // BFB-only: legacy qv-only form, kept so water_loading=false matches baselines; remove in follow-up PR
+  //   wetmmr = drymmr / (1 + qv_dry)
+  // where qv_dry is the dry water vapor mixing ratio. Exact only without condensates.
+  // New code should use calculate_wetmmr_from_drymmr_q_dry.
+  //-----------------------------------------------------------------------------------------------//
+  template<typename ScalarT>
+  KOKKOS_INLINE_FUNCTION
+  static ScalarT calculate_wetmmr_from_drymmr_legacy(const ScalarT& drymmr, const ScalarT& qv_dry);
 
   //-----------------------------------------------------------------------------------------------//
   // Computes drymmr (mass of a constituent divided by mass of dry air)
@@ -258,33 +285,57 @@ struct PhysicsFunctions
                                const ScalarT& T_mid, const ScalarT& qv);
 
   //-----------------------------------------------------------------------------------------------//
+  // Vertical layer thickness from the dry-air mass fraction q_dry = 1 - qv - q_cond:
+  //   dz = (Rd/g)*pseudo_density*T_virtual/p_mid,  T_virtual = T_mid*(q_dry + qv/ep_2)
+  // that is, dz = (T_mid/(g*p_mid))*pseudo_density*(Rd*q_dry + Rv*qv), which uses the
+  // thermodynamically correct gas constant R* = Rd*q_dry + Rv*qv. q_cond is the sum of the
+  // condensates included in the condensate water loading (zero without water loading).
+  //-----------------------------------------------------------------------------------------------//
+  template<typename ScalarT>
+  KOKKOS_INLINE_FUNCTION
+  static ScalarT calculate_dz (const ScalarT& pseudo_density, const ScalarT& p_mid,
+                               const ScalarT& T_mid, const ScalarT& q_dry, const ScalarT& qv);
+
+  //-----------------------------------------------------------------------------------------------//
+  // As above, for condensate water loading. If water_loading is false, this is exactly the
+  // qv-only version, ignoring q_dry, so that results are BFB with the model without water loading.
+  //-----------------------------------------------------------------------------------------------//
+  template<typename ScalarT>
+  KOKKOS_INLINE_FUNCTION
+  static ScalarT calculate_dz (const ScalarT& pseudo_density, const ScalarT& p_mid,
+                               const ScalarT& T_mid, const ScalarT& q_dry, const ScalarT& qv,
+                               const bool water_loading);
+
+  //-----------------------------------------------------------------------------------------------//
   // Calculate the volume mixing ratio given the wet mass mixing ratio:
-  //   X_vmr = X_mmr / (1 - qv) * mol_weight_air/mol_weight_X
+  //   X_vmr = X_mmr / q_dry * mol_weight_air/mol_weight_X
   // where
   //   X_vmr          is the volume mixing ratio X
   //   X_mmr          is the mass mixing ratio of X
-  //   qv             is the water vapor mass mixing ratio
+  //   q_dry          is the dry-air mass fraction, 1 - qv - q_cond
   //   mol_weight_air is the molecular weight of dry air
   //   mol_weight_X   is the molecular weight of X
   //-----------------------------------------------------------------------------------------------//
   template<typename ScalarT>
   KOKKOS_INLINE_FUNCTION
-  static ScalarT calculate_vmr_from_mmr(const Real& gas_mol_weight, const ScalarT& qv, const ScalarT& mmr);
+  static ScalarT calculate_vmr_from_mmr_q_dry(const Real& gas_mol_weight,
+                                              const ScalarT& q_dry,
+                                              const ScalarT& mmr);
 
   //-----------------------------------------------------------------------------------------------//
   // Calculate wet mass mixing ratio the given the volume mixing ratio:
-  //   X_mmr = a*X_vmr * (1 -qv)
+  //   X_mmr = a*X_vmr * q_dry
   // where
   //   X_vmr          is the volume mixing ratio X
   //   X_mmr          is the mass mixing ratio of X
-  //   qv             is the water vapor mass mixing ratio
+  //   q_dry          is the dry-air mass fraction, 1 - qv - q_cond
   //   mol_weight_air is the molecular weight of dry air
   //   mol_weight_X   is the molecular weight of X
   //   a = mol_weight_X/mol_weight_air is the ratio of the molecular weight of the gas to the molecular weight of dry air
   //-----------------------------------------------------------------------------------------------//
   template<typename ScalarT>
   KOKKOS_INLINE_FUNCTION
-  static ScalarT calculate_mmr_from_vmr(const Real& gas_mol_weight, const ScalarT& qv, const ScalarT& vmr);
+  static ScalarT calculate_mmr_from_vmr_q_dry(const Real& gas_mol_weight, const ScalarT& q_dry, const ScalarT& vmr);
 
   //-----------------------------------------------------------------------------------------------
   // Calculate T at the bottom of the grid cell closest to the surface for use in PSL computation.
@@ -479,16 +530,16 @@ struct PhysicsFunctions
 
   template<typename ScalarT, typename InputProviderX, typename InputProviderQ>
   KOKKOS_INLINE_FUNCTION
-  static void calculate_wetmmr_from_drymmr (const MemberType& team,
+  static void calculate_wetmmr_from_drymmr_q_dry (const MemberType& team,
                              const InputProviderX& drymmr,
-                             const InputProviderQ& qv,
+                             const InputProviderQ& q_dry,
                              const view_1d<ScalarT>& wetmmr);
 
   template<typename ScalarT, typename InputProviderX, typename InputProviderQ>
   KOKKOS_INLINE_FUNCTION
-  static void calculate_drymmr_from_wetmmr (const MemberType& team,
+  static void calculate_drymmr_from_wetmmr_q_dry (const MemberType& team,
                              const InputProviderX& wetmmr,
-                             const InputProviderQ& qv_wet,
+                             const InputProviderQ& q_dry,
                              const view_1d<ScalarT>& drymmr);
 
   template<typename ScalarT, typename InputProviderX, typename InputProviderPD>
@@ -519,19 +570,46 @@ struct PhysicsFunctions
                             const InputProviderQ& qv,
                             const view_1d<ScalarT, MT>& dz);
 
+  template<typename ScalarT,
+           typename InputProviderPD, typename InputProviderP,
+           typename InputProviderT,  typename InputProviderQD, typename InputProviderQ,
+           typename MT = ekat::ManagedMemoryTrait>
+  KOKKOS_INLINE_FUNCTION
+  static void calculate_dz (const MemberType& team,
+                            const InputProviderPD& pseudo_density,
+                            const InputProviderP& p_mid,
+                            const InputProviderT& T_mid,
+                            const InputProviderQD& q_dry,
+                            const InputProviderQ& qv,
+                            const view_1d<ScalarT, MT>& dz);
+
+  template<typename ScalarT,
+           typename InputProviderPD, typename InputProviderP,
+           typename InputProviderT,  typename InputProviderQD, typename InputProviderQ,
+           typename MT = ekat::ManagedMemoryTrait>
+  KOKKOS_INLINE_FUNCTION
+  static void calculate_dz (const MemberType& team,
+                            const InputProviderPD& pseudo_density,
+                            const InputProviderP& p_mid,
+                            const InputProviderT& T_mid,
+                            const InputProviderQD& q_dry,
+                            const InputProviderQ& qv,
+                            const bool water_loading,
+                            const view_1d<ScalarT, MT>& dz);
+
   template<typename ScalarT, typename InputProviderQ, typename InputProviderX>
   KOKKOS_INLINE_FUNCTION
-  static void calculate_vmr_from_mmr(const MemberType& team,
+  static void calculate_vmr_from_mmr_q_dry(const MemberType& team,
                                      const Real gas_mol_weight,
-                                     const InputProviderQ& qv,
+                                     const InputProviderQ& q_dry,
                                      const InputProviderX& mmr,
                                      const view_1d<ScalarT>& vmr);
 
   template<typename ScalarT, typename InputProviderQ, typename InputProviderX>
   KOKKOS_INLINE_FUNCTION
-  static void calculate_mmr_from_vmr(const MemberType& team,
+  static void calculate_mmr_from_vmr_q_dry(const MemberType& team,
                                      const Real gas_mol_weight,
-                                     const InputProviderQ& qv,
+                                     const InputProviderQ& q_dry,
                                      const InputProviderX& vmr,
                                      const view_1d<ScalarT>& mmr);
 

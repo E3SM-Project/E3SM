@@ -285,6 +285,7 @@ init_dyn_state_from_gll_ic (AbstractRemapper& gll2dyn,
   const auto dp_view  = get_dyn_field("dp3d_dyn").get_view<Pack*****>();
   const auto vth_view = get_dyn_field("vtheta_dp_dyn").get_view<Pack*****>();
   const auto Q_view   = get_dyn_field("Q_dyn").get_view<Pack*****>();
+  const auto wl = params.water_loading;
 
   // State time slices
   const int n0  = tl.n0;
@@ -321,7 +322,18 @@ init_dyn_state_from_gll_ic (AbstractRemapper& gll2dyn,
     Kokkos::parallel_for(Kokkos::TeamVectorRange(team,npacks_mid),
                          [&](const int ilev) {
       const auto th = PF::calculate_theta_from_T(T(ilev),p_mid(ilev));
-      vTh_dp(ilev) = PF::calculate_virtual_temperature(th,qv(ilev))*dp(ilev);
+      if (wl.enabled) {
+        // Water loading: dp is total mass, and R* uses the dry-air mass fraction
+        Pack qcond(0);
+        for (int ic=0; ic<wl.num_condensates; ++ic) {
+          qcond += Q_view(ie,wl.condensate_idx[ic],igp,jgp,ilev);
+        }
+        const auto q_dry = Homme::ElementOps::compute_q_dry(qv(ilev),qcond);
+        vTh_dp(ilev) = PF::calculate_virtual_temperature(th,q_dry,qv(ilev))*dp(ilev);
+      } else {
+        // BFB-only: legacy qv-only form, kept so water_loading=false matches baselines; remove in follow-up PR
+        vTh_dp(ilev) = PF::calculate_virtual_temperature(th,qv(ilev))*dp(ilev);
+      }
     });
     team.team_barrier();
 

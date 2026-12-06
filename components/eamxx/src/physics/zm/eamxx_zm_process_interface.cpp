@@ -4,6 +4,7 @@
 #include "eamxx_zm_process_interface.hpp"
 #include "share/physics/physics_constants.hpp"
 #include "share/util/eamxx_timing.hpp"
+#include "share/physics/eamxx_water_loading.hpp"
 
 #include <ekat_assert.hpp>
 #include <ekat_team_policy_utils.hpp>
@@ -119,6 +120,15 @@ void ZMDeepConvection::create_requests ()
   add_field<Computed>("evap_ds_out",          scalar3d_mid, K/s,    grid_name, pack_size);
   add_field<Computed>("evap_dq_out",          scalar3d_mid, kg/kg/s,grid_name, pack_size);
 
+  // Condensate water loading: the condensates for the dry-air mass fraction
+  // q_dry = 1 - qv - q_cond (see share/physics/eamxx_water_loading.hpp)
+  if (m_params.get<bool>("water_loading", false)) {
+    for (const auto& n : m_params.get<std::vector<std::string>>("water_loading_condensates")) {
+      if (not is_field_requested(get_field_requests(),n)) {
+        add_field<Required>(n, scalar3d_mid, kg/kg, grid_name, pack_size);
+      }
+    }
+  }
 } // ZMDeepConvection::create_requests
 
 /*------------------------------------------------------------------------------------------------*/
@@ -224,6 +234,14 @@ void ZMDeepConvection::run_impl (const double dt)
   const auto loc_zm_input_p_mid     = zm_input.p_mid;
   const auto loc_zm_input_p_int     = zm_input.p_int;
   const auto loc_zm_input_p_del     = zm_input.p_del;
+  // Condensate water loading: R* uses the dry-air mass fraction q_dry (not used if disabled)
+  const bool water_loading = m_params.get<bool>("water_loading", false);
+  auto loc_q_dry = loc_zm_input_p_del;
+  if (water_loading) {
+    compute_q_dry(m_q_dry, m_params.get<std::vector<std::string>>("water_loading_condensates"),
+                  [&](const std::string& n) { return get_field_in(n); });
+    loc_q_dry = m_q_dry.get_view<const Real**>();
+  }
   const auto loc_zm_input_T_mid     = zm_input.T_mid;
   const auto loc_zm_input_qv        = zm_input.qv;
   const auto loc_zm_input_cldfrac   = zm_input.cldfrac;
@@ -287,13 +305,14 @@ void ZMDeepConvection::run_impl (const double dt)
     const int i = team.league_rank();
     const auto p_mid_i = ekat::subview(loc_zm_input_p_mid, i);
     const auto p_del_i = ekat::subview(loc_zm_input_p_del, i);
+    const auto q_dry_i = ekat::subview(loc_q_dry, i);
     const auto T_mid_i = ekat::subview(loc_zm_input_T_mid, i);
     const auto qv_i    = ekat::subview(loc_zm_input_qv,    i);
     const auto z_mid_i = ekat::subview(loc_zm_input_z_mid, i);
     const auto z_del_i = ekat::subview(loc_zm_input_z_del, i);
     const auto z_int_i = ekat::subview(loc_zm_input_z_int, i);
     const auto z_surf = 0.0; // ZM expects z_mid & z_int to be altitude above the surface
-    PF::calculate_dz(team, p_del_i, p_mid_i, T_mid_i, qv_i, z_del_i);
+    PF::calculate_dz(team, p_del_i, p_mid_i, T_mid_i, q_dry_i, qv_i, water_loading, z_del_i);
     team.team_barrier();
     PF::calculate_z_int(team, nlev_mid, z_del_i, z_surf, z_int_i);
     team.team_barrier();

@@ -75,6 +75,9 @@ protected:
   Field m_z_mid;
   Field m_z_int;
   Field m_sunlit_real;
+
+  // Dry-air mass fraction q_dry = 1 - qv - q_cond (with water loading only)
+  Field m_q_dry;
 }; // class Cosp
 
 } // namespace scream

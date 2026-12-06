@@ -3,6 +3,7 @@
 
 #include "share/property_checks/field_lower_bound_check.hpp"
 #include "share/property_checks/field_within_interval_check.hpp"
+#include "share/physics/eamxx_water_loading.hpp"
 
 #include <ekat_assert.hpp>
 #include <ekat_units.hpp>
@@ -82,6 +83,16 @@ void GWDrag::create_requests() {
     add_field<Computed>("gw_oro_tend_t", scalar3d_mid, K/s,   grid_name, pack_size);
   }
 
+
+  // Condensate water loading: the condensates for the dry-air mass fraction
+  // q_dry = 1 - qv - q_cond (see share/physics/eamxx_water_loading.hpp)
+  if (m_params.get<bool>("water_loading", false)) {
+    for (const auto& n : m_params.get<std::vector<std::string>>("water_loading_condensates")) {
+      if (not is_field_requested(get_field_requests(),n)) {
+        add_field<Required>(n, scalar3d_mid, kg/kg, grid_name, pack_size);
+      }
+    }
+  }
 }
 
 /*------------------------------------------------------------------------------------------------*/
@@ -190,6 +201,14 @@ void GWDrag::run_impl (const double dt) {
   const auto loc_p_mid     = p_mid;
   const auto loc_p_int     = p_int;
   const auto loc_p_del     = p_del;
+  // Condensate water loading: R* uses the dry-air mass fraction q_dry (not used if disabled)
+  const bool water_loading = m_params.get<bool>("water_loading", false);
+  auto loc_q_dry = loc_p_del;
+  if (water_loading) {
+    compute_q_dry(m_q_dry, m_params.get<std::vector<std::string>>("water_loading_condensates"),
+                  [&](const std::string& n) { return get_field_in(n); });
+    loc_q_dry = m_q_dry.get_view<const Real**>();
+  }
   GWF::view_2d<const Real> loc_deep_conv_t_tend;
   if (common_init.use_gw_convect) {
     loc_deep_conv_t_tend = deep_conv_t_tend;
@@ -268,7 +287,8 @@ void GWDrag::run_impl (const double dt) {
     auto z_del_i = ekat::subview(loc_z_del, i);
     auto z_int_i = ekat::subview(loc_z_int, i);
     auto z_surf = 0.0; // z_mid & z_int are altitude above the surface
-    PF::calculate_dz(team, p_del_i, p_mid_i, T_mid_i, qv_i, z_del_i);
+    const auto q_dry_i = ekat::subview(loc_q_dry, i);
+    PF::calculate_dz(team, p_del_i, p_mid_i, T_mid_i, q_dry_i, qv_i, water_loading, z_del_i);
     team.team_barrier();
     PF::calculate_z_int(team, nlev_mid, z_del_i, z_surf, z_int_i);
     team.team_barrier();

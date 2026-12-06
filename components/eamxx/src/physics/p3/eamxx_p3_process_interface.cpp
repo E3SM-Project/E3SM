@@ -2,6 +2,7 @@
 #include "share/property_checks/field_lower_bound_check.hpp"
 #include "p3_functions.hpp"
 #include "eamxx_p3_process_interface.hpp"
+#include "share/physics/eamxx_water_loading.hpp"
 
 #include <ekat_assert.hpp>
 #include <ekat_units.hpp>
@@ -158,6 +159,16 @@ void P3Microphysics::create_requests()
     add_field<Computed>("water_flux", scalar2d_layout, m/s,     grid_name);
     add_field<Computed>("ice_flux",   scalar2d_layout, m/s,     grid_name);
     add_field<Computed>("heat_flux",  scalar2d_layout, W/m2,    grid_name);
+  }
+
+  // Condensate water loading: the condensates for the dry-air mass fraction
+  // q_dry = 1 - qv - q_cond (see share/physics/eamxx_water_loading.hpp)
+  if (m_params.get<bool>("water_loading", false)) {
+    for (const auto& n : m_params.get<std::vector<std::string>>("water_loading_condensates")) {
+      if (not is_field_requested(get_field_requests(),n)) {
+        add_field<Required>(n, scalar3d_layout_mid, kg/kg, grid_name, ps);
+      }
+    }
   }
 }
 
@@ -354,6 +365,14 @@ void P3Microphysics::initialize_impl (const RunType /* run_type */)
                         T_atm,cld_frac_t_in,cld_frac_l_in,cld_frac_i_in,
                         qv, qc, nc, qr, nr, qi, qm, ni, bm, qv_prev,
                         inv_exner, th_atm, cld_frac_l, cld_frac_i, cld_frac_r, dz, runtime_options);
+  p3_preproc.water_loading = m_params.get<bool>("water_loading",false);
+  if (p3_preproc.water_loading) {
+    // Computed in run_impl, before the preprocessing
+    m_q_dry = get_field_in("qv").clone("q_dry",CloneFlags::MatchPacking);
+  }
+  p3_preproc.q_dry = p3_preproc.water_loading
+                   ? m_q_dry.get_view<const Pack**>()
+                   : pseudo_density;
   // --Prognostic State Variables:
   prog_state.qc     = p3_preproc.qc;
   prog_state.nc     = p3_preproc.nc;

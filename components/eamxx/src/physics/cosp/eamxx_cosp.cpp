@@ -5,6 +5,7 @@
 #include "share/physics/eamxx_common_physics_functions.hpp"
 #include "share/property_checks/field_within_interval_check.hpp"
 #include "share/field/field_utils.hpp"
+#include "share/physics/eamxx_water_loading.hpp"
 
 #include <ekat_team_policy_utils.hpp>
 #include <ekat_assert.hpp>
@@ -98,6 +99,16 @@ void Cosp::create_requests()
   m_z_mid = Field(FieldIdentifier("z_mid",scalar3d_mid,m,grid_name),true);
   m_z_int = Field(FieldIdentifier("z_int",scalar3d_int,m,grid_name),true);
   m_sunlit_real = Field(FieldIdentifier("sunlit_mask_real",scalar2d,none,grid_name),true);
+
+  // Condensate water loading: the condensates for the dry-air mass fraction
+  // q_dry = 1 - qv - q_cond (see share/physics/eamxx_water_loading.hpp)
+  if (m_params.get<bool>("water_loading", false)) {
+    for (const auto& n : m_params.get<std::vector<std::string>>("water_loading_condensates")) {
+      if (not is_field_requested(get_field_requests(),n)) {
+        add_field<Required>(n, scalar3d_mid, kg/kg, grid_name);
+      }
+    }
+  }
 }
 
 // =========================================================================================
@@ -248,6 +259,13 @@ void Cosp::run_impl (const double dt)
     const auto p_mid_d = get_field_in("p_mid").get_view<const Real**>();
     const auto phis_d  = get_field_in("phis").get_view<const Real*>();
     const auto pseudo_density_d = get_field_in("pseudo_density").get_view<const Real**>();
+    // Condensate water loading: R* uses the dry-air mass fraction q_dry (not used if disabled)
+    const bool water_loading = m_params.get<bool>("water_loading", false);
+    if (water_loading) {
+      compute_q_dry(m_q_dry, m_params.get<std::vector<std::string>>("water_loading_condensates"),
+                    [&](const std::string& n) { return get_field_in(n); });
+    }
+    const auto q_dry_d = water_loading ? m_q_dry.get_view<const Real**>() : pseudo_density_d;
     const auto z_mid_d = m_z_mid.get_view<Real**>();
     const auto z_int_d = m_z_int.get_view<Real**>();
     const auto ncol = m_num_cols;
@@ -269,10 +287,11 @@ void Cosp::run_impl (const double dt)
         const auto z_mid_s = ekat::subview(z_mid_d, i);
         const Real z_surf  = phis_d(i) / g;
         const auto pseudo_density_s = ekat::subview(pseudo_density_d, i);
+        const auto q_dry_s = ekat::subview(q_dry_d, i);
 
         // 1. Compute dz (recycle z_mid_s as a temporary)
         const auto dz_s = z_mid_s; // 
-        PF::calculate_dz(team, pseudo_density_s, p_mid_s, T_mid_s, qv_s, dz_s);
+        PF::calculate_dz(team, pseudo_density_s, p_mid_s, T_mid_s, q_dry_s, qv_s, water_loading, dz_s);
         team.team_barrier();
 
         // 2. Compute z_int (vertical scan)
