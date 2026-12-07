@@ -3,6 +3,9 @@
 #include "control/atmosphere_driver.hpp"
 #include "share/atm_process/atmosphere_process_group.hpp"
 #include "share/field/field_utils.hpp"
+#include "share/util/eamxx_timing.hpp"
+
+#include <gptl.h>
 
 #include <ekat_parameter_list.hpp>
 #include <ekat_yaml.hpp>
@@ -10,6 +13,36 @@
 #include <catch2/catch.hpp>
 
 namespace scream {
+
+TEST_CASE ("ad_finalize_noop","[driver]")
+{
+  bool already_inited;
+  init_gptl(already_inited);
+
+  // Seed an existing, stopped timer so a stray start cannot hide behind an
+  // unchanged region count. Repeated cleanup must leave its state untouched.
+  start_timer("EAMxx::finalize");
+  stop_timer("EAMxx::finalize");
+  int before_count, after_count, on;
+  double wall, user, system;
+  REQUIRE (GPTLquery("EAMxx::finalize",0,&before_count,&on,&wall,&user,&system,nullptr,0)==0);
+  REQUIRE (on==0);
+
+  {
+    control::AtmosphereDriver ad;
+    ad.finalize();
+    ad.finalize();
+    // Destruction invokes finalize once more.
+  }
+
+  REQUIRE (GPTLquery("EAMxx::finalize",0,&after_count,&on,&wall,&user,&system,nullptr,0)==0);
+  REQUIRE (on==0);
+  REQUIRE (after_count==before_count);
+
+  if (not already_inited) {
+    finalize_gptl();
+  }
+}
 
 TEST_CASE ("ad_tests","[!throws]")
 {

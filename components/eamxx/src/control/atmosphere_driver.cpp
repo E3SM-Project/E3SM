@@ -1728,11 +1728,11 @@ void AtmosphereDriver::run (const int dt) {
 }
 
 void AtmosphereDriver::finalize ( /* inputs? */ ) {
-  start_timer("EAMxx::finalize");
-
   if (m_ad_status==0) {
     return;
   }
+
+  start_timer("EAMxx::finalize");
 
   m_atm_logger->info("[EAMxx] Finalize ...");
 

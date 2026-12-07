@@ -199,6 +199,12 @@ lifecycle failures, escaping, stack truncation, unchanged loss counts, and the
 shared report limit across OpenMP producer threads. GNU and Intel GPTL suites
 pass with these checks.
 
+The EAMxx driver checks whether cleanup is needed before starting its
+`EAMxx::finalize` timer. Repeated finalization, including the destructor's cleanup
+call, therefore leaves existing timer state unchanged. The `ad_finalize_noop`
+unit test exercises that behavior. The separate adapter change for overlapping
+GPTL intervals follows; SCORPIO source and its submodule revision remain unchanged.
+
 ## Build ownership
 
 ### Coupled MCT and MOAB builds
