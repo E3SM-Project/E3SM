@@ -5316,7 +5316,7 @@ fields whose masks share a name share the count:</p>
 <li>a mask created with <code>create_valid_mask()</code> is named <code>&lt;output&gt;_valid_mask</code>,
   so its output gets a count of its own, <code>nvalid_&lt;output&gt;</code>;</li>
 <li>a mask with any other name says where a condition holds (e.g.,
-  <code>FieldAtPressureLevel</code> names it after the pressure level), and all fields
+  <code>FieldVerticalInterp</code> names it after the vertical level), and all fields
   with a mask of that name share one count.</li>
 </ul>
 <p>So outputs of one diagnostic can share a count by sharing a mask:</p>
@@ -5331,8 +5331,8 @@ mask of the larger one as a broadcast of the smaller one,
 <code>mask.broadcast_to(layout)</code>. The stream and the horizontal remapper then use
 the original mask: one count, with the layout of the original mask, is shared
 by all the outputs that broadcast it (and the remapper only supports an
-original mask that is <code>(ncol)</code>). <code>FieldAtPressureLevel</code> and <code>FieldAtHeight</code> do
-this for the outputs with extra dimensions.</p>
+original mask that is <code>(ncol)</code>). <code>FieldVerticalInterp</code> does this for the outputs
+with extra dimensions.</p>
 <h2 id="testing">Testing</h2>
 <ul>
 <li><code>src/share/diagnostics/tests/multi_output_test.cpp</code> shows how to test a
