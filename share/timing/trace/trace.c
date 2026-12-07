@@ -9,6 +9,8 @@ static void observe_gptl(GPTLobserver_event, const void *, const char *, int, vo
 #include <errno.h>
 #include <fnmatch.h>
 #include <limits.h>
+#include <inttypes.h>
+#include <stdarg.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
@@ -25,6 +27,90 @@ static int initialized;
 static uint64_t generation;
 static _Thread_local uint64_t local_generation;
 static _Thread_local trace_thread *local_thread;
+
+/* Diagnostic formatting runs only on a context failure with explicit opt-in.
+ * Names are escaped so even multiline timers produce one log line. */
+static void debug_append(char *buffer, size_t capacity, size_t *used, const char *format, ...)
+{
+  va_list arguments;
+  int length;
+  if (*used >= capacity - 1) return;
+  va_start(arguments, format);
+  length = vsnprintf(buffer + *used, capacity - *used, format, arguments);
+  va_end(arguments);
+  if (length > 0)
+    *used += (size_t)length < capacity - *used ? (size_t)length : capacity - *used - 1;
+}
+
+static void debug_name(char *buffer, size_t capacity, size_t *used, int name_id)
+{
+  const unsigned char *name = (const unsigned char *)"<unknown>";
+  if (name_id > 0 && name_id <= atomic_load(&collector.name_count))
+    name = (const unsigned char *)collector.names[name_id - 1];
+  debug_append(buffer, capacity, used, "\"");
+  for (; *name; ++name) {
+    if (*name == '"' || *name == '\\')
+      debug_append(buffer, capacity, used, "\\%c", *name);
+    else if (*name < 32)
+      debug_append(buffer, capacity, used, "\\u%04x", (unsigned int)*name);
+    else
+      debug_append(buffer, capacity, used, "%c", *name);
+  }
+  debug_append(buffer, capacity, used, "\"");
+}
+
+static void debug_context_error(const trace_thread *thread, const char *reason,
+                                int name_id, int64_t span_id)
+{
+  enum { report_limit = 16, frame_limit = 8 };
+  char message[16384];
+  size_t used = 0;
+  int report = atomic_load(&collector.debug_context_reports);
+  int first = thread->depth > frame_limit ? thread->depth - frame_limit : 0;
+  while (report < report_limit) {
+    if (atomic_compare_exchange_weak(&collector.debug_context_reports, &report, report + 1)) break;
+  }
+  if (report >= report_limit) return;
+  if (!name_id && span_id)
+    for (int index = 0; index < thread->depth; ++index)
+      if (thread->stack[index].begin.span == span_id) {
+        name_id = thread->stack[index].begin.name;
+        break;
+      }
+  debug_append(message, sizeof(message), &used,
+               "E3SM_TRACE_CONTEXT {\"world_rank\":%d,\"driver_instance\":%d,\"thread_id\":%d,"
+               "\"report\":%d,\"limit_reached\":%s,\"reason\":\"%s\",\"phase\":%d,"
+               "\"step\":%" PRId64 ",\"expected_span_id\":%" PRId64 ",\"expected_name\":",
+               collector.process.world_rank, collector.process.driver_instance, thread->id,
+               report + 1, report + 1 == report_limit ? "true" : "false", reason,
+               atomic_load(&collector.phase), (int64_t)atomic_load(&collector.step), span_id);
+  debug_name(message, sizeof(message), &used, name_id);
+  debug_append(message, sizeof(message), &used, ",\"depth\":%d,\"omitted_frames\":%d,\"stack\":[",
+               thread->depth, first);
+  for (int index = first; index < thread->depth; ++index) {
+    const trace_frame *frame = &thread->stack[index];
+    const trace_record *r = &frame->begin;
+    debug_append(message, sizeof(message), &used, "%s{\"span_id\":%" PRId64 ",\"name\":",
+                 index == first ? "" : ",", r->span);
+    debug_name(message, sizeof(message), &used, r->name);
+    debug_append(message, sizeof(message), &used,
+                 ",\"kind\":\"%s\",\"phase\":%d,\"step\":%" PRId64 ",\"component_id\":%d,"
+                 "\"component_instance\":%d,\"parent_id\":%" PRId64 ",\"flags\":%d,"
+                 "\"selected\":%d,\"recorded\":%d,\"gptl_thread_id\":%d}",
+                 frame->gptl_timer ? "gptl" : frame->callback ? "callback" : frame->uses_context ? "job" : "driver",
+                 r->phase, r->step, r->component, r->instance, r->parent, r->flags,
+                 frame->selected, frame->recorded, r->gptl_thread);
+  }
+  debug_append(message, sizeof(message), &used, "]}\n");
+  /* One stdio call keeps diagnostics from producer threads together. */
+  fputs(message, stderr);
+}
+
+static void record_context_error(trace_thread *thread, const char *reason, int name_id, int64_t span_id)
+{
+  ++thread->statistics.context_errors;
+  if (collector.debug_context) debug_context_error(thread, reason, name_id, span_id);
+}
 
 static int valid_string(const char *value, size_t capacity)
 {
@@ -247,6 +333,7 @@ int trace_initialize(const trace_config *config, const trace_process *process)
   atomic_init(&collector.metadata_limit_hits, 0);
   atomic_init(&collector.clock_errors, 0);
   atomic_init(&collector.aggregate_timers, 0);
+  atomic_init(&collector.debug_context_reports, 0);
   atomic_init(&collector.name_count, 0);
   if (!config->enabled) {
     initialized = 1;
@@ -264,6 +351,10 @@ int trace_initialize(const trace_config *config, const trace_process *process)
       return TRACE_INVALID;
   collector.config = *config;
   collector.process = *process;
+  {
+    const char *debug = getenv("E3SM_TRACE_DEBUG_CONTEXT");
+    collector.debug_context = debug && strcmp(debug, "1") == 0;
+  }
   if (gethostname(collector.hostname, sizeof(collector.hostname)) != 0)
     return TRACE_IO;
   collector.hostname[sizeof(collector.hostname) - 1] = '\0';
@@ -329,6 +420,9 @@ int trace_initialize(const trace_config *config, const trace_process *process)
   }
   initialized = 1;
   atomic_store(&enabled, 1);
+  if (collector.debug_context)
+    fprintf(stderr, "E3SM_TRACE_DEBUG_CONTEXT enabled world_rank=%d driver_instance=%d report_limit=16\n",
+            collector.process.world_rank, collector.process.driver_instance);
   return TRACE_SUCCESS;
 }
 
@@ -649,7 +743,7 @@ static int span_begin(int name_id, int component_id, int component_instance,
   if (!thread)
     return TRACE_LIMIT;
   if (thread->depth == TRACE_CONTEXT_DEPTH) {
-    ++thread->statistics.context_errors;
+    record_context_error(thread, "context depth limit", name_id, 0);
     return TRACE_LIMIT;
   }
   if (trace_clock_now(&timestamp) != TRACE_SUCCESS) {
@@ -751,7 +845,7 @@ int trace_span_begin_context(int name_id, const trace_context *context, int64_t 
                            TRACE_CONTEXT_INHERITED | TRACE_CONTEXT_EXPLICIT)) ||
       ((inherited.flags & TRACE_CONTEXT_AMBIGUOUS) && !(inherited.flags & TRACE_CONTEXT_UNKNOWN))) {
     trace_thread *thread = get_thread();
-    if (thread) ++thread->statistics.context_errors;
+    if (thread) record_context_error(thread, "invalid propagated context", name_id, inherited.parent_id);
     return TRACE_INVALID;
   }
   return span_begin(name_id, inherited.component_id, inherited.component_instance,
@@ -772,7 +866,7 @@ int trace_span_end(int64_t span_id)
   if (!thread)
     return TRACE_LIMIT;
   if (!thread->depth || thread->stack[thread->depth - 1].begin.span != span_id) {
-    ++thread->statistics.context_errors;
+    record_context_error(thread, "span end nesting mismatch", 0, span_id);
     return TRACE_STATE;
   }
   frame = &thread->stack[--thread->depth];
@@ -867,10 +961,15 @@ int trace_set_phase(int phase)
 #ifdef E3SM_TRACE_GPTL
 /* Discard interrupted intervals without fabricating end timestamps. Driver
  * scopes survive GPTL reset/finalize; these operations require quiescence. */
-static void abandon_gptl(trace_thread *thread)
+static void abandon_gptl(trace_thread *thread, const char *reason)
 {
   int source, destination = 0;
   int lost_parent = 0;
+  for (source = 0; source < thread->depth; ++source)
+    if (thread->stack[source].gptl_timer) {
+      record_context_error(thread, reason, thread->stack[source].begin.name, thread->stack[source].begin.span);
+      break;
+    }
   for (source = 0; source < thread->depth; ++source) {
     trace_frame *frame = &thread->stack[source];
     if (frame->gptl_timer) {
@@ -881,7 +980,6 @@ static void abandon_gptl(trace_thread *thread)
     if (lost_parent) frame->begin.flags |= TRACE_UNAVAILABLE_ANCESTRY;
     thread->stack[destination++] = *frame;
   }
-  if (destination != thread->depth) ++thread->statistics.context_errors;
   thread->depth = destination;
   pthread_mutex_lock(&context_lock);
   for (source = thread->depth - 1; source >= 0; --source)
@@ -904,7 +1002,8 @@ static void observe_gptl(GPTLobserver_event event, const void *timer,
   if (!trace_is_enabled() || !collector.selected) return;
   if (event == GPTL_OBSERVER_RESET || event == GPTL_OBSERVER_FINALIZE) {
     for (index = 0; index < collector.thread_count; ++index)
-      abandon_gptl(&collector.threads[index]);
+      abandon_gptl(&collector.threads[index], event == GPTL_OBSERVER_RESET ? "GPTL reset with open timers" :
+                   "GPTL finalize with open timers");
     return;
   }
   if (event == GPTL_OBSERVER_AGGREGATE) {
@@ -913,13 +1012,13 @@ static void observe_gptl(GPTLobserver_event event, const void *timer,
   }
   if (event == GPTL_OBSERVER_STOP_ERROR) {
     thread = get_thread();
-    if (thread) ++thread->statistics.context_errors;
+    if (thread) record_context_error(thread, "GPTL stop failure", 0, 0);
     return;
   }
   if (event == GPTL_OBSERVER_BEGIN) {
     status = trace_register_name(name, (int)strlen(name), &name_id);
     if (status != TRACE_SUCCESS) {
-      if (status < 0 && (thread = get_thread())) ++thread->statistics.context_errors;
+      if (status < 0 && (thread = get_thread())) record_context_error(thread, "GPTL name registration failure", 0, 0);
       return;
     }
     trace_context_snapshot(&context);
@@ -936,7 +1035,8 @@ static void observe_gptl(GPTLobserver_event event, const void *timer,
     if (thread->stack[index].gptl_timer == timer) break;
   if (index < 0) return;
   if (index != thread->depth - 1) {
-    ++thread->statistics.context_errors;
+    record_context_error(thread, "GPTL end nesting mismatch", thread->stack[index].begin.name,
+                         thread->stack[index].begin.span);
     /* Never destroy a live driver or explicitly propagated job scope. */
     for (int child = index + 1; child < thread->depth; ++child)
       if (!thread->stack[child].gptl_timer) return;

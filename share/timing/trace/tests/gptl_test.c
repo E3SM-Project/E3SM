@@ -162,6 +162,30 @@ int main(int argc, char **argv)
       CHECK(GPTLstop(name));
     }
     for (int i = 15; i >= 0; --i) CHECK(trace_span_end(scopes[i]));
+  } else if (!strcmp(mode, "diagnostic_limit")) {
+    int name;
+    int64_t inner;
+    const char *label = "quoted\"\\timer\n\001";
+    CHECK(trace_register_name(label, (int)strlen(label), &name));
+    CHECK(trace_span_begin(name, component, 1, 1, TRACE_PHASE_RUN, 1, &inner));
+    for (int i = 0; i < 40; ++i)
+      if (trace_span_end(callback) != TRACE_STATE) return 2;
+    CHECK(trace_span_end(inner));
+  } else if (!strcmp(mode, "diagnostic_threaded")) {
+#ifdef _OPENMP
+    int failed = 0;
+#pragma omp parallel reduction(|:failed)
+    {
+      int64_t job;
+      if (trace_span_begin_context(region, NULL, &job) != TRACE_SUCCESS) failed = 1;
+      for (int i = 0; i < 40; ++i)
+        if (trace_span_end(INT64_MAX) != TRACE_STATE) failed = 1;
+      if (trace_span_end(job) != TRACE_SUCCESS) failed = 1;
+    }
+    if (failed) return 2;
+#else
+    printf("THREADS_UNAVAILABLE\n");
+#endif
   } else if (!strcmp(mode, "stop_errors")) {
     void *handle = NULL;
     if (GPTLstop("missing") == 0 || GPTLstopf("missing", 7) == 0 ||

@@ -150,6 +150,55 @@ database. These offline measurements do not establish runtime capture overhead
 or performance at scale. Visual importer checks on a real calibrated coupled
 capture and performance measurements at scale remain to be completed.
 
+### Diagnosing context errors
+
+The exporter reports the collector's `context_errors` count and
+`complete: false` without changing the primary capture. A context error can arise
+from a span nesting mismatch, invalid propagated context, exhausted context
+depth, GPTL stop/name-registration failure, or GPTL reset/finalize with open
+timers. Counts alone do not identify affected timers; errors can also involve
+context omitted by capture-window or timer-depth selection.
+
+To diagnose a run, rebuild the case with the updated shared timing library and
+enable the environment switch for one rerun from the case directory:
+
+```bash
+./case.build
+export E3SM_TRACE_DEBUG_CONTEXT=1
+./case.submit
+```
+
+Keep tracing enabled and retain the existing capture settings. The switch is
+read at collector initialization and must reach the launched MPI ranks. Each
+enabled rank prints `E3SM_TRACE_DEBUG_CONTEXT enabled` on standard error; look for
+these lines in `e3sm.log` to verify propagation through the launcher or batch
+environment. Values other than the exact string `1` leave diagnostics disabled.
+Disabled tracing never enables diagnostics. After the diagnostic run, use
+`unset E3SM_TRACE_DEBUG_CONTEXT` in the submission environment.
+
+On each context failure, the collector can emit a single JSON diagnostic line
+prefixed `E3SM_TRACE_CONTEXT`. It includes world rank, driver instance, collector
+thread, current phase/step, reason, expected span/name where available, and the
+last eight stack entries before recovery. Entries record span/parent IDs, timer
+name, component instance, phase/step, flags, GPTL thread ID, and whether the frame
+was selected and recorded. Timer names are escaped to keep each report on one
+line. The stack includes unexported context; `omitted_frames` describes truncation
+to the last eight entries. Missing timer identities are labeled `<unknown>`.
+
+Output is capped at 16 error reports per rank per collector initialization,
+shared across producer threads. The final permitted report has
+`limit_reached: true`; later errors still increment the ordinary loss counter.
+Diagnostics remain off by default. Enabled diagnostic output adds work only at
+startup and on error paths, and does not change span ordering, error recovery,
+GPTL accounting, or capture-completeness rules. Compare the reports with the
+model log before choosing a fix; paired exported spans alone cannot establish
+that unrecorded timer context was correct.
+
+Diagnostic tests verify silent defaults and disabled capture, named nesting and
+lifecycle failures, escaping, stack truncation, unchanged loss counts, and the
+shared report limit across OpenMP producer threads. GNU and Intel GPTL suites
+pass with these checks.
+
 ## Build ownership
 
 ### Coupled MCT and MOAB builds
