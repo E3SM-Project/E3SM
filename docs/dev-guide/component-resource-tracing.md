@@ -202,8 +202,9 @@ pass with these checks.
 The EAMxx driver checks whether cleanup is needed before starting its
 `EAMxx::finalize` timer. Repeated finalization, including the destructor's cleanup
 call, therefore leaves existing timer state unchanged. The `ad_finalize_noop`
-unit test exercises that behavior. The separate adapter change for overlapping
-GPTL intervals follows; SCORPIO source and its submodule revision remain unchanged.
+unit test exercises that behavior. The tracing adapter also preserves GPTL
+intervals with crossing stop order; SCORPIO source and its submodule revision
+remain unchanged.
 
 ## Build ownership
 
@@ -557,12 +558,26 @@ Workers inherit the existing unambiguous callback policy. Nested timers inside
 explicitly propagated deferred work retain its launch component and model clock.
 Ordinary enclosing GPTL timers refresh child attribution at coupling-step and
 lifecycle changes. Missing/already-stopped timers preserve GPTL's errors and add
-collector context errors. Out-of-order stops abandon intervening GPTL frames
-without inventing endpoints, while preserving live driver/job scopes. GPTL reset
-or premature finalization similarly abandons outstanding timer intervals and
+collector context errors. GPTL timers may overlap and stop in a different order
+from the reverse of their starts. The adapter writes the matching timer's
+observed endpoint and removes only that frame from its bounded active stack.
+Other timers and driver/job scopes remain open; their launch context and original
+parent IDs are unchanged. A parent ID records ancestry at launch, not a promise
+that the parent's interval contains the child's entire lifetime. New child
+timers inherit from the remaining active context. Explicit driver/job span ends
+still require proper nesting; unsupported stops, lost records, and interrupted
+intervals retain their ordinary error/loss reporting. GPTL reset or premature
+finalization abandons outstanding timer intervals and
 keeps driver capture alive. These conditions, buffer loss, and context limits
 remain visible in manifest completeness and loss counters. Reset/finalization,
 observer registration, and collector step changes require producer quiescence.
+
+Adapter regression tests cover crossing timer endpoints, later child attribution,
+live propagated job scopes, filtered detail, capture-window admission, and stops
+outside the captured window. They also compare GPTL call counts and running
+state with detail capture disabled. The seven GNU isolated and eleven Intel
+shared-timing CTest suites pass with this adapter behavior. Coupled validation
+of the EAMxx and adapter fixes still requires a rebuild and rerun.
 
 EAMxx and Pacer already call the covered shared GPTL entry points in coupled
 builds; no wrapper changes are needed. Their actual coupled timer coverage still

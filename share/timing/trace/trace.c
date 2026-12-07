@@ -853,24 +853,11 @@ int trace_span_begin_context(int name_id, const trace_context *context, int64_t 
                     &inherited, 0, NULL, -1, span_id);
 }
 
-int trace_span_end(int64_t span_id)
+static int finish_frame(trace_thread *thread, const trace_frame *frame)
 {
-  trace_thread *thread;
-  trace_frame *frame;
   trace_record end;
   int64_t timestamp;
   int status = TRACE_SUCCESS;
-  if (!span_id || !trace_is_enabled() || !collector.selected)
-    return TRACE_SUCCESS;
-  thread = get_thread();
-  if (!thread)
-    return TRACE_LIMIT;
-  if (!thread->depth || thread->stack[thread->depth - 1].begin.span != span_id) {
-    record_context_error(thread, "span end nesting mismatch", 0, span_id);
-    return TRACE_STATE;
-  }
-  frame = &thread->stack[--thread->depth];
-  if (frame->callback) remove_callback(thread);
   if (trace_clock_now(&timestamp) != TRACE_SUCCESS) {
     atomic_fetch_add(&collector.clock_errors, 1);
     return TRACE_CLOCK;
@@ -886,6 +873,24 @@ int trace_span_end(int64_t span_id)
       ++thread->statistics.incomplete_spans;
   }
   return status;
+}
+
+int trace_span_end(int64_t span_id)
+{
+  trace_thread *thread;
+  trace_frame *frame;
+  if (!span_id || !trace_is_enabled() || !collector.selected)
+    return TRACE_SUCCESS;
+  thread = get_thread();
+  if (!thread)
+    return TRACE_LIMIT;
+  if (!thread->depth || thread->stack[thread->depth - 1].begin.span != span_id) {
+    record_context_error(thread, "span end nesting mismatch", 0, span_id);
+    return TRACE_STATE;
+  }
+  frame = &thread->stack[--thread->depth];
+  if (frame->callback) remove_callback(thread);
+  return finish_frame(thread, frame);
 }
 
 int trace_set_step(int64_t step, int model_date, int model_seconds)
@@ -1034,18 +1039,14 @@ static void observe_gptl(GPTLobserver_event event, const void *timer,
   for (index = thread->depth - 1; index >= 0; --index)
     if (thread->stack[index].gptl_timer == timer) break;
   if (index < 0) return;
-  if (index != thread->depth - 1) {
-    record_context_error(thread, "GPTL end nesting mismatch", thread->stack[index].begin.name,
-                         thread->stack[index].begin.span);
-    /* Never destroy a live driver or explicitly propagated job scope. */
-    for (int child = index + 1; child < thread->depth; ++child)
-      if (!thread->stack[child].gptl_timer) return;
-    while (thread->depth - 1 > index) {
-      trace_frame *frame = &thread->stack[--thread->depth];
-      if (frame->recorded) ++thread->statistics.incomplete_spans;
-    }
-  }
-  trace_span_end(thread->stack[index].begin.span);
+  /* GPTL accepts overlapping timers: their stop order need not reverse start
+   * order. End only the matching interval; other timers and driver/job scopes
+   * remain live with their immutable launch context and original parent IDs. */
+  finish_frame(thread, &thread->stack[index]);
+  if (index + 1 < thread->depth)
+    memmove(&thread->stack[index], &thread->stack[index + 1],
+            (size_t)(thread->depth - index - 1) * sizeof(trace_frame));
+  --thread->depth;
 }
 #endif
 

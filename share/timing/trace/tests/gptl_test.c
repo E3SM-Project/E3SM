@@ -198,10 +198,39 @@ int main(int argc, char **argv)
         GPTLstopf_handle("stopped", 7, &handle) == 0) return 2;
     CHECK(GPTLstart_instr((void *)0x9999)); CHECK(GPTLstop_instr((void *)0x9999));
     if (GPTLstop_instr((void *)0x9999) == 0) return 2;
-  } else if (!strcmp(mode, "mismatch")) {
+  } else if (!strcmp(mode, "overlap")) {
+    CHECK(GPTLstart("outer")); CHECK(GPTLstart("inner"));
+    CHECK(GPTLstop("outer"));
+    CHECK(GPTLstart("after_outer")); CHECK(GPTLstop("after_outer"));
+    CHECK(GPTLstop("inner"));
+    CHECK(GPTLstart("recovered")); CHECK(GPTLstop("recovered"));
+    int count, on;
+    double wall, user, system;
+    CHECK(GPTLquery("outer", 0, &count, &on, &wall, &user, &system, NULL, 0));
+    printf("OUTER %d %d\n", count, on);
+    CHECK(GPTLquery("inner", 0, &count, &on, &wall, &user, &system, NULL, 0));
+    printf("INNER %d %d\n", count, on);
+  } else if (!strcmp(mode, "overlap_scope")) {
+    int64_t job;
+    CHECK(GPTLstart("outer"));
+    CHECK(trace_span_begin_context(region, NULL, &job));
+    CHECK(GPTLstart("inner"));
+    CHECK(GPTLstop("outer"));
+    CHECK(GPTLstart("after_outer")); CHECK(GPTLstop("after_outer"));
+    CHECK(GPTLstop("inner"));
+    CHECK(trace_span_end(job));
+    CHECK(GPTLstart("recovered")); CHECK(GPTLstop("recovered"));
+  } else if (!strcmp(mode, "overlap_window")) {
+    CHECK(trace_set_step(0, 20000101, 0));
+    CHECK(GPTLstart("outer")); CHECK(GPTLstart("inner"));
+    CHECK(GPTLstop("outer"));
+    CHECK(trace_set_step(1, 20000101, 1));
+    CHECK(GPTLstart("after_outer")); CHECK(GPTLstop("after_outer"));
+    CHECK(GPTLstop("inner"));
+  } else if (!strcmp(mode, "overlap_outside")) {
+    CHECK(trace_set_step(6, 20000101, 6));
     CHECK(GPTLstart("outer")); CHECK(GPTLstart("inner"));
     CHECK(GPTLstop("outer")); CHECK(GPTLstop("inner"));
-    CHECK(GPTLstart("recovered")); CHECK(GPTLstop("recovered"));
   } else if (!strcmp(mode, "reset") || !strcmp(mode, "finalize")) {
     CHECK(GPTLstart("interrupted"));
     if (!strcmp(mode, "reset")) CHECK(GPTLreset());
