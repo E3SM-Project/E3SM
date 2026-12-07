@@ -149,6 +149,10 @@ int trace_writer_manifest(trace_collector *collector, int finished)
   }
   fputc(']', output);
   write_clock(output, collector);
+  fputs(",\"cpu_metadata\":{\"platform_support\":", output);
+  write_string(output, trace_cpu_platform());
+  fprintf(output, ",\"collection\":\"thread-registration\",\"thread_coverage\":\"trace-registered threads\","
+          "\"topology_scope\":\"observed logical CPU\",\"affinity_capacity\":%d}", TRACE_CPU_AFFINITY_CAPACITY);
   fprintf(output, ",\"configuration\":{\"step_start\":%" PRId64 ",\"step_count\":%" PRId64 ","
           "\"capture_init\":%s,\"capture_final\":%s,\"max_threads\":%d,"
           "\"clock_check_final\":%s,\"detail_limit\":%d,\"buffer_bytes\":%" PRId64 ",\"components\":",
@@ -246,6 +250,49 @@ static void write_record(FILE *output, const trace_record *record, int thread_id
           record->step, record->model_date, record->model_seconds, record->flags);
 }
 
+static void write_optional_id(FILE *output, int64_t value)
+{
+  if (value < 0) fputs("null", output);
+  else fprintf(output, "%" PRId64, value);
+}
+
+static void write_thread(FILE *output, const trace_thread *thread)
+{
+  const trace_cpu_metadata *cpu = &thread->cpu;
+  fprintf(output, "{\"kind\":\"thread\",\"thread_id\":%d,\"os_thread_id\":%" PRId64
+          ",\"placement\":{\"observation_start_ns\":", thread->id, thread->os_id);
+  write_optional_id(output, cpu->observation_start);
+  fputs(",\"observation_end_ns\":", output);
+  write_optional_id(output, cpu->observation_end);
+  fputs(",\"logical_cpu\":", output);
+  write_optional_id(output, cpu->logical_cpu);
+  fputs(",\"core_id\":", output);
+  write_optional_id(output, cpu->core);
+  fputs(",\"socket_id\":", output);
+  write_optional_id(output, cpu->socket);
+  fputs(",\"numa_node\":", output);
+  write_optional_id(output, cpu->numa);
+  fprintf(output, ",\"affinity_status\":\"%s\",\"affinity_total_cpus\":",
+          cpu->affinity_status == TRACE_CPU_AVAILABLE ? "available" :
+          cpu->affinity_status == TRACE_CPU_TRUNCATED ? "truncated" : "unavailable");
+  write_optional_id(output, cpu->affinity_status ? cpu->affinity_count : -1);
+  fputs(",\"affinity_cpus\":", output);
+  if (!cpu->affinity_status) fputs("null", output);
+  else {
+    fputc('[', output);
+    for (int i = 0; i < cpu->affinity_count && i < TRACE_CPU_AFFINITY_CAPACITY; ++i)
+      fprintf(output, "%s%d", i ? "," : "", cpu->affinity[i]);
+    fputc(']', output);
+  }
+  fputs("},\"openmp\":{\"thread_id\":", output);
+  write_optional_id(output, cpu->omp_thread);
+  fputs(",\"team_size\":", output);
+  write_optional_id(output, cpu->omp_team_size);
+  fputs(",\"level\":", output);
+  write_optional_id(output, cpu->omp_level);
+  fputs("}}\n", output);
+}
+
 int trace_writer_finish(trace_collector *collector)
 {
   int name_index;
@@ -261,8 +308,7 @@ int trace_writer_finish(trace_collector *collector)
     for (thread_index = 0; thread_index < collector->thread_count; ++thread_index) {
       trace_thread *thread = &collector->threads[thread_index];
       size_t record_index;
-      fprintf(output, "{\"kind\":\"thread\",\"thread_id\":%d,\"os_thread_id\":%" PRId64 "}\n",
-              thread->id, thread->os_id);
+      write_thread(output, thread);
       for (record_index = 0; record_index < thread->count; ++record_index)
         write_record(output, &thread->records[record_index], thread->id);
     }

@@ -2,6 +2,7 @@
 #define E3SM_TRACE_PRIVATE_H
 
 #include "trace.h"
+#include "trace_cpu.h"
 #include <pthread.h>
 #include <stdatomic.h>
 #include <stdio.h>
@@ -46,6 +47,7 @@ typedef struct {
   size_t capacity;
   int id;
   int64_t os_id;
+  trace_cpu_metadata cpu;
   pthread_t owner;
   int depth;
   trace_frame stack[TRACE_CONTEXT_DEPTH];
