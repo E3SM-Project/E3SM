@@ -44,6 +44,9 @@ endif()
 add_test(NAME trace_gptl
   COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_gptl.py
           $<TARGET_FILE:trace_gptl_test>)
+add_test(NAME trace_export_gptl
+  COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_export_gptl.py
+          $<TARGET_FILE:trace_gptl_test>)
 add_executable(trace_collector_test collector_test.c)
 target_link_libraries(trace_collector_test PRIVATE ${trace_test_target})
 target_include_directories(trace_collector_test PRIVATE ..)

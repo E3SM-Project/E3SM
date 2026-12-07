@@ -66,6 +66,22 @@ capture's opt-in `trace_detail_limit` setting; export cannot recover unrecorded
 timers. The **Capture quality and clock** track displays calibration and loss
 markers. Actual GPU kernel/transfer intervals require the future GPU backends.
 
+GPTL timers involved in crossing intervals use separate display tracks labeled
+`Host thread N / GPTL TIMER / lane L`. Other timers and driver spans keep their
+normal host-thread layout. Crossings are detected on each host thread after
+capture-window clipping using an indexed sweep in the temporary database. All
+captured invocations of an affected timer share its display track where their
+lifetimes permit; simultaneous intervals with the same name use additional
+lanes. Nested intervals with equal start times place the longer interval first.
+
+The `e3sm_gptl_track` metadata identifies each display lane's original collector
+and OS thread IDs, timer name/ID, and lane number. Viewer track IDs are distinct
+from host-thread IDs; event arguments preserve the original `thread_id`,
+span/parent IDs, timestamps, durations, and component context. Lane count does
+not measure CPU parallelism. Parent IDs describe launch ancestry even when a
+timer outlives its parent. Merged JSONL and inclusive timing tables retain their
+existing format and results. This layout change is an offline exporter update.
+
 If the directory contains several runs or driver instances, specify both selectors:
 
 ```bash
@@ -141,14 +157,21 @@ than the participating clocks' uncertainty cannot establish execution ordering.
 Offline tests cover controlled two-rank overlap, nesting and thread identity,
 clipping and missing boundaries, excluded reference ranks, selection, clock/loss
 markers, malformed inputs, integer precision, and bounded Python memory on a
-larger shard. All seven GNU isolated CTest suites pass. Driver integration tests
+larger shard. All eight GNU isolated CTest suites pass. Driver integration tests
 merge/export compiled runtime output with GPTL detail and coupler phases using
-both GNU serial MPI and Intel Classic/MVAPICH2 builds. A single-process synthetic
+both GNU serial MPI and Intel Classic/MVAPICH2 builds. A checkpoint-4b synthetic
 10,000-span benchmark on dane1 processed a 6.3 MB shard in about 0.65 seconds and
 wrote 6.1 MB of viewer JSON in about 0.17 seconds, using a 13.3 MB temporary
 database. These offline measurements do not establish runtime capture overhead
 or performance at scale. Visual importer checks on a real calibrated coupled
 capture and performance measurements at scale remain to be completed.
+
+Viewer track tests verify separate crossing-timer lanes, normal nested and
+touching intervals, stable tracks across invocations, repeated export, original
+host metadata, and exact timing/context preservation. A compiled GPTL adapter
+test also exports actual crossing records. The three Intel exporter CTest suites
+pass with this layout; the existing larger-shard test still checks bounded
+Python memory during export.
 
 ### Diagnosing context errors
 

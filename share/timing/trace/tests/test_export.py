@@ -137,6 +137,106 @@ class ExportTests(unittest.TestCase):
             self.assertIn("\t25\n", table.getvalue())
             self.assertEqual(len(table.getvalue().splitlines()), 3)
 
+    def test_crossing_timer_tracks_keep_normal_layout_and_exact_intervals(self):
+        rows = records()[:6]
+        rows += [dict(kind="name", name_id=4, value="leaf"),
+                 dict(kind="name", name_id=5, value="ordinary")]
+        outer = [record("span_begin", 100), record("span_end", 300)]
+        for r in outer:
+            r["region_kind"] = "gptl"
+        rows += outer + [record("span_begin", 200, span=2, name=3, parent=1),
+                         record("span_end", 350, span=2, name=3, parent=1),
+                         record("span_begin", 220, span=3, name=4, parent=2),
+                         record("span_end", 250, span=3, name=4, parent=2),
+                         record("span_begin", 110, span=4, name=5, parent=1),
+                         record("span_end", 120, span=4, name=5, parent=1)]
+        # Another invocation of an affected timer keeps the same viewer track.
+        second = [record("span_begin", 350, span=5), record("span_end", 370, span=5)]
+        for r in second:
+            r["region_kind"] = "gptl"
+        rows += second + records()[8:]
+        self.write(manifest(0), rows)
+        self.write(manifest(1), rows)
+        with Capture(self.path) as capture:
+            before = list(capture.events())
+            output = io.StringIO()
+            export(capture, output)
+            viewer = json.loads(output.getvalue(), parse_float=Decimal)
+            spans = [r for r in viewer["traceEvents"] if r["ph"] == "X"]
+            for rank in (0, 1):
+                current = {r["args"]["span_id"]: r for r in spans if r["pid"] == rank + 1}
+                self.assertNotEqual(current[1]["tid"], current[2]["tid"])
+                self.assertGreater(current[1]["tid"], 1)
+                self.assertEqual(current[1]["tid"], current[5]["tid"])
+                self.assertEqual(current[3]["tid"], 1)
+                self.assertEqual(current[4]["tid"], 1)
+                for r in current.values():
+                    self.assertEqual(r["args"]["thread_id"], 1)
+                    self.assertEqual(r["ts"], Decimal(r["args"]["timestamp_ns"]) / 1000)
+                    self.assertEqual(r["dur"], Decimal(r["args"]["duration_ns"]) / 1000)
+                self.assertEqual(current[2]["args"]["parent_id"], 1)
+                tracks = [r for r in viewer["traceEvents"] if r["name"] == "e3sm_gptl_track" and r["pid"] == rank + 1]
+                self.assertEqual(len(tracks), 2)
+                self.assertTrue(all(r["args"]["host_thread_id"] == 1 and r["args"]["os_thread_id"] == 99 for r in tracks))
+            self.assertEqual(before, list(capture.events()))
+            repeated = io.StringIO()
+            export(capture, repeated)
+            self.assertEqual(output.getvalue(), repeated.getvalue())
+
+    def test_same_name_crossings_use_distinct_lanes_and_touching_spans_stay_on_host(self):
+        rows = records()
+        rows[6]["region_kind"] = rows[7]["region_kind"] = "gptl"
+        extra = [record("span_begin", 200, span=2), record("span_end", 350, span=2)]
+        for r in extra:
+            r["region_kind"] = "gptl"
+        rows[-1:-1] = extra
+        self.write(manifest(0), rows)
+        self.write(manifest(1, selected=False))
+        with Capture(self.path) as capture:
+            output = io.StringIO()
+            export(capture, output)
+            events = json.loads(output.getvalue())["traceEvents"]
+            spans = [r for r in events if r["ph"] == "X"]
+            self.assertEqual(len({r["tid"] for r in spans}), 2)
+            self.assertEqual({r["args"]["lane"] for r in events if r["name"] == "e3sm_gptl_track"}, {1, 2})
+        rows = records(100, 200)
+        rows[6]["region_kind"] = rows[7]["region_kind"] = "gptl"
+        rows[-1:-1] = [record("span_begin", 200, span=2, name=3), record("span_end", 300, span=2, name=3)]
+        self.write(manifest(0), rows)
+        with Capture(self.path) as capture:
+            output = io.StringIO()
+            export(capture, output)
+            events = json.loads(output.getvalue())["traceEvents"]
+            self.assertEqual({r["tid"] for r in events if r["ph"] == "X"}, {1})
+            self.assertFalse(any(r["name"] == "e3sm_gptl_track" for r in events))
+
+    def test_equal_start_nested_timers_keep_host_track_and_longer_interval_first(self):
+        rows = records(100, 300)
+        rows[6]["region_kind"] = rows[7]["region_kind"] = "gptl"
+        rows[-1:-1] = [record("span_begin", 100, span=2, name=3, parent=1),
+                       record("span_end", 200, span=2, name=3, parent=1)]
+        self.write(manifest(0), rows)
+        self.write(manifest(1, selected=False))
+        with Capture(self.path) as capture:
+            output = io.StringIO()
+            export(capture, output)
+            spans = [r for r in json.loads(output.getvalue())["traceEvents"] if r["ph"] == "X"]
+            self.assertEqual([r["args"]["span_id"] for r in spans], [1, 2])
+            self.assertEqual({r["tid"] for r in spans}, {1})
+
+    def test_crossing_driver_and_timer_preserves_driver_track(self):
+        rows = records()
+        rows[-1:-1] = [record("span_begin", 200, span=2, name=3, parent=1),
+                       record("span_end", 350, span=2, name=3, parent=1)]
+        self.write(manifest(0), rows)
+        self.write(manifest(1, selected=False))
+        with Capture(self.path) as capture:
+            output = io.StringIO()
+            export(capture, output)
+            spans = {r["args"]["span_id"]: r for r in json.loads(output.getvalue())["traceEvents"] if r["ph"] == "X"}
+            self.assertEqual(spans[1]["tid"], 1)
+            self.assertGreater(spans[2]["tid"], 1)
+
     def test_preserved_context_span_after_window_has_empty_intersection(self):
         rows = records(700, 800)
         rows[7]["flags"] = 2
