@@ -18,13 +18,12 @@ namespace OMEGA {
 SfcCoupling *SfcCoupling::DefaultSfcCoupling = nullptr;
 std::map<std::string, std::unique_ptr<SfcCoupling>> SfcCoupling::AllSfcCoupling;
 
-// Initialize the surface coupling. Assumes the default HorzMesh and
-// TimeStepper have been initialized
-int SfcCoupling::init(const CouplingInitParams &CouplingInitParams) {
+// Initialize the surface coupling.
+void SfcCoupling::init(const CouplingInitParams &Params) {
 
-   int Err = 0; // default successful return code
-
-   // Retrieve the default horizontal mesh and timestepper
+   // Retrieve the default halo, horizontal mesh and timestepper
+   Halo *DefMeshHalo = Halo::getDefault();
+   OMEGA_REQUIRE(DefMeshHalo, "Null default Halo pointer in SfcCoupling::init");
    HorzMesh *DefHorzMesh = HorzMesh::getDefault();
    OMEGA_REQUIRE(DefHorzMesh,
                  "Null default HorzMesh pointer in SfcCoupling::init");
@@ -33,7 +32,7 @@ int SfcCoupling::init(const CouplingInitParams &CouplingInitParams) {
                  "Null default TimeStepper pointer in SfcCoupling::init");
 
    TimeInterval OcnTimeStep = DefTimeStepper->getTimeStep();
-   TimeInterval CplTimeStep = CouplingInitParams.CouplingTimeStep;
+   TimeInterval CplTimeStep = Params.CouplingTimeStep;
 
    R8 CplTimeStepSeconds, OcnTimeStepSeconds;
    CplTimeStep.get(CplTimeStepSeconds, TimeUnits::Seconds);
@@ -55,12 +54,7 @@ int SfcCoupling::init(const CouplingInitParams &CouplingInitParams) {
 
    // Create the default surface coupling object and set pointer to it
    SfcCoupling::DefaultSfcCoupling = SfcCoupling::create(
-       "Default", DefHorzMesh, CouplingInitParams.NCouplerImports,
-       CouplingInitParams.NCouplerExports, CouplingInitParams.ImportIdxMap,
-       CouplingInitParams.ExportIdxMap, DefTimeStepper, CplTimeStep,
-       CouplingInitParams.Layout);
-
-   return Err;
+       "Default", Params, DefHorzMesh, DefMeshHalo, DefTimeStepper);
 }
 
 // Look up a coupler field index; aborts if missing or out of range
@@ -74,37 +68,32 @@ int SfcCoupling::findIdx(const std::map<std::string, int> &Map,
 }
 
 // Construct a new surface coupling object
-SfcCoupling::SfcCoupling(const std::string &Name_, const HorzMesh *Mesh,
-                         const int NCouplerImports_, const int NCouplerExports_,
-                         const std::map<std::string, int> &ImportIdxMap,
-                         const std::map<std::string, int> &ExportIdxMap,
-                         TimeStepper *Stepper,
-                         const TimeInterval &CouplingTimeStep,
-                         const CouplingLayout &Layout)
-    : Name(Name_), NCouplerImports(NCouplerImports_),
-      NCouplerExports(NCouplerExports_), Layout(Layout),
-      AvgSfcTemperature("AvgSfcTemperature", Mesh->NCellsOwned),
-      AvgSfcSalinity("AvgSfcSalinity", Mesh->NCellsOwned),
-      MeltPotentialFlux("MeltPotentialFlux", Mesh->NCellsOwned),
-      AvgFrazilMassFlux("AvgFrazilMassFlux", Mesh->NCellsOwned),
-      AvgFrazilSaltFlux("AvgFrazilSaltFlux", Mesh->NCellsOwned),
-      AvgFrazilEnergyFlux("AvgFrazilEnergyFlux", Mesh->NCellsOwned),
+SfcCoupling::SfcCoupling(const std::string &Name_,
+                         const CouplingInitParams &Params,
+                         const HorzMesh *Mesh_, Halo *MeshHalo_,
+                         TimeStepper *Stepper)
+    : Name(Name_), Mesh(Mesh_), MeshHalo(MeshHalo_),
+      NCellsOwned(Mesh->NCellsOwned), NEdgesAll(Mesh->NEdgesAll),
+      NCouplerImports(Params.NCouplerImports),
+      NCouplerExports(Params.NCouplerExports), Layout(Params.Layout),
+      AvgSfcTemperature("AvgSfcTemperature", NCellsOwned),
+      AvgSfcSalinity("AvgSfcSalinity", NCellsOwned),
+      MeltPotentialFlux("MeltPotentialFlux", NCellsOwned),
+      AvgFrazilMassFlux("AvgFrazilMassFlux", NCellsOwned),
+      AvgFrazilSaltFlux("AvgFrazilSaltFlux", NCellsOwned),
+      AvgFrazilEnergyFlux("AvgFrazilEnergyFlux", NCellsOwned),
       AvgSfcNormalVelocity("AvgSfcNormalVelocity", Mesh->NEdgesSize),
       AvgSfcSshGrad("AvgSfcSshGrad", Mesh->NEdgesSize),
-      AvgExtraEnergy("AvgExtraEnergy", Mesh->NCellsOwned),
-      ReconZonalScratch("ReconZonalScratch", Mesh->NCellsOwned),
-      ReconMeridScratch("ReconMeridScratch", Mesh->NCellsOwned) {
-
-   // Retrieve mesh cell/edge count
-   NCellsOwned = Mesh->NCellsOwned;
-   NEdgesAll   = Mesh->NEdgesAll;
+      AvgExtraEnergy("AvgExtraEnergy", NCellsOwned),
+      ReconZonalScratch("ReconZonalScratch", NCellsOwned),
+      ReconMeridScratch("ReconMeridScratch", NCellsOwned) {
 
    NAccumSteps = 0;
    // Initialized to -1 so the initial call to exportToCoupler in ocnInit2
    // sets it to 0 and only the subsequent full coupling intervals are counted.
    NIntervals = -1;
 
-   CouplingTimeStep.get(CouplingTimeStepSeconds, TimeUnits::Seconds);
+   Params.CouplingTimeStep.get(CouplingTimeStepSeconds, TimeUnits::Seconds);
 
    // Allocate variables on stack for creating the CouplingAlarm
    std::string AlarmName = "CouplingAlarm";
@@ -115,13 +104,15 @@ SfcCoupling::SfcCoupling(const std::string &Name_, const HorzMesh *Mesh,
    if (Name_ != "Default")
       AlarmName += Name_;
 
-   CouplingAlarm = Alarm(AlarmName, CouplingTimeStep, StartTime);
+   CouplingAlarm = Alarm(AlarmName, Params.CouplingTimeStep, StartTime);
    StepperClock->attachAlarm(&CouplingAlarm);
 
    for (int F = 0; F < NImport; ++F)
-      ImportIdx[F] = findIdx(ImportIdxMap, ImportNames[F], NCouplerImports);
+      ImportIdx[F] =
+          findIdx(Params.ImportIdxMap, ImportNames[F], NCouplerImports);
    for (int F = 0; F < NExport; ++F)
-      ExportIdx[F] = findIdx(ExportIdxMap, ExportNames[F], NCouplerExports);
+      ExportIdx[F] =
+          findIdx(Params.ExportIdxMap, ExportNames[F], NCouplerExports);
 
    // Kokkok views created with a label are zero-initialized by default.
    // We reset the fields here anyway to be explicit about the fact that the
@@ -131,14 +122,16 @@ SfcCoupling::SfcCoupling(const std::string &Name_, const HorzMesh *Mesh,
 
 // Create a new surface coupling object by calling the constructor and storing
 // it in the AllSfcCoupling map
-SfcCoupling *SfcCoupling::create(
-    const std::string &Name, const HorzMesh *Mesh, const int NCouplerImports,
-    const int NCouplerExports, const std::map<std::string, int> &ImportIdxMap,
-    const std::map<std::string, int> &ExportIdxMap, TimeStepper *Stepper,
-    const TimeInterval &CouplingTimeStep, const CouplingLayout &Layout) {
+SfcCoupling *SfcCoupling::create(const std::string &Name,
+                                 const CouplingInitParams &Params,
+                                 const HorzMesh *Mesh, Halo *MeshHalo,
+                                 TimeStepper *Stepper) {
 
    OMEGA_REQUIRE(Mesh,
                  "Null HorzMesh pointer in SfcCoupling::create with Name = {}",
+                 Name);
+   OMEGA_REQUIRE(MeshHalo,
+                 "Null Halo pointer in SfcCoupling::create with Name = {}",
                  Name);
    OMEGA_REQUIRE(
        Stepper,
@@ -154,9 +147,8 @@ SfcCoupling *SfcCoupling::create(
 
    // create a new surface coupling on the heap and store it in the map of
    // unique_ptrs, which will manage its lifetime
-   auto *NewSfcCoupling = new SfcCoupling(
-       Name, Mesh, NCouplerImports, NCouplerExports, ImportIdxMap, ExportIdxMap,
-       Stepper, CouplingTimeStep, Layout);
+   auto *NewSfcCoupling =
+       new SfcCoupling(Name, Params, Mesh, MeshHalo, Stepper);
    AllSfcCoupling.emplace(Name, NewSfcCoupling);
 
    return NewSfcCoupling;
@@ -298,8 +290,6 @@ void SfcCoupling::importFromCoupler(Forcing *ForcingState, VertCoord *VCoord) {
           LocSurfacePressure(ICell) = SeaIcePressure + SeaLevelPressure;
        });
 
-   Halo *MeshHalo = Halo::getDefault();
-
    VCoord->updateSurfacePressure(MeshHalo);
    ForcingState->computeAll(); // halo exchange + interpolate stresses to edges
 }
@@ -338,7 +328,7 @@ void SfcCoupling::exportToCoupler(const VertCoord *VCoord) {
    bool IsTeos10 = (EosChoice == EosType::Teos10Eos);
    OMEGA_SCOPE(LocSalinityConv, DefEos->SalinityConv);
 
-   VectorReconOnCell ReconCell(HorzMesh::getDefault());
+   VectorReconOnCell ReconCell(Mesh);
 
    // TEOS-10 conversion is applied once per coupling interval to the averaged
    // conservative temperature and absolute salinity. Therefore this computes
@@ -400,8 +390,6 @@ void SfcCoupling::updateExportFields(const OceanState *State,
    // current time level is index 0
    auto NormalVel   = State->getNormalVelocity(0);
    auto PseudoThick = State->getPseudoThickness(0);
-
-   HorzMesh *DefHorzMesh = HorzMesh::getDefault();
 
    const bool HasFrazil    = (FrazilPtr != nullptr);
    const auto &ExtraEnergy = ForcingState->TracerForcing.ExtraEnergyCell;
@@ -476,8 +464,8 @@ void SfcCoupling::updateExportFields(const OceanState *State,
           }
        });
 
-   OMEGA_SCOPE(LocCellsOnEdge, DefHorzMesh->CellsOnEdge);
-   OMEGA_SCOPE(LocDcEdge, DefHorzMesh->DcEdge);
+   OMEGA_SCOPE(LocCellsOnEdge, Mesh->CellsOnEdge);
+   OMEGA_SCOPE(LocDcEdge, Mesh->DcEdge);
    OMEGA_SCOPE(LocSshCell, VCoord->SshCell);
    OMEGA_SCOPE(LocMinLayerEdgeBot, VCoord->MinLayerEdgeBot);
    OMEGA_SCOPE(LocMaxLayerEdgeTop, VCoord->MaxLayerEdgeTop);

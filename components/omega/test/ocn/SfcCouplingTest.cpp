@@ -177,7 +177,7 @@ int testImportFromCoupler(const CouplingLayout Layout) {
 
    TestSetup Setup;
    auto CouplingParams = mockCouplingInitParams(Layout);
-   Err += SfcCoupling::init(CouplingParams);
+   SfcCoupling::init(CouplingParams);
 
    SfcCoupling *DefCoupling = SfcCoupling::getDefault();
    Forcing *DefForcing      = Forcing::getDefault();
@@ -283,7 +283,7 @@ int testUpdateExportFields(const I4 NSteps) {
    auto CouplingParams =
        mockCouplingInitParams(Layout, DefStepper->getTimeStep() * NSteps);
 
-   Err += SfcCoupling::init(CouplingParams);
+   SfcCoupling::init(CouplingParams);
 
    SfcCoupling *DefCoupling = SfcCoupling::getDefault();
    OceanState *DefState     = OceanState::getDefault();
@@ -379,7 +379,7 @@ int testExportToCoupler(const CouplingLayout Layout) {
 
    TestSetup Setup;
    auto CouplingParams = mockCouplingInitParams(Layout);
-   Err += SfcCoupling::init(CouplingParams);
+   SfcCoupling::init(CouplingParams);
 
    SfcCoupling *DefCoupling = SfcCoupling::getDefault();
    OceanState *DefState     = OceanState::getDefault();
@@ -530,15 +530,14 @@ int testEraseAndGet() {
 
    int Err = 0;
 
-   TestSetup Setup;
-   auto *DefMesh         = HorzMesh::getDefault();
-   auto *DefStepper      = TimeStepper::getDefault();
-   TimeInterval TimeStep = DefStepper->getTimeStep();
+   auto *DefHalo       = Halo::getDefault();
+   auto *DefMesh       = HorzMesh::getDefault();
+   auto *DefStepper    = TimeStepper::getDefault();
+   auto CouplingParams = mockCouplingInitParams(CouplingLayout::MCT);
 
    // test creation of a non-default, named surface coupling object
-   SfcCoupling::create("AnotherSfcCoupling", DefMesh, Setup.NImports,
-                       Setup.NExports, Setup.ImportIdxMap, Setup.ExportIdxMap,
-                       DefStepper, TimeStep, CouplingLayout::MCT);
+   SfcCoupling::create("AnotherSfcCoupling", CouplingParams, DefMesh, DefHalo,
+                       DefStepper);
 
    if (SfcCoupling::get("AnotherSfcCoupling")) {
       LOG_INFO("SfcCouplingTest: Non-default SfcCoupling retrieval PASS");

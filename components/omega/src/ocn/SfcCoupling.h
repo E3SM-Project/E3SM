@@ -107,12 +107,8 @@ class SfcCoupling {
    static_assert(ExportNames.size() == NExport);
 
    // Construct a new local coupling object
-   SfcCoupling(const std::string &Name_, const HorzMesh *Mesh,
-               const int NCouplerImport_, const int NCouplerExports_,
-               const std::map<std::string, int> &ImportIdxMap,
-               const std::map<std::string, int> &ExportIdxMap,
-               TimeStepper *Stepper, const TimeInterval &CouplingTimeStep,
-               const CouplingLayout &Layout);
+   SfcCoupling(const std::string &Name_, const CouplingInitParams &Params,
+               const HorzMesh *Mesh_, Halo *MeshHalo_, TimeStepper *Stepper);
 
    // Forbid copy and move construction
    SfcCoupling(const SfcCoupling &) = delete;
@@ -126,6 +122,9 @@ class SfcCoupling {
    void resetAccumulators();
 
    std::string Name; ///< Key in AllSfcCoupling
+
+   const HorzMesh *Mesh; ///< Mesh whose owned cells map to coupler buffers
+   Halo *MeshHalo;       ///< Halo for Mesh (non-const: exchanges mutate it)
 
    I4 NCellsOwned; ///< Number of cells owned by this task
    I4 NEdgesAll;   ///< Total number (owned+halo) of local edges
@@ -190,17 +189,13 @@ class SfcCoupling {
 
    /// Create a new surface coupling by calling the constructor and put it
    /// in the AllSfcCoupling map
-   static SfcCoupling *create(const std::string &Name, const HorzMesh *Mesh,
-                              const int NCouplerImports,
-                              const int NCouplerExports,
-                              const std::map<std::string, int> &ImportIdxMap,
-                              const std::map<std::string, int> &ExportIdxMap,
-                              TimeStepper *Stepper,
-                              const TimeInterval &CouplingTimeStep,
-                              const CouplingLayout &CouplingLayout);
+   static SfcCoupling *create(const std::string &Name,
+                              const CouplingInitParams &Params,
+                              const HorzMesh *Mesh, Halo *MeshHalo,
+                              TimeStepper *Stepper);
 
-   /// Initialize SfcCoupling
-   static int init(const CouplingInitParams &CouplingInitParams);
+   /// Requires HorzMesh, Halo, and TimeStepper to be initialized first
+   static void init(const CouplingInitParams &Params);
 
    /// Destructor - deallocates all memory and deletes an SfcCoupling
    ~SfcCoupling();
