@@ -1,5 +1,6 @@
 """Exercise real GPTL entry points and serialized collector output."""
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -10,12 +11,17 @@ EXECUTABLE = sys.argv.pop(1)
 
 
 class GPTLTests(unittest.TestCase):
-    def capture(self, mode="basic", depth=-1):
+    def capture(self, mode="basic", depth=-1, debug=None):
         with tempfile.TemporaryDirectory() as directory:
             output = Path(directory) / "trace"
+            environment = dict(os.environ)
+            environment.pop("E3SM_TRACE_DEBUG_CONTEXT", None)
+            if debug is not None:
+                environment["E3SM_TRACE_DEBUG_CONTEXT"] = debug
             result = subprocess.run([EXECUTABLE, mode, str(output), str(depth)],
-                                    capture_output=True, text=True, timeout=30)
+                                    env=environment, capture_output=True, text=True, timeout=30)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.last_stderr = result.stderr
             manifests = list(output.glob("*.manifest.json"))
             if not manifests:
                 return None, [], result.stdout
@@ -122,6 +128,68 @@ class GPTLTests(unittest.TestCase):
         manifest, spans, _ = self.capture("stop_errors")
         self.assertFalse(manifest["complete"])
         self.assertEqual(manifest["statistics"]["context_errors"], 10)
+        self.paired(spans)
+
+    def diagnostics(self):
+        prefix = "E3SM_TRACE_CONTEXT "
+        return [json.loads(line[len(prefix):]) for line in self.last_stderr.splitlines() if line.startswith(prefix)]
+
+    def test_opt_in_diagnostics_identify_context_failures(self):
+        quiet, _, _ = self.capture("mismatch")
+        self.assertEqual(self.diagnostics(), [])
+        self.assertNotIn("E3SM_TRACE_DEBUG_CONTEXT enabled", self.last_stderr)
+        enabled, _, _ = self.capture("mismatch", debug="1")
+        self.assertIn("E3SM_TRACE_DEBUG_CONTEXT enabled world_rank=0", self.last_stderr)
+        self.assertEqual(enabled["statistics"], quiet["statistics"])
+        diagnostic = self.diagnostics()[0]
+        self.assertEqual(diagnostic["reason"], "GPTL end nesting mismatch")
+        self.assertEqual(diagnostic["expected_name"], "outer")
+        self.assertEqual(diagnostic["world_rank"], 0)
+        self.assertEqual(diagnostic["thread_id"], 1)
+        self.assertEqual(diagnostic["stack"][-1]["name"], "inner")
+        self.assertEqual(diagnostic["stack"][-1]["recorded"], 1)
+        self.capture("context_limit", debug="1")
+        diagnostic = self.diagnostics()[0]
+        self.assertEqual(diagnostic["reason"], "context depth limit")
+        self.assertEqual(len(diagnostic["stack"]), 8)
+        self.assertEqual(diagnostic["omitted_frames"], 120)
+        for mode, reason in (("reset", "GPTL reset with open timers"),
+                             ("finalize", "GPTL finalize with open timers"),
+                             ("stop_errors", "GPTL stop failure")):
+            self.capture(mode, debug="1")
+            self.assertEqual(self.diagnostics()[0]["reason"], reason)
+
+    def test_diagnostics_cap_and_escape_without_changing_loss_counts(self):
+        quiet, _, _ = self.capture("diagnostic_limit")
+        self.assertEqual(self.diagnostics(), [])
+        enabled, spans, _ = self.capture("diagnostic_limit", debug="1")
+        self.assertEqual(quiet["statistics"], enabled["statistics"])
+        self.assertEqual(enabled["statistics"]["context_errors"], 40)
+        reports = self.diagnostics()
+        self.assertEqual(len(reports), 16)
+        self.assertEqual([r["report"] for r in reports], list(range(1, 17)))
+        self.assertTrue(reports[-1]["limit_reached"])
+        self.assertEqual(reports[0]["reason"], "span end nesting mismatch")
+        self.assertEqual(reports[0]["stack"][-1]["name"], 'quoted"\\timer\n\x01')
+        self.paired(spans)
+        for value in ("0", "true", ""):
+            self.capture("diagnostic_limit", debug=value)
+            self.assertEqual(self.diagnostics(), [])
+            self.assertNotIn("E3SM_TRACE_DEBUG_CONTEXT enabled", self.last_stderr)
+        self.capture("disabled", debug="1")
+        self.assertEqual(self.diagnostics(), [])
+        self.assertNotIn("E3SM_TRACE_DEBUG_CONTEXT enabled", self.last_stderr)
+        self.capture("basic", debug="1")
+        self.assertEqual(self.diagnostics(), [])
+
+    def test_diagnostic_limit_is_shared_across_producer_threads(self):
+        manifest, spans, stdout = self.capture("diagnostic_threaded", debug="1")
+        if "THREADS_UNAVAILABLE" in stdout:
+            self.skipTest("GPTL built without OpenMP")
+        self.assertEqual(manifest["statistics"]["context_errors"], 80)
+        reports = self.diagnostics()
+        self.assertEqual(len(reports), 16)
+        self.assertEqual(sorted(r["report"] for r in reports), list(range(1, 17)))
         self.paired(spans)
 
     def test_deferred_job_and_filtered_context(self):

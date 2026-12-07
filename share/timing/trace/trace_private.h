@@ -101,6 +101,8 @@ typedef struct {
   atomic_llong metadata_limit_hits;
   atomic_llong clock_errors;
   atomic_llong aggregate_timers;
+  int debug_context;
+  atomic_int debug_context_reports;
   int gptl_observer_attached;
   int clock_reference_world_rank;
   int clock_driver_size;
