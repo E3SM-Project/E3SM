@@ -113,8 +113,8 @@ class GPTLTests(unittest.TestCase):
                          and r["thread_id"] == worker["thread_id"])
             self.assertEqual(child["parent_id"], worker["span_id"])
 
-    def test_mismatch_and_lifecycle_loss_remain_visible(self):
-        for mode in ("mismatch", "reset", "finalize"):
+    def test_lifecycle_loss_remains_visible(self):
+        for mode in ("reset", "finalize"):
             with self.subTest(mode=mode):
                 manifest, spans, _ = self.capture(mode)
                 self.assertFalse(manifest["complete"])
@@ -123,6 +123,50 @@ class GPTLTests(unittest.TestCase):
                 recovered = next(r for r in begins if r["name"] == "recovered")
                 callback = next(r for r in begins if r["name"] == "atm:run")
                 self.assertEqual(recovered["parent_id"], callback["span_id"])
+
+    def test_overlapping_timers_preserve_endpoints_and_future_context(self):
+        for mode in ("overlap", "overlap_scope"):
+            manifest, spans, _ = self.capture(mode, debug="1")
+            self.assertTrue(manifest["complete"])
+            self.assertEqual(self.diagnostics(), [])
+            begins = self.paired(spans)
+            outer = next(r for r in begins if r["name"] == "outer")
+            inner = next(r for r in begins if r["name"] == "inner")
+            ends = {r["span_id"]: r for r in spans if r["kind"] == "span_end"}
+            self.assertLessEqual(outer["timestamp_ns"], inner["timestamp_ns"])
+            self.assertLessEqual(inner["timestamp_ns"], ends[outer["span_id"]]["timestamp_ns"])
+            self.assertLessEqual(ends[outer["span_id"]]["timestamp_ns"], ends[inner["span_id"]]["timestamp_ns"])
+            child = next(r for r in begins if r["name"] == "after_outer")
+            self.assertEqual(child["parent_id"], inner["span_id"])
+            callback = next(r for r in begins if r["name"] == "atm:run" and r["parent_id"] == 0)
+            recovered = next(r for r in begins if r["name"] == "recovered")
+            self.assertEqual(recovered["parent_id"], callback["span_id"])
+            if mode == "overlap_scope":
+                job = next(r for r in begins if r["name"] == "atm:run" and r["parent_id"] == outer["span_id"])
+                self.assertEqual(inner["parent_id"], job["span_id"])
+        _, _, stats = self.capture("overlap")
+        _, _, no_detail_stats = self.capture("overlap", depth=0)
+        self.assertEqual(stats, no_detail_stats)
+        self.assertIn("OUTER 1 0", stats)
+        self.assertIn("INNER 1 0", stats)
+        filtered, spans, _ = self.capture("overlap", depth=1)
+        self.assertTrue(filtered["complete"])
+        self.paired(spans)
+        self.assertFalse(any(r["name"] == "inner" for r in spans))
+
+    def test_overlapping_timers_survive_window_selection(self):
+        manifest, spans, _ = self.capture("overlap_window")
+        self.assertTrue(manifest["complete"])
+        begins = self.paired(spans)
+        inner = next(r for r in begins if r["name"] == "inner")
+        self.assertTrue(inner["flags"] & 1)
+        self.assertFalse(any(r["name"] == "outer" for r in spans))
+        self.assertEqual(next(r for r in begins if r["name"] == "after_outer")["parent_id"], inner["span_id"])
+        manifest, spans, _ = self.capture("overlap_outside", debug="1")
+        self.assertTrue(manifest["complete"])
+        self.assertEqual(self.diagnostics(), [])
+        self.paired(spans)
+        self.assertFalse(any(r["name"] in ("outer", "inner") for r in spans))
 
     def test_missing_and_already_stopped_timers(self):
         manifest, spans, _ = self.capture("stop_errors")
@@ -135,18 +179,18 @@ class GPTLTests(unittest.TestCase):
         return [json.loads(line[len(prefix):]) for line in self.last_stderr.splitlines() if line.startswith(prefix)]
 
     def test_opt_in_diagnostics_identify_context_failures(self):
-        quiet, _, _ = self.capture("mismatch")
+        quiet, _, _ = self.capture("diagnostic_limit")
         self.assertEqual(self.diagnostics(), [])
         self.assertNotIn("E3SM_TRACE_DEBUG_CONTEXT enabled", self.last_stderr)
-        enabled, _, _ = self.capture("mismatch", debug="1")
+        enabled, _, _ = self.capture("diagnostic_limit", debug="1")
         self.assertIn("E3SM_TRACE_DEBUG_CONTEXT enabled world_rank=0", self.last_stderr)
         self.assertEqual(enabled["statistics"], quiet["statistics"])
         diagnostic = self.diagnostics()[0]
-        self.assertEqual(diagnostic["reason"], "GPTL end nesting mismatch")
-        self.assertEqual(diagnostic["expected_name"], "outer")
+        self.assertEqual(diagnostic["reason"], "span end nesting mismatch")
+        self.assertEqual(diagnostic["expected_name"], "atm:run")
         self.assertEqual(diagnostic["world_rank"], 0)
         self.assertEqual(diagnostic["thread_id"], 1)
-        self.assertEqual(diagnostic["stack"][-1]["name"], "inner")
+        self.assertEqual(diagnostic["stack"][-1]["name"], 'quoted"\\timer\n\x01')
         self.assertEqual(diagnostic["stack"][-1]["recorded"], 1)
         self.capture("context_limit", debug="1")
         diagnostic = self.diagnostics()[0]
