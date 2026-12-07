@@ -79,6 +79,47 @@ def dump(value):
     return json.dumps(value, ensure_ascii=True, separators=(",", ":"), allow_nan=False)
 
 
+def validate_thread_metadata(record, offset):
+    """Validate optional registration observations and map their clock domain."""
+    if "placement" in record:
+        p = object_field(record, "placement")
+        for key in ("logical_cpu", "core_id", "socket_id", "numa_node",
+                    "observation_start_ns", "observation_end_ns"):
+            require(key in p, f"placement: missing {key}")
+            if p[key] is not None:
+                integer(p, key)
+        start, end = p["observation_start_ns"], p["observation_end_ns"]
+        require(start is None or end is None or start <= end, "placement: reversed observation bounds")
+        status = p.get("affinity_status")
+        require(status in ("available", "truncated", "unavailable"), "placement: invalid affinity status")
+        cpus = p.get("affinity_cpus")
+        if status == "unavailable":
+            require(cpus is None and p.get("affinity_total_cpus") is None,
+                    "placement: unavailable affinity must be null")
+        else:
+            require(isinstance(cpus, list) and len(cpus) <= 1024, "placement: invalid affinity list")
+            require(all(type(cpu) is int and 0 <= cpu <= INT64_MAX for cpu in cpus),
+                    "placement: invalid CPU ID")
+            require(all(a < b for a, b in zip(cpus, cpus[1:])), "placement: affinity must be sorted and unique")
+            total = integer(p, "affinity_total_cpus")
+            require(total == len(cpus) if status == "available" else total > len(cpus),
+                    "placement: inconsistent affinity count")
+        for key in ("observation_start_ns", "observation_end_ns"):
+            if p[key] is not None:
+                p[key] += offset
+    if "openmp" in record:
+        omp = object_field(record, "openmp")
+        for key in ("thread_id", "team_size", "level"):
+            require(key in omp, f"openmp: missing {key}")
+            if omp[key] is not None:
+                integer(omp, key, 1 if key == "team_size" else 0)
+        values = list(omp[key] for key in ("thread_id", "team_size", "level"))
+        require(all(v is None for v in values) or all(v is not None for v in values),
+                "openmp: partial identity")
+        require(omp["thread_id"] is None or omp["thread_id"] < omp["team_size"],
+                "openmp: thread outside team")
+
+
 def sample(clock, key, allow_failed=False):
     value = object_field(clock, key)
     failed = allow_failed and value.get("status") == "failed"
@@ -173,8 +214,8 @@ class Capture:
             PRAGMA temp_store=FILE;
             CREATE TABLE manifests(rank INTEGER PRIMARY KEY, driver_rank INTEGER UNIQUE, value TEXT, path TEXT);
             CREATE TABLE names(id INTEGER PRIMARY KEY, value TEXT);
-            CREATE TABLE threads(id INTEGER PRIMARY KEY, os_id INTEGER);
-            CREATE TABLE host_threads(rank INTEGER, id INTEGER, os_id INTEGER, PRIMARY KEY(rank,id));
+            CREATE TABLE threads(id INTEGER PRIMARY KEY, os_id INTEGER, value TEXT);
+            CREATE TABLE host_threads(rank INTEGER, id INTEGER, os_id INTEGER, value TEXT, PRIMARY KEY(rank,id));
             CREATE TABLE raw(span INTEGER, kind TEXT, value TEXT, PRIMARY KEY(span,kind));
             CREATE TABLE steps(step INTEGER PRIMARY KEY, timestamp INTEGER, value TEXT);
             CREATE TABLE events(sort_key TEXT, rank INTEGER, thread INTEGER, value TEXT);
@@ -301,9 +342,10 @@ class Capture:
                     if kind == "name":
                         self.db.execute("INSERT INTO names VALUES (?,?)", (integer(r, "name_id", 1), string(r, "value")))
                     elif kind == "thread":
-                        self.db.execute("INSERT INTO threads VALUES (?,?)",
+                        validate_thread_metadata(r, offset)
+                        self.db.execute("INSERT INTO threads VALUES (?,?,?)",
                                         (integer(r, "thread_id", 1, m["configuration"]["max_threads"]),
-                                         integer(r, "os_thread_id", -1)))
+                                         integer(r, "os_thread_id", -1), dump(r)))
                     elif kind == "capture_end":
                         finish = integer(r, "timestamp_ns")
                         for key in ("dropped_records", "incomplete_spans", "context_errors"):
@@ -334,7 +376,7 @@ class Capture:
         if m["finished"] and record_count != m["statistics"]["records"]:
             self.issue(rank, f"record count mismatch: shard={record_count}, manifest={m['statistics']['records']}")
         # All metadata has now been read; no event is resolved before this point.
-        self.db.execute("INSERT INTO host_threads SELECT ?,id,os_id FROM threads", (rank,))
+        self.db.execute("INSERT INTO host_threads SELECT ?,id,os_id,value FROM threads", (rank,))
         for (value,) in self.db.execute("SELECT value FROM steps ORDER BY timestamp"):
             r = decode(value)
             self.require_thread(r["thread_id"])
@@ -449,9 +491,10 @@ class Capture:
         print(dump(self.header()), file=stream)
         for m in self.manifests():
             print(dump({"kind": "rank_metadata", "manifest": m}), file=stream)
-        for rank, thread, os_id in self.db.execute("SELECT rank,id,os_id FROM host_threads ORDER BY rank,id"):
-            print(dump({"kind": "thread_metadata", "world_rank": rank, "thread_id": thread,
-                        "os_thread_id": os_id}), file=stream)
+        for rank, value in self.db.execute("SELECT rank,value FROM host_threads ORDER BY rank,id"):
+            metadata = decode(value)
+            metadata.update(kind="thread_metadata", world_rank=rank)
+            print(dump(metadata), file=stream)
         for event in self.events():
             print(dump(event), file=stream)
         count = self.db.execute("SELECT count(*) FROM issues").fetchone()[0]

@@ -84,6 +84,58 @@ class ExportTests(unittest.TestCase):
         self.write(manifest(0), records())
         self.write(manifest(1, origin=ORIGIN-5000, offset=5000), records(200, 350))
 
+    def test_placement_metadata_clock_mapping_and_capabilities(self):
+        p = dict(observation_start_ns=10, observation_end_ns=20, logical_cpu=1025,
+                 core_id=3, socket_id=2, numa_node=None, affinity_status="truncated",
+                 affinity_cpus=list(range(1024)), affinity_total_cpus=1025)
+        self.write(manifest(0), records())
+        rows = records()
+        rows[4].update(placement=p, openmp=dict(thread_id=1, team_size=2, level=1))
+        # Rank 1 maps to a nonzero origin shift even after clock calibration.
+        self.write(manifest(1, origin=ORIGIN-5000, offset=5100), rows)
+        with Capture(self.path) as capture:
+            output = io.StringIO()
+            capture.merge(output)
+            merged = [json.loads(line) for line in output.getvalue().splitlines()]
+            metadata = [r for r in merged if r["kind"] == "thread_metadata"]
+            mapped = metadata[1]["placement"]
+            self.assertEqual(mapped["observation_start_ns"], 110)
+            self.assertEqual(mapped["observation_end_ns"], 120)
+            self.assertEqual(mapped["affinity_status"], "truncated")
+            self.assertIsNone(mapped["numa_node"])
+            self.assertEqual(mapped["affinity_cpus"], p["affinity_cpus"])
+            viewer = io.StringIO()
+            export(capture, viewer)
+            actual = [e["args"] for e in json.loads(viewer.getvalue())["traceEvents"]
+                      if e["name"] == "e3sm_thread_metadata"]
+            self.assertEqual(actual, metadata)
+
+    def test_unavailable_placement_and_rejection_of_invalid_metadata(self):
+        p = dict(observation_start_ns=None, observation_end_ns=None, logical_cpu=None,
+                 core_id=None, socket_id=None, numa_node=None, affinity_status="unavailable",
+                 affinity_cpus=None, affinity_total_cpus=None)
+        omp = dict(thread_id=None, team_size=None, level=None)
+        self.write(manifest(1, selected=False))
+        rows = records()
+        rows[4].update(placement=p, openmp=omp)
+        self.write(manifest(0), rows)
+        with Capture(self.path) as capture:
+            self.assertEqual(capture.report(io.StringIO()), 0)
+        for patch in (dict(logical_cpu=True), dict(affinity_cpus=[]),
+                      dict(observation_start_ns=20, observation_end_ns=10),
+                      dict(affinity_status="available", affinity_cpus=[2, 1], affinity_total_cpus=2),
+                      dict(affinity_status="truncated", affinity_cpus=[1], affinity_total_cpus=1)):
+            with self.subTest(patch=patch):
+                rows[4]["placement"] = dict(p, **patch)
+                self.write(manifest(0), rows)
+                with self.assertRaises(TraceError):
+                    Capture(self.path)
+        rows[4]["placement"] = p
+        rows[4]["openmp"] = dict(thread_id=2, team_size=2, level=1)
+        self.write(manifest(0), rows)
+        with self.assertRaisesRegex(TraceError, "outside team"):
+            Capture(self.path)
+
     def test_aligned_overlap_sorted_merge_and_exact_viewer_numbers(self):
         self.pair()
         with Capture(self.path) as capture:

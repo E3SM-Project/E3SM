@@ -12,7 +12,9 @@ record coupler run phases, component exchange work, implementation identities,
 and local communicator membership. Callback context publication and worker
 snapshot/propagation APIs, opt-in GPTL observer hooks, and startup clock
 calibration are implemented. Offline merge, inclusive timing tables, and Chrome
-Trace Event JSON export are available. CPU/GPU activity backends remain under development.
+Trace Event JSON export are available. Thread registration now records CPU
+placement metadata (checkpoint 5a). Scheduled CPU-time sampling and GPU activity
+backends remain under development.
 
 The initial implementation targets coupled MCT and MOAB runs using
 repository-built GPTL. Standalone tracing and support for unmodified preinstalled
@@ -43,6 +45,83 @@ retain the same logical schema if JSON serialization or file size becomes limiti
 gprof can provide complementary function-level CPU profiling. Its aggregate
 profile does not provide the cross-rank timeline or asynchronous GPU activity
 needed to determine component overlap and resource gaps.
+
+### CPU placement metadata
+
+With `trace_enable = .true.`, each selected rank records one placement snapshot
+when a host thread first enters the collector. This requires no additional
+namelist setting. Disabled tracing performs no CPU metadata queries. There is
+no sampler or periodic topology polling in checkpoint 5a.
+
+The `thread` record in a raw shard contains the collector and OS thread IDs,
+plus `placement` and `openmp` objects. Offline merge preserves these objects in
+`thread_metadata`; viewer export writes them as `e3sm_thread_metadata` on the
+original host-thread track. For example, inspect the raw metadata without a
+viewer:
+
+```bash
+python3 - /path/to/trace/RUN.driver1.rank0.jsonl <<'PY'
+import json
+import sys
+with open(sys.argv[1]) as shard:
+    for line in shard:
+        record = json.loads(line)
+        if record['kind'] == 'thread':
+            print(json.dumps(record, indent=2))
+PY
+```
+
+| Field | Meaning |
+| --- | --- |
+| `placement.observation_start_ns`, `observation_end_ns` | Bounds of the registration query in the host clock domain |
+| `placement.logical_cpu` | Linux logical CPU observed during that query |
+| `placement.core_id`, `socket_id`, `numa_node` | Available sysfs topology IDs for that observed logical CPU |
+| `placement.affinity_cpus` | Sorted logical CPUs on which this thread is permitted to run |
+| `placement.affinity_status` | `available`, `truncated`, or `unavailable` |
+| `placement.affinity_total_cpus` | Number of permitted CPUs returned by the affinity query, or null |
+| `openmp.thread_id`, `team_size`, `level` | OpenMP team-local identity and nesting level at registration, or null when not compiled with OpenMP |
+
+Raw observation bounds are integer nanoseconds relative to the rank's clock
+origin. Merge maps them to its calibrated reference clock, and viewer metadata
+retains those normalized nanoseconds. Unknown IDs and failed queries are null.
+The manifest's `cpu_metadata` object declares platform support, registration
+coverage, topology scope, and the affinity-list capacity.
+
+Affinity describes permission. The logical CPU is one placement observation;
+these fields do not establish continuous execution on a core. Threads can
+migrate or change affinity after registration, and a thread can enter a
+different OpenMP team later. Core IDs are scoped to their socket and hostname;
+NUMA IDs are scoped to the hostname. Topology describes only the observed CPU,
+not every CPU in the affinity list. Host-thread tracks retain their original IDs.
+
+Linux uses `sched_getcpu`, `sched_getaffinity`, and available
+`/sys/devices/system/cpu` metadata. The bounded query supports masks up to eight
+native `cpu_set_t` sizes (8192 logical CPU IDs with the usual Linux headers),
+and stores at most 1024 permitted IDs per thread. Larger lists carry
+`affinity_status: truncated` and their original count. A kernel mask exceeding
+the query capacity leaves affinity unavailable. Missing sysfs interfaces leave
+only the affected topology fields null. Other platforms report
+`platform_support: unavailable` and null Linux placement fields; OS thread IDs
+and OpenMP metadata remain subject to their existing availability.
+
+Collection uses the existing bounded thread slots; it adds no event records or
+background threads. Metadata storage is included in `metadata_bytes`. System
+queries and sysfs reads occur only during first registration. Later span calls
+use the existing event path. Threads that exit retain their snapshot and ID;
+new lifetimes consume distinct slots even when OS or pthread IDs are reused.
+Only trace-registered threads are covered here. Checkpoint 5b will discover
+other process threads and add opt-in scheduled CPU-time sampling. A complete
+span capture can still have unavailable or truncated placement information.
+
+Checkpoint 5a tests cover single-CPU worker affinity, different placements across
+sequential worker lifetimes, inherited callback ancestry, OpenMP team identity,
+missing/invalid topology files, and a compiled portable fallback. Export tests
+preserve unavailable/truncated capabilities and check cross-rank mapping of
+observation bounds. The ten GNU isolated and fourteen Intel Classic 2021.6
+shared-timing suites passed, with the new CPU fixture rerun after corrections.
+GNU exercises OpenMP registration; the Intel build is configured without
+OpenMP. Strict GNU compilation checks also passed. Coupled-case placement
+validation and overhead measurements remain pending.
 
 ### Merge, summarize, and visualize a capture
 
@@ -599,8 +678,12 @@ Adapter regression tests cover crossing timer endpoints, later child attribution
 live propagated job scopes, filtered detail, capture-window admission, and stops
 outside the captured window. They also compare GPTL call counts and running
 state with detail capture disabled. The seven GNU isolated and eleven Intel
-shared-timing CTest suites pass with this adapter behavior. Coupled validation
-of the EAMxx and adapter fixes still requires a rebuild and rerun.
+shared-timing CTest suites passed at the adapter checkpoint. A subsequent
+two-rank MOAB F2010-SCREAMv1 rebuild/run produced a complete five-step capture
+with 838 paired spans per rank and zero context errors, incomplete spans,
+dropped records, or clock errors. Opt-in context diagnostics reached both ranks
+and emitted no errors. This validates the EAMxx and adapter fixes in that case;
+MCT coupled validation remains pending.
 
 EAMxx and Pacer already call the covered shared GPTL entry points in coupled
 builds; no wrapper changes are needed. Their actual coupled timer coverage still
@@ -1111,7 +1194,8 @@ exits. Exceeding that bound records a thread-limit gap rather than merging
 unrelated thread identities.
 
 Normal span calls do not allocate memory or write files. New thread/name
-registration uses a mutex; registered threads append to their own buffers.
+registration uses a mutex; first thread registration also queries CPU placement
+and reads available sysfs topology. Registered threads append to their own buffers.
 Overflow drops new records rather than blocking model execution or flushing
 from the event path. A dropped stop, unclosed captured span, invalid nesting,
 thread/name limit, or clock failure makes the manifest incomplete.
@@ -1146,7 +1230,7 @@ The shard is UTF-8 JSONL with one JSON object per line:
 | --- | --- |
 | `capture_start` | Schema version and local timestamp zero |
 | `name` | Process-local `name_id` and its string value |
-| `thread` | Collector thread ID and available OS thread ID |
+| `thread` | Collector thread ID, available OS thread ID, registration placement and OpenMP metadata |
 | `step` | Timestamp, coupling step, model date, and seconds-of-day |
 | `span_begin`, `span_end` | Timestamp, span/parent IDs, thread, region/component IDs, instance, communicator, phase, invocation, step/model time, flags, `region_kind`, and `gptl_thread_id` |
 | `capture_end` | Final timestamp and loss/context counters |

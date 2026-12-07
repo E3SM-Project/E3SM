@@ -123,6 +123,11 @@ def export(capture, stream):
     for rank, thread, os_id in capture.db.execute("SELECT rank,id,os_id FROM host_threads ORDER BY rank,id"):
         emit({"ph": "M", "name": "thread_name", "pid": rank + 1, "tid": thread,
               "args": {"name": f"Host thread {thread} (OS {os_id})"}})
+    for rank, thread, value in capture.db.execute("SELECT rank,id,value FROM host_threads ORDER BY rank,id"):
+        metadata = decode(value)
+        metadata.update(kind="thread_metadata", world_rank=rank)
+        emit({"ph": "M", "name": "e3sm_thread_metadata", "pid": rank + 1, "tid": thread,
+              "args": metadata})
     for rank, thread, name_id, lane, tid, name, os_id in capture.db.execute("""
             SELECT t.rank,t.thread,t.name_id,t.lane,t.tid,t.name,h.os_id
             FROM viewer_tracks t JOIN host_threads h ON h.rank=t.rank AND h.id=t.thread ORDER BY t.tid"""):

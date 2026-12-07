@@ -491,6 +491,7 @@ static trace_thread *get_thread(void)
 #else
   local_thread->os_id = 0;
 #endif
+  trace_cpu_observe(&local_thread->cpu, collector.origin);
   local_generation = collector.generation;
   pthread_mutex_unlock(&registration_lock);
   return local_thread;
