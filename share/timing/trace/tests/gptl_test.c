@@ -123,6 +123,13 @@ int main(int argc, char **argv)
   if (!strcmp(mode, "overflow")) config.buffer_bytes = 512;
   strcpy(config.output_dir, argv[2]);
   CHECK(trace_initialize(&config, &process));
+  if (!strcmp(mode, "overlap_export")) {
+    trace_clock_sample sample = {0};
+    CHECK(trace_clock_now(&sample.local_ns));
+    sample.reference_ns = sample.local_ns;
+    sample.samples = 1;
+    CHECK(trace_set_clock_calibration(TRACE_PHASE_INIT, 0, 1, &sample));
+  }
   CHECK(trace_register_name("atm", 3, &component));
   CHECK(trace_register_name("atm:run", 7, &region));
   CHECK(trace_set_step(1, 20000101, 0));
@@ -198,7 +205,7 @@ int main(int argc, char **argv)
         GPTLstopf_handle("stopped", 7, &handle) == 0) return 2;
     CHECK(GPTLstart_instr((void *)0x9999)); CHECK(GPTLstop_instr((void *)0x9999));
     if (GPTLstop_instr((void *)0x9999) == 0) return 2;
-  } else if (!strcmp(mode, "overlap")) {
+  } else if (!strcmp(mode, "overlap") || !strcmp(mode, "overlap_export")) {
     CHECK(GPTLstart("outer")); CHECK(GPTLstart("inner"));
     CHECK(GPTLstop("outer"));
     CHECK(GPTLstart("after_outer")); CHECK(GPTLstop("after_outer"));

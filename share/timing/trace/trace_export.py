@@ -3,7 +3,7 @@
 
 import sqlite3
 
-from trace_merge import Capture, arguments, dump, output_file
+from trace_merge import Capture, arguments, decode, dump, output_file
 
 
 def microseconds(nanoseconds):
@@ -13,7 +13,89 @@ def microseconds(nanoseconds):
     return f"{sign}{whole}.{fraction:03d}"
 
 
+def prepare_tracks(capture):
+    """Find crossing intervals with an indexed, disk-backed sweep per thread.
+
+    Only affected GPTL timer groups move. Their invocations use stable timer
+    lanes; a second lane handles overlapping invocations with the same name.
+    All identities in the normalized records remain unchanged.
+    """
+    db = capture.db
+    db.executescript("""
+        DROP TABLE IF EXISTS viewer_intervals;
+        DROP TABLE IF EXISTS viewer_active;
+        DROP TABLE IF EXISTS viewer_groups;
+        DROP TABLE IF EXISTS viewer_tracks;
+        DROP TABLE IF EXISTS viewer_assignments;
+        CREATE TABLE viewer_intervals(event_id INTEGER PRIMARY KEY, rank INTEGER,
+            thread INTEGER, name_id INTEGER, name TEXT, region TEXT, begin_key TEXT, end_key TEXT);
+        CREATE TABLE viewer_active(event_id INTEGER PRIMARY KEY, name_id INTEGER,
+            name TEXT, region TEXT, begin_key TEXT, end_key TEXT);
+        CREATE INDEX viewer_active_end ON viewer_active(end_key);
+        CREATE TABLE viewer_groups(rank INTEGER, thread INTEGER, name_id INTEGER,
+            PRIMARY KEY(rank,thread,name_id));
+        CREATE TABLE viewer_tracks(rank INTEGER, thread INTEGER, name_id INTEGER,
+            lane INTEGER, tid INTEGER UNIQUE, name TEXT, end_key TEXT,
+            PRIMARY KEY(rank,thread,name_id,lane));
+        CREATE TABLE viewer_assignments(event_id INTEGER PRIMARY KEY, tid INTEGER, end_key TEXT);
+    """)
+    for event_id, begin_key, value in db.execute("SELECT rowid,sort_key,value FROM events"):
+        r = decode(value)
+        if r["kind"] == "span" and r["duration_ns"] is not None:
+            # Match the exact integer ordering used by the normalized event spool.
+            end_key = f"{r['timestamp_ns'] + r['duration_ns'] + 10**30:031d}"
+            db.execute("INSERT INTO viewer_intervals VALUES (?,?,?,?,?,?,?,?)",
+                       (event_id, r["world_rank"], r["thread_id"], r["name_id"], r["name"],
+                        r["region_kind"], begin_key, end_key))
+    db.execute("CREATE INDEX viewer_interval_order ON viewer_intervals(rank,thread,begin_key,end_key)")
+    current_thread = None
+    for event_id, rank, thread, name_id, name, region, begin, end in db.execute(
+            "SELECT * FROM viewer_intervals ORDER BY rank,thread,begin_key,end_key DESC,event_id"):
+        if (rank, thread) != current_thread:
+            db.execute("DELETE FROM viewer_active")
+            current_thread = rank, thread
+        db.execute("DELETE FROM viewer_active WHERE end_key<=?", (begin,))
+        if end == begin:
+            continue  # Empty intersections do not cross any interval.
+        crossing = "begin_key<? AND end_key<?"
+        if db.execute(f"SELECT 1 FROM viewer_active WHERE {crossing} LIMIT 1", (begin, end)).fetchone():
+            if region == "gptl":
+                db.execute("INSERT OR IGNORE INTO viewer_groups VALUES (?,?,?)", (rank, thread, name_id))
+            db.execute(f"""INSERT OR IGNORE INTO viewer_groups
+                           SELECT ?,?,name_id FROM viewer_active
+                           WHERE {crossing} AND region='gptl'""", (rank, thread, begin, end))
+        db.execute("INSERT INTO viewer_active VALUES (?,?,?,?,?,?)",
+                   (event_id, name_id, name, region, begin, end))
+    next_tid = db.execute("SELECT coalesce(max(id),0)+1 FROM host_threads").fetchone()[0]
+    for event_id, rank, thread, name_id, name, region, begin, end in db.execute(
+            "SELECT * FROM viewer_intervals ORDER BY rank,thread,begin_key,end_key DESC,event_id"):
+        tid = thread
+        if region == "gptl" and db.execute(
+                "SELECT 1 FROM viewer_groups WHERE rank=? AND thread=? AND name_id=?",
+                (rank, thread, name_id)).fetchone():
+            group = (rank, thread, name_id)
+            # Zero-duration intervals can share a busy lane without overlapping it.
+            availability = "" if begin == end else " AND end_key<=?"
+            parameters = group if begin == end else (*group, begin)
+            track = db.execute("SELECT lane,tid FROM viewer_tracks WHERE rank=? AND thread=? AND name_id=?"
+                               + availability + " ORDER BY lane LIMIT 1", parameters).fetchone()
+            if track is None:
+                lane = db.execute("SELECT count(*)+1 FROM viewer_tracks WHERE rank=? AND thread=? AND name_id=?",
+                                  group).fetchone()[0]
+                tid = next_tid
+                next_tid += 1
+                db.execute("INSERT INTO viewer_tracks VALUES (?,?,?,?,?,?,?)",
+                           (*group, lane, tid, name, end))
+            else:
+                lane, tid = track
+                if begin != end:
+                    db.execute("UPDATE viewer_tracks SET end_key=? WHERE rank=? AND thread=? AND name_id=? AND lane=?",
+                               (end, *group, lane))
+        db.execute("INSERT INTO viewer_assignments VALUES (?,?,?)", (event_id, tid, end))
+
+
 def export(capture, stream):
+    prepare_tracks(capture)
     stream.write('{"displayTimeUnit":"ms","metadata":' + dump(capture.header()) + ',"traceEvents":[')
     first = True
 
@@ -41,9 +123,23 @@ def export(capture, stream):
     for rank, thread, os_id in capture.db.execute("SELECT rank,id,os_id FROM host_threads ORDER BY rank,id"):
         emit({"ph": "M", "name": "thread_name", "pid": rank + 1, "tid": thread,
               "args": {"name": f"Host thread {thread} (OS {os_id})"}})
-    for r in capture.events():
+    for rank, thread, name_id, lane, tid, name, os_id in capture.db.execute("""
+            SELECT t.rank,t.thread,t.name_id,t.lane,t.tid,t.name,h.os_id
+            FROM viewer_tracks t JOIN host_threads h ON h.rank=t.rank AND h.id=t.thread ORDER BY t.tid"""):
+        emit({"ph": "M", "name": "thread_name", "pid": rank + 1, "tid": tid,
+              "args": {"name": f"Host thread {thread} / GPTL {name} / lane {lane}"}})
+        emit({"ph": "M", "name": "e3sm_gptl_track", "pid": rank + 1, "tid": tid,
+              "args": {"host_thread_id": thread, "os_thread_id": os_id, "name_id": name_id,
+                       "name": name, "lane": lane, "track_kind": "gptl-timer",
+                       "reason": "crossing intervals"}})
+    # Longer intervals with the same start time precede their contained spans.
+    for value, tid in capture.db.execute("""
+            SELECT e.value,a.tid FROM events e LEFT JOIN viewer_assignments a ON a.event_id=e.rowid
+            ORDER BY e.sort_key,e.rank,e.thread,a.end_key DESC,e.rowid"""):
+        r = decode(value)
         kind = r["kind"]
-        event = {"pid": r["world_rank"] + 1, "tid": max(0, r["thread_id"]), "args": r}
+        event = {"pid": r["world_rank"] + 1,
+                 "tid": max(0, r["thread_id"]) if tid is None else tid, "args": r}
         if kind == "span" and r["duration_ns"] is not None:
             event.update(ph="X", name=r["name"], cat=f"{r['component']},{r['region_kind']}")
             emit(event, r["timestamp_ns"], r["duration_ns"])
