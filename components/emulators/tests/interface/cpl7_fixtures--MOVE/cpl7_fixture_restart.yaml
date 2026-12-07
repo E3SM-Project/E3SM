@@ -1,0 +1,22 @@
+emulator:
+  name: atm
+  type: component
+  model:
+    path: none
+    input_layout: FeatureMajor
+    output_layout: FeatureMajor
+    backend: python
+    options:
+      python_module: cpl7_fixture
+sample_space:
+  dimensions: [column]
+input_order: [Sx_t, Sf_lfrac]
+output_order: [Faxa_lwdn, Sa_tbot, Sa_pbot, Sa_z]
+inputs:
+  Sx_t: {name: Sx_t, dimensions: [column]}
+  Sf_lfrac: {name: Sf_lfrac, dimensions: [column]}
+outputs:
+  Faxa_lwdn: {name: Faxa_lwdn, dimensions: [column]}
+  Sa_tbot: {name: Sa_tbot, dimensions: [column]}
+  Sa_pbot: {name: Sa_pbot, dimensions: [column]}
+  Sa_z: {name: Sa_z, dimensions: [column]}

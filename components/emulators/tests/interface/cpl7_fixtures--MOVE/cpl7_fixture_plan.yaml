@@ -1,0 +1,6 @@
+fields:
+  Sx_t: {kind: state, name: Sx_t, merge_type: direct, sources: [cpl7], destinations: [atm]}
+  Sf_lfrac: {kind: state, name: Sf_lfrac, merge_type: direct, sources: [cpl7], destinations: [atm]}
+  Faxa_lwdn: {kind: flux, name: Faxa_lwdn, merge_type: direct, sources: [atm], destinations: [cpl7]}
+  Sa_tbot: {kind: state, name: Sa_tbot, merge_type: direct, sources: [atm], destinations: [cpl7]}
+  Sa_pbot: {kind: state, name: Sa_pbot, merge_type: direct, sources: [atm], destinations: [cpl7]}
