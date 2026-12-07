@@ -93,6 +93,7 @@ void Functions<S,D>::shoc_main_internal(
   const bool&                  do_3d_turb,
   const bool&                  extra_diags,
   const bool&                  ri_damping,
+  const bool&                  ri_damping_sfc_flux_constraint,
   const Scalar&                ri_damping_crit,
   const Scalar&                ri_damping_exponent,
   const Scalar&                ri_damping_pblh_max,
@@ -237,7 +238,9 @@ void Functions<S,D>::shoc_main_internal(
 	     lambda_low,lambda_high,lambda_slope, // Runtime options
 	     lambda_thresh,Ckh,Ckm,Ck_sh,shoc_1p5tke,   // Runtime options
              do_3d_turb,                          // Runtime options
-             ri_damping && kbfs < 0 && pblh < ri_damping_pblh_max,
+             ri_damping &&
+             (!ri_damping_sfc_flux_constraint || kbfs < 0) &&
+             pblh < ri_damping_pblh_max,
              ri_damping_crit,ri_damping_exponent,
 	     wthv_sec,shear_strain3d_components,  // Input
              shear_strain3d,                      // Input/Output
@@ -656,6 +659,8 @@ Int Functions<S,D>::shoc_main(
   const bool   extra_diags   = shoc_runtime.extra_diags;
   const bool   do_3d_turb    = shoc_runtime.do_3d_turb;
   const bool   ri_damping    = shoc_runtime.ri_damping;
+  const bool   ri_damping_sfc_flux_constraint =
+    shoc_runtime.ri_damping_sfc_flux_constraint;
   const Scalar ri_damping_crit = shoc_runtime.ri_damping_crit;
   const Scalar ri_damping_exponent = shoc_runtime.ri_damping_exponent;
   const Scalar ri_damping_pblh_max = shoc_runtime.ri_damping_pblh_max;
@@ -738,6 +743,7 @@ Int Functions<S,D>::shoc_main(
                        thl2tune, qw2tune, qwthl2tune, w2tune, length_fac,     // Runtime options
                        c_diag_3rd_mom, Ckh, Ckm, Ck_sh, shoc_1p5tke,          // Runtime options
                        do_3d_turb, extra_diags, ri_damping,                   // Runtime options
+                       ri_damping_sfc_flux_constraint,
                        ri_damping_crit, ri_damping_exponent, ri_damping_pblh_max,
                        dx_s, dy_s, zt_grid_s, zi_grid_s,                      // Input
                        pres_s, presi_s, pdel_s, thv_s, w_field_s,             // Input
