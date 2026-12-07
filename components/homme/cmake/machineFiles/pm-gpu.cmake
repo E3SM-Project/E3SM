@@ -92,7 +92,7 @@ ELSEIF (MY_COMPILER_TYPE MATCHES "NVHPC")
   SET (ADD_Fortran_FLAGS "-traceback -noacc" CACHE STRING "")
   SET (ADD_C_FLAGS       "-noacc" CACHE STRING "")
   SET (ADD_CXX_FLAGS     "-DTHRUST_IGNORE_CUB_VERSION_CHECK -noacc" CACHE STRING "")
-  SET (ADD_LINKER_FLAGS  "-Wl,--allow-multiple-definition -lstdc++ -L$ENV{CRAY_MPICH_ROOTDIR}/gtl/lib -Wl,--no-as-needed -lmpi_gtl_cuda -Wl,--as-needed -noacc -lacchost" CACHE STRING "")
+  SET (ADD_LINKER_FLAGS  "-Wl,--allow-multiple-definition -lstdc++ -L$ENV{CRAY_MPICH_ROOTDIR}/gtl/lib -Wl,--no-as-needed,-lmpi_gtl_cuda,--as-needed -noacc -lacchost" CACHE STRING "")
   SET (CMAKE_Fortran_FLAGS_DEBUG "-g -O0" CACHE STRING "")
 ENDIF()
 
