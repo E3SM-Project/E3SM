@@ -22,6 +22,11 @@ void Functions<Real,DefaultDevice>
   const Scalar&                Ck_sh,
   const bool&                  shoc_1p5tke,
   const bool&                  do_3d_turb,
+  const bool&                  ri_damping,
+  const bool&                  ri_damping_sfc_flux_constraint,
+  const Scalar&                ri_damping_crit,
+  const Scalar&                ri_damping_exponent,
+  const Scalar&                ri_damping_pblh_max,
   const view_2d<const Pack>&  wthv_sec,
   const view_3d<const Pack>&  shear_strain3d_components,
   const view_2d<Pack>&        shear_strain3d,
@@ -37,6 +42,7 @@ void Functions<Real,DefaultDevice>
   const view_2d<const Pack>&  zt_grid,
   const view_2d<const Pack>&  zi_grid,
   const view_1d<const Scalar>& pblh,
+  const view_1d<const Scalar>& kbfs,
   const WorkspaceMgr&          workspace_mgr,
   const view_2d<Pack>&        tke,
   const view_2d<Pack>&        tk,
@@ -56,10 +62,14 @@ void Functions<Real,DefaultDevice>
     if (do_3d_turb) {
       shear_strain3d_components_s = ekat::subview(shear_strain3d_components, i);
     }
+    const bool apply_ri_damping = ri_damping &&
+      (!ri_damping_sfc_flux_constraint || kbfs(i) < 0) &&
+      pblh(i) < ri_damping_pblh_max;
 
     shoc_tke(team, nlev, nlevi, dtime,
              lambda_low, lambda_high, lambda_slope, lambda_thresh,
-             Ckh, Ckm, Ck_sh, shoc_1p5tke, do_3d_turb, false, 0.25, 1.0,
+             Ckh, Ckm, Ck_sh, shoc_1p5tke, do_3d_turb, apply_ri_damping,
+             ri_damping_crit, ri_damping_exponent,
              ekat::subview(wthv_sec, i),
              shear_strain3d_components_s,
              ekat::subview(shear_strain3d, i),
