@@ -4,7 +4,7 @@ if (compile_threaded)
   string(APPEND CMAKE_Fortran_FLAGS    " -qopenmp")
   string(APPEND CMAKE_EXE_LINKER_FLAGS " -qopenmp")
 
-  string(APPEND KOKKOS_OPTIONS " -DKokkos_ENABLE_AGGRESSIVE_VECTORIZATION=On")
+  set(Kokkos_ENABLE_AGGRESSIVE_VECTORIZATION On)
 endif()
 
 string(APPEND CMAKE_C_FLAGS         " -fp-model precise -std=gnu99 -static-intel -march=core-avx2")
@@ -22,7 +22,7 @@ string(APPEND CMAKE_Fortran_FLAGS_RELEASE " -O3 -qno-opt-dynamic-align -debug mi
 string(APPEND CMAKE_Fortran_FORMAT_FIXED_FLAG " -fixed -132")
 string(APPEND CMAKE_Fortran_FORMAT_FREE_FLAG " -free")
 
-string(APPEND KOKKOS_OPTIONS " -DKokkos_ARCH_ZEN2=On")
+set(Kokkos_ARCH_ZEN2 On)
 
 set(HAS_F2008_CONTIGUOUS "TRUE")
 set(E3SM_LINK_WITH_FORTRAN "TRUE")

@@ -34,7 +34,11 @@ if (COMP_NAME STREQUAL gptl)
 endif()
 set(PIO_FILESYSTEM_HINTS "lustre")
 
-string(APPEND KOKKOS_OPTIONS " -DKokkos_ENABLE_HIP=On -DKokkos_ARCH_VEGA90A=On -DKokkos_ENABLE_OPENMP=OFF -DAMDGPU_TARGETS=gfx90a -DGPU_TARGETS=gfx90a")
+set(Kokkos_ENABLE_HIP On)
+set(Kokkos_ARCH_VEGA90A On)
+set(Kokkos_ENABLE_OPENMP OFF)
+set(KOKKOS_BUILD_AMDGPU_TARGETS gfx90a)
+set(KOKKOS_BUILD_GPU_TARGETS gfx90a)
 set(USE_HIP "TRUE")
 
 # Work around a compiler-side issue (register allocation) in

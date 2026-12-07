@@ -5,7 +5,11 @@ if (COMP_NAME STREQUAL gptl)
   string(APPEND CPPDEFS " -DHAVE_NANOTIME -DBIT64 -DHAVE_SLASHPROC -DHAVE_GETTIMEOFDAY")
 endif()
 string(APPEND CPPDEFS " -DTHRUST_IGNORE_CUB_VERSION_CHECK")
-string(APPEND KOKKOS_OPTIONS " -DKokkos_ARCH_AMPERE80=On -DKokkos_ENABLE_CUDA=On -DKokkos_ENABLE_CUDA_LAMBDA=On -DKokkos_ENABLE_SERIAL=ON -DKokkos_ENABLE_OPENMP=Off -DKokkos_ENABLE_IMPL_CUDA_MALLOC_ASYNC=OFF")
+set(Kokkos_ARCH_AMPERE80 On)
+set(Kokkos_ENABLE_CUDA On)
+set(Kokkos_ENABLE_CUDA_LAMBDA On)
+set(Kokkos_ENABLE_OPENMP Off)
+set(Kokkos_ENABLE_IMPL_CUDA_MALLOC_ASYNC OFF)
 # Workaround for Intel oneAPI 2025.3+ (clang/21) + NVCC 12.9 incompatibility:
 # Intel clang/21 headers use builtins (e.g., __builtin_elementwise_popcount) that NVCC's
 # internal Clang (~LLVM 14) does not support. This sets CMAKE_CUDA_HOST_COMPILER=g++ for
@@ -17,7 +21,7 @@ string(APPEND KOKKOS_OPTIONS " -DKokkos_ARCH_AMPERE80=On -DKokkos_ENABLE_CUDA=On
 find_program(GCC_CXX_COMPILER "g++")
 if (GCC_CXX_COMPILER)
   string(APPEND CMAKE_CUDA_FLAGS " -ccbin ${GCC_CXX_COMPILER}")
-  string(APPEND KOKKOS_OPTIONS " -DCMAKE_CUDA_HOST_COMPILER=${GCC_CXX_COMPILER}")
+  set(KOKKOS_BUILD_CMAKE_CUDA_HOST_COMPILER ${GCC_CXX_COMPILER})
 else()
   message(WARNING "g++ not found; Intel oneAPI 2025.3+ CUDA host compiler incompatibility may occur")
 endif()
