@@ -146,7 +146,6 @@ void ZMDeepConvection::initialize_impl (const RunType)
   // mask starts invalid so the field stays masked if the shear is never computed.
   auto& mcsp_shear_f = get_field_out("mcsp_shear");
   mcsp_shear_f.create_valid_mask(Field::MaskInit::Invalid);
-  mcsp_shear_f.get_header().set_may_be_filled(true);
 } // ZMDeepConvection::initialize_impl
 
 /*------------------------------------------------------------------------------------------------*/
