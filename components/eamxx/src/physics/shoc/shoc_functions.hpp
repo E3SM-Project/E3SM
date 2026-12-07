@@ -85,6 +85,7 @@ template <typename ScalarT, typename DeviceT> struct Functions {
     bool extra_diags;
     bool do_3d_turb;
     bool ri_damping = false;
+    bool ri_damping_sfc_flux_constraint = false;
     Scalar ri_damping_crit = 0.25;
     Scalar ri_damping_exponent = 1.0;
     Scalar ri_damping_pblh_max = 300.0;
@@ -744,6 +745,7 @@ template <typename ScalarT, typename DeviceT> struct Functions {
       const Scalar &c_diag_3rd_mom, const Scalar &Ckh, const Scalar &Ckm, const Scalar &Ck_sh,
       const bool &shoc_1p5tke,
       const bool &do_3d_turb, const bool &extra_diags, const bool &ri_damping,
+      const bool &ri_damping_sfc_flux_constraint,
       const Scalar &ri_damping_crit, const Scalar &ri_damping_exponent,
       const Scalar &ri_damping_pblh_max,
       // Input Variables

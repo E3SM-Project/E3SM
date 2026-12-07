@@ -293,6 +293,7 @@ be lost if SCREAM_HACK_XML is not enabled.
       <coeff_kh_horiz type="real" doc="Horizontal eddy diffusivity coefficient for heat">0.1</coeff_kh_horiz>
       <coeff_km_horiz type="real" doc="Horizontal eddy diffusivity coefficient for momentum">0.1</coeff_km_horiz>
       <ri_damping type="logical" doc="Apply local Richardson-number damping to standard SHOC eddy diffusivities">false</ri_damping>
+      <ri_damping_sfc_flux_constraint type="logical" doc="Restrict SHOC Richardson-number damping to negative surface heat flux">false</ri_damping_sfc_flux_constraint>
       <ri_damping_crit type="real" doc="Critical gradient Richardson number for SHOC eddy-diffusivity damping">0.25</ri_damping_crit>
       <ri_damping_exponent type="real" doc="Gradient Richardson-number damping exponent for SHOC eddy diffusivity">1.0</ri_damping_exponent>
       <ri_damping_pblh_max type="real" doc="Maximum PBL height for SHOC Richardson damping">300.0</ri_damping_pblh_max>
