@@ -374,6 +374,11 @@ void Functions<S,D>::shoc_main_internal(
   const bool&                  shoc_1p5tke,
   const bool&                  do_3d_turb,
   const bool&                  extra_diags,
+  const bool&                  ri_damping,
+  const bool&                  ri_damping_sfc_flux_constraint,
+  const Scalar&                ri_damping_crit,
+  const Scalar&                ri_damping_exponent,
+  const Scalar&                ri_damping_pblh_max,
   // Input Variables
   const view_1d<const Scalar>& dx,
   const view_1d<const Scalar>& dy,
@@ -518,12 +523,14 @@ void Functions<S,D>::shoc_main_internal(
     shoc_tke_disp(shcol,nlev,nlevi,dtime,               // Input
 	          lambda_low,lambda_high,lambda_slope,  // Runtime options
 		  lambda_thresh,Ckh,Ckm,Ck_sh,shoc_1p5tke,    // Runtime options
-                  do_3d_turb,                           // Runtime options
+                  do_3d_turb, ri_damping,                // Runtime options
+                  ri_damping_sfc_flux_constraint,
+                  ri_damping_crit, ri_damping_exponent, ri_damping_pblh_max,
                   wthv_sec,shear_strain3d_components,   // Input
                   shear_strain3d,                       // Input/Output
                   shoc_mix,dz_zi,dz_zt,pres,shoc_tabs,  // Input
                   u_wind,v_wind,w_field,brunt,zt_grid,  // Input
-                  zi_grid,pblh,                         // Input
+                  zi_grid,pblh,kbfs,                    // Input
                   workspace_mgr,                        // Workspace mgr
                   tke,tk,tkh,                           // Input/Output
                   isotropy);                            // Output
@@ -774,6 +781,8 @@ Int Functions<S,D>::shoc_main(
     lambda_low, lambda_high, lambda_slope, lambda_thresh,  // Runtime options
     thl2tune, qw2tune, qwthl2tune, w2tune, length_fac,     // Runtime options
     c_diag_3rd_mom, Ckh, Ckm, Ck_sh, shoc_1p5tke, do_3d_turb, extra_diags, // Runtime options
+    ri_damping, ri_damping_sfc_flux_constraint,                             // Runtime options
+    ri_damping_crit, ri_damping_exponent, ri_damping_pblh_max,
     shoc_input.dx, shoc_input.dy, shoc_input.zt_grid, shoc_input.zi_grid, // Input
     shoc_input.pres, shoc_input.presi, shoc_input.pdel, shoc_input.thv, shoc_input.w_field, // Input
     shoc_input.wthl_sfc, shoc_input.wqw_sfc, shoc_input.uw_sfc, shoc_input.vw_sfc, // Input

@@ -296,7 +296,7 @@ be lost if SCREAM_HACK_XML is not enabled.
       <ri_damping_sfc_flux_constraint type="logical" doc="Restrict SHOC Richardson-number damping to negative surface heat flux">false</ri_damping_sfc_flux_constraint>
       <ri_damping_crit type="real" doc="Critical gradient Richardson number for SHOC eddy-diffusivity damping">0.25</ri_damping_crit>
       <ri_damping_exponent type="real" doc="Gradient Richardson-number damping exponent for SHOC eddy diffusivity">1.0</ri_damping_exponent>
-      <ri_damping_pblh_max type="real" doc="Maximum PBL height for SHOC Richardson damping">300.0</ri_damping_pblh_max>
+      <ri_damping_pblh_max type="real" doc="Maximum PBL height for SHOC Richardson damping">100000.0</ri_damping_pblh_max>
       <extra_shoc_diags type="logical" doc="Extra SHOC diagnostics">false</extra_shoc_diags>
       <shoc_1p5tke type="logical" doc="turn off SGS variability in SHOC, effectively reducing it to a 1.5 TKE closure">false</shoc_1p5tke>
     </shoc>

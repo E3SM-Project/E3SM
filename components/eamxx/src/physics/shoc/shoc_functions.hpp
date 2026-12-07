@@ -88,7 +88,7 @@ template <typename ScalarT, typename DeviceT> struct Functions {
     bool ri_damping_sfc_flux_constraint = false;
     Scalar ri_damping_crit = 0.25;
     Scalar ri_damping_exponent = 1.0;
-    Scalar ri_damping_pblh_max = 300.0;
+    Scalar ri_damping_pblh_max = 100000.0;
   };
 
   // This struct stores input views for shoc_main.
@@ -795,6 +795,9 @@ template <typename ScalarT, typename DeviceT> struct Functions {
       const Scalar &c_diag_3rd_mom, const Scalar &Ckh, const Scalar &Ckm, const Scalar &Ck_sh,
       const bool &shoc_1p5tke,
       const bool &do_3d_turb, const bool &extra_diags,
+      const bool &ri_damping, const bool &ri_damping_sfc_flux_constraint,
+      const Scalar &ri_damping_crit, const Scalar &ri_damping_exponent,
+      const Scalar &ri_damping_pblh_max,
       // Input Variables
       const view_1d<const Scalar> &host_dx, const view_1d<const Scalar> &host_dy,
       const view_2d<const Pack> &zt_grid, const view_2d<const Pack> &zi_grid,
@@ -962,6 +965,11 @@ template <typename ScalarT, typename DeviceT> struct Functions {
                             const Scalar &lambda_high, const Scalar &lambda_slope,
                             const Scalar &lambda_thresh, const Scalar &Ckh, const Scalar &Ckm,
                             const Scalar &Ck_sh, const bool &shoc_1p5tke, const bool &do_3d_turb,
+                            const bool &ri_damping,
+                            const bool &ri_damping_sfc_flux_constraint,
+                            const Scalar &ri_damping_crit,
+                            const Scalar &ri_damping_exponent,
+                            const Scalar &ri_damping_pblh_max,
                             const view_2d<const Pack> &wthv_sec,
                             const view_3d<const Pack> &shear_strain3d_components,
                             const view_2d<Pack> &shear_strain3d,
@@ -972,6 +980,7 @@ template <typename ScalarT, typename DeviceT> struct Functions {
                             const view_2d<const Pack> &brunt,
                             const view_2d<const Pack> &zt_grid,
                             const view_2d<const Pack> &zi_grid, const view_1d<const Scalar> &pblh,
+                            const view_1d<const Scalar> &kbfs,
                             const WorkspaceMgr &workspace_mgr, const view_2d<Pack> &tke,
                             const view_2d<Pack> &tk, const view_2d<Pack> &tkh,
                             const view_2d<Pack> &isotropy);
