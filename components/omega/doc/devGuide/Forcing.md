@@ -227,7 +227,10 @@ When KPP is enabled, `PenetratingShortwaveOnCell` adds the shortwave absorbed
 above `VertMix.KPP.SurfaceBuoyancyDepth` (default 1 m) to the temperature entry
 of `SurfaceTracerFlux`, the forcing for the KPP non-local flux.
 `KPPSurfaceForcingOnCell` removes the shortwave transmitted below the same
-depth from the surface buoyancy flux, so the two are consistent. Both use
+depth from the surface buoyancy flux, so the two are consistent. The
+removed shortwave is still deposited as interior heating by the
+penetrating-shortwave tendency; it is not treated as KPP surface forcing.
+Both use
 `sfcShortWaveTransmissionBelowDepth` in `SurfaceFlux.h`, which treats all of
 the shortwave as absorbed when the column is shallower than that depth.
 
