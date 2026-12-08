@@ -1060,12 +1060,11 @@ def _extract_data_for_var(var, ensemble_1, ensemble_2, analysis_type, area_weigh
 
             if analysis_type == "spatiotemporal":
                 if area_weights is not None and "ncol" in v.dims:
-                    arr = (
-                        (v * area_weights)
-                        .sum(dim="ncol", skipna=True)
-                        .mean(dim="time")
-                        .values
-                    )
+                    arr = (v * area_weights).sum(dim="ncol", skipna=True)
+                    if "time" in v.dims:
+                        arr = arr.mean(dim="time").values
+                    else:
+                        arr = arr.values
                 else:
                     arr = v.mean(skipna=True).values
             else:  # temporal
