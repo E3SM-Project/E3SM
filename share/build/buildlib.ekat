@@ -82,14 +82,15 @@ def buildlib(bldroot, installpath, case):
     ekat_cmake_mach_file = os.path.join(ekat_cmake_files, f"{mach}.cmake")
     expect(os.path.isdir(ekat_dir), "Missing ekat submodule")
 
-    # We want to get the compiler and kokkos_options from Macros.make
-    # (generated from cmake_macros), but we want to otherwise
-    # let kokkos control flags
+    # We want to get the compiler, kokkos_options, and C++ flags from Macros.make
+    # (generated from cmake_macros), so that kokkos is built with the same flags
+    # as the rest of E3SM.
     mpilib = case.get_value("MPILIB")
     macro_vals = extract_from_macros(case, "kokkos",
-                                     extra_vars=("KOKKOS_OPTIONS", "KOKKOS_USE_EKAT_MACH_FILE"))
-    cc, cxx, kokkos_options_raw, use_ekat_mach_file = \
-        macro_vals[4], macro_vals[5], macro_vals[-2], macro_vals[-1]
+                                     extra_vars=("KOKKOS_OPTIONS", "KOKKOS_USE_EKAT_MACH_FILE",
+                                                 "CMAKE_CXX_FLAGS_DEBUG", "CMAKE_CXX_FLAGS_RELEASE"))
+    cc, cxx, cxx_flags = macro_vals[4], macro_vals[5], macro_vals[8]
+    kokkos_options_raw, use_ekat_mach_file, cxx_flags_debug, cxx_flags_release = macro_vals[-4:]
     use_ekat_mach_file = True if use_ekat_mach_file.upper() == "TRUE" else False
     if mpilib == "mpi-serial":
         # Use serial compilers
@@ -129,7 +130,12 @@ def buildlib(bldroot, installpath, case):
     ekat_cmake_options = "-DEKAT_ENABLE_ALL_PACKAGES=On -DEKAT_ENABLE_TESTS=Off -DKokkos_ENABLE_SERIAL=On"
     if mpilib == "mpi-serial":
         ekat_cmake_options += " -DEKAT_ENABLE_MPI=Off"
-    if debug:
+    ekat_cmake_options += f' -DCMAKE_CXX_FLAGS="{cxx_flags}"'
+    ekat_cmake_options += f' -DCMAKE_CXX_FLAGS_DEBUG="{cxx_flags_debug}"'
+    ekat_cmake_options += f' -DCMAKE_CXX_FLAGS_RELEASE="{cxx_flags_release}"'
+    if not debug:
+        ekat_cmake_options += " -DCMAKE_BUILD_TYPE=Release"
+    else:
         ekat_cmake_options += " -DCMAKE_BUILD_TYPE=Debug"
         # Kokkos bounds checking is too expensive to always turn on
         if case.get_value("EXTRA_DEBUG"):
