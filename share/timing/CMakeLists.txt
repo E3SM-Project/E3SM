@@ -2,8 +2,10 @@ cmake_minimum_required(VERSION 3.18)
 
 # Needs to happen before project call
 function(set_compilers_e3sm)
-  # Grab CXX compiler from CIME
-  include(${CASEROOT}/Macros.cmake)
+  # Grab CXX compiler from CIME (unless the yaml config already put it in the cache)
+  if (NOT E3SM_YAML_CONFIG)
+    include(${CASEROOT}/Macros.cmake)
+  endif()
 
   set(CMAKE_CXX_COMPILER     ${CMAKE_CXX_COMPILER}     CACHE STRING "The CXX compiler")
   set(CMAKE_C_COMPILER       ${CMAKE_C_COMPILER}       CACHE STRING "The C   compiler")
@@ -12,13 +14,19 @@ function(set_compilers_e3sm)
 endfunction()
 set_compilers_e3sm()
 
-include(${CASEROOT}/Macros.cmake)
+# Machines migrated to the yaml configs get everything through the cmake cache (-C)
+if (NOT E3SM_YAML_CONFIG)
+  include(${CASEROOT}/Macros.cmake)
+endif()
 
 project(GPTL C Fortran)
 
 set(CMAKE_VERBOSE_MAKEFILE TRUE)
 
-include(${CASEROOT}/Macros.cmake)
+# Machines migrated to the yaml configs get everything through the cmake cache (-C)
+if (NOT E3SM_YAML_CONFIG)
+  include(${CASEROOT}/Macros.cmake)
+endif()
 
 include(FortranCInterface)
 FortranCInterface_HEADER(cmake_fortran_c_interface.h

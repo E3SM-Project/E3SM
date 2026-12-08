@@ -1,0 +1,9 @@
+# Kokkos settings for Perlmutter GPU nodes (NVIDIA A100), with the CUDA backend.
+# These used to come from EKAT's cmake/machine-files/pm-gpu.cmake.
+set:
+  Kokkos_ARCH_AMPERE80: true
+  Kokkos_ENABLE_CUDA: true
+  Kokkos_ENABLE_CUDA_LAMBDA: true
+  Kokkos_ENABLE_AGGRESSIVE_VECTORIZATION: false
+  Kokkos_ENABLE_OPENMP: false
+  CMAKE_CUDA_ARCHITECTURES: "80"

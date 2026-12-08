@@ -6,7 +6,7 @@ from CIME.build import get_standard_cmake_args
 from CIME.XML.files import Files
 
 sys.path.append(os.path.dirname(__file__))
-from buildlib_util import config_if_not_configured
+from buildlib_util import write_machine_cache, config_if_not_configured
 
 import glob
 
@@ -136,7 +136,8 @@ def buildlib(bldroot, installpath, case):
 
     # Do cmake
     cmake_args = get_standard_cmake_args(case, installpath)
-    config_if_not_configured("csm_share", libdir, f"cmake {cmake_args} {csm_share_dir}", logger)
+    machine_cache = write_machine_cache(case)
+    config_if_not_configured("csm_share", libdir, f"cmake {cmake_args} -C {machine_cache} {csm_share_dir}", logger)
 
     gmake_j = case.get_value("GMAKE_J")
     cmd = f"cmake --build . -v -j {gmake_j}"

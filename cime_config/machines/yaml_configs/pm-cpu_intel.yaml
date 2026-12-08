@@ -1,0 +1,23 @@
+set:
+  MPICC: cc
+  MPICXX: CC
+  MPIFC: ftn
+
+append:
+  CONFIG_ARGS: --host=cray
+
+when:
+  # Intel LLVM (ifx) 2025 or newer. This is the Intel 2025.3 sanitization workaround.
+  - if: {compiler_version: ">=2025.0"}
+    append: {CMAKE_Fortran_FLAGS_DEBUG: -check nouninit}
+  - append:
+      # CMAKE_Fortran_FLAGS_RELEASE: -qno-opt-dynamic-align is not used
+      CMAKE_Fortran_FLAGS_RELEASE: -g -traceback
+      CMAKE_Fortran_FLAGS: -DHAVE_ERF_INTRINSICS
+      CMAKE_Fortran_FLAGS_DEBUG: -fpe0 -init=snan,arrays
+
+components:
+  gptl:
+    append: {CPPDEFS: -DHAVE_NANOTIME -DBIT64 -DHAVE_SLASHPROC -DHAVE_GETTIMEOFDAY}
+  cice:
+    append: {CMAKE_Fortran_FLAGS_DEBUG: "-init=nosnan,arrays"}

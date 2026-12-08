@@ -1,0 +1,34 @@
+set:
+  USE_CUDA: true
+  SCC: cc
+  SCXX: CC
+  SFC: ftn
+  Kokkos_ENABLE_IMPL_CUDA_MALLOC_ASYNC: false
+
+append:
+  CMAKE_C_FLAGS_RELEASE: -O2
+  CMAKE_Fortran_FLAGS_RELEASE: -O2
+
+when:
+  - append: {CPPDEFS: -DGPU}
+  - append: {CPPDEFS: -DTHRUST_IGNORE_CUB_VERSION_CHECK}
+  - if: {mpilib: mpich}
+    set: {MPICC: cc, MPICXX: CC, MPIFC: ftn}
+    append:
+      CONFIG_ARGS: --host=cray
+      CMAKE_CUDA_FLAGS: -ccbin CC -O2 -arch sm_80 --use_fast_math
+  - if: {mpilib: {not: mpich}}
+    set:
+      MPICC: mpicc
+      MPICXX: mpicxx
+      MPIFC: mpifort
+      NetCDF_C_PATH: "${env:NETCDF_PATH}"
+      NetCDF_Fortran_PATH: "${env:NETCDF_PATH}"
+      BLA_VENDOR: Cray
+      BLAS_LIBRARIES: "${env:CRAY_LIBSCI_PREFIX_DIR}/lib/libsci_gnu.so"
+      LAPACK_LIBRARIES: "${env:CRAY_LIBSCI_PREFIX_DIR}/lib/libsci_gnu.so"
+    append: {CMAKE_CUDA_FLAGS: -ccbin mpicxx -O2 -arch sm_80 --use_fast_math}
+
+components:
+  gptl:
+    append: {CPPDEFS: -DHAVE_NANOTIME -DBIT64 -DHAVE_SLASHPROC -DHAVE_GETTIMEOFDAY}

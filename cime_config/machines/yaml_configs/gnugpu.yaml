@@ -1,0 +1,3 @@
+include: [gnu]
+append:
+  CMAKE_Fortran_FLAGS_DEBUG: -fcheck=bounds

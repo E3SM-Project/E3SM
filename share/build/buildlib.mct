@@ -12,7 +12,7 @@ from CIME.case import Case
 import glob
 
 sys.path.append(os.path.dirname(__file__))
-from buildlib_util import extract_from_macros, config_if_not_configured
+from buildlib_util import get_machine_config, config_if_not_configured
 
 logger = logging.getLogger(__name__)
 
@@ -84,17 +84,16 @@ def buildlib(bldroot, installpath, case):
     # Get autoconf arguments
     #
 
-    fc, cc, _, mfc, mcc, _, fflags, cflags, _, cppdefs, ldflags, ffree, config_args = \
-        extract_from_macros(case, "mct", extra_vars=("CMAKE_Fortran_FORMAT_FREE_FLAG", "CONFIG_ARGS"))
+    cfg = get_machine_config(case, "mct")
 
-    fflags += f" {ffree} -I{installpath}/include"
-    cflags += f" -I{installpath}/include"
-    if mpilib == "mpi-serial":
-        mfc = fc
-        mcc = cc
-    else:
-        fc = mfc
-        cc = mcc
+    # The compilers are the MPI ones, or the serial ones with mpi-serial
+    fc = mfc = cfg["CMAKE_Fortran_COMPILER"]
+    cc = mcc = cfg["CMAKE_C_COMPILER"]
+    fflags = f"{cfg['CMAKE_Fortran_FLAGS']} {cfg['CMAKE_Fortran_FORMAT_FREE_FLAG']} -I{installpath}/include"
+    cflags = f"{cfg['CMAKE_C_FLAGS']} -I{installpath}/include"
+    cppdefs = cfg["CPPDEFS"]
+    ldflags = cfg["CMAKE_EXE_LINKER_FLAGS"]
+    config_args = cfg["CONFIG_ARGS"]
 
     # Only need the netcdf_c library
     if "NETCDF_PATH" in os.environ:

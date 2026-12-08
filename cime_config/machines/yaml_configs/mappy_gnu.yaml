@@ -3,7 +3,5 @@ append:
   CMAKE_Fortran_FLAGS_RELEASE: -O2
 
 when:
-  - if: {component: gptl}
-    append: {CPPDEFS: -DHAVE_SLASHPROC}
   - if: {mpilib: mpi-serial, threaded: false}
     set: {PFUNIT_PATH: "${env:SEMS_PFUNIT_ROOT}"}

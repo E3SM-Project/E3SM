@@ -17,8 +17,10 @@ set(CMAKE_CXX_STANDARD 17)
 # Additionally, we also set CMAKE_BUILD_TYPE=DEBUG if Macros.cmake
 # contains DEBUG set to true
 function(set_compilers_e3sm)
-  # Grab CXX compiler from CIME
-  include(${CASEROOT}/Macros.cmake)
+  # Grab CXX compiler from CIME (unless the yaml config already put it in the cache)
+  if (NOT E3SM_YAML_CONFIG)
+    include(${CASEROOT}/Macros.cmake)
+  endif()
 
   if (DEBUG)
     set(CMAKE_BUILD_TYPE "DEBUG" CACHE STRING "build type, inferred from ${DEBUG}")

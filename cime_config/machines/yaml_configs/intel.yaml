@@ -1,0 +1,40 @@
+set:
+  HAS_F2008_CONTIGUOUS: true
+  E3SM_LINK_WITH_FORTRAN: true
+  MPIFC: mpifort
+  MPICC: mpicc
+  MPICXX: mpicxx
+  SCC: icx
+  SCXX: icpx
+  SFC: ifx
+
+# One entry for everything that is not conditional, so the flags keep this order
+when:
+  - if: {threaded: true}
+    append:
+      CMAKE_C_FLAGS: -qopenmp
+      CMAKE_Fortran_FLAGS: -qopenmp
+      CMAKE_CXX_FLAGS: -qopenmp
+      CMAKE_EXE_LINKER_FLAGS: -qopenmp
+  - append:
+      CMAKE_C_FLAGS: -fp-model=consistent
+      CMAKE_C_FLAGS_RELEASE: -fp-model=consistent -O2 -debug minimal
+      CMAKE_C_FLAGS_DEBUG: -fp-model=consistent -O0 -g
+      # EAMxx ignores generic CMAKE_CXX_FLAGS, includes CMAKE_CXX_FLAGS_[RELEASE,DEBUG]
+      CMAKE_CXX_FLAGS: -fp-model=consistent -fimf-use-svml=true
+      CMAKE_CXX_FLAGS_RELEASE: -fp-model=consistent -fimf-use-svml=true -O2 -debug minimal
+      CMAKE_CXX_FLAGS_DEBUG: -fp-model=consistent -fimf-use-svml=true -O0 -g
+      CMAKE_Fortran_FLAGS: -traceback -convert big_endian -assume byterecl -ftz -assume realloc_lhs -fp-model=consistent -fimf-use-svml=true
+      CMAKE_Fortran_FLAGS_RELEASE: -O2 -debug minimal
+      CMAKE_Fortran_FLAGS_DEBUG: -O0 -g -check bounds -check pointers -check noarg_temp_created
+      CPPDEFS: -DFORTRANUNDERSCORE -DNO_R16 -DCPRINTEL -DHAVE_SLASHPROC -DHIDE_MPI
+      CMAKE_Fortran_FORMAT_FIXED_FLAG: -fixed -132
+      CMAKE_Fortran_FORMAT_FREE_FLAG: -free
+
+components:
+  gcam:
+    append:
+      CMAKE_EXE_LINKER_FLAGS: -Wl,--no-relax
+      CMAKE_Fortran_FLAGS: -mcmodel=medium
+      CMAKE_C_FLAGS: -mcmodel=medium
+      CMAKE_CXX_FLAGS: -DNDEBUG
