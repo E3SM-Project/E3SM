@@ -16,13 +16,36 @@ EXECUTABLE = str(Path(sys.argv.pop(1)).resolve())
 
 
 class CPUPlacementTests(unittest.TestCase):
+    @unittest.skipUnless(sys.platform == "linux", "Linux task accounting fixture")
+    def test_task_accounting_parser_and_thread_lifetime_identity(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary) / "stat"
+            values = {14: 123, 15: 45, 22: 9876543210, 39: 12}
+            def text(name="worker", overrides=None):
+                fields = values.copy()
+                fields.update(overrides or {})
+                return "101 (" + name + ") " + " ".join(
+                    str(fields.get(i, "S" if i == 3 else 0)) for i in range(3, 53)) + "\n"
+            def probe(contents):
+                path.write_text(contents)
+                result = subprocess.run([EXECUTABLE, "stat", str(path)], check=True,
+                                        capture_output=True, text=True, timeout=30)
+                return list(map(int, result.stdout.split()))
+            for name in ("worker", "worker (nested) name)", "worker\nname"):
+                self.assertEqual(probe(text(name)), [0, 101, 9876543210, 123, 45, 12])
+            self.assertEqual(probe(text(overrides={22: 9876543211})), [0, 101, 9876543211, 123, 45, 12])
+            for bad in ("", "101 (worker) S\n", text(overrides={14: -1}),
+                        text(overrides={22: 2**63}), text(overrides={39: 2**31}),
+                        text(overrides={15: "45x"}), "0" + text()[3:]):
+                self.assertNotEqual(probe(bad)[0], 0)
+
     def test_thread_lifetimes_affinity_and_export(self):
         with tempfile.TemporaryDirectory() as temporary:
             directory = Path(temporary) / "capture"
             subprocess.run([EXECUTABLE, "capture", str(directory)], check=True, timeout=30)
             manifest = json.loads(next(directory.glob("*.manifest.json")).read_text())
             self.assertTrue(manifest["complete"])
-            self.assertEqual(manifest["backends"]["cpu_sampler"], "unavailable")
+            self.assertEqual(manifest["backends"]["cpu_sampler"], "disabled")
             self.assertEqual(manifest["cpu_metadata"]["collection"], "thread-registration")
             rows = [json.loads(line) for line in next(directory.glob("*.jsonl")).read_text().splitlines()]
             threads = [r for r in rows if r["kind"] == "thread"]

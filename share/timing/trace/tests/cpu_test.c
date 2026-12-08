@@ -40,6 +40,16 @@ static void *worker(void *argument)
 int main(int argc, char **argv)
 {
   REQUIRE(argc == 3);
+  if (!strcmp(argv[1], "stat")) {
+    trace_cpu_stat stat;
+    int status = trace_cpu_read_stat(argv[2], &stat);
+    printf("%d", status);
+    if (status == TRACE_SUCCESS)
+      printf(" %lld %lld %lld %lld %d", (long long)stat.os_id, (long long)stat.start_ticks,
+             (long long)stat.user_ticks, (long long)stat.system_ticks, stat.last_cpu);
+    printf("\n");
+    return 0;
+  }
   if (!strcmp(argv[1], "topology")) {
     int core, socket, numa;
     trace_cpu_topology(argv[2], 7, &core, &socket, &numa);

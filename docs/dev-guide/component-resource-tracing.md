@@ -13,8 +13,9 @@ and local communicator membership. Callback context publication and worker
 snapshot/propagation APIs, opt-in GPTL observer hooks, and startup clock
 calibration are implemented. Offline merge, inclusive timing tables, and Chrome
 Trace Event JSON export are available. Thread registration now records CPU
-placement metadata (checkpoint 5a). Scheduled CPU-time sampling and GPU activity
-backends remain under development.
+placement metadata (checkpoint 5a). Opt-in Linux scheduled CPU-time sampling,
+viewer counters, and a CPU accounting summary are implemented (checkpoint 5b).
+GPU activity backends remain under development.
 
 The initial implementation targets coupled MCT and MOAB runs using
 repository-built GPTL. Standalone tracing and support for unmodified preinstalled
@@ -109,8 +110,8 @@ background threads. Metadata storage is included in `metadata_bytes`. System
 queries and sysfs reads occur only during first registration. Later span calls
 use the existing event path. Threads that exit retain their snapshot and ID;
 new lifetimes consume distinct slots even when OS or pthread IDs are reused.
-Only trace-registered threads are covered here. Checkpoint 5b will discover
-other process threads and add opt-in scheduled CPU-time sampling. A complete
+Only trace-registered threads are covered by registration snapshots. The sampler
+below discovers other process threads independently. A complete
 span capture can still have unavailable or truncated placement information.
 
 Checkpoint 5a tests cover single-CPU worker affinity, different placements across
@@ -122,6 +123,113 @@ shared-timing suites passed, with the new CPU fixture rerun after corrections.
 GNU exercises OpenMP registration; the Intel build is configured without
 OpenMP. Strict GNU compilation checks also passed. Coupled-case placement
 validation and overhead measurements remain pending.
+
+### Scheduled CPU-time sampling
+
+Sampling is disabled by default, including when span tracing is enabled. To
+capture scheduled CPU accounting, add these settings to `user_nl_cpl`:
+
+```fortran
+trace_enable = .true.
+trace_cpu_sample_ms = 100
+trace_cpu_buffer_bytes = 8388608
+```
+
+Rebuild the updated shared timing library and driver with `./case.build`, then
+run the case with `./case.submit`. The existing step, initialization/finalization,
+rank, and node selections apply. A positive interval starts one sampler on each
+selected rank. Zero creates no sampler and performs no task-accounting queries.
+GPTL detail remains independently controlled by `trace_detail_limit`.
+
+The Linux sampler reads `/proc/self/task/*/stat` during selected windows. It
+discovers process threads whether or not they enter GPTL or the collector.
+Each accounting lifetime uses a procfs thread ID and its start-time ticks; a
+reused ID with a different start time receives a new sample-thread ID. Collector
+thread metadata retains the syscall OS ID and records `accounting_thread_id`
+and `os_start_ticks` when sampling can identify it. Procfs IDs can differ from
+syscall IDs in a PID namespace. Matching uses the procfs lifetime, preserving
+both identity domains. The sampler identifies its own lifetime the same way.
+
+CPU samples preserve cumulative user and system accounting ticks, the kernel's
+`tick_hz`, and monotonic read bounds. This measures scheduled CPU time, including
+user and system execution. Elapsed component spans can also include waiting.
+Requested intervals can be shorter than the accounting resolution, and actual
+polls can be delayed by scheduling or the time needed to read all threads. A
+100 ms interval is a useful first capture; the manifest reports actual scans
+and retained records. `last_cpu` is the last assigned logical CPU reported by
+procfs, rather than a continuous record of execution on that CPU. Registration
+affinity/topology snapshots remain separate.
+
+Export the new capture or write a CPU accounting summary with ordinary Python:
+
+```bash
+python3 share/timing/trace/trace_export.py /path/to/trace -o timeline-cpu.json
+python3 share/timing/trace/trace_cpu_summary.py /path/to/trace -o cpu_summary.json
+```
+
+Both accept `--run-id`, `--driver-instance`, and `--temp-dir`, and refuse to
+overwrite an existing output file. `cpu_summary.json` uses schema
+`e3sm-cpu-summary`, version 1. The broader resource `summary.json` remains
+checkpoint 7 work. Merge preserves normalized CPU observations and their
+lifetime metadata; the existing inclusive timing table continues to summarize
+elapsed spans.
+
+Viewer export adds CPU accounting tracks, separate from host spans and crossing
+GPTL display tracks. `e3sm_cpu_track` metadata links each track to its sample
+lifetime, optional collector thread, and sampler flag. **Scheduled CPU %**
+counters show the average scheduled time over the preceding paired observation
+interval, with detailed **CPU accounting interval** markers. Baselines and gaps
+produce markers without inventing a counter value. Counter curves display
+sparse interval averages; they do not establish continuous core activity or
+exact sleep/wake times. Quantization can briefly produce values above 100%.
+
+The analysis pairs consecutive retained scans of the same lifetime and sampling
+window. It does not interpolate across missing observations or proportionally
+clip CPU accounting at a window boundary. Component attribution requires a
+registered thread and a component context containing the entire read guard.
+Overlapping different component contexts produce `mixed`; unregistered threads,
+missing contexts, filtered component coverage, or capture loss produce `unknown`.
+Explicit driver scopes can contribute `cpl` accounting. Component attribution
+is an estimate limited by accounting quantization and read uncertainty.
+
+Each rank's summary contains thread metadata, retained sample and paired
+interval counts, baseline/gap counts, and metrics grouped by attribution.
+Metrics report `scheduled_cpu_ticks`, `tick_hz`, integer `scheduled_cpu_ns`,
+display `scheduled_cpu_seconds`, `sampled_elapsed_ns`, interval counts, and
+conservative sums of quantization/read uncertainties. Ticks are retained for
+exact accounting; nanoseconds use integer conversion and seconds use floating
+point. Per-rank component totals sum measured thread accounting and exclude
+the sampler, whose metrics remain visible on its own thread. Summed elapsed
+coverage across threads is thread-nanoseconds, not a rank's wall-clock duration.
+Missing metrics mean accounting was not established, rather than zero CPU use.
+
+The sample-record budget defaults to a separate 8 MiB per selected rank,
+rounded down to whole records. It preserves the existing span-buffer capacity.
+Sampler metadata is bounded to 4096 discovered lifetimes per rank, including
+the sampler, and its requested stack size is 256 KiB. `cpu_event_bytes` reports
+allocated sample storage; sampler metadata and requested stack storage are
+included in `metadata_bytes`. These figures do not measure total process
+memory or thread-library caches. Overflow drops new samples without flushing
+or changing model synchronization. `cpu_dropped_records`, `cpu_errors`, and
+`cpu_thread_limit_hits` remain visible outside discardable sample storage and
+make the final manifest incomplete. An unavailable or failed requested backend
+also reports an error; ordinary span collection continues.
+
+Only threads observed at polls are covered. Entirely unseen short-lived threads,
+the period before a lifetime's first observation, and its window/exit tails
+remain unmeasured. `not_seen_in_last_scan` reports that a lifetime was not read
+in the last selected scan; it does not provide an exact exit time. No task scans
+occur outside selected windows. Finalization stops and joins the sampler before
+writing its records, without MPI calls or device fences.
+
+Checkpoint 5b passed all twelve GNU isolated and sixteen Intel Classic 2021.6
+shared-timing CTest suites. Tests exercise busy and sleeping workers, unregistered
+thread discovery, sampler identification, PID-namespace matching, separate
+windows, overflow, disabled/excluded/unavailable collection, and deterministic
+CPU attribution/precision checks. Both driver namelist paths and the C/Fortran
+configuration layout passed their checks. Coupled CPU sampling and real-viewer
+validation, multi-rank CPU configuration distribution, and overhead signoff
+remain pending.
 
 ### Merge, summarize, and visualize a capture
 
@@ -842,6 +950,8 @@ are implemented checkpoint 4b work.
 | `max_threads` | 1; caller supplies the participating thread limit |
 | `detail_limit` | 0; driver/component spans only |
 | `clock_check_final` | 0; no final clock exchanges |
+| `cpu_sample_ms` | 0; no scheduled-time sampler |
+| `cpu_buffer_bytes` | 8388608; allocated only for requested sampling on selected ranks |
 | `output_dir` | `timing/trace`; caller can substitute the case timing directory |
 | `components`, `ranks`, `nodes` | `*` |
 
@@ -858,6 +968,8 @@ trace_capture_final = .false.
 trace_buffer_bytes = 67108864
 trace_detail_limit = 0
 trace_clock_check_final = .false.
+trace_cpu_sample_ms = 0
+trace_cpu_buffer_bytes = 8388608
 trace_components = '*'
 trace_ranks = '*'
 trace_nodes = '*'
@@ -1230,7 +1342,9 @@ The shard is UTF-8 JSONL with one JSON object per line:
 | --- | --- |
 | `capture_start` | Schema version and local timestamp zero |
 | `name` | Process-local `name_id` and its string value |
-| `thread` | Collector thread ID, available OS thread ID, registration placement and OpenMP metadata |
+| `thread` | Collector/OS IDs, registration placement/OpenMP metadata, and available accounting lifetime identity |
+| `cpu_thread` | Sample-thread ID, procfs thread ID/start ticks, optional collector thread, sampler flag, and last-scan observation status |
+| `cpu_sample` | Read bounds, cumulative user/system ticks, last assigned CPU, sampling-window ID, and scan ID |
 | `step` | Timestamp, coupling step, model date, and seconds-of-day |
 | `span_begin`, `span_end` | Timestamp, span/parent IDs, thread, region/component IDs, instance, communicator, phase, invocation, step/model time, flags, `region_kind`, and `gptl_thread_id` |
 | `capture_end` | Final timestamp and loss/context counters |

@@ -51,9 +51,11 @@ typedef struct {
   int max_threads;
   int detail_limit; /* 0: driver spans only; -1: all GPTL; positive: nested levels */
   int clock_check_final; /* Optional final clock exchanges; disabled by default. */
+  int cpu_sample_ms; /* Zero disables the Linux process-thread sampler. */
   int64_t step_start;
   int64_t step_count;
   int64_t buffer_bytes;
+  int64_t cpu_buffer_bytes; /* Separate sample-record budget; allocated only on request. */
   char output_dir[TRACE_PATH_LENGTH];
   char components[TRACE_FILTER_LENGTH];
   char ranks[TRACE_FILTER_LENGTH];
@@ -93,6 +95,10 @@ typedef struct {
   int64_t metadata_bytes;
   int64_t metadata_limit_hits;
   int64_t aggregate_timers; /* Observed aggregate submissions without intervals */
+  int64_t cpu_dropped_records;
+  int64_t cpu_errors;
+  int64_t cpu_thread_limit_hits;
+  int64_t cpu_event_bytes;
 } trace_statistics;
 
 void trace_config_default(trace_config *config);

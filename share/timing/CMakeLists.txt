@@ -50,6 +50,7 @@ set(SRCS_C
   trace/trace.c
   trace/trace_clock.c
   trace/trace_cpu.c
+  trace/trace_cpu_sampler.c
   trace/trace_writer.c)
 
 set(SRCS_F90

@@ -10,10 +10,75 @@
 #if defined(__linux__) && !defined(E3SM_TRACE_CPU_PORTABLE_ONLY)
 #include <dirent.h>
 #include <sched.h>
+#include <fcntl.h>
+#include <unistd.h>
 #endif
 #ifdef _OPENMP
 #include <omp.h>
 #endif
+
+int trace_cpu_parse_stat(const char *text, trace_cpu_stat *stat)
+{
+  char *end;
+  const char *cursor;
+  const char *close = strrchr(text, ')');
+  memset(stat, 0, sizeof(*stat));
+  stat->last_cpu = -1;
+  errno = 0;
+  long long tid = strtoll(text, &end, 10);
+  if (errno || tid < 1 || end == text || *end != ' ' || end[1] != '(' || !close || close <= end + 1)
+    return TRACE_INVALID;
+  stat->os_id = tid;
+  cursor = close + 1;
+  /* comm may contain spaces, parentheses, or newlines. Fields after its last
+   * closing parenthesis have no such ambiguity. Never parse comm as tokens. */
+  for (int field = 3; field <= 39; ++field) {
+    while (*cursor == ' ') ++cursor;
+    if (!*cursor || *cursor == '\n') return TRACE_INVALID;
+    const char *next = strchr(cursor, ' ');
+    if (!next) next = cursor + strlen(cursor);
+    if (field == 14 || field == 15 || field == 22 || field == 39) {
+      errno = 0;
+      long long value = strtoll(cursor, &end, 10);
+      if (errno || end == cursor || (end != next && !(*end == '\n' && end + 1 == next)) || value < 0)
+        return TRACE_INVALID;
+      if (field == 14) stat->user_ticks = value;
+      if (field == 15) stat->system_ticks = value;
+      if (field == 22) stat->start_ticks = value;
+      if (field == 39) {
+        if (value > INT_MAX) return TRACE_INVALID;
+        stat->last_cpu = (int)value;
+      }
+    }
+    cursor = next;
+  }
+  return TRACE_SUCCESS;
+}
+
+int trace_cpu_read_stat(const char *path, trace_cpu_stat *stat)
+{
+#if defined(__linux__) && !defined(E3SM_TRACE_CPU_PORTABLE_ONLY)
+  char text[4096];
+  size_t used = 0;
+  int file = open(path, O_RDONLY | O_CLOEXEC);
+  if (file < 0) return TRACE_IO;
+  while (used < sizeof(text) - 1) {
+    ssize_t count = read(file, text + used, sizeof(text) - 1 - used);
+    if (count < 0 && errno == EINTR) continue;
+    if (count < 0) { close(file); return TRACE_IO; }
+    if (!count) break;
+    used += (size_t)count;
+  }
+  close(file);
+  if (used == sizeof(text) - 1) return TRACE_LIMIT;
+  text[used] = '\0';
+  return trace_cpu_parse_stat(text, stat);
+#else
+  (void)path;
+  (void)stat;
+  return TRACE_STATE;
+#endif
+}
 
 const char *trace_cpu_platform(void)
 {

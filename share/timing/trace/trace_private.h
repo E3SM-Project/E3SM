@@ -48,6 +48,8 @@ typedef struct {
   int id;
   int64_t os_id;
   trace_cpu_metadata cpu;
+  int64_t os_start_ticks; /* -1 unless requested sampling can identify this lifetime. */
+  int64_t accounting_id; /* procfs TID can differ from gettid() in a PID namespace. */
   pthread_t owner;
   int depth;
   trace_frame stack[TRACE_CONTEXT_DEPTH];
@@ -70,6 +72,45 @@ typedef struct {
   int size;
   int nthreads;
 } trace_communicator_metadata;
+
+enum { TRACE_CPU_THREAD_CAPACITY = 4096, TRACE_CPU_STACK_BYTES = 256 * 1024 };
+typedef struct {
+  int64_t read_start;
+  int64_t read_end;
+  int64_t user_ticks;
+  int64_t system_ticks;
+  int64_t window;
+  int64_t scan;
+  int sample_thread;
+  int last_cpu;
+} trace_cpu_record;
+
+typedef struct {
+  trace_cpu_stat identity;
+  int64_t last_scan;
+  int sampler;
+  int exit_observed;
+} trace_cpu_thread;
+
+typedef struct {
+  trace_cpu_record *records;
+  trace_cpu_thread *threads;
+  size_t count, capacity;
+  int thread_count;
+  int64_t scans;
+  int64_t tick_hz;
+  const char *status;
+  pthread_t worker;
+  pthread_mutex_t lock;
+  pthread_cond_t wake;
+  int started;
+  int stack_bytes;
+  int stop;
+  atomic_llong window;
+  atomic_llong dropped_records;
+  atomic_llong errors;
+  atomic_llong thread_limit_hits;
+} trace_cpu_sampler;
 
 typedef struct {
   trace_config config;
@@ -118,10 +159,14 @@ typedef struct {
   char shard_path[TRACE_PATH_LENGTH];
   char manifest_path[TRACE_PATH_LENGTH];
   trace_statistics final_statistics;
+  trace_cpu_sampler cpu;
 } trace_collector;
 
 int trace_writer_open(trace_collector *collector);
 int trace_writer_finish(trace_collector *collector);
 int trace_writer_manifest(trace_collector *collector, int finished);
+void trace_cpu_start(trace_collector *collector);
+void trace_cpu_stop(trace_collector *collector);
+void trace_cpu_window(trace_collector *collector, int active);
 
 #endif

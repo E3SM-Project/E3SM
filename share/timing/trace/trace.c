@@ -166,6 +166,7 @@ void trace_config_default(trace_config *config)
   config->step_start = 1;
   config->step_count = 5;
   config->buffer_bytes = 64 * 1024 * 1024;
+  config->cpu_buffer_bytes = 8 * 1024 * 1024;
   strcpy(config->output_dir, "timing/trace");
   strcpy(config->components, "*");
   strcpy(config->ranks, "*");
@@ -265,6 +266,9 @@ int trace_validate_config(const trace_config *config)
       config->max_threads > 65536 || config->step_start < 1 || config->step_count < 0 ||
       config->step_count > INT64_MAX - config->step_start || config->detail_limit < -1 ||
       config->clock_check_final < 0 || config->clock_check_final > 1 ||
+      config->cpu_sample_ms < 0 || (config->cpu_sample_ms &&
+      (config->cpu_buffer_bytes < (int64_t)sizeof(trace_cpu_record) ||
+       (uint64_t)config->cpu_buffer_bytes > SIZE_MAX)) ||
       config->buffer_bytes < (int64_t)sizeof(trace_record) * config->max_threads ||
       (uint64_t)config->buffer_bytes > SIZE_MAX ||
       !valid_string(config->output_dir, sizeof(config->output_dir)) || !config->output_dir[0] ||
@@ -302,6 +306,10 @@ static void release_storage(void)
   free(collector.names);
   free(collector.components);
   free(collector.communicators);
+  free(collector.cpu.records);
+  free(collector.cpu.threads);
+  collector.cpu.records = NULL;
+  collector.cpu.threads = NULL;
   collector.records = NULL;
   collector.threads = NULL;
   collector.names = NULL;
@@ -335,6 +343,10 @@ int trace_initialize(const trace_config *config, const trace_process *process)
   atomic_init(&collector.aggregate_timers, 0);
   atomic_init(&collector.debug_context_reports, 0);
   atomic_init(&collector.name_count, 0);
+  atomic_init(&collector.cpu.window, 0);
+  atomic_init(&collector.cpu.dropped_records, 0);
+  atomic_init(&collector.cpu.errors, 0);
+  atomic_init(&collector.cpu.thread_limit_hits, 0);
   if (!config->enabled) {
     initialized = 1;
     return TRACE_SUCCESS;
@@ -420,6 +432,8 @@ int trace_initialize(const trace_config *config, const trace_process *process)
   }
   initialized = 1;
   atomic_store(&enabled, 1);
+  trace_cpu_window(&collector, collector.config.capture_init);
+  trace_cpu_start(&collector);
   if (collector.debug_context)
     fprintf(stderr, "E3SM_TRACE_DEBUG_CONTEXT enabled world_rank=%d driver_instance=%d report_limit=16\n",
             collector.process.world_rank, collector.process.driver_instance);
@@ -492,6 +506,15 @@ static trace_thread *get_thread(void)
   local_thread->os_id = 0;
 #endif
   trace_cpu_observe(&local_thread->cpu, collector.origin);
+  local_thread->os_start_ticks = -1;
+  local_thread->accounting_id = -1;
+  if (collector.config.cpu_sample_ms) {
+    trace_cpu_stat identity;
+    if (trace_cpu_read_stat("/proc/thread-self/stat", &identity) == TRACE_SUCCESS) {
+      local_thread->os_start_ticks = identity.start_ticks;
+      local_thread->accounting_id = identity.os_id;
+    }
+  }
   local_generation = collector.generation;
   pthread_mutex_unlock(&registration_lock);
   return local_thread;
@@ -910,6 +933,7 @@ int trace_set_step(int64_t step, int model_date, int model_seconds)
   atomic_store(&collector.model_seconds, model_seconds);
   atomic_store(&collector.step, step);
   if (step > 0) atomic_store(&collector.phase, TRACE_PHASE_RUN);
+  trace_cpu_window(&collector, capture_active(atomic_load(&collector.phase), step));
   if (collector.selected && (capture_active(TRACE_PHASE_RUN, previous) || capture_active(TRACE_PHASE_RUN, step))) {
     thread = get_thread();
     if (!thread)
@@ -961,6 +985,7 @@ int trace_set_phase(int phase)
   if (!trace_is_enabled()) return TRACE_SUCCESS;
   if (phase < TRACE_PHASE_INIT || phase > TRACE_PHASE_FINAL) return TRACE_INVALID;
   atomic_store(&collector.phase, phase);
+  trace_cpu_window(&collector, capture_active(phase, atomic_load(&collector.step)));
   return TRACE_SUCCESS;
 }
 
@@ -1062,6 +1087,11 @@ static void collect_statistics(trace_statistics *statistics)
   statistics->metadata_limit_hits = atomic_load(&collector.metadata_limit_hits);
   statistics->clock_errors = atomic_load(&collector.clock_errors);
   statistics->aggregate_timers = atomic_load(&collector.aggregate_timers);
+  statistics->cpu_dropped_records = atomic_load(&collector.cpu.dropped_records);
+  statistics->cpu_errors = atomic_load(&collector.cpu.errors);
+  statistics->cpu_thread_limit_hits = atomic_load(&collector.cpu.thread_limit_hits);
+  statistics->cpu_event_bytes = collector.cpu.records ?
+    (int64_t)(collector.cpu.capacity * sizeof(trace_cpu_record)) : 0;
   for (thread_index = 0; thread_index < collector.thread_count; ++thread_index) {
     trace_thread *thread = &collector.threads[thread_index];
     statistics->records += (int64_t)thread->count;
@@ -1093,6 +1123,8 @@ int trace_finalize(void)
     GPTLobserver_unregister(observe_gptl, &collector);
 #endif
   atomic_store(&enabled, 0);
+  trace_cpu_window(&collector, 0);
+  trace_cpu_stop(&collector);
   initialized = 0;
   if (!collector.config.enabled)
     return TRACE_SUCCESS;
