@@ -4984,6 +4984,58 @@
 </ul>
 </li>
 </ul>
+<h2 id="atm_step">atm_step</h2>
+<ul>
+<li>atm_step::atm_procs_list:<ul>
+<li>description: List of atm processes in this atm process group</li>
+<li>type: array(string)</li>
+</ul>
+</li>
+<li>atm_step::type:<ul>
+<li>description: <strong>MISSING</strong></li>
+<li>type: <strong>MISSING</strong></li>
+</ul>
+</li>
+<li>atm_step::schedule_type:<ul>
+<li>description: <strong>MISSING</strong></li>
+<li>type: <strong>MISSING</strong></li>
+<li>valid values: sequential</li>
+</ul>
+</li>
+<li>atm_step::number_of_subcycles:<ul>
+<li>description: how many times to subcycle this atm process</li>
+<li>type: <strong>MISSING</strong></li>
+<li>constraints: gt 0</li>
+</ul>
+</li>
+<li>atm_step::enable_precondition_checks:<ul>
+<li>description: <strong>MISSING</strong></li>
+<li>type: logical</li>
+</ul>
+</li>
+<li>atm_step::enable_postcondition_checks:<ul>
+<li>description: <strong>MISSING</strong></li>
+<li>type: logical</li>
+</ul>
+</li>
+<li>atm_step::repair_log_level:<ul>
+<li>description: <strong>MISSING</strong></li>
+<li>type: string</li>
+<li>valid values: trace,debug,info,warn</li>
+</ul>
+</li>
+<li>atm_step::internal_diagnostics_level:<ul>
+<li>description: Whether to print hashes of the atm proc fields: 0=no, 1=yes (lump fields), 2=yes (individual fields)</li>
+<li>type: integer</li>
+<li>valid values: 0,1,2</li>
+</ul>
+</li>
+<li>atm_step::compute_tendencies:<ul>
+<li>description: list of computed fields/groups for which this process will back out tendencies</li>
+<li>type: array(string)</li>
+</ul>
+</li>
+</ul>
 <h2 id="sc_import">sc_import</h2>
 <ul>
 <li>sc_import::number_of_subcycles:<ul>
@@ -5419,6 +5471,11 @@
 <li>type: real</li>
 </ul>
 </li>
+<li>shoc::coeff_k_sh:<ul>
+<li>description: Shear production scaling coefficient</li>
+<li>type: real</li>
+</ul>
+</li>
 <li>shoc::coeff_kh_horiz:<ul>
 <li>description: Horizontal eddy diffusivity coefficient for heat</li>
 <li>type: real</li>
@@ -5517,6 +5574,16 @@
 </li>
 <li>zm::dmpdz:<ul>
 <li>description: ZM fractional mass entrainment rate [1/m]</li>
+<li>type: real</li>
+</ul>
+</li>
+<li>zm::frac_turb_entr:<ul>
+<li>description: ZM updraft turb. frac. entrainment [1/m]</li>
+<li>type: real</li>
+</ul>
+</li>
+<li>zm::frac_turb_detr:<ul>
+<li>description: ZM updraft turb. frac. detrainment [1/m]</li>
 <li>type: real</li>
 </ul>
 </li>
@@ -6372,6 +6439,21 @@
 <li>type: logical</li>
 </ul>
 </li>
+<li>mam4_wetscav::disable_convective_transport:<ul>
+<li>description: Flag to turn off convective transport in convproc (activation and in-cloud wet removal are still applied)</li>
+<li>type: logical</li>
+</ul>
+</li>
+<li>mam4_wetscav::disable_convective_incloud_wetdep:<ul>
+<li>description: Flag to turn off in-updraft (in-cloud) wet removal of aerosols in convproc</li>
+<li>type: logical</li>
+</ul>
+</li>
+<li>mam4_wetscav::disable_convective_belowcloud_scav:<ul>
+<li>description: Flag to turn off aerosol scavenging by convective rain and the corresponding resuspension in wetdep</li>
+<li>type: logical</li>
+</ul>
+</li>
 <li>mam4_wetscav::zm_tracer_transport:<ul>
 <li>description: Flag to transport gases (and aerosols when convproc_do_aer is false) with the ZM deep convection plume (zm_transport_tracer) after wet deposition. Requires the ZM process.</li>
 <li>type: logical</li>
@@ -7023,6 +7105,11 @@
 <li>type: logical</li>
 </ul>
 </li>
+<li>rrtmgp::do_asym_vis_nir_split:<ul>
+<li>description: If true, partition the SW band that straddles 0.7 micron 55.5/44.5 between VIS/NIR surface albedos and fluxes (Tolento et al. 2025); if false, use a 50/50 split</li>
+<li>type: logical</li>
+</ul>
+</li>
 <li>rrtmgp::do_subcol_sampling:<ul>
 <li>description: Flag to turn on/off subcolumn sampling of optical properties; if false treat cells as either completely clear or cloudy</li>
 <li>type: logical</li>
@@ -7136,6 +7223,12 @@
 <li>valid values: steps,hours</li>
 </ul>
 </li>
+<li>cosp::cosp_impl:<ul>
+<li>description: COSP implementation: original Fortran library, or the C++/Kokkos port (in progress)</li>
+<li>type: <strong>MISSING</strong></li>
+<li>valid values: fortran,cxx</li>
+</ul>
+</li>
 <li>cosp::number_of_subcycles:<ul>
 <li>description: how many times to subcycle this atm process</li>
 <li>type: <strong>MISSING</strong></li>
@@ -7231,6 +7324,57 @@
 </ul>
 </li>
 <li>tms::compute_tendencies:<ul>
+<li>description: list of computed fields/groups for which this process will back out tendencies</li>
+<li>type: array(string)</li>
+</ul>
+</li>
+</ul>
+<h2 id="rayleigh_friction">rayleigh_friction</h2>
+<ul>
+<li>rayleigh_friction::rayleigh_friction_vertical_level:<ul>
+<li>description: Vertical level (1-based, 1=model top) at which the Rayleigh friction profile is centered</li>
+<li>type: integer</li>
+</ul>
+</li>
+<li>rayleigh_friction::rayleigh_friction_range:<ul>
+<li>description: Width of the Rayleigh friction profile in levels. If 0, set to (rayleigh_friction_vertical_level-1)/2</li>
+<li>type: real</li>
+</ul>
+</li>
+<li>rayleigh_friction::rayleigh_friction_decay_time:<ul>
+<li>description: Approximate Rayleigh friction decay time at model top [days]. If 0, no Rayleigh friction is applied</li>
+<li>type: real</li>
+</ul>
+</li>
+<li>rayleigh_friction::number_of_subcycles:<ul>
+<li>description: how many times to subcycle this atm process</li>
+<li>type: <strong>MISSING</strong></li>
+<li>constraints: gt 0</li>
+</ul>
+</li>
+<li>rayleigh_friction::enable_precondition_checks:<ul>
+<li>description: <strong>MISSING</strong></li>
+<li>type: logical</li>
+</ul>
+</li>
+<li>rayleigh_friction::enable_postcondition_checks:<ul>
+<li>description: <strong>MISSING</strong></li>
+<li>type: logical</li>
+</ul>
+</li>
+<li>rayleigh_friction::repair_log_level:<ul>
+<li>description: <strong>MISSING</strong></li>
+<li>type: string</li>
+<li>valid values: trace,debug,info,warn</li>
+</ul>
+</li>
+<li>rayleigh_friction::internal_diagnostics_level:<ul>
+<li>description: Whether to print hashes of the atm proc fields: 0=no, 1=yes (lump fields), 2=yes (individual fields)</li>
+<li>type: integer</li>
+<li>valid values: 0,1,2</li>
+</ul>
+</li>
+<li>rayleigh_friction::compute_tendencies:<ul>
 <li>description: list of computed fields/groups for which this process will back out tendencies</li>
 <li>type: array(string)</li>
 </ul>
