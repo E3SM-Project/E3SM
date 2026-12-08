@@ -278,6 +278,10 @@ build_physics_grid (const ci_string& type, const ci_string& rebalance)
     ilev_io_atts["formula_terms"] = "a: hyai b: hybi p0: P0 ps: ps" ;
     lev_io_atts["positive"] = "down";
     ilev_io_atts["positive"] = "down";
+    lev_io_atts["computed_standard_name"] = "air_pressure";
+    ilev_io_atts["computed_standard_name"] = "air_pressure";
+    lev_io_atts["axis"] = "Z";
+    ilev_io_atts["axis"] = "Z";
 
     // Build lev from hyam and hybm
     auto hyam_v = hyam.get_view<const Real*,Host>();
@@ -368,6 +372,10 @@ initialize_vertical_coordinates (const nonconstgrid_ptr_type& dyn_grid) {
   ilev_io_atts["formula_terms"] = "a: hyai b: hybi p0: P0 ps: ps" ;
   lev_io_atts["positive"] = "down";
   ilev_io_atts["positive"] = "down";
+  lev_io_atts["computed_standard_name"] = "air_pressure";
+  ilev_io_atts["computed_standard_name"] = "air_pressure";
+  lev_io_atts["axis"] = "Z";
+  ilev_io_atts["axis"] = "Z";
 
   // Build lev from hyam and hybm
   auto hyam_v = hyam.get_view<const Real*,Host>();
