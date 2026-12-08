@@ -550,6 +550,10 @@ contains
       frazilSalinityTendency = 0.0_RKIND
       frazilLayerThicknessTendency = 0.0_RKIND
 
+      ! no frazil forms in the columns the loop below skips, so their flux is
+      ! zero this step, not the value from the last step that formed frazil
+      frazilIceFreshwaterFlux = 0.0_RKIND
+
       ! initialize frazil salinity conservation field
       lowSalinityFrazilIce = 0.0_RKIND
 
