@@ -1,0 +1,32 @@
+# Layer 1/4 (always applied). Evaluation order inside any layer file:
+#   1) 'set', 2) 'append', 3) each entry of 'when' (in order; set, then append)
+# Layers: universal -> <compiler> -> <machine> -> <machine>_<compiler>
+# Missing layers are skipped. Later layers override/extend earlier ones.
+#
+# Value types: YAML bool -> CMake BOOL, anything else -> STRING.
+# Use {value: ..., type: PATH|FILEPATH|...} to force a type.
+
+set:
+  Kokkos_ENABLE_SERIAL: true
+  Kokkos_ENABLE_OPENMP: false        # turned on below for threaded cases
+  Kokkos_ENABLE_DEPRECATED_CODE_4: false
+  Kokkos_ENABLE_EXPLICIT_INSTANTIATION: false
+  HAS_F2008_CONTIGUOUS: false
+  E3SM_LINK_WITH_FORTRAN: false
+
+  # Do not use any automatic settings for these
+  CMAKE_Fortran_FLAGS: ""
+  CMAKE_Fortran_FLAGS_DEBUG: ""
+  CMAKE_Fortran_FLAGS_RELEASE: ""
+  CMAKE_C_FLAGS: ""
+  CMAKE_C_FLAGS_DEBUG: ""
+  CMAKE_C_FLAGS_RELEASE: ""
+  CMAKE_CXX_FLAGS: ""
+  CMAKE_CXX_FLAGS_DEBUG: ""
+  CMAKE_CXX_FLAGS_RELEASE: ""
+  CMAKE_Fortran_FORMAT_FIXED_FLAG: ""
+  CMAKE_Fortran_FORMAT_FREE_FLAG: ""
+
+when:
+  - if: {threaded: true}
+    set: {Kokkos_ENABLE_OPENMP: true}

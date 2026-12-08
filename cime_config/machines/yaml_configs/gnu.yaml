@@ -1,0 +1,39 @@
+set:
+  MPICC: mpicc
+  MPICXX: mpicxx
+  MPIFC: mpif90
+  SCC: gcc
+  SCXX: g++
+  SFC: gfortran
+
+append:
+  CPPDEFS: -DFORTRANUNDERSCORE -DNO_R16 -DCPRGNU
+  CMAKE_C_FLAGS_DEBUG: -g -Wall -fcheck=bounds -ffpe-trap=invalid,zero,overflow
+  CMAKE_CXX_FLAGS_DEBUG: -g -Wall
+  CMAKE_Fortran_FLAGS_DEBUG: -g -Wall -fbacktrace -fcheck=bounds,pointer -ffpe-trap=invalid,zero,overflow
+  CPPDEFS_DEBUG: -DYAKL_DEBUG
+  CMAKE_C_FLAGS_RELEASE: -O
+  CMAKE_CXX_FLAGS_RELEASE: -O
+  CMAKE_Fortran_FLAGS_RELEASE: -O
+  CMAKE_Fortran_FORMAT_FIXED_FLAG: -ffixed-form
+  CMAKE_Fortran_FORMAT_FREE_FLAG: -ffree-form
+
+when:
+  - if: {arch: aarch64}
+    append: {CMAKE_C_FLAGS: -mcmodel=small, CMAKE_Fortran_FLAGS: -mcmodel=small}
+  - if: {arch: arm64}
+    append: {CMAKE_C_FLAGS: -mcmodel=large, CMAKE_Fortran_FLAGS: -mcmodel=large}
+  - if: {arch: {not: [aarch64, arm64]}}
+    append: {CMAKE_C_FLAGS: -mcmodel=medium, CMAKE_Fortran_FLAGS: -mcmodel=medium}
+  - append: {CMAKE_Fortran_FLAGS: -fconvert=big-endian -ffree-line-length-none -ffixed-line-length-none}
+  - if: {compiler_version: ">=10"}
+    append: {CMAKE_Fortran_FLAGS: -fallow-argument-mismatch}
+  - if: {threaded: true}
+    append:
+      CMAKE_C_FLAGS: -fopenmp
+      CMAKE_CXX_FLAGS: -fopenmp
+      CMAKE_Fortran_FLAGS: -fopenmp
+      CMAKE_EXE_LINKER_FLAGS: -fopenmp
+  # Component-scoped (the shared libs call the resolver with their own name)
+  - if: {component: csm_share}
+    append: {CMAKE_C_FLAGS: -std=c99}

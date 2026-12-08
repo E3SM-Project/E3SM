@@ -1,0 +1,5 @@
+# Kokkos settings for mappy (AMD EPYC, Zen2). Valid for any compiler.
+# These used to come from EKAT's cmake/machine-files/mappy.cmake.
+set:
+  Kokkos_ARCH_ZEN2: true
+  Kokkos_ENABLE_AGGRESSIVE_VECTORIZATION: true
