@@ -15,13 +15,14 @@ calibration are implemented. Offline merge, inclusive timing tables, and Chrome
 Trace Event JSON export are available. Thread registration now records CPU
 placement metadata (checkpoint 5a). Opt-in Linux scheduled CPU-time sampling,
 viewer counters, and a CPU accounting summary are implemented (checkpoint 5b).
-GPU activity backends remain under development.
+An opt-in Intel PTI GPU 0.17.0 adapter and GPU viewer lanes are implemented;
+Intel GPU hardware validation is pending. AMD and NVIDIA adapters remain
+unimplemented.
 
 The initial implementation targets coupled MCT and MOAB runs using
 repository-built GPTL. Standalone tracing and support for unmodified preinstalled
 GPTL are deferred. Component callback spans are the first timing deliverable;
-actual GPU kernel and transfer intervals will be added by the vendor activity
-backends in a later stage. The build facts below describe the current source
+actual GPU kernel and transfer intervals use optional vendor activity backends. The build facts below describe the current source
 tree. A two-rank MOAB F2010-SCREAMv1 case built and ran successfully with Intel
 oneAPI 2025.2. Its initial callback capture contained five coupling steps and
 19 paired spans per rank, with no reported collector loss. The user subsequently
@@ -231,9 +232,162 @@ shared-timing CTest suites. Tests exercise busy and sleeping workers, unregister
 thread discovery, sampler identification, PID-namespace matching, separate
 windows, overflow, disabled/excluded/unavailable collection, and deterministic
 CPU attribution/precision checks. Both driver namelist paths and the C/Fortran
-configuration layout passed their checks. Coupled CPU sampling and real-viewer
-validation, multi-rank CPU configuration distribution, and overhead signoff
+configuration layout passed their checks. A subsequent two-rank coupled CPU
+capture on Dane completed without loss: each rank retained 740 observations,
+and corrected offline analysis recovered atmosphere attribution. Real-viewer
+validation, broader multi-rank configuration distribution, and overhead signoff
 remain pending.
+
+### Intel GPU activity tracing (initial Aurora backend)
+
+Intel PTI GPU 0.17.0 is the initial Intel backend. Aurora's supplied module
+pairs this release with oneAPI 2026.1.0. The adapter targets the experimental
+synchronous GPU-operation callback API in that release. Both headers and the
+runtime library must report exactly 0.17.0. Other releases need an explicit
+compatibility review. AMD support for Tuolumne/Frontier and NVIDIA support for
+Perlmutter follow separately.
+
+GPU profiling defaults to disabled at build time and in the namelist. Loading a
+PTI module alone does not enable profiling. To build the adapter for an existing
+case, load `pti-gpu/0.17.0` in its compiler environment, add this setting to the
+case's `cmake_macros/universal.cmake`, and rebuild with `./case.build`:
+
+```cmake
+set(GPTL_ENABLE_PTI_GPU ON CACHE BOOL "Build Intel GPU trace adapter" FORCE)
+```
+
+The build discovers `pti/pti_callback.h` and `libpti_view` using `PTI_GPU_ROOT`
+and normal CMake search paths. `PTI_GPU_INCLUDE_DIR` and `PTI_GPU_LIBRARY` can
+supply explicit paths. The adapter loads the configured library dynamically
+only when profiling is requested; ordinary runs do not load PTI. The model's
+component-trace link setup supplies the platform's dynamic-loader dependency.
+For a fresh shared-timing build, `E3SM_TRACE_PTI_GPU=ON` can initialize the
+CMake option instead; existing cache values take precedence over that environment
+variable. A missing library, incompatible version, or driver error is reported
+as unavailable/failed GPU collection, with ordinary host spans still collected.
+
+Set these controls in `user_nl_cpl`:
+
+```fortran
+trace_enable = .true.
+trace_gpu_backend = 'pti'
+trace_gpu_buffer_bytes = 67108864
+```
+
+Set `ZE_ENABLE_TRACING_LAYER=1` in the launched process environment for these
+profiling runs, before MPI or SYCL initializes Level Zero. Ensure the PTI module
+and its runtime dependencies remain available in that environment. No new
+machine defaults or SCORPIO changes are introduced. `trace_gpu_backend='none'`
+creates no GPU buffers and makes no PTI calls.
+
+When requested on selected ranks, PTI stays enabled from collector startup
+through shutdown. All GPU launches incur tracing/correlation work, including
+outside capture windows. The adapter retains activity associated with launches
+in the selected initialization, run-step, or finalization windows and component
+filters. Closing a window does not disable PTI or erase pending launch context.
+Asynchronous activity is not clipped to the host callback or capture-window end.
+If launch identity is unavailable, an operation appended in an observed capture
+window can be retained with unknown ownership; the delivery thread never supplies
+component attribution. This also exposes delivery that precedes launch
+notification instead of inventing a context.
+
+Launch snapshots preserve component, instance, communicator, step/model time,
+invocation, flags, and the nearest retained span token. Worker launches inherit
+an unambiguous active callback when no local timer context exists. Multiple
+active callbacks remain unknown/ambiguous. The initial adapter correlates append
+notifications with kernel/memory operation IDs and correlation IDs. Command-list
+replay, mutable lists, and graph behavior need hardware validation; the PTI
+header marks the separate dispatch domain unimplemented. Unmatched operations
+and selected launches still pending at shutdown are reported explicitly.
+
+The adapter records kernel execution, memory copies, memory fills, and peer
+copies. It registers the collector's monotonic timestamp callback with PTI,
+which performs device-to-host timestamp conversion. PTI's device conversion
+uncertainty is not exposed by these headers and is recorded as `null`, never
+zero. Cross-rank calibration is subsequently applied by the offline reader.
+Tiny apparent overlaps/order differences cannot establish execution order when
+device-clock mapping uncertainty is unknown. Missing/invalid execution timestamps
+are errors, not zero-duration fabricated activity.
+
+Each selected rank has a separate 64 MiB normalized activity budget, rounded
+down to whole records. `gpu_event_bytes` reports that allocation. The pending
+launch registry has 65536 slots; its hash table and state are included in
+`gpu_metadata_bytes`. PTI receives at most 128 delivery buffers of 64 KiB each
+(8 MiB), reported separately in `gpu_collection.delivery_buffer_bytes`. A pool
+of 8192 concurrent launch snapshots is allocated only for requested profiling
+and reported in `gpu_collection.launch_snapshot_bytes`; open launch callbacks
+at shutdown are errors. PTI's
+own internal allocations are not measured or bounded by these figures. Because
+PTI has no unregister API for its process-wide clock/buffer callbacks, the
+delivery/snapshot pools and loaded library remain alive until process exit; collector
+references are detached and in-flight callbacks drained before collector memory
+is released. Buffer-request exhaustion is reported and returns an empty buffer
+to PTI; the vendor library's response to that condition still needs hardware
+validation. Activity overflow drops new GPU records without consuming span or
+CPU-sample storage.
+
+`gpu_dropped_records`, `gpu_errors`, `gpu_correlation_errors`, `gpu_pending`, and
+`gpu_buffer_limit_hits` make the capture incomplete. `gpu_records` counts retained
+GPU operations separately from host records. GPU-specific loss does not erase
+otherwise valid CPU component attribution; capture-wide/context loss still does.
+`gpu_collection` also reports loader status, runtime version, and the first/last
+PTI error codes to distinguish version, symbol, and driver failures. Shutdown
+flushes PTI records and disables its views/subscriber. The adapter adds
+no MPI collectives or explicit device synchronization to model execution.
+PTI instrumentation overhead and vendor flushing behavior require measurement.
+
+The normal `trace_export.py` command now emits GPU activity lanes. Devices sharing
+hostname/vendor/PCI address share a viewer process; reported UUIDs are retained
+for distinguishing device views. Without PCI information, the UUID identifies
+a reported device, with physical/tile hierarchy explicitly unavailable. Queue
+handles are process-local, so each track also includes its originating rank
+and identity domain. A missing backend handle falls back to an available SYCL
+queue ID; otherwise the queue is explicitly unknown.
+Overlapping intervals get separate lanes. Peer copies appear once on their
+source-device track, retaining the destination identity to avoid double counting.
+Unsigned 64-bit operation, correlation, queue, and byte fields are decimal
+strings, preserving their identity in JavaScript viewers. Kernel/API display
+names retain at most 255 bytes without cutting UTF-8 sequences;
+`name_truncated=true` identifies shortened labels. Truncated names must not be
+used as unique kernel identities. Component context and operation IDs remain
+separate from these labels.
+
+#### Manual Aurora GPU smoke test
+
+This test requires an allocated Aurora GPU node. It creates two SYCL queues,
+launches work under atmosphere/ocean contexts (including an unregistered worker),
+and verifies kernel/copy results. Its explicit waits are confined to the test.
+It is not run automatically by CTest. From the source root, choose a writable
+build directory outside the source tree and run:
+
+```bash
+module load pti-gpu/0.17.0
+cmake -S share/timing/trace/tests -B /path/to/pti-smoke-build \
+  -DCMAKE_C_COMPILER=icx -DCMAKE_Fortran_COMPILER=ifx \
+  -DCMAKE_CXX_COMPILER=icpx -DGPTL_ENABLE_PTI_GPU=ON \
+  -DGPTL_BUILD_PTI_SMOKE=ON
+cmake --build /path/to/pti-smoke-build -j 8
+ZE_ENABLE_TRACING_LAYER=1 /path/to/pti-smoke-build/trace_pti_sycl_smoke \
+  /path/to/new-smoke-trace
+python3 share/timing/trace/trace_export.py /path/to/new-smoke-trace \
+  -o /path/to/new-smoke-timeline.json
+```
+
+Check `backends.pti="enabled"`, `complete=true`, at least six GPU operations,
+and zero GPU loss/pending counters. Inspect real kernel/transfer intervals,
+atmosphere/ocean attribution, worker inheritance, and separate queue tracks.
+Actual overlap depends on scheduling and must not be assumed. Then validate
+an existing coupled case and compare identical runs with profiling disabled
+and enabled for runtime, memory, output size, and record loss. Multi-rank shared
+devices, transfers, graph/replay behavior, and deliberate overflow remain
+additional hardware validation tasks.
+
+Local checks compile a deterministic provider against the supplied PTI headers
+and exercise delayed delivery, worker inheritance, copy/fill/peer records,
+unknown correlation, disabled/excluded paths, backend failures, and bounded
+storage. `PTI_GPU_TEST_INCLUDE_DIR=/path/to/include` enables this CTest check
+without installing a GPU driver or copying vendor headers into the repository.
+These checks do not establish real GPU timing, driver compatibility, or overhead.
 
 ### Merge, summarize, and visualize a capture
 
@@ -255,7 +409,8 @@ appear as named intervals with their component, phase, invocation, model time,
 and parent span IDs available in event arguments. GPTL detail requires the
 capture's opt-in `trace_detail_limit` setting; export cannot recover unrecorded
 timers. The **Capture quality and clock** track displays calibration and loss
-markers. Actual GPU kernel/transfer intervals require the future GPU backends.
+markers. Actual GPU kernel/transfer intervals require an enabled vendor backend;
+the Intel implementation is described above.
 
 GPTL timers involved in crossing intervals use separate display tracks labeled
 `Host thread N / GPTL TIMER / lane L`. Other timers and driver spans keep their
@@ -673,7 +828,12 @@ shared GPTL using MPI, serial MPI, and OpenMP, including an installed-module
 consumer. The interactive-node startup suite passed all nine tests, including
 two-rank configuration distribution and startup with GPTL summaries disabled.
 The initial MOAB coupled callback capture has also been validated as described
-above. CPU/GPU activity backends remain unvalidated.
+above. Scheduled CPU sampling has been checked with a coupled CPU capture.
+The Intel GPU adapter has passed all 15 standalone suites with GNU, both with
+the adapter disabled and enabled, and all 19 shared-timing suites with Intel
+Classic. Deterministic PTI provider tests use the official 0.17.0 headers;
+actual Intel GPU execution, the SYCL smoke test, coupled GPU capture, and
+profiling overhead still require validation on Aurora.
 
 The component callback wrapper has passed local synthetic tests with MPI,
 serial MPI, and OpenMP. Build probes verify the selected collector's C symbols
@@ -956,6 +1116,8 @@ are implemented checkpoint 4b work.
 | `clock_check_final` | 0; no final clock exchanges |
 | `cpu_sample_ms` | 0; no scheduled-time sampler |
 | `cpu_buffer_bytes` | 8388608; allocated only for requested sampling on selected ranks |
+| `gpu_backend` | 0 (`none`); 1 selects the optional Intel PTI adapter |
+| `gpu_buffer_bytes` | 67108864; separate normalized activity budget for requested GPU profiling |
 | `output_dir` | `timing/trace`; caller can substitute the case timing directory |
 | `components`, `ranks`, `nodes` | `*` |
 
@@ -974,6 +1136,8 @@ trace_detail_limit = 0
 trace_clock_check_final = .false.
 trace_cpu_sample_ms = 0
 trace_cpu_buffer_bytes = 8388608
+trace_gpu_backend = 'none'
+trace_gpu_buffer_bytes = 67108864
 trace_components = '*'
 trace_ranks = '*'
 trace_nodes = '*'
@@ -1349,6 +1513,7 @@ The shard is UTF-8 JSONL with one JSON object per line:
 | `thread` | Collector/OS IDs, registration placement/OpenMP metadata, and available accounting lifetime identity |
 | `cpu_thread` | Sample-thread ID, procfs thread ID/start ticks, optional collector thread, sampler flag, and last-scan observation status |
 | `cpu_sample` | Read bounds, cumulative user/system ticks, last assigned CPU, sampling-window ID, and scan ID |
+| `gpu_activity` | Kernel/copy/fill execution bounds, append time, device/peer identities, queue and operation IDs, byte count, and immutable launch context |
 | `step` | Timestamp, coupling step, model date, and seconds-of-day |
 | `span_begin`, `span_end` | Timestamp, span/parent IDs, thread, region/component IDs, instance, communicator, phase, invocation, step/model time, flags, `region_kind`, and `gptl_thread_id` |
 | `capture_end` | Final timestamp and loss/context counters |

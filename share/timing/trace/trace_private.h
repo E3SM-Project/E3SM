@@ -3,6 +3,7 @@
 
 #include "trace.h"
 #include "trace_cpu.h"
+#include "trace_gpu.h"
 #include <pthread.h>
 #include <stdatomic.h>
 #include <stdio.h>
@@ -160,6 +161,8 @@ typedef struct {
   char manifest_path[TRACE_PATH_LENGTH];
   trace_statistics final_statistics;
   trace_cpu_sampler cpu;
+  trace_gpu_state *gpu;
+  int gpu_init_error;
 } trace_collector;
 
 int trace_writer_open(trace_collector *collector);

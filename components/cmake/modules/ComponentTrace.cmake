@@ -15,7 +15,7 @@ function(e3sm_configure_component_trace target gptl_library)
   include(CheckFortranSourceCompiles)
   cmake_push_check_state(RESET)
   set(CMAKE_REQUIRED_INCLUDES "${trace_include}")
-  set(CMAKE_REQUIRED_LIBRARIES "${gptl_library}" Threads::Threads)
+  set(CMAKE_REQUIRED_LIBRARIES "${gptl_library}" Threads::Threads ${CMAKE_DL_LIBS})
   # Recheck on reconfiguration: an installed library can change at the same path.
   unset(E3SM_COMPONENT_TRACE_LINKS CACHE)
   check_c_source_compiles("#include <trace.h>
@@ -26,6 +26,8 @@ int main(void) {
   trace_config_default(&c);
   c.detail_limit = 0;
   c.clock_check_final = 0;
+  c.gpu_backend = 0;
+  c.gpu_buffer_bytes = 67108864;
   trace_clock_now(&token);
   trace_clock_resolution(&token);
   trace_clock_estimate(0, 0, 0, 0, &sample);
@@ -68,6 +70,8 @@ int main(void) {
   call trace_get_config(config)
   config%detail_limit = 0
   config%clock_check_final = 0
+  config%gpu_backend = 0
+  config%gpu_buffer_bytes = 67108864_c_int64_t
   status = trace_clock_now(token)
   status = trace_clock_resolution(token)
   status = trace_clock_estimate(0_c_int64_t, 0_c_int64_t, 0_c_int64_t, 0_c_int64_t, sample)
@@ -86,7 +90,7 @@ end program" E3SM_COMPONENT_TRACE_FORTRAN_LINKS SRC_EXT F90)
     set_property(TARGET ${target} PROPERTY E3SM_COMPONENT_TRACE_INCLUDE_DIR "${trace_include}")
     target_compile_definitions(${target} INTERFACE E3SM_HAVE_COMPONENT_TRACE)
     target_include_directories(${target} INTERFACE "${trace_include}")
-    target_link_libraries(${target} INTERFACE Threads::Threads)
+    target_link_libraries(${target} INTERFACE Threads::Threads ${CMAKE_DL_LIBS})
     if(PIO_MPI_SERIAL_LIBRARY)
       set_property(TARGET ${target} PROPERTY E3SM_COMPONENT_TRACE_SERIAL_MPI TRUE)
       target_compile_definitions(${target} INTERFACE E3SM_TRACE_SERIAL_MPI)

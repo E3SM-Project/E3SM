@@ -52,10 +52,12 @@ typedef struct {
   int detail_limit; /* 0: driver spans only; -1: all GPTL; positive: nested levels */
   int clock_check_final; /* Optional final clock exchanges; disabled by default. */
   int cpu_sample_ms; /* Zero disables the Linux process-thread sampler. */
+  int gpu_backend; /* 0: none; 1: Intel PTI. Reserved adapters remain unavailable. */
   int64_t step_start;
   int64_t step_count;
   int64_t buffer_bytes;
   int64_t cpu_buffer_bytes; /* Separate sample-record budget; allocated only on request. */
+  int64_t gpu_buffer_bytes; /* Separate normalized GPU activity budget. */
   char output_dir[TRACE_PATH_LENGTH];
   char components[TRACE_FILTER_LENGTH];
   char ranks[TRACE_FILTER_LENGTH];
@@ -99,6 +101,8 @@ typedef struct {
   int64_t cpu_errors;
   int64_t cpu_thread_limit_hits;
   int64_t cpu_event_bytes;
+  int64_t gpu_records, gpu_dropped_records, gpu_errors, gpu_correlation_errors;
+  int64_t gpu_pending, gpu_buffer_limit_hits, gpu_event_bytes, gpu_metadata_bytes;
 } trace_statistics;
 
 void trace_config_default(trace_config *config);

@@ -44,11 +44,12 @@ program config_test
     if (trace_is_enabled() /= 0) stop 3
   enddo
 
-  write(line, '(a,13(i0,a),a)') 'CONFIG|', rank, '|', status, '|', config%enabled, '|', &
+  write(line, '(a,15(i0,a),a)') 'CONFIG|', rank, '|', status, '|', config%enabled, '|', &
        config%max_threads, '|', config%capture_init, '|', config%capture_final, '|', &
        config%step_start, '|', config%step_count, '|', config%buffer_bytes, '|', &
        config%detail_limit, '|', config%clock_check_final, '|', &
        config%cpu_sample_ms, '|', config%cpu_buffer_bytes, '|', &
+       config%gpu_backend, '|', config%gpu_buffer_bytes, '|', &
        from_c(config%output_dir)//'|'//from_c(config%components)//'|'// &
        from_c(config%ranks)//'|'//from_c(config%nodes)//'|'//trim(message)
   write(*, '(a)') trim(line)

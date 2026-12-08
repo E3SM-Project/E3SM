@@ -124,6 +124,13 @@ class CPUAnalysisTests(unittest.TestCase):
         with self.assertRaisesRegex(TraceError, "decreased"):
             self.summary()
 
+    def test_gpu_loss_does_not_erase_cpu_component_context(self):
+        self.m["statistics"]["gpu_errors"] = 1
+        self.m["complete"] = False
+        metric = self.summary()["ranks"][0]["component_totals"][0]
+        self.assertEqual(metric["component"], "atm")
+        self.assertEqual(metric["scheduled_cpu_ticks"], 10)
+
     def test_enclosing_driver_and_nested_coupler_contexts(self):
         for kind, time in (("span_begin", 0), ("span_end", 1100000000)):
             r = record(kind, time, span=2)

@@ -108,7 +108,9 @@ int trace_writer_manifest(trace_collector *collector, int finished)
   int complete = finished && !statistics->dropped_records && !statistics->context_errors &&
     !statistics->incomplete_spans && !statistics->thread_limit_hits &&
     !statistics->name_limit_hits && !statistics->metadata_limit_hits && !statistics->clock_errors &&
-    !statistics->cpu_dropped_records && !statistics->cpu_errors && !statistics->cpu_thread_limit_hits;
+    !statistics->cpu_dropped_records && !statistics->cpu_errors && !statistics->cpu_thread_limit_hits &&
+    !statistics->gpu_dropped_records && !statistics->gpu_errors && !statistics->gpu_correlation_errors &&
+    !statistics->gpu_pending && !statistics->gpu_buffer_limit_hits;
   int length = snprintf(temporary, sizeof(temporary), "%s.tmp", collector->manifest_path);
   if (length < 0 || (size_t)length >= sizeof(temporary))
     return TRACE_IO;
@@ -150,6 +152,7 @@ int trace_writer_manifest(trace_collector *collector, int finished)
   }
   fputc(']', output);
   write_clock(output, collector);
+  trace_gpu_manifest(collector, output);
   fputs(",\"cpu_metadata\":{\"platform_support\":", output);
   write_string(output, trace_cpu_platform());
   fprintf(output, ",\"collection\":\"thread-registration\",\"thread_coverage\":\"trace-registered threads\","
@@ -172,18 +175,23 @@ int trace_writer_manifest(trace_collector *collector, int finished)
   write_string(output, collector->config.ranks);
   fputs(",\"nodes\":", output);
   write_string(output, collector->config.nodes);
+  fprintf(output, ",\"gpu_backend\":\"%s\",\"gpu_buffer_bytes\":%" PRId64,
+          collector->config.gpu_backend ? "pti" : "none", collector->config.gpu_buffer_bytes);
   fprintf(output, ",\"cpu_sample_ms\":%d,\"cpu_buffer_bytes\":%" PRId64 ",\"output_dir\":",
           collector->config.cpu_sample_ms, collector->config.cpu_buffer_bytes);
   write_string(output, collector->config.output_dir);
   fprintf(output, "},\"backends\":{\"gptl_observer\":\"%s\",\"cpu_sampler\":\"%s\","
-          "\"cupti\":\"unavailable\",\"rocprofiler\":\"unavailable\"},\"statistics\":{"
+          "\"pti\":\"%s\",\"cupti\":\"unavailable\",\"rocprofiler\":\"unavailable\"},\"statistics\":{"
           "\"records\":%" PRId64 ",\"dropped_records\":%" PRId64 ",\"context_errors\":%" PRId64 ","
           "\"incomplete_spans\":%" PRId64 ",\"thread_limit_hits\":%" PRId64 ","
           "\"name_limit_hits\":%" PRId64 ",\"clock_errors\":%" PRId64 ","
           "\"event_bytes\":%" PRId64 ",\"metadata_bytes\":%" PRId64 ","
           "\"metadata_limit_hits\":%" PRId64 ",\"aggregate_timers\":%" PRId64 ","
           "\"cpu_dropped_records\":%" PRId64 ",\"cpu_errors\":%" PRId64 ","
-          "\"cpu_thread_limit_hits\":%" PRId64 ",\"cpu_event_bytes\":%" PRId64 "}}\n",
+          "\"cpu_thread_limit_hits\":%" PRId64 ",\"cpu_event_bytes\":%" PRId64 ","
+          "\"gpu_records\":%" PRId64 ",\"gpu_dropped_records\":%" PRId64 ",\"gpu_errors\":%" PRId64 ","
+          "\"gpu_correlation_errors\":%" PRId64 ",\"gpu_pending\":%" PRId64 ",\"gpu_buffer_limit_hits\":%" PRId64 ","
+          "\"gpu_event_bytes\":%" PRId64 ",\"gpu_metadata_bytes\":%" PRId64 "}}\n",
 #ifdef E3SM_TRACE_GPTL
           collector->gptl_observer_attached ? "enabled" : "disabled",
 #else
@@ -191,12 +199,16 @@ int trace_writer_manifest(trace_collector *collector, int finished)
 #endif
           collector->cpu.status ? collector->cpu.status :
           (collector->config.cpu_sample_ms ? "starting" : "disabled"),
+          trace_gpu_status(collector),
           statistics->records, statistics->dropped_records, statistics->context_errors,
           statistics->incomplete_spans, statistics->thread_limit_hits, statistics->name_limit_hits,
           statistics->clock_errors, statistics->event_bytes, statistics->metadata_bytes,
           statistics->metadata_limit_hits, statistics->aggregate_timers,
           statistics->cpu_dropped_records, statistics->cpu_errors,
-          statistics->cpu_thread_limit_hits, statistics->cpu_event_bytes);
+          statistics->cpu_thread_limit_hits, statistics->cpu_event_bytes,
+          statistics->gpu_records, statistics->gpu_dropped_records, statistics->gpu_errors,
+          statistics->gpu_correlation_errors, statistics->gpu_pending, statistics->gpu_buffer_limit_hits,
+          statistics->gpu_event_bytes, statistics->gpu_metadata_bytes);
   if (output_close(output) != TRACE_SUCCESS)
     return TRACE_IO;
   if (finished && rename(temporary, collector->manifest_path) != 0)
@@ -358,6 +370,7 @@ int trace_writer_finish(trace_collector *collector)
         write_record(output, &thread->records[record_index], thread->id);
     }
     write_cpu(output, collector);
+    trace_gpu_write(collector, output);
     fprintf(output, "{\"kind\":\"capture_end\",\"timestamp_ns\":%" PRId64 ","
             "\"dropped_records\":%" PRId64 ",\"incomplete_spans\":%" PRId64 ","
             "\"context_errors\":%" PRId64 "}\n", collector->finish - collector->origin,

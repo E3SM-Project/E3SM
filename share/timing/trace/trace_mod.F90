@@ -11,7 +11,8 @@ module trace_mod
 
   type, bind(C), public :: trace_config
     integer(c_int) :: enabled, capture_init, capture_final, max_threads, detail_limit, clock_check_final, cpu_sample_ms
-    integer(c_int64_t) :: step_start, step_count, buffer_bytes, cpu_buffer_bytes
+    integer(c_int) :: gpu_backend
+    integer(c_int64_t) :: step_start, step_count, buffer_bytes, cpu_buffer_bytes, gpu_buffer_bytes
     character(kind=c_char) :: output_dir(trace_path_length)
     character(kind=c_char) :: components(trace_filter_length), ranks(trace_filter_length), nodes(trace_filter_length)
   end type
@@ -32,6 +33,8 @@ module trace_mod
     integer(c_int64_t) :: thread_limit_hits, name_limit_hits, clock_errors, event_bytes, metadata_bytes
     integer(c_int64_t) :: metadata_limit_hits, aggregate_timers
     integer(c_int64_t) :: cpu_dropped_records, cpu_errors, cpu_thread_limit_hits, cpu_event_bytes
+    integer(c_int64_t) :: gpu_records, gpu_dropped_records, gpu_errors, gpu_correlation_errors
+    integer(c_int64_t) :: gpu_pending, gpu_buffer_limit_hits, gpu_event_bytes, gpu_metadata_bytes
   end type
 
   type, bind(C), public :: trace_context
