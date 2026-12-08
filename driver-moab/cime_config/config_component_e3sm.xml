@@ -2,6 +2,20 @@
 
 <entry_id version="2.0">
 
+  <entry id="E3SM_TRACE_PTI_GPU">
+    <type>logical</type>
+    <valid_values>TRUE,FALSE</valid_values>
+    <default_value>FALSE</default_value>
+    <group>build_def</group>
+    <file>env_build.xml</file>
+    <desc>Opt in to the Aurora intelgpu PTI GPU 0.17.0 build and runtime environment.
+      Select oneAPI 2026.1.0 and the matching MPI module, build the PTI adapter,
+      and enable the Level Zero tracing layer. GPU collection still requires
+      trace_enable and trace_gpu_backend='pti' in user_nl_cpl.
+      Set before case.setup and the first build; changing this compiler/MPI
+      environment requires rebuilding all libraries and the model.</desc>
+  </entry>
+
   <entry id="MODEL_DOI_URL">
     <type>char</type>
     <default_value>https://doi.org/10.11578/E3SM/dc.20180418.36</default_value>

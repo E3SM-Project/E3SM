@@ -248,9 +248,40 @@ compatibility review. AMD support for Tuolumne/Frontier and NVIDIA support for
 Perlmutter follow separately.
 
 GPU profiling defaults to disabled at build time and in the namelist. Loading a
-PTI module alone does not enable profiling. To build the adapter for an existing
-case, load `pti-gpu/0.17.0` in its compiler environment, add this setting to the
-case's `cmake_macros/universal.cmake`, and rebuild with `./case.build`:
+PTI module alone does not enable profiling. New Aurora `intelgpu`/`mpich` cases
+have an opt-in `E3SM_TRACE_PTI_GPU` setting, defaulting to `FALSE`. In the case
+directory, set it before `case.setup` and the first build:
+
+```bash
+./xmlchange E3SM_TRACE_PTI_GPU=TRUE
+./case.setup
+./case.build
+```
+
+Aurora's machine configuration then selects `oneapi/release/2026.1.0`,
+`mpich/prd/5.0.0.aurora_test.87e2045`, and `pti-gpu/0.17.0` for builds and runs.
+It supplies `E3SM_TRACE_PTI_GPU=ON` to enable the adapter and sets
+`ZE_ENABLE_TRACING_LAYER=1` in CIME's launched environment. No manual module
+load, CMake edit, or exported tracing variable is needed for these cases.
+Ordinary cases retain oneAPI 2025.3.1 and MPI `.51a9474`, build with the adapter
+disabled, and unset the Level Zero tracing variable.
+
+The case setting prepares the build/run environment; the namelist settings below
+still activate collection and choose capture windows. The tracing layer remains
+enabled for this profiling case even if collection is disabled in the namelist.
+For an ordinary run without that layer, use a case with the case setting `FALSE`.
+
+This setting changes the compiler/MPI stack, so use independent executable and
+shared-library build directories for profiling cases. Changing an already-built
+case requires rebuilding all shared libraries and the model, rather than only
+rebuilding GPTL or a component. CIME detects changes to the locked `env_build.xml`;
+the GPTL build also rejects a shared cache built with the opposite PTI setting.
+Machine settings and macros are copied into cases: existing cases do not acquire
+new source configuration automatically.
+
+For unmanaged builds on other Intel systems, load `pti-gpu/0.17.0` in a matching
+compiler environment and enable the adapter explicitly in the case's
+`cmake_macros/universal.cmake`:
 
 ```cmake
 set(GPTL_ENABLE_PTI_GPU ON CACHE BOOL "Build Intel GPU trace adapter" FORCE)
@@ -274,8 +305,8 @@ trace_gpu_backend = 'pti'
 trace_gpu_buffer_bytes = 67108864
 ```
 
-Set `ZE_ENABLE_TRACING_LAYER=1` in the launched process environment for these
-profiling runs, before MPI or SYCL initializes Level Zero. Ensure the PTI module
+For unmanaged builds, set `ZE_ENABLE_TRACING_LAYER=1` in the launched process
+environment before MPI or SYCL initializes Level Zero. Ensure the PTI module
 and its runtime dependencies remain available in that environment. No new
 machine defaults or SCORPIO changes are introduced. `trace_gpu_backend='none'`
 creates no GPU buffers and makes no PTI calls.
