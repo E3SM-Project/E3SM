@@ -12,7 +12,7 @@ from CIME.build import get_standard_makefile_args
 from CIME.case import Case
 
 sys.path.append(os.path.dirname(__file__))
-from buildlib_util import extract_from_macros, config_if_not_configured
+from buildlib_util import get_machine_config, config_if_not_configured
 
 logger = logging.getLogger(__name__)
 
@@ -177,22 +177,18 @@ def buildlib(bldroot, installpath, case):
 
     # Scorpio cmake system is not 100% compatible with the e3sm macros, so we have
     # to pull out the items we need from the macros
-    sfc, scc, scxx, mfc, mcc, mcxx, fflags, cflags, cxxflags, cppdefs, ldflags, spio_cmake_opts, pio_hints = \
-        extract_from_macros(case, "spio", extra_vars=("SPIO_CMAKE_OPTS", "PIO_FILESYSTEM_HINTS"))
+    cfg = get_machine_config(case, "spio")
+    fflags, cflags, cxxflags = cfg["CMAKE_Fortran_FLAGS"], cfg["CMAKE_C_FLAGS"], cfg["CMAKE_CXX_FLAGS"]
+    ldflags = cfg["CMAKE_EXE_LINKER_FLAGS"]
+    spio_cmake_opts, pio_hints = cfg["SPIO_CMAKE_OPTS"], cfg["PIO_FILESYSTEM_HINTS"]
 
-    cppdefs += " -DTIMING"
+    cppdefs = cfg["CPPDEFS"] + " -DTIMING"
 
     # Setting GPTL_PATH is currently insufficient scorpio to find gptl headers?
     incl_flag = f" -I{installpath}/include"
 
-    if mpilib == "mpi-serial":
-        fc  = sfc
-        cc  = scc
-        cxx = scxx
-    else:
-        fc  = mfc
-        cc  = mcc
-        cxx = mcxx
+    # The compilers are the MPI ones, or the serial ones with mpi-serial
+    fc, cc, cxx = cfg["CMAKE_Fortran_COMPILER"], cfg["CMAKE_C_COMPILER"], cfg["CMAKE_CXX_COMPILER"]
 
     cmake_opts += f"-DCMAKE_Fortran_FLAGS:STRING='{fflags} {incl_flag} {cppdefs}' "
     cmake_opts += f"-DCMAKE_C_FLAGS:STRING='{cflags} {incl_flag} {cppdefs}' "

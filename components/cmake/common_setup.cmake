@@ -51,7 +51,13 @@ endif()
 #===============================================================================
 # set CPP options (must use this before any flags or cflags settings)
 #===============================================================================
-include(${CASEROOT}/Macros.cmake)
+# Machines migrated to the py configs get everything through the cmake cache (-C)
+if (NOT E3SM_MACHINE_CONFIG)
+  include(${CASEROOT}/Macros.cmake)
+endif()
+
+# Per-component additions from the machine config (a no-op without it)
+include(${SRCROOT}/components/cmake/component_flags.cmake)
 
 set(CPPDEFS "${CPPDEFS} ${USER_CPPDEFS} -D${OS}")
 
