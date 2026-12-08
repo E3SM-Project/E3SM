@@ -104,13 +104,15 @@ def prepare_cpu(capture):
                 labels = set()
                 containing = set()
                 cover_start, cover_end = None, None
+                trusted_start, trusted_end = None, None
                 coupler = False
                 uncertain = False
                 for name, number, flags, start, stop in db.execute("""
                         SELECT component,instance,flags,begin_key,end_key FROM cpu_contexts
                         WHERE rank=? AND thread=? AND begin_key<? AND end_key>?""",
                         (rank, host, time_key(end), time_key(begin))):
-                    uncertain |= bool(flags & (8 | 16 | 32))
+                    if name != "unknown":
+                        uncertain |= bool(flags & (8 | 16 | 32))
                     if name == "cpl":
                         coupler |= start <= time_key(begin) and stop >= time_key(end)
                         continue
@@ -121,6 +123,21 @@ def prepare_cpu(capture):
                         containing.add((name, number))
                         cover_start = start if cover_start is None else max(cover_start, start)
                         cover_end = stop if cover_end is None else min(cover_end, stop)
+                        if not flags & (8 | 16 | 32):
+                            trusted_start = start if trusted_start is None else min(trusted_start, start)
+                            trusted_end = stop if trusted_end is None else max(trusted_end, stop)
+                # Unknown GPTL ancestors do not override a known component
+                # scope. Require them to enclose the outermost trustworthy
+                # containing scopes: a nested unknown scope must not be
+                # dismissed merely because it encloses a child timer.
+                for flags, start, stop in db.execute("""
+                        SELECT flags,begin_key,end_key FROM cpu_contexts
+                        WHERE rank=? AND thread=? AND component='unknown'
+                        AND begin_key<? AND end_key>?""",
+                        (rank, host, time_key(end), time_key(begin))):
+                    if flags & (8 | 16 | 32) and (trusted_start is None or
+                            start > trusted_start or stop < trusted_end):
+                        uncertain = True
                 if len(labels) > 1:
                     attribution, reason = "mixed", "multiple component contexts"
                 elif len(containing) == 1 and not uncertain:

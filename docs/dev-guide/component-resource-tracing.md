@@ -189,6 +189,10 @@ clip CPU accounting at a window boundary. Component attribution requires a
 registered thread and a component context containing the entire read guard.
 Overlapping different component contexts produce `mixed`; unregistered threads,
 missing contexts, filtered component coverage, or capture loss produce `unknown`.
+An unknown-context GPTL ancestor does not override a trustworthy component
+scope it fully encloses. Uncertain scopes nested inside or partially overlapping
+that component scope still prevent attribution, even when they enclose a
+known child timer.
 Explicit driver scopes can contribute `cpl` accounting. Component attribution
 is an estimate limited by accounting quantization and read uncertainty.
 

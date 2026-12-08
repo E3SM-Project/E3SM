@@ -136,6 +136,47 @@ class CPUAnalysisTests(unittest.TestCase):
             self.rows.insert(-1, r)
         self.assertEqual(self.summary()["ranks"][0]["component_totals"][0]["attribution"], "mixed")
 
+    def test_unknown_gptl_ancestor_preserves_explicit_component(self):
+        for kind, time in (("span_begin", 0), ("span_end", 1100000000)):
+            r = record(kind, time, span=2, name=3, flags=24)
+            r.update(component_id=0, component_instance=0)
+            self.rows.insert(-1, r)
+        for r in self.rows:
+            if r.get("span_id") == 1:
+                r["parent_id"] = 2
+        metric = self.summary()["ranks"][0]["component_totals"][0]
+        self.assertEqual(metric["component"], "atm")
+        self.assertEqual(metric["scheduled_cpu_ticks"], 10)
+        with self.capture() as capture:
+            output = io.StringIO()
+            export(capture, output)
+            interval = next(r["args"] for r in json.loads(output.getvalue())["traceEvents"]
+                            if r["name"] == "CPU accounting interval")
+            self.assertEqual(interval["component"], "atm")
+
+    def test_uncertain_nested_and_overlapping_contexts_remain_unknown(self):
+        original = copy.deepcopy(self.rows)
+        for flags in (8, 16, 24, 32):
+            for start, stop in ((250000000, 350000000), (0, 350000000), (250000000, 1100000000)):
+                with self.subTest(flags=flags, start=start, stop=stop):
+                    self.rows = copy.deepcopy(original)
+                    for kind, time in (("span_begin", start), ("span_end", stop)):
+                        r = record(kind, time, span=2, name=3, flags=flags)
+                        r.update(component_id=0, component_instance=0)
+                        self.rows.insert(-1, r)
+                    metric = self.summary()["ranks"][0]["component_totals"][0]
+                    self.assertEqual(metric["attribution"], "unknown")
+                    self.assertEqual(metric["scheduled_cpu_ticks"], 10)
+
+    def test_unknown_scope_inside_component_cannot_hide_behind_child_timer(self):
+        for span, component, flags, start, stop in ((2, 0, 24, 100000000, 500000000),
+                                                   (3, 1, 0, 150000000, 450000000)):
+            for kind, time in (("span_begin", start), ("span_end", stop)):
+                r = record(kind, time, span=span, name=3, flags=flags, parent=span - 1)
+                r.update(component_id=component, component_instance=1 if component else 0)
+                self.rows.insert(-1, r)
+        self.assertEqual(self.summary()["ranks"][0]["component_totals"][0]["attribution"], "unknown")
+
 
 if __name__ == "__main__":
     unittest.main()
