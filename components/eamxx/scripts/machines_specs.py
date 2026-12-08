@@ -377,7 +377,9 @@ class GHCIHip(Machine):
     concrete = True
     @classmethod
     def setup(cls):
-        super().setup_base(name="ghci-hip")
+        # The runner sees all the cpus of the node (256), but building with -j256 (hipcc spawns
+        # several processes per compile) exhausts host-wide resources ("too many open files").
+        super().setup_base(name="ghci-hip", num_bld_res=64)
         cls.baselines_dir = "/projects/e3sm/data/baselines/scream/ghci-hip"
         cls.gpu_arch = "hip"
         # The MPI wrappers must use hipcc as backend compiler (Kokkos HIP needs a HIP compiler as CXX)
