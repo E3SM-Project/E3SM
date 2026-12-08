@@ -162,6 +162,10 @@ add_geo_data (const nonconstgrid_ptr_type& grid) const
     ilev_io_atts["formula_terms"] = "a: hyai b: hybi p0: P0 ps: ps" ;
     lev_io_atts["positive"] = "down";
     ilev_io_atts["positive"] = "down";
+    lev_io_atts["computed_standard_name"] = "air_pressure";
+    ilev_io_atts["computed_standard_name"] = "air_pressure";
+    lev_io_atts["axis"] = "Z";
+    ilev_io_atts["axis"] = "Z";
 
     const auto invalid = ekat::invalid<Real>();
     lat.deep_copy(invalid);;
@@ -245,6 +249,10 @@ load_vertical_coordinates (const nonconstgrid_ptr_type& grid, const std::string&
   ilev_io_atts["formula_terms"] = "a: hyai b: hybi p0: P0 ps: ps" ;
   lev_io_atts["positive"] = "down";
   ilev_io_atts["positive"] = "down";
+  lev_io_atts["computed_standard_name"] = "air_pressure";
+  ilev_io_atts["computed_standard_name"] = "air_pressure";
+  lev_io_atts["axis"] = "Z";
+  ilev_io_atts["axis"] = "Z";
 
   // Build lev and ilev from hyam and hybm, and ilev from hyai and hybi
   using PC       = scream::physics::Constants<Real>;

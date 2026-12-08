@@ -1,11 +1,11 @@
 variable,standard_name,long_name
 lev,atmosphere_hybrid_sigma_pressure_coordinate,hybrid level at midpoints (1000*(A+B))
 ilev,atmosphere_hybrid_sigma_pressure_coordinate,hybrid level at interfaces (1000*(A+B))
-P0,,reference pressure
-hyai,,hybrid A coefficient at layer interfaces
-hybi,,hybrid B coefficient at layer interfaces
-hyam,,hybrid A coefficient at layer midpoints
-hybm,,hybrid B coefficient at layer midpoints
+P0,reference_air_pressure_for_atmosphere_vertical_coordinate,reference pressure
+hyai,,Atmospheric hybrid sigma-pressure coordinate coefficient A for layer interfaces
+hybi,,Atmospheric hybrid sigma-pressure coordinate coefficient B for layer interfaces
+hyam,,Atmospheric hybrid sigma-pressure coordinate coefficient A for layer midpoints
+hybm,,Atmospheric hybrid sigma-pressure coordinate coefficient B for layer midpoints
 p_mid,air_pressure,midpoint air pressure
 p_mid_at_cldtop,air_pressure_at_cloud_top,midpoint air pressure at the cloud top
 T_2m,air_temperature,2 meter air temperature
