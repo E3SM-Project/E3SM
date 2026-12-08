@@ -85,10 +85,10 @@ template <typename ScalarT, typename DeviceT> struct Functions {
     bool extra_diags;
     bool do_3d_turb;
     bool ri_damping = false;
-    bool ri_damping_sfc_flux_constraint = false;
+    bool ri_damping_sfc_flux_constraint = true;
     Scalar ri_damping_crit = 0.25;
     Scalar ri_damping_exponent = 1.0;
-    Scalar ri_damping_pblh_max = 100000.0;
+    bool ri_damping_pbl_restrict = true;
   };
 
   // This struct stores input views for shoc_main.
@@ -747,7 +747,7 @@ template <typename ScalarT, typename DeviceT> struct Functions {
       const bool &do_3d_turb, const bool &extra_diags, const bool &ri_damping,
       const bool &ri_damping_sfc_flux_constraint,
       const Scalar &ri_damping_crit, const Scalar &ri_damping_exponent,
-      const Scalar &ri_damping_pblh_max,
+      const bool &ri_damping_pbl_restrict,
       // Input Variables
       const Scalar &host_dx, const Scalar &host_dy, const uview_1d<const Pack> &zt_grid,
       const uview_1d<const Pack> &zi_grid, const uview_1d<const Pack> &pres,
@@ -797,7 +797,7 @@ template <typename ScalarT, typename DeviceT> struct Functions {
       const bool &do_3d_turb, const bool &extra_diags,
       const bool &ri_damping, const bool &ri_damping_sfc_flux_constraint,
       const Scalar &ri_damping_crit, const Scalar &ri_damping_exponent,
-      const Scalar &ri_damping_pblh_max,
+      const bool &ri_damping_pbl_restrict,
       // Input Variables
       const view_1d<const Scalar> &host_dx, const view_1d<const Scalar> &host_dy,
       const view_2d<const Pack> &zt_grid, const view_2d<const Pack> &zi_grid,
@@ -923,7 +923,7 @@ template <typename ScalarT, typename DeviceT> struct Functions {
   static void
   eddy_diffusivities(const MemberType &team, const Int &nlev,
                      const Scalar &Ckh, const Scalar &Ckm, const Scalar &Ck_sh,
-                     const bool &do_3d_turb, const bool &apply_ri_damping,
+                     const bool &do_3d_turb, const bool &apply_ri_damping, const bool &ri_damping_pbl_restrict,
                      const Scalar &ri_damping_crit, const Scalar &ri_damping_exponent,
                      const Scalar &pblh,
                      const uview_1d<const Pack> &zt_grid, const uview_1d<const Pack> &tabs,
@@ -944,7 +944,7 @@ template <typename ScalarT, typename DeviceT> struct Functions {
                        const Scalar &dtime, const Scalar &lambda_low, const Scalar &lambda_high,
                        const Scalar &lambda_slope, const Scalar &lambda_thresh, const Scalar &Ckh,
                        const Scalar &Ckm, const Scalar &Ck_sh, const bool &shoc_1p5tke, const bool &do_3d_turb,
-                       const bool &apply_ri_damping, const Scalar &ri_damping_crit,
+                       const bool &apply_ri_damping, const bool &ri_damping_pbl_restrict, const Scalar &ri_damping_crit,
                        const Scalar &ri_damping_exponent,
                        const uview_1d<const Pack> &wthv_sec,
                        const uview_2d<const Pack> &shear_strain3d_components,
@@ -969,7 +969,7 @@ template <typename ScalarT, typename DeviceT> struct Functions {
                             const bool &ri_damping_sfc_flux_constraint,
                             const Scalar &ri_damping_crit,
                             const Scalar &ri_damping_exponent,
-                            const Scalar &ri_damping_pblh_max,
+                            const bool &ri_damping_pbl_restrict,
                             const view_2d<const Pack> &wthv_sec,
                             const view_3d<const Pack> &shear_strain3d_components,
                             const view_2d<Pack> &shear_strain3d,

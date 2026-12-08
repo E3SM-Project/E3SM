@@ -292,10 +292,10 @@ void SHOCMacrophysics::initialize_impl (const RunType run_type)
   runtime_options.do_3d_turb    = m_params.get<bool>("do_3d_turbulence_shoc", false);
   runtime_options.ri_damping    = m_params.get<bool>("ri_damping", false);
   runtime_options.ri_damping_sfc_flux_constraint =
-    m_params.get<bool>("ri_damping_sfc_flux_constraint", false);
+    m_params.get<bool>("ri_damping_sfc_flux_constraint", true);
   runtime_options.ri_damping_crit = m_params.get<double>("ri_damping_crit", 0.25);
   runtime_options.ri_damping_exponent = m_params.get<double>("ri_damping_exponent", 1.0);
-  runtime_options.ri_damping_pblh_max = m_params.get<double>("ri_damping_pblh_max", 100000.0);
+  runtime_options.ri_damping_pbl_restrict = m_params.get<bool>("ri_damping_pbl_restrict", true);
   runtime_options.extra_diags   = m_params.get<bool>("extra_shoc_diags");
   // Initialize all of the structures that are passed to shoc_main in run_impl.
   // Note: Some variables in the structures are not stored in the field manager.  For these

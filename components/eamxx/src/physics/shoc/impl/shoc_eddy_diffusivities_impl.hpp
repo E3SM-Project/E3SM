@@ -23,6 +23,7 @@ void Functions<S,D>::eddy_diffusivities(
   const Scalar&                 Ck_sh,
   const bool&                  do_3d_turb,
   const bool&                  apply_ri_damping,
+  const bool&                  ri_damping_pbl_restrict,
   const Scalar&                ri_damping_crit,
   const Scalar&                ri_damping_exponent,
   const Scalar&                pblh,
@@ -64,7 +65,8 @@ void Functions<S,D>::eddy_diffusivities(
 
     const Pack shear2 = do_3d_turb ? shear_strain3d(k) : sterm_zt(k) / Ck_sh_safe;
     const Pack ri = ekat::max(Pack(0), brunt(k)) / ekat::max(shear2, Pack(min_shear2));
-    const Mask ri_damping_mask = (zt_grid(k) < pblh) && apply_ri_damping;
+    const Mask ri_damping_mask =
+      (ri_damping_pbl_restrict ? zt_grid(k) < pblh : Mask(true)) && apply_ri_damping;
     Pack ri_factor(1);
     ri_factor.set(ri_damping_mask,
                   Pack(1) / (Pack(1) + ekat::pow(ri / ri_crit, ri_damping_exponent)));

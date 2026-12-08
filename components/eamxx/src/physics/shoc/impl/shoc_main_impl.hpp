@@ -96,7 +96,7 @@ void Functions<S,D>::shoc_main_internal(
   const bool&                  ri_damping_sfc_flux_constraint,
   const Scalar&                ri_damping_crit,
   const Scalar&                ri_damping_exponent,
-  const Scalar&                ri_damping_pblh_max,
+  const bool&                  ri_damping_pbl_restrict,
   // Input Variables
   const Scalar&                dx,
   const Scalar&                dy,
@@ -239,9 +239,8 @@ void Functions<S,D>::shoc_main_internal(
 	     lambda_thresh,Ckh,Ckm,Ck_sh,shoc_1p5tke,   // Runtime options
              do_3d_turb,                          // Runtime options
              ri_damping &&
-             (!ri_damping_sfc_flux_constraint || kbfs < 0) &&
-             pblh < ri_damping_pblh_max,
-             ri_damping_crit,ri_damping_exponent,
+             (!ri_damping_sfc_flux_constraint || kbfs < 0),
+             ri_damping_pbl_restrict,ri_damping_crit,ri_damping_exponent,
 	     wthv_sec,shear_strain3d_components,  // Input
              shear_strain3d,                      // Input/Output
              shoc_mix,dz_zi,dz_zt,pres,shoc_tabs, // Input
@@ -378,7 +377,7 @@ void Functions<S,D>::shoc_main_internal(
   const bool&                  ri_damping_sfc_flux_constraint,
   const Scalar&                ri_damping_crit,
   const Scalar&                ri_damping_exponent,
-  const Scalar&                ri_damping_pblh_max,
+  const bool&                  ri_damping_pbl_restrict,
   // Input Variables
   const view_1d<const Scalar>& dx,
   const view_1d<const Scalar>& dy,
@@ -525,7 +524,7 @@ void Functions<S,D>::shoc_main_internal(
 		  lambda_thresh,Ckh,Ckm,Ck_sh,shoc_1p5tke,    // Runtime options
                   do_3d_turb, ri_damping,                // Runtime options
                   ri_damping_sfc_flux_constraint,
-                  ri_damping_crit, ri_damping_exponent, ri_damping_pblh_max,
+                  ri_damping_crit, ri_damping_exponent, ri_damping_pbl_restrict,
                   wthv_sec,shear_strain3d_components,   // Input
                   shear_strain3d,                       // Input/Output
                   shoc_mix,dz_zi,dz_zt,pres,shoc_tabs,  // Input
@@ -670,7 +669,7 @@ Int Functions<S,D>::shoc_main(
     shoc_runtime.ri_damping_sfc_flux_constraint;
   const Scalar ri_damping_crit = shoc_runtime.ri_damping_crit;
   const Scalar ri_damping_exponent = shoc_runtime.ri_damping_exponent;
-  const Scalar ri_damping_pblh_max = shoc_runtime.ri_damping_pblh_max;
+  const bool   ri_damping_pbl_restrict = shoc_runtime.ri_damping_pbl_restrict;
 
 #ifndef SCREAM_SHOC_SMALL_KERNELS
   using ExeSpace = typename KT::ExeSpace;
@@ -751,7 +750,7 @@ Int Functions<S,D>::shoc_main(
                        c_diag_3rd_mom, Ckh, Ckm, Ck_sh, shoc_1p5tke,          // Runtime options
                        do_3d_turb, extra_diags, ri_damping,                   // Runtime options
                        ri_damping_sfc_flux_constraint,
-                       ri_damping_crit, ri_damping_exponent, ri_damping_pblh_max,
+                       ri_damping_crit, ri_damping_exponent, ri_damping_pbl_restrict,
                        dx_s, dy_s, zt_grid_s, zi_grid_s,                      // Input
                        pres_s, presi_s, pdel_s, thv_s, w_field_s,             // Input
                        wthl_sfc_s, wqw_sfc_s, uw_sfc_s, vw_sfc_s,             // Input
@@ -782,7 +781,7 @@ Int Functions<S,D>::shoc_main(
     thl2tune, qw2tune, qwthl2tune, w2tune, length_fac,     // Runtime options
     c_diag_3rd_mom, Ckh, Ckm, Ck_sh, shoc_1p5tke, do_3d_turb, extra_diags, // Runtime options
     ri_damping, ri_damping_sfc_flux_constraint,                             // Runtime options
-    ri_damping_crit, ri_damping_exponent, ri_damping_pblh_max,
+    ri_damping_crit, ri_damping_exponent, ri_damping_pbl_restrict,
     shoc_input.dx, shoc_input.dy, shoc_input.zt_grid, shoc_input.zi_grid, // Input
     shoc_input.pres, shoc_input.presi, shoc_input.pdel, shoc_input.thv, shoc_input.w_field, // Input
     shoc_input.wthl_sfc, shoc_input.wqw_sfc, shoc_input.uw_sfc, shoc_input.vw_sfc, // Input

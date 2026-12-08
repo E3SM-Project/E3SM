@@ -34,6 +34,7 @@ void Functions<S,D>::shoc_tke(
   const bool&                  shoc_1p5tke,
   const bool&                  do_3d_turb,
   const bool&                  apply_ri_damping,
+  const bool&                  ri_damping_pbl_restrict,
   const Scalar&                ri_damping_crit,
   const Scalar&                ri_damping_exponent,
   const uview_1d<const Pack>& wthv_sec,
@@ -114,7 +115,7 @@ void Functions<S,D>::shoc_tke(
 
   // Compute eddy diffusivity for heat and momentum
   eddy_diffusivities(team,nlev,Ckh,Ckm,Ck_sh,do_3d_turb,apply_ri_damping,
-                     ri_damping_crit,ri_damping_exponent,pblh,zt_grid,tabs,
+                     ri_damping_pbl_restrict,ri_damping_crit,ri_damping_exponent,pblh,zt_grid,tabs,
                      shoc_mix,sterm_zt,isotropy,brunt,shear_strain3d,tke,tkh,tk);
 
   // Release temporary variables from the workspace
