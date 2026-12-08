@@ -3,11 +3,10 @@
 # be handled automatically by CIME unless explicitly set in
 # KOKKOS_OPTIONS. CMAKE_INSTALL_PREFIX will be handled automatically
 # by CIME always.
-set(KOKKOS_OPTIONS "-DKokkos_ENABLE_SERIAL=On")
+set(KOKKOS_OPTIONS "-DKokkos_ENABLE_SERIAL=On -DKokkos_ENABLE_DEPRECATED_CODE_4=Off -DKokkos_ENABLE_EXPLICIT_INSTANTIATION=Off")
 if (compile_threaded)
   string(APPEND KOKKOS_OPTIONS " -DKokkos_ENABLE_OPENMP=On")
 endif()
-set(KOKKOS_USE_EKAT_MACH_FILE "FALSE")
 
 # Unless told otherwise, set has_contiguous to FALSE
 set(HAS_F2008_CONTIGUOUS "FALSE")
