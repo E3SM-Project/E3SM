@@ -1,3 +1,9 @@
+# CIME supplies ON/OFF from the case's E3SM_TRACE_PTI_GPU build setting.
+# Keep this authoritative over cached/manual settings in managed cases.
+if (DEFINED ENV{E3SM_TRACE_PTI_GPU})
+  set(GPTL_ENABLE_PTI_GPU "$ENV{E3SM_TRACE_PTI_GPU}" CACHE BOOL
+      "Build the optional Intel PTI GPU trace adapter" FORCE)
+endif()
 
 string(APPEND CMAKE_EXE_LINKER_FLAGS " -fsycl-device-code-split=per_kernel -fsycl-max-parallel-link-jobs=16 -Wl,--no-relax")
 if (compile_threaded)

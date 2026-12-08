@@ -134,6 +134,8 @@ add_test(NAME trace_driver_source
           "${CMAKE_Fortran_COMPILER}")
 
 if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../../../../cime/CIME/nmlgen.py")
+  add_test(NAME trace_pti_machine
+    COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_pti_machine.py)
   add_test(NAME trace_namelist
     COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_namelist.py)
 endif()

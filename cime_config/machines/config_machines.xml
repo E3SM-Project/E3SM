@@ -3909,8 +3909,9 @@
       <modules>
         <command name="use">/lus/flare/projects/E3SMinput/soft/modulefiles</command>
         <command name="load">cmake/3.31.11</command>
-        <command name="load">oneapi/release/2025.3.1</command>
-        <command name="load">mpich/prd/5.0.0.aurora_test.51a9474</command>
+        <!-- Case-owned opt-in; ordinary cases retain their compiler/MPI stack. -->
+        <command name="load">$SHELL{if [ "$(./xmlquery --value E3SM_TRACE_PTI_GPU)" = TRUE ]; then echo oneapi/release/2026.1.0; else echo oneapi/release/2025.3.1; fi}</command>
+        <command name="load">$SHELL{if [ "$(./xmlquery --value E3SM_TRACE_PTI_GPU)" = TRUE ]; then echo mpich/prd/5.0.0.aurora_test.87e2045 pti-gpu/0.17.0; else echo mpich/prd/5.0.0.aurora_test.51a9474; fi}</command>
         <command name="load">netcdf-c/4.9.3</command>
         <command name="load">netcdf-fortran/4.6.2</command>
         <command name="load">moab/5.6.0</command>
@@ -3920,6 +3921,14 @@
     <RUNDIR>$CIME_OUTPUT_ROOT/$CASE/run</RUNDIR>
     <EXEROOT>$CIME_OUTPUT_ROOT/$CASE/bld</EXEROOT>
     <MAX_GB_OLD_TEST_DATA>0</MAX_GB_OLD_TEST_DATA>
+    <environment_variables compiler="intelgpu" E3SM_TRACE_PTI_GPU="TRUE">
+        <env name="E3SM_TRACE_PTI_GPU">ON</env>
+        <env name="ZE_ENABLE_TRACING_LAYER">1</env>
+    </environment_variables>
+    <environment_variables compiler="intelgpu" E3SM_TRACE_PTI_GPU="FALSE">
+        <env name="E3SM_TRACE_PTI_GPU">OFF</env>
+        <env name="ZE_ENABLE_TRACING_LAYER"/>
+    </environment_variables>
     <environment_variables>
         <env name="NETCDF_C_PATH">$ENV{NETCDF_C_ROOT}</env>
         <env name="NETCDF_FORTRAN_PATH">$ENV{NETCDF_FORTRAN_ROOT}</env>
