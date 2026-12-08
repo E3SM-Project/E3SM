@@ -1,28 +1,37 @@
 #!/bin/bash
 
+# This runs after case.setup (CIME runs it again on every case.setup --reset),
+# so namelist_scream.xml exists: atmchange can apply changes directly, and
+# atmquery can tell what the case already has. Every change below must be
+# safe to apply twice.
+
 cime_root=$(./xmlquery --value CIMEROOT)
 input_data_dir=$(./xmlquery --value DIN_LOC_ROOT)
 atmchange=$cime_root/../components/eamxx/scripts/atmchange
+atmquery=$cime_root/../components/eamxx/scripts/atmquery
 case_name=$(./xmlquery --value CASE)
+
+# Prints the comma-separated value of an array parameter with no spaces, and
+# with a leading and trailing comma, so that ",entry," matches whole entries
+query_list () {
+    echo ",$($atmquery --value "$1" | tr -d '[:space:]'),"
+}
 
 # Turn on coupler budget diagnostics
 ./xmlchange BUDGETS=TRUE
 
-# Turn on cosp and set frequency. SCREAM%BETA already has cosp in its physics
-# atm_procs_list (see namelist_defaults_eamxx.xml), and adding it twice makes
-# the physics::cosp::* changes below ambiguous.
-compset=$(./xmlquery --value COMPSET)
-if [[ "${compset}" != *"SCREAM%BETA"* ]]; then
-    $atmchange -b physics::atm_procs_list+="cosp"
+# Turn on cosp (unless the compset already does, as SCREAM%BETA does), and set
+# its frequency. Adding cosp twice would make the physics::cosp::* changes ambiguous.
+if [[ "$(query_list physics::atm_procs_list)" != *",cosp,"* ]]; then
+    $atmchange physics::atm_procs_list+="cosp"
 fi
-$atmchange -b physics::cosp::cosp_frequency_units="hours"
-$atmchange -b physics::cosp::cosp_frequency=1
+$atmchange physics::cosp::cosp_frequency_units="hours" physics::cosp::cosp_frequency=1
 
 # Need to explicitly turn on computing tendencies
-$atmchange -b physics::mac_aero_mic::shoc::compute_tendencies=T_mid,qv
-$atmchange -b physics::mac_aero_mic::p3::compute_tendencies=T_mid,qv
-$atmchange -b physics::rrtmgp::compute_tendencies=T_mid
-$atmchange -b homme::compute_tendencies=T_mid,qv,qc
+$atmchange physics::mac_aero_mic::shoc::compute_tendencies=T_mid,qv \
+           physics::mac_aero_mic::p3::compute_tendencies=T_mid,qv \
+           physics::rrtmgp::compute_tendencies=T_mid \
+           homme::compute_tendencies=T_mid,qv,qc
 
 # determine grid and set remap files
 atm_grid=$(./xmlquery --value ATM_GRID)
@@ -50,6 +59,7 @@ else
 fi
 
 # set the output yaml files
+current_yaml_files=$(query_list output_yaml_files)
 output_yaml_files=$(find ${cime_root}/../components/eamxx/cime_config/testdefs/testmods_dirs/eamxx/output/prod/yaml_outs/ -maxdepth 1 -type f)
 for file in ${output_yaml_files[@]}; do
     # Grab the proper map file (if any)
@@ -65,12 +75,15 @@ for file in ${output_yaml_files[@]}; do
     if [[ "${mapfile}" == "not-supported-yet" ]]; then
       continue
     fi
+    yaml_file=./$(basename ${file})
     # Copy yaml to case dir
     cp -v ${file} ./
-    # Append to output list
-    $atmchange -b output_yaml_files+="./$(basename ${file})"
+    # Append to output list (unless a previous run of this script already did)
+    if [[ "${current_yaml_files}" != *",${yaml_file},"* ]]; then
+        $atmchange output_yaml_files+="${yaml_file}"
+    fi
     # Replace horiz remap file
-    sed -i "s|horiz_remap_file:.*|horiz_remap_file: ${mapfile}|" ./$(basename ${file})
+    sed -i "s|horiz_remap_file:.*|horiz_remap_file: ${mapfile}|" ${yaml_file}
     # Replace all filename prefixes so that st_archive works...
-    sed -i "s|eamxx_output.decadal|${case_name}.scream|" ./$(basename ${file})
+    sed -i "s|eamxx_output.decadal|${case_name}.scream|" ${yaml_file}
 done
