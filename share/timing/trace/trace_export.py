@@ -4,6 +4,7 @@
 import sqlite3
 
 from trace_merge import Capture, arguments, decode, dump, output_file
+from trace_cpu_analysis import prepare_cpu
 
 
 def microseconds(nanoseconds):
@@ -96,6 +97,13 @@ def prepare_tracks(capture):
 
 def export(capture, stream):
     prepare_tracks(capture)
+    prepare_cpu(capture)
+    capture.db.executescript("DROP TABLE IF EXISTS viewer_cpu_tracks; CREATE TABLE viewer_cpu_tracks(rank INTEGER,id INTEGER,tid INTEGER,PRIMARY KEY(rank,id));")
+    next_cpu_tid = max(capture.db.execute("SELECT coalesce(max(id),0) FROM host_threads").fetchone()[0],
+                       capture.db.execute("SELECT coalesce(max(tid),0) FROM viewer_tracks").fetchone()[0]) + 1
+    for rank, identifier in capture.db.execute("SELECT rank,id FROM cpu_threads ORDER BY rank,id"):
+        capture.db.execute("INSERT INTO viewer_cpu_tracks VALUES (?,?,?)", (rank, identifier, next_cpu_tid))
+        next_cpu_tid += 1
     stream.write('{"displayTimeUnit":"ms","metadata":' + dump(capture.header()) + ',"traceEvents":[')
     first = True
 
@@ -137,12 +145,36 @@ def export(capture, stream):
               "args": {"host_thread_id": thread, "os_thread_id": os_id, "name_id": name_id,
                        "name": name, "lane": lane, "track_kind": "gptl-timer",
                        "reason": "crossing intervals"}})
+    for rank, identifier, tid, value in capture.db.execute("""
+            SELECT t.rank,t.id,t.tid,c.value FROM viewer_cpu_tracks t
+            JOIN cpu_threads c ON c.rank=t.rank AND c.id=t.id ORDER BY t.tid"""):
+        metadata = decode(value)
+        label = f"CPU accounting / OS {metadata['os_thread_id']} / lifetime {identifier}"
+        if metadata["sampler"]:
+            label += " / sampler overhead"
+        emit({"ph": "M", "name": "thread_name", "pid": rank + 1, "tid": tid, "args": {"name": label}})
+        emit({"ph": "M", "name": "e3sm_cpu_track", "pid": rank + 1, "tid": tid, "args": metadata})
     # Longer intervals with the same start time precede their contained spans.
-    for value, tid in capture.db.execute("""
-            SELECT e.value,a.tid FROM events e LEFT JOIN viewer_assignments a ON a.event_id=e.rowid
+    for event_id, value, tid in capture.db.execute("""
+            SELECT e.rowid,e.value,a.tid FROM events e LEFT JOIN viewer_assignments a ON a.event_id=e.rowid
             ORDER BY e.sort_key,e.rank,e.thread,a.end_key DESC,e.rowid"""):
         r = decode(value)
         kind = r["kind"]
+        if kind == "cpu_sample":
+            tid = capture.db.execute("SELECT tid FROM viewer_cpu_tracks WHERE rank=? AND id=?",
+                                     (r["world_rank"], r["sample_thread_id"])).fetchone()[0]
+            delta = capture.db.execute("SELECT value FROM cpu_deltas WHERE event_id=?", (event_id,)).fetchone()
+            if delta:
+                interval = decode(delta[0])
+                emit({"ph": "C", "name": f"Scheduled CPU % / lifetime {r['sample_thread_id']}",
+                      "pid": r["world_rank"] + 1, "tid": tid, "id": tid,
+                      "args": {"scheduled_percent": interval["average_scheduled_percent"]}}, r["timestamp_ns"])
+                emit({"ph": "i", "s": "t", "name": "CPU accounting interval", "cat": "e3sm-cpu",
+                      "pid": r["world_rank"] + 1, "tid": tid, "args": interval}, r["timestamp_ns"])
+            else:
+                emit({"ph": "i", "s": "t", "name": "CPU baseline or accounting gap", "cat": "e3sm-cpu",
+                      "pid": r["world_rank"] + 1, "tid": tid, "args": r}, r["timestamp_ns"])
+            continue
         event = {"pid": r["world_rank"] + 1,
                  "tid": max(0, r["thread_id"]) if tid is None else tid, "args": r}
         if kind == "span" and r["duration_ns"] is not None:

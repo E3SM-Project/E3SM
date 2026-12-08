@@ -26,6 +26,7 @@ LOSS = (
     "dropped_records", "context_errors", "incomplete_spans", "thread_limit_hits",
     "name_limit_hits", "metadata_limit_hits", "clock_errors",
 )
+CPU_LOSS = ("cpu_dropped_records", "cpu_errors", "cpu_thread_limit_hits")
 
 
 class TraceError(ValueError):
@@ -81,6 +82,10 @@ def dump(value):
 
 def validate_thread_metadata(record, offset):
     """Validate optional registration observations and map their clock domain."""
+    if record.get("os_start_ticks") is not None:
+        integer(record, "os_start_ticks")
+    if record.get("accounting_thread_id") is not None:
+        integer(record, "accounting_thread_id", 1)
     if "placement" in record:
         p = object_field(record, "placement")
         for key in ("logical_cpu", "core_id", "socket_id", "numa_node",
@@ -184,6 +189,15 @@ def validate_manifest(m):
     statistics = object_field(m, "statistics")
     for key in LOSS + ("records",):
         integer(statistics, key)
+    if "cpu_sample_ms" in config:
+        interval = integer(config, "cpu_sample_ms", 0, 2**31-1)
+        integer(config, "cpu_buffer_bytes", 0 if interval else -(2**63))
+        for key in CPU_LOSS + ("cpu_event_bytes",):
+            integer(statistics, key)
+        cpu = object_field(m, "cpu_sampling")
+        integer(cpu, "records")
+        integer(cpu, "thread_capacity", 1, 4096)
+        integer(cpu, "tick_hz", 1 if interval and m["backends"]["cpu_sampler"] == "enabled" else 0)
 
 
 @contextmanager
@@ -216,6 +230,8 @@ class Capture:
             CREATE TABLE names(id INTEGER PRIMARY KEY, value TEXT);
             CREATE TABLE threads(id INTEGER PRIMARY KEY, os_id INTEGER, value TEXT);
             CREATE TABLE host_threads(rank INTEGER, id INTEGER, os_id INTEGER, value TEXT, PRIMARY KEY(rank,id));
+            CREATE TABLE cpu_threads(rank INTEGER, id INTEGER, value TEXT, PRIMARY KEY(rank,id));
+            CREATE TABLE cpu_raw(id INTEGER, scan INTEGER, value TEXT, PRIMARY KEY(id,scan));
             CREATE TABLE raw(span INTEGER, kind TEXT, value TEXT, PRIMARY KEY(span,kind));
             CREATE TABLE steps(step INTEGER PRIMARY KEY, timestamp INTEGER, value TEXT);
             CREATE TABLE events(sort_key TEXT, rank INTEGER, thread INTEGER, value TEXT);
@@ -298,8 +314,8 @@ class Capture:
             for key in ("finished", "complete"):
                 if not m[key]:
                     self.issue(rank, f"{key}=false")
-            for key in LOSS:
-                if m["statistics"][key]:
+            for key in LOSS + CPU_LOSS:
+                if m["statistics"].get(key, 0):
                     self.issue(rank, f"{key}={m['statistics'][key]}")
             clock = m["clock"]
             if clock["final_check_requested"] and not clock["drift_checked"]:
@@ -320,7 +336,7 @@ class Capture:
     def read_shard(self, m, path):
         rank = m["world_rank"]
         offset = m["clock"]["origin_ns"] + m["clock"]["startup"]["offset_ns"] - self.origin
-        for table in ("raw", "names", "threads", "steps"):
+        for table in ("raw", "names", "threads", "steps", "cpu_raw"):
             self.db.execute(f"DELETE FROM {table}")
         ended = False
         finish = None
@@ -346,6 +362,26 @@ class Capture:
                         self.db.execute("INSERT INTO threads VALUES (?,?,?)",
                                         (integer(r, "thread_id", 1, m["configuration"]["max_threads"]),
                                          integer(r, "os_thread_id", -1), dump(r)))
+                    elif kind == "cpu_thread":
+                        require(m["configuration"].get("cpu_sample_ms", 0) > 0, "CPU thread without requested sampling")
+                        identifier = integer(r, "sample_thread_id", 1, m["cpu_sampling"]["thread_capacity"])
+                        integer(r, "os_thread_id", 1)
+                        integer(r, "os_start_ticks")
+                        if r.get("host_thread_id") is not None:
+                            integer(r, "host_thread_id", 1, m["configuration"]["max_threads"])
+                        boolean(r, "sampler")
+                        boolean(r, "not_seen_in_last_scan")
+                        self.db.execute("INSERT INTO cpu_threads VALUES (?,?,?)", (rank, identifier, dump(r)))
+                    elif kind == "cpu_sample":
+                        require(m["configuration"].get("cpu_sample_ms", 0) > 0 and
+                                m["backends"]["cpu_sampler"] == "enabled", "CPU record without enabled sampling")
+                        for key in ("timestamp_ns", "read_start_ns", "read_end_ns", "user_ticks", "system_ticks", "last_cpu"):
+                            integer(r, key)
+                        require(r["read_start_ns"] <= r["read_end_ns"] == r["timestamp_ns"], "invalid CPU read bounds")
+                        window = integer(r, "sampling_window", 1)
+                        require(window & 1, "CPU sample outside active window")
+                        self.db.execute("INSERT INTO cpu_raw VALUES (?,?,?)",
+                                        (integer(r, "sample_thread_id", 1), integer(r, "scan_id", 1), dump(r)))
                     elif kind == "capture_end":
                         finish = integer(r, "timestamp_ns")
                         for key in ("dropped_records", "incomplete_spans", "context_errors"):
@@ -377,6 +413,24 @@ class Capture:
             self.issue(rank, f"record count mismatch: shard={record_count}, manifest={m['statistics']['records']}")
         # All metadata has now been read; no event is resolved before this point.
         self.db.execute("INSERT INTO host_threads SELECT ?,id,os_id,value FROM threads", (rank,))
+        if m["finished"] and self.db.execute("SELECT count(*) FROM cpu_raw").fetchone()[0] != m.get("cpu_sampling", {}).get("records", 0):
+            self.issue(rank, "CPU record count mismatch")
+        for identifier, value in self.db.execute("SELECT id,value FROM cpu_threads WHERE rank=?", (rank,)):
+            metadata = decode(value)
+            if metadata["host_thread_id"] is not None:
+                host = self.db.execute("SELECT value FROM threads WHERE id=?", (metadata["host_thread_id"],)).fetchone()
+                require(host is not None, "undefined CPU host thread")
+                host = decode(host[0])
+                require(host.get("accounting_thread_id", host["os_thread_id"]) == metadata["os_thread_id"] and
+                        host.get("os_start_ticks") == metadata["os_start_ticks"], "CPU lifetime identity mismatch")
+        for identifier, scan, value in self.db.execute("SELECT * FROM cpu_raw ORDER BY id,scan"):
+            r = decode(value)
+            require(self.db.execute("SELECT 1 FROM cpu_threads WHERE rank=? AND id=?", (rank, identifier)).fetchone(),
+                    "undefined sampled CPU thread")
+            require(finish is None or r["read_end_ns"] <= finish, "CPU sample exceeds capture_end")
+            for key in ("timestamp_ns", "read_start_ns", "read_end_ns"):
+                r[key] += offset
+            self.event(rank, -1, r)
         for (value,) in self.db.execute("SELECT value FROM steps ORDER BY timestamp"):
             r = decode(value)
             self.require_thread(r["thread_id"])
@@ -494,6 +548,10 @@ class Capture:
         for rank, value in self.db.execute("SELECT rank,value FROM host_threads ORDER BY rank,id"):
             metadata = decode(value)
             metadata.update(kind="thread_metadata", world_rank=rank)
+            print(dump(metadata), file=stream)
+        for rank, value in self.db.execute("SELECT rank,value FROM cpu_threads ORDER BY rank,id"):
+            metadata = decode(value)
+            metadata.update(world_rank=rank)
             print(dump(metadata), file=stream)
         for event in self.events():
             print(dump(event), file=stream)

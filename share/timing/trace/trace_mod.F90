@@ -10,8 +10,8 @@ module trace_mod
   integer, parameter, public :: trace_name_length = 256, trace_path_length = 1024, trace_filter_length = 512
 
   type, bind(C), public :: trace_config
-    integer(c_int) :: enabled, capture_init, capture_final, max_threads, detail_limit, clock_check_final
-    integer(c_int64_t) :: step_start, step_count, buffer_bytes
+    integer(c_int) :: enabled, capture_init, capture_final, max_threads, detail_limit, clock_check_final, cpu_sample_ms
+    integer(c_int64_t) :: step_start, step_count, buffer_bytes, cpu_buffer_bytes
     character(kind=c_char) :: output_dir(trace_path_length)
     character(kind=c_char) :: components(trace_filter_length), ranks(trace_filter_length), nodes(trace_filter_length)
   end type
@@ -31,6 +31,7 @@ module trace_mod
     integer(c_int64_t) :: records, dropped_records, context_errors, incomplete_spans
     integer(c_int64_t) :: thread_limit_hits, name_limit_hits, clock_errors, event_bytes, metadata_bytes
     integer(c_int64_t) :: metadata_limit_hits, aggregate_timers
+    integer(c_int64_t) :: cpu_dropped_records, cpu_errors, cpu_thread_limit_hits, cpu_event_bytes
   end type
 
   type, bind(C), public :: trace_context

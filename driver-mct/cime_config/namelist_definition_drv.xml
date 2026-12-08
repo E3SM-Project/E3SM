@@ -3645,6 +3645,26 @@
     </values>
   </entry>
 
+  <entry id="trace_cpu_sample_ms">
+    <type>integer</type>
+    <category>performance</category>
+    <group>trace_inparm</group>
+    <desc>Linux scheduled CPU-time sampling interval in milliseconds. Zero disables sampling; positive values discover process threads during selected windows. Accounting resolution is reported separately.</desc>
+    <values>
+      <value>0</value>
+    </values>
+  </entry>
+
+  <entry id="trace_cpu_buffer_bytes">
+    <type>integer</type>
+    <category>performance</category>
+    <group>trace_inparm</group>
+    <desc>Separate per-rank CPU sample-buffer budget in bytes; allocated only when sampling is requested on a selected rank. Sampler metadata and stack storage are reported separately.</desc>
+    <values>
+      <value>8388608</value>
+    </values>
+  </entry>
+
   <entry id="trace_buffer_bytes">
     <type>integer</type>
     <category>performance</category>

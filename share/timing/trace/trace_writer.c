@@ -107,7 +107,8 @@ int trace_writer_manifest(trace_collector *collector, int finished)
   const trace_statistics *statistics = &collector->final_statistics;
   int complete = finished && !statistics->dropped_records && !statistics->context_errors &&
     !statistics->incomplete_spans && !statistics->thread_limit_hits &&
-    !statistics->name_limit_hits && !statistics->metadata_limit_hits && !statistics->clock_errors;
+    !statistics->name_limit_hits && !statistics->metadata_limit_hits && !statistics->clock_errors &&
+    !statistics->cpu_dropped_records && !statistics->cpu_errors && !statistics->cpu_thread_limit_hits;
   int length = snprintf(temporary, sizeof(temporary), "%s.tmp", collector->manifest_path);
   if (length < 0 || (size_t)length >= sizeof(temporary))
     return TRACE_IO;
@@ -153,6 +154,11 @@ int trace_writer_manifest(trace_collector *collector, int finished)
   write_string(output, trace_cpu_platform());
   fprintf(output, ",\"collection\":\"thread-registration\",\"thread_coverage\":\"trace-registered threads\","
           "\"topology_scope\":\"observed logical CPU\",\"affinity_capacity\":%d}", TRACE_CPU_AFFINITY_CAPACITY);
+  fprintf(output, ",\"cpu_sampling\":{\"tick_hz\":%" PRId64 ",\"records\":%zu,\"scans\":%" PRId64 ","
+          "\"thread_capacity\":%d,\"stack_bytes\":%d,\"identity_domain\":\"procfs\","
+          "\"coverage\":\"discovered process-thread lifetimes\"}",
+          collector->cpu.tick_hz > 0 ? collector->cpu.tick_hz : 0, collector->cpu.count, collector->cpu.scans,
+          TRACE_CPU_THREAD_CAPACITY, collector->cpu.stack_bytes);
   fprintf(output, ",\"configuration\":{\"step_start\":%" PRId64 ",\"step_count\":%" PRId64 ","
           "\"capture_init\":%s,\"capture_final\":%s,\"max_threads\":%d,"
           "\"clock_check_final\":%s,\"detail_limit\":%d,\"buffer_bytes\":%" PRId64 ",\"components\":",
@@ -166,24 +172,31 @@ int trace_writer_manifest(trace_collector *collector, int finished)
   write_string(output, collector->config.ranks);
   fputs(",\"nodes\":", output);
   write_string(output, collector->config.nodes);
-  fputs(",\"output_dir\":", output);
+  fprintf(output, ",\"cpu_sample_ms\":%d,\"cpu_buffer_bytes\":%" PRId64 ",\"output_dir\":",
+          collector->config.cpu_sample_ms, collector->config.cpu_buffer_bytes);
   write_string(output, collector->config.output_dir);
-  fprintf(output, "},\"backends\":{\"gptl_observer\":\"%s\",\"cpu_sampler\":\"unavailable\","
+  fprintf(output, "},\"backends\":{\"gptl_observer\":\"%s\",\"cpu_sampler\":\"%s\","
           "\"cupti\":\"unavailable\",\"rocprofiler\":\"unavailable\"},\"statistics\":{"
           "\"records\":%" PRId64 ",\"dropped_records\":%" PRId64 ",\"context_errors\":%" PRId64 ","
           "\"incomplete_spans\":%" PRId64 ",\"thread_limit_hits\":%" PRId64 ","
           "\"name_limit_hits\":%" PRId64 ",\"clock_errors\":%" PRId64 ","
           "\"event_bytes\":%" PRId64 ",\"metadata_bytes\":%" PRId64 ","
-          "\"metadata_limit_hits\":%" PRId64 ",\"aggregate_timers\":%" PRId64 "}}\n",
+          "\"metadata_limit_hits\":%" PRId64 ",\"aggregate_timers\":%" PRId64 ","
+          "\"cpu_dropped_records\":%" PRId64 ",\"cpu_errors\":%" PRId64 ","
+          "\"cpu_thread_limit_hits\":%" PRId64 ",\"cpu_event_bytes\":%" PRId64 "}}\n",
 #ifdef E3SM_TRACE_GPTL
           collector->gptl_observer_attached ? "enabled" : "disabled",
 #else
           "unavailable",
 #endif
+          collector->cpu.status ? collector->cpu.status :
+          (collector->config.cpu_sample_ms ? "starting" : "disabled"),
           statistics->records, statistics->dropped_records, statistics->context_errors,
           statistics->incomplete_spans, statistics->thread_limit_hits, statistics->name_limit_hits,
           statistics->clock_errors, statistics->event_bytes, statistics->metadata_bytes,
-          statistics->metadata_limit_hits, statistics->aggregate_timers);
+          statistics->metadata_limit_hits, statistics->aggregate_timers,
+          statistics->cpu_dropped_records, statistics->cpu_errors,
+          statistics->cpu_thread_limit_hits, statistics->cpu_event_bytes);
   if (output_close(output) != TRACE_SUCCESS)
     return TRACE_IO;
   if (finished && rename(temporary, collector->manifest_path) != 0)
@@ -260,7 +273,11 @@ static void write_thread(FILE *output, const trace_thread *thread)
 {
   const trace_cpu_metadata *cpu = &thread->cpu;
   fprintf(output, "{\"kind\":\"thread\",\"thread_id\":%d,\"os_thread_id\":%" PRId64
-          ",\"placement\":{\"observation_start_ns\":", thread->id, thread->os_id);
+          ",\"os_start_ticks\":", thread->id, thread->os_id);
+  write_optional_id(output, thread->os_start_ticks);
+  fputs(",\"accounting_thread_id\":", output);
+  write_optional_id(output, thread->accounting_id);
+  fputs(",\"placement\":{\"observation_start_ns\":", output);
   write_optional_id(output, cpu->observation_start);
   fputs(",\"observation_end_ns\":", output);
   write_optional_id(output, cpu->observation_end);
@@ -293,6 +310,34 @@ static void write_thread(FILE *output, const trace_thread *thread)
   fputs("}}\n", output);
 }
 
+static void write_cpu(FILE *output, const trace_collector *collector)
+{
+  const trace_cpu_sampler *cpu = &collector->cpu;
+  for (int i = 0; i < cpu->thread_count; ++i) {
+    const trace_cpu_thread *thread = &cpu->threads[i];
+    int host = 0;
+    for (int j = 0; j < collector->thread_count; ++j)
+      if (collector->threads[j].accounting_id == thread->identity.os_id &&
+          collector->threads[j].os_start_ticks == thread->identity.start_ticks)
+        host = collector->threads[j].id;
+    fprintf(output, "{\"kind\":\"cpu_thread\",\"sample_thread_id\":%d,\"os_thread_id\":%" PRId64
+            ",\"os_start_ticks\":%" PRId64 ",\"host_thread_id\":", i + 1,
+            thread->identity.os_id, thread->identity.start_ticks);
+    write_optional_id(output, host ? host : -1);
+    fprintf(output, ",\"sampler\":%s,\"not_seen_in_last_scan\":%s}\n",
+            thread->sampler ? "true" : "false", thread->exit_observed ? "true" : "false");
+  }
+  for (size_t i = 0; i < cpu->count; ++i) {
+    const trace_cpu_record *r = &cpu->records[i];
+    fprintf(output, "{\"kind\":\"cpu_sample\",\"sample_thread_id\":%d,\"timestamp_ns\":%" PRId64
+            ",\"read_start_ns\":%" PRId64 ",\"read_end_ns\":%" PRId64
+            ",\"user_ticks\":%" PRId64 ",\"system_ticks\":%" PRId64
+            ",\"last_cpu\":%d,\"sampling_window\":%" PRId64 ",\"scan_id\":%" PRId64 "}\n",
+            r->sample_thread, r->read_end, r->read_start, r->read_end,
+            r->user_ticks, r->system_ticks, r->last_cpu, r->window, r->scan);
+  }
+}
+
 int trace_writer_finish(trace_collector *collector)
 {
   int name_index;
@@ -312,6 +357,7 @@ int trace_writer_finish(trace_collector *collector)
       for (record_index = 0; record_index < thread->count; ++record_index)
         write_record(output, &thread->records[record_index], thread->id);
     }
+    write_cpu(output, collector);
     fprintf(output, "{\"kind\":\"capture_end\",\"timestamp_ns\":%" PRId64 ","
             "\"dropped_records\":%" PRId64 ",\"incomplete_spans\":%" PRId64 ","
             "\"context_errors\":%" PRId64 "}\n", collector->finish - collector->origin,
