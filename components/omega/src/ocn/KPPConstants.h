@@ -103,7 +103,7 @@ constexpr Real IceSuppressThresh = 0.15_Real;
 constexpr Real SurfaceLayerExtent = 0.1_Real;
 
 /// Depth (m) above which absorbed penetrating shortwave counts toward the
-/// KPP surface buoyancy flux
+/// KPP surface buoyancy flux and the non-local temperature flux
 constexpr Real SurfaceBuoyancyDepth = 1.0_Real;
 
 /// Empirical convective velocity coefficient in the turbulent velocity scale

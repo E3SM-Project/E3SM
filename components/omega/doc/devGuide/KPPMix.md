@@ -128,7 +128,8 @@ tracer array, while surface tracer fluxes remain owned by the forcing state.
 When penetrating shortwave is enabled, the surface buoyancy flux removes the
 shortwave transmitted below `SurfaceBuoyancyDepth`, using the band fractions
 from `Tendencies::PenetratingShortwave` and the extinction coefficients from
-`Forcing::ShortwavePenForcing`.
+`Forcing::ShortwavePenForcing`. `PenetratingShortwaveOnCell` adds the same
+absorbed shortwave to the non-local temperature flux.
 `KPPMix::update(...)` computes the surface friction velocity and buoyancy
 flux and performs the OSBL-depth and mixing-coefficient calculation.
 
