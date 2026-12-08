@@ -167,6 +167,7 @@ void trace_config_default(trace_config *config)
   config->step_count = 5;
   config->buffer_bytes = 64 * 1024 * 1024;
   config->cpu_buffer_bytes = 8 * 1024 * 1024;
+  config->gpu_buffer_bytes = 64 * 1024 * 1024;
   strcpy(config->output_dir, "timing/trace");
   strcpy(config->components, "*");
   strcpy(config->ranks, "*");
@@ -269,6 +270,9 @@ int trace_validate_config(const trace_config *config)
       config->cpu_sample_ms < 0 || (config->cpu_sample_ms &&
       (config->cpu_buffer_bytes < (int64_t)sizeof(trace_cpu_record) ||
        (uint64_t)config->cpu_buffer_bytes > SIZE_MAX)) ||
+      config->gpu_backend < 0 || config->gpu_backend > 1 || (config->gpu_backend &&
+      (config->gpu_buffer_bytes < (int64_t)sizeof(trace_gpu_record) ||
+       (uint64_t)config->gpu_buffer_bytes > SIZE_MAX)) ||
       config->buffer_bytes < (int64_t)sizeof(trace_record) * config->max_threads ||
       (uint64_t)config->buffer_bytes > SIZE_MAX ||
       !valid_string(config->output_dir, sizeof(config->output_dir)) || !config->output_dir[0] ||
@@ -301,6 +305,7 @@ int trace_validate_config(const trace_config *config)
 
 static void release_storage(void)
 {
+  trace_gpu_release(&collector);
   free(collector.records);
   free(collector.threads);
   free(collector.names);
@@ -434,6 +439,7 @@ int trace_initialize(const trace_config *config, const trace_process *process)
   atomic_store(&enabled, 1);
   trace_cpu_window(&collector, collector.config.capture_init);
   trace_cpu_start(&collector);
+  trace_gpu_start(&collector);
   if (collector.debug_context)
     fprintf(stderr, "E3SM_TRACE_DEBUG_CONTEXT enabled world_rank=%d driver_instance=%d report_limit=16\n",
             collector.process.world_rank, collector.process.driver_instance);
@@ -613,6 +619,21 @@ static int capture_active(int phase, int64_t step)
     return collector.config.capture_final;
   return step >= collector.config.step_start &&
          step - collector.config.step_start < collector.config.step_count;
+}
+
+int trace_gpu_context_selected(const trace_context *context)
+{
+  char component[TRACE_NAME_LENGTH + 32];
+  int phase = context->phase ? context->phase : atomic_load(&collector.phase);
+  int64_t step = context->phase ? context->step : atomic_load(&collector.step);
+  if (!capture_active(phase, step)) return 0;
+  if (!context->component_id || (context->flags & (TRACE_CONTEXT_UNKNOWN | TRACE_CONTEXT_AMBIGUOUS)))
+    return filter_matches(collector.config.components, "unknown");
+  if (context->component_id < 0 || context->component_id > atomic_load(&collector.name_count)) return 0;
+  snprintf(component, sizeof(component), "%s:%d", collector.names[context->component_id - 1],
+           context->component_instance);
+  return filter_matches(collector.config.components, component) ||
+    filter_matches(collector.config.components, collector.names[context->component_id - 1]);
 }
 
 static int append_record(trace_thread *thread, const trace_record *record)
@@ -934,6 +955,7 @@ int trace_set_step(int64_t step, int model_date, int model_seconds)
   atomic_store(&collector.step, step);
   if (step > 0) atomic_store(&collector.phase, TRACE_PHASE_RUN);
   trace_cpu_window(&collector, capture_active(atomic_load(&collector.phase), step));
+  trace_gpu_window(&collector, capture_active(atomic_load(&collector.phase), step));
   if (collector.selected && (capture_active(TRACE_PHASE_RUN, previous) || capture_active(TRACE_PHASE_RUN, step))) {
     thread = get_thread();
     if (!thread)
@@ -986,6 +1008,7 @@ int trace_set_phase(int phase)
   if (phase < TRACE_PHASE_INIT || phase > TRACE_PHASE_FINAL) return TRACE_INVALID;
   atomic_store(&collector.phase, phase);
   trace_cpu_window(&collector, capture_active(phase, atomic_load(&collector.step)));
+  trace_gpu_window(&collector, capture_active(phase, atomic_load(&collector.step)));
   return TRACE_SUCCESS;
 }
 
@@ -1092,6 +1115,7 @@ static void collect_statistics(trace_statistics *statistics)
   statistics->cpu_thread_limit_hits = atomic_load(&collector.cpu.thread_limit_hits);
   statistics->cpu_event_bytes = collector.cpu.records ?
     (int64_t)(collector.cpu.capacity * sizeof(trace_cpu_record)) : 0;
+  trace_gpu_statistics(&collector, statistics);
   for (thread_index = 0; thread_index < collector.thread_count; ++thread_index) {
     trace_thread *thread = &collector.threads[thread_index];
     statistics->records += (int64_t)thread->count;
@@ -1125,6 +1149,7 @@ int trace_finalize(void)
   atomic_store(&enabled, 0);
   trace_cpu_window(&collector, 0);
   trace_cpu_stop(&collector);
+  trace_gpu_stop(&collector);
   initialized = 0;
   if (!collector.config.enabled)
     return TRACE_SUCCESS;

@@ -3638,6 +3638,27 @@
     </values>
   </entry>
 
+  <entry id="trace_gpu_backend">
+    <type>char*8</type>
+    <category>performance</category>
+    <group>trace_inparm</group>
+    <valid_values>none,pti</valid_values>
+    <desc>Optional GPU activity backend. none disables GPU profiling; pti requires the explicitly enabled Intel PTI GPU 0.17.0 adapter. Profiling runs throughout the collector lifetime, retaining selected launches.</desc>
+    <values>
+      <value>none</value>
+    </values>
+  </entry>
+
+  <entry id="trace_gpu_buffer_bytes">
+    <type>integer</type>
+    <category>performance</category>
+    <group>trace_inparm</group>
+    <desc>Separate GPU activity-record buffer budget in bytes per selected rank, allocated only when GPU profiling is requested. Supporting delivery and correlation storage is reported separately.</desc>
+    <values>
+      <value>67108864</value>
+    </values>
+  </entry>
+
   <entry id="trace_cpu_sample_ms">
     <type>integer</type>
     <category>performance</category>

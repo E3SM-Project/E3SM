@@ -436,7 +436,9 @@ contains
         statistics%incomplete_spans /= 0 .or. statistics%thread_limit_hits /= 0 .or. &
         statistics%name_limit_hits /= 0 .or. statistics%metadata_limit_hits /= 0 .or. statistics%clock_errors /= 0 .or. &
         statistics%cpu_dropped_records /= 0 .or. statistics%cpu_errors /= 0 .or. &
-        statistics%cpu_thread_limit_hits /= 0) then
+        statistics%cpu_thread_limit_hits /= 0 .or. statistics%gpu_errors /= 0 .or. &
+        statistics%gpu_dropped_records /= 0 .or. statistics%gpu_correlation_errors /= 0 .or. &
+        statistics%gpu_pending /= 0 .or. statistics%gpu_buffer_limit_hits /= 0) then
       write(output_unit, *) 'Component trace capture incomplete: ', statistics
     endif
 #endif
@@ -449,13 +451,15 @@ contains
     ! Read only startup settings; this fallback imports no collector interfaces.
     logical :: trace_enable=.false., trace_capture_init, trace_capture_final, trace_clock_check_final
     integer(c_int64_t) :: trace_step_start, trace_step_count, trace_buffer_bytes, trace_cpu_buffer_bytes
+    integer(c_int64_t) :: trace_gpu_buffer_bytes
+    character(len=33) :: trace_gpu_backend
     character(len=1024) :: trace_output_dir
     character(len=512) :: trace_components, trace_ranks, trace_nodes
     integer :: rank, ierr, unit, status, trace_detail_limit, trace_cpu_sample_ms
     namelist /trace_inparm/ trace_enable, trace_capture_init, trace_capture_final, &
          trace_step_start, trace_step_count, trace_buffer_bytes, trace_output_dir, &
          trace_components, trace_ranks, trace_nodes, trace_detail_limit, trace_clock_check_final, &
-         trace_cpu_sample_ms, trace_cpu_buffer_bytes
+         trace_cpu_sample_ms, trace_cpu_buffer_bytes, trace_gpu_backend, trace_gpu_buffer_bytes
     trace_enable = .false.
     status = 0
     call MPI_Comm_rank(communicator, rank, ierr)

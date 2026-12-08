@@ -1,6 +1,6 @@
 """Disk-backed pairing of scheduled CPU accounting and conservative attribution."""
 
-from trace_merge import CPU_LOSS, LOSS, decode, dump, require
+from trace_merge import CPU_LOSS, GPU_LOSS, LOSS, decode, dump, require
 
 
 def time_key(value):
@@ -54,8 +54,9 @@ def prepare_cpu(capture):
         hz = m.get("cpu_sampling", {}).get("tick_hz", 0)
         if not hz:
             continue
-        loss = any(m["statistics"].get(key, 0) for key in LOSS + CPU_LOSS) or not m["complete"]
-        loss |= db.execute("SELECT 1 FROM issues WHERE rank=? LIMIT 1", (rank,)).fetchone() is not None
+        gpu_loss = any(m["statistics"].get(key, 0) for key in GPU_LOSS)
+        loss = any(m["statistics"].get(key, 0) for key in LOSS + CPU_LOSS) or (not m["complete"] and not gpu_loss)
+        loss |= db.execute("SELECT 1 FROM issues WHERE rank=? AND resource!='gpu' LIMIT 1", (rank,)).fetchone() is not None
         # Sample endpoints cannot justify attribution across hidden component switches.
         filtered = m["configuration"].get("components", "*") != "*"
         bounds = {}

@@ -30,6 +30,8 @@ contains
     integer, optional, intent(in) :: communicator
     logical :: trace_enable, trace_capture_init, trace_capture_final, trace_clock_check_final
     integer(c_int64_t) :: trace_step_start, trace_step_count, trace_buffer_bytes, trace_cpu_buffer_bytes
+    integer(c_int64_t) :: trace_gpu_buffer_bytes
+    character(len=33) :: trace_gpu_backend
     ! An extra character detects values exceeding the null-terminated API limits.
     character(len=trace_path_length) :: trace_output_dir
     character(len=trace_filter_length) :: trace_components, trace_ranks, trace_nodes
@@ -37,7 +39,8 @@ contains
     character(len=256) :: read_message
     namelist /trace_inparm/ trace_enable, trace_output_dir, trace_step_start, trace_step_count, &
          trace_capture_init, trace_capture_final, trace_components, trace_ranks, trace_nodes, trace_buffer_bytes, &
-         trace_detail_limit, trace_clock_check_final, trace_cpu_sample_ms, trace_cpu_buffer_bytes
+         trace_detail_limit, trace_clock_check_final, trace_cpu_sample_ms, trace_cpu_buffer_bytes, &
+         trace_gpu_backend, trace_gpu_buffer_bytes
 
     call trace_config_default(startup_config)
     config_read = .true.
@@ -50,6 +53,8 @@ contains
     trace_buffer_bytes = startup_config%buffer_bytes
     trace_cpu_buffer_bytes = startup_config%cpu_buffer_bytes
     trace_cpu_sample_ms = startup_config%cpu_sample_ms
+    trace_gpu_backend = 'none'
+    trace_gpu_buffer_bytes = startup_config%gpu_buffer_bytes
     trace_detail_limit = startup_config%detail_limit
     trace_output_dir = 'timing/trace'
     trace_components = '*'
@@ -113,6 +118,10 @@ contains
       if (ierr /= MPI_SUCCESS) goto 900
       call MPI_Bcast(trace_cpu_sample_ms, 1, MPI_INTEGER, 0, communicator, ierr)
       if (ierr /= MPI_SUCCESS) goto 900
+      call MPI_Bcast(trace_gpu_backend, len(trace_gpu_backend), MPI_CHARACTER, 0, communicator, ierr)
+      if (ierr /= MPI_SUCCESS) goto 900
+      call MPI_Bcast(trace_gpu_buffer_bytes, 1, MPI_INTEGER8, 0, communicator, ierr)
+      if (ierr /= MPI_SUCCESS) goto 900
       call MPI_Bcast(trace_output_dir, len(trace_output_dir), MPI_CHARACTER, 0, communicator, ierr)
       if (ierr /= MPI_SUCCESS) goto 900
       call MPI_Bcast(trace_components, len(trace_components), MPI_CHARACTER, 0, communicator, ierr)
@@ -132,6 +141,17 @@ contains
     startup_config%buffer_bytes = trace_buffer_bytes
     startup_config%cpu_buffer_bytes = trace_cpu_buffer_bytes
     startup_config%cpu_sample_ms = trace_cpu_sample_ms
+    startup_config%gpu_buffer_bytes = trace_gpu_buffer_bytes
+    select case (trim(trace_gpu_backend))
+    case ('none')
+      startup_config%gpu_backend = 0
+    case ('pti')
+      startup_config%gpu_backend = 1
+    case default
+      status = -1
+      message = 'trace_inparm: trace_gpu_backend must be none or pti'
+      return
+    end select
     startup_config%detail_limit = trace_detail_limit
     startup_config%clock_check_final = merge(1, 0, trace_clock_check_final)
     status = trace_set_string(startup_config%output_dir, trace_output_dir)

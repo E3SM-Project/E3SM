@@ -27,6 +27,15 @@ LOSS = (
     "name_limit_hits", "metadata_limit_hits", "clock_errors",
 )
 CPU_LOSS = ("cpu_dropped_records", "cpu_errors", "cpu_thread_limit_hits")
+GPU_LOSS = ("gpu_dropped_records", "gpu_errors", "gpu_correlation_errors", "gpu_pending", "gpu_buffer_limit_hits")
+
+
+def uint64_string(record, key):
+    value = string(record, key)
+    require(len(value) <= 20 and all(c in "0123456789" for c in value) and value and
+            str(int(value)) == value and int(value) <= 2**64 - 1,
+            f"{key}: expected canonical unsigned 64-bit decimal string")
+    return value
 
 
 class TraceError(ValueError):
@@ -198,6 +207,14 @@ def validate_manifest(m):
         integer(cpu, "records")
         integer(cpu, "thread_capacity", 1, 4096)
         integer(cpu, "tick_hz", 1 if interval and m["backends"]["cpu_sampler"] == "enabled" else 0)
+    if "gpu_backend" in config:
+        require(config["gpu_backend"] in ("none", "pti"), "unsupported GPU backend")
+        integer(config, "gpu_buffer_bytes", 1 if config["gpu_backend"] != "none" else -(2**63))
+        for key in GPU_LOSS + ("gpu_records", "gpu_event_bytes", "gpu_metadata_bytes"):
+            integer(statistics, key)
+        gpu = object_field(m, "gpu_collection")
+        require(gpu.get("clock_mapping") == "pti-host-timestamp-callback", "unsupported GPU clock mapping")
+        require(gpu.get("device_clock_uncertainty_ns") is None, "PTI device clock uncertainty is unavailable")
 
 
 @contextmanager
@@ -232,10 +249,12 @@ class Capture:
             CREATE TABLE host_threads(rank INTEGER, id INTEGER, os_id INTEGER, value TEXT, PRIMARY KEY(rank,id));
             CREATE TABLE cpu_threads(rank INTEGER, id INTEGER, value TEXT, PRIMARY KEY(rank,id));
             CREATE TABLE cpu_raw(id INTEGER, scan INTEGER, value TEXT, PRIMARY KEY(id,scan));
+            CREATE TABLE gpu_raw(value TEXT);
+            CREATE TABLE gpu_devices(identity TEXT PRIMARY KEY, value TEXT);
             CREATE TABLE raw(span INTEGER, kind TEXT, value TEXT, PRIMARY KEY(span,kind));
             CREATE TABLE steps(step INTEGER PRIMARY KEY, timestamp INTEGER, value TEXT);
             CREATE TABLE events(sort_key TEXT, rank INTEGER, thread INTEGER, value TEXT);
-            CREATE TABLE issues(rank INTEGER, message TEXT);
+            CREATE TABLE issues(rank INTEGER, message TEXT, resource TEXT);
             CREATE TABLE summary(rank INTEGER, component TEXT, instance INTEGER, name TEXT,
                                  region TEXT, phase INTEGER, incomplete INTEGER, duration TEXT);
         """)
@@ -267,8 +286,8 @@ class Capture:
         self.db.close()
         self.temporary.cleanup()
 
-    def issue(self, rank, message, timestamp=0, thread=-1):
-        self.db.execute("INSERT INTO issues VALUES (?,?)", (rank, message))
+    def issue(self, rank, message, timestamp=0, thread=-1, resource="capture"):
+        self.db.execute("INSERT INTO issues VALUES (?,?,?)", (rank, message, resource))
         self.event(rank, thread, {"kind": "quality", "timestamp_ns": timestamp, "message": message})
 
     def event(self, rank, thread, event):
@@ -311,12 +330,14 @@ class Capture:
             self.issue(self.reference_rank, f"missing rank manifests: {self.driver_size - count}")
         for rank, value, path in self.db.execute("SELECT rank,value,path FROM manifests ORDER BY rank"):
             m = decode(value)
+            gpu_loss = any(m["statistics"].get(key, 0) for key in GPU_LOSS)
+            host_loss = any(m["statistics"].get(key, 0) for key in LOSS + CPU_LOSS)
             for key in ("finished", "complete"):
                 if not m[key]:
-                    self.issue(rank, f"{key}=false")
-            for key in LOSS + CPU_LOSS:
+                    self.issue(rank, f"{key}=false", resource="gpu" if key == "complete" and gpu_loss and not host_loss else "capture")
+            for key in LOSS + CPU_LOSS + GPU_LOSS:
                 if m["statistics"].get(key, 0):
-                    self.issue(rank, f"{key}={m['statistics'][key]}")
+                    self.issue(rank, f"{key}={m['statistics'][key]}", resource="gpu" if key in GPU_LOSS else "capture")
             clock = m["clock"]
             if clock["final_check_requested"] and not clock["drift_checked"]:
                 self.issue(rank, "requested final calibration unavailable")
@@ -336,7 +357,7 @@ class Capture:
     def read_shard(self, m, path):
         rank = m["world_rank"]
         offset = m["clock"]["origin_ns"] + m["clock"]["startup"]["offset_ns"] - self.origin
-        for table in ("raw", "names", "threads", "steps", "cpu_raw"):
+        for table in ("raw", "names", "threads", "steps", "cpu_raw", "gpu_raw"):
             self.db.execute(f"DELETE FROM {table}")
         ended = False
         finish = None
@@ -382,6 +403,9 @@ class Capture:
                         require(window & 1, "CPU sample outside active window")
                         self.db.execute("INSERT INTO cpu_raw VALUES (?,?,?)",
                                         (integer(r, "sample_thread_id", 1), integer(r, "scan_id", 1), dump(r)))
+                    elif kind == "gpu_activity":
+                        self.validate_gpu(m, r)
+                        self.db.execute("INSERT INTO gpu_raw VALUES (?)", (dump(r),))
                     elif kind == "capture_end":
                         finish = integer(r, "timestamp_ns")
                         for key in ("dropped_records", "incomplete_spans", "context_errors"):
@@ -413,6 +437,10 @@ class Capture:
             self.issue(rank, f"record count mismatch: shard={record_count}, manifest={m['statistics']['records']}")
         # All metadata has now been read; no event is resolved before this point.
         self.db.execute("INSERT INTO host_threads SELECT ?,id,os_id,value FROM threads", (rank,))
+        if m["finished"] and self.db.execute("SELECT count(*) FROM gpu_raw").fetchone()[0] != m["statistics"].get("gpu_records", 0):
+            self.issue(rank, "GPU record count mismatch", resource="gpu")
+        for (value,) in self.db.execute("SELECT value FROM gpu_raw"):
+            self.normalize_gpu(m, decode(value), offset, finish)
         if m["finished"] and self.db.execute("SELECT count(*) FROM cpu_raw").fetchone()[0] != m.get("cpu_sampling", {}).get("records", 0):
             self.issue(rank, "CPU record count mismatch")
         for identifier, value in self.db.execute("SELECT id,value FROM cpu_threads WHERE rank=?", (rank,)):
@@ -454,6 +482,62 @@ class Capture:
         require(r.get("region_kind") in ("driver", "gptl"), "unsupported region_kind")
         if r["kind"] != "step":
             require(r["span_id"] > 0 and r["name_id"] > 0, "span/name IDs must be positive")
+
+    def validate_gpu(self, m, r):
+        require(m["configuration"].get("gpu_backend") == r.get("backend") == "pti",
+                "GPU record without requested PTI backend")
+        require(r.get("activity") in ("kernel", "copy", "fill"), "unsupported GPU activity")
+        string(r, "name")
+        if "name_truncated" in r:
+            boolean(r, "name_truncated")
+        for key in ("operation_id", "correlation_id", "queue_id", "bytes"):
+            uint64_string(r, key)
+        r.setdefault("queue_domain", "backend-handle" if r["queue_id"] != "0" else "unknown")
+        require(r["queue_domain"] in ("backend-handle", "sycl", "unknown"), "unsupported GPU queue identity domain")
+        for key in ("timestamp_ns", "end_ns", "os_thread_id", "memory_type", "parent_id", "component_id",
+                    "component_instance", "communicator_id", "invocation", "step", "model_date", "flags"):
+            integer(r, key)
+        integer(r, "phase", 0, 3)
+        integer(r, "model_seconds", 0, 86399)
+        if r.get("append_ns") is not None:
+            integer(r, "append_ns", -(2**63))
+        require(r["timestamp_ns"] <= r["end_ns"], "reversed GPU activity timestamps")
+        for key in ("device_uuid", "peer_uuid"):
+            value = string(r, key)
+            require(not value or len(value) == 32 and all(c in "0123456789abcdef" for c in value),
+                    "invalid GPU UUID")
+        for key in ("pci_address", "peer_pci_address"):
+            require(len(string(r, key)) <= 16, "invalid GPU PCI address length")
+        require(r["device_uuid"] or r["pci_address"], "GPU device identity unavailable")
+        if not boolean(r, "correlated"):
+            require(r["component_id"] == r["component_instance"] == 0 and r["flags"] & 16,
+                    "uncorrelated GPU activity must have unknown context")
+
+    def gpu_device(self, m, uuid, pci):
+        scope = "pci-device" if pci else "reported-device"
+        identity = dump({"hostname": m["hostname"], "vendor": "intel", "scope": scope, "id": pci or uuid})
+        metadata = dict(identity=identity, hostname=m["hostname"], vendor="intel", identity_scope=scope,
+                        pci_address=pci, device_uuid=uuid if not pci else None,
+                        hierarchy="PTI-reported UUIDs retained on activity; physical/tile hierarchy unavailable")
+        self.db.execute("INSERT OR IGNORE INTO gpu_devices VALUES (?,?)", (identity, dump(metadata)))
+        return identity
+
+    def normalize_gpu(self, m, r, offset, finish):
+        r["gpu_device"] = self.gpu_device(m, r["device_uuid"], r["pci_address"])
+        r["peer_device"] = self.gpu_device(m, r["peer_uuid"], r["peer_pci_address"]) if r["peer_uuid"] or r["peer_pci_address"] else None
+        r["component"] = self.name(r["component_id"]) if r["correlated"] else "unknown"
+        r["attribution"] = "component" if r["correlated"] and r["component_id"] and not r["flags"] & (16 | 32) else "unknown"
+        r["device_clock_uncertainty_ns"] = None
+        host = self.db.execute("SELECT id FROM threads WHERE os_id=?", (r["os_thread_id"],)).fetchall()
+        r["host_thread_id"] = host[0][0] if len(host) == 1 else None
+        if finish is not None and r["end_ns"] > finish:
+            self.issue(m["world_rank"], "GPU timestamp exceeds capture_end; device clock mapping uncertainty unavailable", resource="gpu")
+        r["duration_ns"] = r["end_ns"] - r["timestamp_ns"]
+        for key in ("timestamp_ns", "end_ns", "append_ns"):
+            if r[key] is not None:
+                r[key] += offset
+        # Do not clip asynchronous GPU execution to its host callback or window.
+        self.event(m["world_rank"], -1, r)
 
     def require_thread(self, thread):
         require(self.db.execute("SELECT 1 FROM threads WHERE id=?", (thread,)).fetchone() is not None,
@@ -552,6 +636,10 @@ class Capture:
         for rank, value in self.db.execute("SELECT rank,value FROM cpu_threads ORDER BY rank,id"):
             metadata = decode(value)
             metadata.update(world_rank=rank)
+            print(dump(metadata), file=stream)
+        for (value,) in self.db.execute("SELECT value FROM gpu_devices ORDER BY identity"):
+            metadata = decode(value)
+            metadata["kind"] = "gpu_device"
             print(dump(metadata), file=stream)
         for event in self.events():
             print(dump(event), file=stream)

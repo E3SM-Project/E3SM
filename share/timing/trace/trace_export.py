@@ -5,6 +5,7 @@ import sqlite3
 
 from trace_merge import Capture, arguments, decode, dump, output_file
 from trace_cpu_analysis import prepare_cpu
+from trace_gpu_export import prepare_gpu_tracks, gpu_track_metadata
 
 
 def microseconds(nanoseconds):
@@ -98,6 +99,7 @@ def prepare_tracks(capture):
 def export(capture, stream):
     prepare_tracks(capture)
     prepare_cpu(capture)
+    prepare_gpu_tracks(capture)
     capture.db.executescript("DROP TABLE IF EXISTS viewer_cpu_tracks; CREATE TABLE viewer_cpu_tracks(rank INTEGER,id INTEGER,tid INTEGER,PRIMARY KEY(rank,id));")
     next_cpu_tid = max(capture.db.execute("SELECT coalesce(max(id),0) FROM host_threads").fetchone()[0],
                        capture.db.execute("SELECT coalesce(max(tid),0) FROM viewer_tracks").fetchone()[0]) + 1
@@ -155,11 +157,18 @@ def export(capture, stream):
         emit({"ph": "M", "name": "thread_name", "pid": rank + 1, "tid": tid, "args": {"name": label}})
         emit({"ph": "M", "name": "e3sm_cpu_track", "pid": rank + 1, "tid": tid, "args": metadata})
     # Longer intervals with the same start time precede their contained spans.
+    gpu_track_metadata(capture, emit)
     for event_id, value, tid in capture.db.execute("""
             SELECT e.rowid,e.value,a.tid FROM events e LEFT JOIN viewer_assignments a ON a.event_id=e.rowid
             ORDER BY e.sort_key,e.rank,e.thread,a.end_key DESC,e.rowid"""):
         r = decode(value)
         kind = r["kind"]
+        if kind == "gpu_activity":
+            pid, gpu_tid = capture.db.execute("SELECT pid,tid FROM viewer_gpu_assignments WHERE event_id=?",
+                                             (event_id,)).fetchone()
+            emit(dict(ph="X", name=r["name"], cat=f"e3sm-gpu,{r['component']},{r['activity']}",
+                      pid=pid, tid=gpu_tid, args=r), r["timestamp_ns"], r["duration_ns"])
+            continue
         if kind == "cpu_sample":
             tid = capture.db.execute("SELECT tid FROM viewer_cpu_tracks WHERE rank=? AND id=?",
                                      (r["world_rank"], r["sample_thread_id"])).fetchone()[0]
