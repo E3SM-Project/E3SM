@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-See action.yml. Compares, between HEAD^1 (PR base) and HEAD (PR merge commit), the <machine MACH="...">
+See action.yml. Rule: run if any file other than config_machines.xml changed, or if the given machine's element changed. Compares, between HEAD^1 (PR base) and HEAD (PR merge commit), the <machine MACH="...">
 element of cime_config/machines/config_machines.xml, but only if that is the sole file changed.
 Writes run=true|false to $GITHUB_OUTPUT. On any doubt, run=true.
 """
@@ -57,7 +57,7 @@ def main():
     try:
         run, why = decide()
     except Exception as e:  # never block CI because of a bug here
-        run, why = True, f"gate failed ({e!r}), running to be safe"
+        run, why = True, f"filter failed ({e!r}), running to be safe"
 
     print(f"run={run}: {why}")
     with open(os.environ["GITHUB_OUTPUT"], "a") as f:

@@ -64,26 +64,26 @@ defaults:
 
 jobs:
   # config_machines.xml defines all machines, so it passes the 'paths' filter even for edits that are
-  # irrelevant to ghci. This job refines the filter: see .github/actions/machine-gate
-  gate:
+  # irrelevant to ghci. This job refines the filter, see .github/actions/filter-machine-config
+  changes:
     if: ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}
     runs-on: ubuntu-latest
     outputs:
-      run: ${{ steps.gate.outputs.run }}
+      run: ${{ steps.filter.outputs.run }}
     steps:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 2
           persist-credentials: false
-          sparse-checkout: .github/actions/machine-gate
-      - id: gate
-        uses: ./.github/actions/machine-gate
+          sparse-checkout: .github/actions/filter-machine-config
+      - id: filter
+        uses: ./.github/actions/filter-machine-config
         with:
           machine: ghci
 
   tests:
-    needs: gate
-    if: ${{ needs.gate.outputs.run == 'true' }}
+    needs: changes
+    if: ${{ needs.changes.outputs.run == 'true' }}
     runs-on: [self-hosted, e3sm, '${{ matrix.runner }}']
     strategy:
       fail-fast: false
