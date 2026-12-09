@@ -267,7 +267,7 @@ class SecondDerivativeOnCell {
    // neighbor cells, so it is technically one more than MaxEdges.
    static constexpr I4 MaxMaxEdges = HorzMesh::MaxEdgesBound + 1;
    static constexpr R8 Pii         = 3.141592653589793_Real;
-   static constexpr MinNorm        = std::numeric_limits<Real>::min();
+   static constexpr Real MinNorm        = std::numeric_limits<Real>::min();
 
    const bool OnSphere;
    const I4 NCellsAll;
