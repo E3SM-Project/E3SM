@@ -94,13 +94,7 @@ init_startup_fields (const std::shared_ptr<FieldManager>& fm,
   const auto& overrides_pl = constants_pl.sublist("overrides");
   const auto& defaults_pl  = constants_pl.sublist("defaults");
 
-  // Check if a field is in the IC file (if any). The file is opened on the fly (and released
-  // right away), and only if we need to check for a field with a default constant.
   const bool has_ic_file = m_params.isParameter("filename");
-  const std::string ic_file = has_ic_file ? m_params.get<std::string>("filename") : "";
-  auto in_ic_file = [&](const std::string& fname) {
-    return has_ic_file and scorpio::has_var(ic_file,fname);
-  };
 
   // Process all fields in the STARTUP group. For each, either init to
   // a constant (if provided), or add it to the list of fields to read from
@@ -134,7 +128,7 @@ init_startup_fields (const std::shared_ptr<FieldManager>& fm,
         "was found in the initial conditions parameters.\n"
         " - grid name: " + grid_name + "\n"
         " - fields: " + to_read.front().name() + (to_read.size()>1 ? ", ..." : "") + "\n");
-    read_fields(ic_file,to_read,fm->get_grids_manager()->get_grid(grid_name));
+    read_fields(m_params.get<std::string>("filename"),to_read,fm->get_grids_manager()->get_grid(grid_name));
     inited.insert(inited.end(),to_read.begin(),to_read.end());
   }
 
@@ -236,6 +230,13 @@ get_fields (const std::shared_ptr<FieldManager>& fm,
     }
   }
   return fields;
+}
+
+bool ModelInit::
+in_ic_file (const std::string& field_name) const
+{
+  return m_params.isParameter("filename") and
+         scorpio::has_var(m_params.get<std::string>("filename"),field_name);
 }
 
 void ModelInit::
