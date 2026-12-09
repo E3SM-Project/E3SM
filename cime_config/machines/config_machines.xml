@@ -595,6 +595,7 @@
     </environment_variables>
     <environment_variables compiler="intelgpu">
       <env name="MOAB_ROOT">$SHELL{if [ -z "$MOAB_ROOT" ]; then echo /global/cfs/cdirs/e3sm/software/moab/intelgpu; else echo "$MOAB_ROOT"; fi}</env>
+      <env name="NVCC_APPEND_FLAGS">-allow-unsupported-compiler</env>
     </environment_variables>
     <environment_variables compiler="intel" DEBUG="TRUE">
       <env name="MOAB_ROOT">$SHELL{if [ -z "$MOAB_ROOT" ]; then echo /global/cfs/cdirs/e3sm/software/moab/intel-debug; else echo "$MOAB_ROOT"; fi}</env>
