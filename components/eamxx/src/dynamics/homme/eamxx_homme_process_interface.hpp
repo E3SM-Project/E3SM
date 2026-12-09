@@ -70,9 +70,7 @@ protected:
   // Log some info about Homme's setup
   void print_homme_info ();
 
-  // Propagates initial conditions to homme
-  void initialize_homme_state ();
-  // Restart homme
+  // Finish restarting homme (HommeModelInit already restarted its state)
   void restart_homme_state ();
 
   // Updates p_mid

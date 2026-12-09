@@ -150,6 +150,22 @@ run (const std::shared_ptr<FieldManager>& fm,
   // 5) Complete homme model initialization
   prim_init_model_f90 ();
 
+  // For initial runs, set the step counter in the restart extra data, so it ends up in the restart files
+  if (not restart) {
+    const int nstep = Homme::Context::singleton().get<Homme::TimeLevel>().nstep;
+    auto it = m_restart_extra_data.find("homme_nsteps");
+    if (it!=m_restart_extra_data.end()) {
+      std::any_cast<int&>(*it->second) = nstep;
+    }
+
+    if (not pg) {
+      // HommeDynamics computes forcings as "value coming in from AD minus value at the end of
+      // last Homme run". At the first step there is no such value, so use the ICs.
+      instance->get_phys_field("FT_phys").deep_copy(fm->get_field("T_mid",gll));
+      instance->get_phys_field("FM_phys").deep_copy(fm->get_field("horiz_winds",gll));
+    }
+  }
+
   // 6) For FV physics grids, remap the dyn state to the physics grid
   if (pg) {
     const auto& pgn = m_pg_grid;

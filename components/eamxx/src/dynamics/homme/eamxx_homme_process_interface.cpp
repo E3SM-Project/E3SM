@@ -466,17 +466,23 @@ void HommeDynamics::initialize_impl (const RunType run_type)
   // Print some info about Homme setup
   print_homme_info ();
 
-  // Finalize what HommeModelInit could not do (it has no access to the atm process interface)
+  // HommeModelInit inited Homme's state, and the fields on the physics grid. What remains is
+  // bookkeeping on the internal fields, and the pressure (which depends on the pseudo density).
   if (run_type==RunType::Initial) {
-    initialize_homme_state ();
-  } else {
-    restart_homme_state ();
-  }
-
-  // With the pg grid, HommeModelInit remapped the dyn state to the physics grid, so we can now
-  // compute the pressure. For the GLL grid, this is done in initialize/restart_homme_state.
-  if (fv_phys_active()) {
+    // Update internal fields time stamp
+    for (const auto& it : get_internal_fields()) {
+      // get_internal_fields() returns const fields, so get the non-const one by name and grid
+      const auto& name = it.get_header().get_identifier().name();
+      const auto& grid = it.get_header().get_identifier().get_grid_name();
+      get_internal_field(name,grid).get_header().get_tracking().update_time_stamp(start_of_step_ts());
+    }
     update_pressure (m_phys_grid);
+  } else {
+    // NOTE: for GLL physics, this also computes the pressure (it needs it for T_prev)
+    restart_homme_state ();
+    if (fv_phys_active()) {
+      update_pressure (m_phys_grid);
+    }
   }
 
   // Since we just inited them, ensure p_mid/p_int (dry and wet) timestamps are valid
@@ -1012,56 +1018,6 @@ void HommeDynamics::restart_homme_state () {
   get_field_out("pseudo_density",pgn).get_header().get_tracking().update_time_stamp(start_of_step_ts());
 }
 
-void HommeDynamics::initialize_homme_state () {
-  const auto& pgn = m_phys_grid->name();
-
-  // Some Homme structures
-  const auto& c = Homme::Context::singleton();
-  auto& params = c.get<Homme::SimulationParams>();
-
-  std::any_cast<int&>(*m_restart_extra_data["homme_nsteps"]) = c.get<Homme::TimeLevel>().nstep;
-
-  // Update internal fields time stamp
-  for (const auto& it : get_internal_fields()) {
-    // Unfortunately, get_internal_fields() returns a list of const fields,
-    // so grab the name and grid name, then call get_internal_field(name,grid)
-    // It's a bit clunky, but not that bad
-    const auto& name = it.get_header().get_identifier().name();
-    const auto& grid = it.get_header().get_identifier().get_grid_name();
-    auto& f = get_internal_field(name,grid);
-    f.get_header().get_tracking().update_time_stamp(start_of_step_ts());
-  }
-
-  if (not fv_phys_active()) {
-    // Forcings are computed as some version of "value coming in from AD
-    // minus value at the end of last HommeDynamics run".
-    // At the first time step, we don't have a value at the end of last
-    // HommeDynamics run, so init with the initial conditions.
-    // NOTE: for FM, we can't deep copy w_int, since w_int and FM_w
-    //       have different number of levels. For u,v, we could, but
-    //       we cannot (11/2021) subview 2 slices of FM together, so
-    //       we'd need to also subview horiz_winds. Since we
-    m_helper_fields.at("FT_phys").deep_copy(get_field_in("T_mid",pgn));
-    m_helper_fields.at("FM_phys").deep_copy(get_field_out("horiz_winds",pgn));
-
-    // Initialize p_mid/p_int
-    update_pressure (m_phys_grid);
-  }
-
-  // Can clean up the IC remapper now.
-  m_ic_remapper = nullptr;
-
-  // Update the time stamp of the fields we inited in here (to avoid triggering invalid output in IO)
-  get_field_out("pseudo_density",pgn).get_header().get_tracking().update_time_stamp(start_of_step_ts());
-  get_internal_field("v_dyn").get_header().get_tracking().update_time_stamp(start_of_step_ts());
-  get_internal_field("dp3d_dyn").get_header().get_tracking().update_time_stamp(start_of_step_ts());
-  get_internal_field("ps_dyn").get_header().get_tracking().update_time_stamp(start_of_step_ts());
-  get_internal_field("phis_dyn").get_header().get_tracking().update_time_stamp(start_of_step_ts());
-  get_internal_field("vtheta_dp_dyn").get_header().get_tracking().update_time_stamp(start_of_step_ts());
-  if (not params.theta_hydrostatic_mode) {
-    get_internal_field("w_int_dyn").get_header().get_tracking().update_time_stamp(start_of_step_ts());
-  }
-}
 // =========================================================================================
 // Note: Any update to this routine will also need to be made within the homme_post_process
 //       routine, which is responsible for updating the pressure every timestep.  There is a
