@@ -2,6 +2,7 @@
 #define SCREAM_HOMME_GRIDS_MANAGER_HPP
 
 #include "share/grid/grids_manager.hpp"
+#include "dynamics/homme/homme_instance.hpp"
 
 namespace scream
 {
@@ -40,6 +41,10 @@ protected:
 
   // Read vertical coordinates and set them in hommexx's structures
   void initialize_vertical_coordinates (const nonconstgrid_ptr_type& dyn_grid);
+
+  // The Homme instance. We tell it the name of the physics grid, and we keep it alive, so that the
+  // other users of the instance (e.g., HommeDynamics) get it with the physics grid info set.
+  std::shared_ptr<HommeInstance> m_instance;
 
   ekat::Comm            m_comm;
 
