@@ -143,7 +143,6 @@ protected:
   // grid is GLL. They are UniqueGridRemappers on the dyn grid, so dyn->phys is fwd, and phys->dyn is bwd.
   std::shared_ptr<AbstractRemapper>   m_forcing_remapper;
   std::shared_ptr<AbstractRemapper>   m_state_remapper;
-  std::shared_ptr<AbstractRemapper>   m_ic_remapper;
 
   // The dynamics and reference grids
   std::shared_ptr<const AbstractGrid> m_dyn_grid;  // Dynamics DGLL
