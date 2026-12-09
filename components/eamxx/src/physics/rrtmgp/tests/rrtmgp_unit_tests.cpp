@@ -181,6 +181,33 @@ TEST_CASE("rrtmgp_test_limit_to_bounds_k") {
   scream::finalize_kls();
 }
 
+TEST_CASE("rrtmgp_test_rei_to_limited_dei_k") {
+  // Initialize Kokkos
+  scream::init_kls();
+  pool_t::init(10000);
+
+  // Ice effective radii (um); the RRTMGP ice tables are indexed by effective
+  // diameter, so the helper must double these before limiting to table bounds
+  auto rei = real2dk("rei", 2, 2);
+  auto dei = real2dk("dei", 2, 2);
+  Kokkos::parallel_for(1, KOKKOS_LAMBDA(int /* dummy */) {
+    rei(0,0) =   4.0;  // 2*rei =   8 -> clipped to lower bound
+    rei(0,1) =  20.0;  // 2*rei =  40
+    rei(1,0) =  50.0;  // 2*rei = 100
+    rei(1,1) = 100.0;  // 2*rei = 200 -> clipped to upper bound
+  });
+
+  // Bounds of the RRTMGP ice look-up table (diameter, um)
+  interface_t::rei_to_limited_dei_k(rei, 10.0, 180.0, dei);
+  REQUIRE(chc(dei)(0,0) ==  10.0);
+  REQUIRE(chc(dei)(0,1) ==  40.0);
+  REQUIRE(chc(dei)(1,0) == 100.0);
+  REQUIRE(chc(dei)(1,1) == 180.0);
+
+  pool_t::finalize();
+  scream::finalize_kls();
+}
+
 TEST_CASE("rrtmgp_test_zenith_k") {
 
   // Create some dummy data
