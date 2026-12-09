@@ -27,21 +27,56 @@ run (const std::shared_ptr<FieldManager>& fm,
       "Error! HommeModelInit requires the 'homme' atm process, but it seems to be absent.\n"
       "       The Homme grids manager cannot be used without it.\n");
 
-  // Is the physics grid a FV one? The instance was told the physics grid name by the grids manager.
   m_remapped_fields.clear();
   const bool fv_phys = instance->fv_phys_active();
   const bool restart = run_type==RunType::Restart;
-
-  const auto& params = Homme::Context::singleton().get<Homme::SimulationParams>();
 
   // 1) Init the atm fields. The field manager holding the GLL ICs is the main one,
   //    unless we are running on a FV physics grid.
   auto gll_ic_fm = init_atm_fields(fm,t0,run_type);
 
-  // 2) Complete Homme prim_init1_xyz sequence
+  // 2) Complete Homme's init1 phase, and set up what depends on it (pg remapper, dyn views)
+  complete_homme_init1 (fm);
+
+  // 3) Init the dyn state
+  if (restart) {
+    restart_dyn_state ();
+  } else {
+    init_dyn_state_from_gll_ic (fm,gll_ic_fm,t0);
+  }
+
+  // 4) Complete homme model initialization
+  prim_init_model_f90 ();
+
+  // 5) Init what depends on the (fully inited) Homme state, and HommeDynamics needs
+  if (not restart) {
+    // Store the step counter in the restart extra data, so it ends up in the restart files
+    set_nsteps_extra_data ();
+    if (not fv_phys) {
+      init_gll_prev_state (fm);
+    }
+  }
+
+  // 6) For FV physics grids, init the pg fields by remapping what we have on the GLL grid
+  //    (the other IC fields, which are not restarted) and the dyn state.
+  if (fv_phys) {
+    if (not restart) {
+      remap_gll_fields_to_pg (fm,gll_ic_fm,t0);
+    }
+    remap_dyn_state_to_pg (fm,t0,restart);
+  }
+}
+
+void HommeModelInit::
+complete_homme_init1 (const std::shared_ptr<FieldManager>& fm)
+{
+  auto instance = HommeInstance::get();
+  const auto& params = Homme::Context::singleton().get<Homme::SimulationParams>();
+
   prim_complete_init1_phase_f90 ();
 
-  // 3) Init the gll<->pg remapper, and set the views of the dyn fields in Homme's data structures
+  // Init the gll<->pg remapper, and set the views of the dyn fields in Homme's data structures
+  const bool fv_phys = instance->fv_phys_active();
   if (fv_phys) {
     instance->init_fv_phys();
   }
@@ -54,48 +89,35 @@ run (const std::shared_ptr<FieldManager>& fm,
     instance->get_dyn_field("shear_strain3d_components_dyn").deep_copy(0);
     fm->get_field("tke_shear_strain3d_components",pg_grid_name()).deep_copy(0);
   }
+}
 
-  // 4) Init the dyn state
-  if (restart) {
-    // For BFB restarts, set nstep counter in Homme's TimeLevel to match the restarted value.
-    EKAT_REQUIRE_MSG (m_restart_extra_data.count("homme_nsteps")==1,
-        "Error! The restart extra data 'homme_nsteps' is needed to restart Homme.\n");
-    const auto& nstep = std::any_cast<const int&>(*m_restart_extra_data.at("homme_nsteps"));
-    Homme::Context::singleton().get<Homme::TimeLevel>().nstep = nstep;
-    set_homme_param("num_steps",nstep);
+void HommeModelInit::restart_dyn_state ()
+{
+  // For BFB restarts, set nstep counter in Homme's TimeLevel to match the restarted value.
+  EKAT_REQUIRE_MSG (m_restart_extra_data.count("homme_nsteps")==1,
+      "Error! The restart extra data 'homme_nsteps' is needed to restart Homme.\n");
+  const auto& nstep = std::any_cast<const int&>(*m_restart_extra_data.at("homme_nsteps"));
+  Homme::Context::singleton().get<Homme::TimeLevel>().nstep = nstep;
+  set_homme_param("num_steps",nstep);
 
-    instance->finish_dyn_state_restart ();
-  } else {
-    init_dyn_state_from_gll_ic (fm,gll_ic_fm,t0);
+  HommeInstance::get()->finish_dyn_state_restart ();
+}
+
+void HommeModelInit::set_nsteps_extra_data ()
+{
+  auto it = m_restart_extra_data.find("homme_nsteps");
+  if (it!=m_restart_extra_data.end()) {
+    std::any_cast<int&>(*it->second) = Homme::Context::singleton().get<Homme::TimeLevel>().nstep;
   }
+}
 
-  // 5) Complete homme model initialization
-  prim_init_model_f90 ();
-
-  // For initial runs, set the step counter in the restart extra data, so it ends up in the restart files
-  if (not restart) {
-    const int nstep = Homme::Context::singleton().get<Homme::TimeLevel>().nstep;
-    auto it = m_restart_extra_data.find("homme_nsteps");
-    if (it!=m_restart_extra_data.end()) {
-      std::any_cast<int&>(*it->second) = nstep;
-    }
-
-    if (not fv_phys) {
-      // HommeDynamics computes forcings as "value coming in from AD minus value at the end of
-      // last Homme run". At the first step there is no such value, so use the ICs.
-      instance->get_phys_field("FT_phys").deep_copy(fm->get_field("T_mid","physics_gll"));
-      instance->get_phys_field("FM_phys").deep_copy(fm->get_field("horiz_winds","physics_gll"));
-    }
-  }
-
-  // 6) For FV physics grids, init the pg fields by remapping what we have on the GLL grid
-  //    (the other IC fields, which are not restarted) and the dyn state.
-  if (fv_phys) {
-    if (not restart) {
-      remap_gll_fields_to_pg (fm,gll_ic_fm,t0);
-    }
-    remap_dyn_state_to_pg (fm,t0,restart);
-  }
+void HommeModelInit::init_gll_prev_state (const std::shared_ptr<FieldManager>& fm)
+{
+  // HommeDynamics computes forcings as "value coming in from AD minus value at the end of
+  // last Homme run". At the first step there is no such value, so use the ICs.
+  auto instance = HommeInstance::get();
+  instance->get_phys_field("FT_phys").deep_copy(fm->get_field("T_mid","physics_gll"));
+  instance->get_phys_field("FM_phys").deep_copy(fm->get_field("horiz_winds","physics_gll"));
 }
 
 std::shared_ptr<FieldManager> HommeModelInit::
