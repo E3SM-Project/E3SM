@@ -1,19 +1,20 @@
-macro (CreateCsmShareTarget)
+# Ensure the csm_share target exists.
+#   - CIME build: wrap the pre-built csm_share lib in an INTERFACE target
+#   - standalone build: build the needed subset of csm_share sources
+# Just include this file; it is a no-op if the target already exists.
+
+if (NOT TARGET csm_share)
   if (SCREAM_CIME_BUILD)
     find_package(CsmShare REQUIRED)
 
   else()
-    # Build csm_share library manually
-    if (TARGET csm_share)
-      message (FATAL_ERROR "Error! The target csm_share already exists!")
-    endif()
+    # The csm_share sources depend on the genf90 target, which scorpio defines
+    include (${CMAKE_CURRENT_LIST_DIR}/EnsureScorpioTargets.cmake)
 
     # Set variables needed for processing genf90 templates
     set(CIMEROOT ${SCREAM_BASE_DIR}/../../cime)
     list(APPEND CMAKE_MODULE_PATH ${CIMEROOT}/CIME/non_py/src/CMake)
-    # Setting GENF90_PATH here will prevent cprnc from trying to redefine the genf90 target
-    set(GENF90_PATH ${CIMEROOT}/CIME/non_py/externals/genf90)
-    set(GENF90 ${GENF90_PATH}/genf90.pl)
+    set(GENF90 ${CIMEROOT}/CIME/non_py/externals/genf90/genf90.pl)
     set(ENABLE_GENF90 True)
     include(genf90_utils)
     include(Sourcelist_utils)
@@ -75,4 +76,5 @@ macro (CreateCsmShareTarget)
       Fortran_MODULE_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/modules)
     target_include_directories(csm_share PUBLIC ${CMAKE_CURRENT_BINARY_DIR}/modules)
   endif ()
-endmacro()
+endif ()
+
