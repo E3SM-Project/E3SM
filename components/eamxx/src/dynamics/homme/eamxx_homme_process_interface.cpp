@@ -9,14 +9,6 @@
 #include "ElementsForcing.hpp"
 #include "FunctorsBuffersManager.hpp"
 #include "GllFvRemap.hpp"
-#include "EulerStepFunctor.hpp"
-#include "ComposeTransport.hpp"
-#include "Diagnostics.hpp"
-#include "DirkFunctor.hpp"
-#include "ForcingFunctor.hpp"
-#include "CaarFunctor.hpp"
-#include "VerticalRemapManager.hpp"
-#include "HyperviscosityFunctor.hpp"
 #include "TimeLevel.hpp"
 #include "Tracers.hpp"
 #include "mpi/ConnectivityHelpers.hpp"
@@ -283,41 +275,13 @@ size_t HommeDynamics::requested_buffer_size_in_bytes() const
   auto& params  = c.get<SimulationParams>();
 
   const auto num_elems = c.get<Elements>().num_elems();
-  const auto num_tracers = c.get<Tracers>().num_tracers();
 
-  auto& caar = c.create_if_not_there<CaarFunctor>(num_elems,params);
-  auto& hvf  = c.create_if_not_there<HyperviscosityFunctor>(num_elems, params);
-  auto& ff   = c.create_if_not_there<ForcingFunctor>(num_elems, num_elems, params.qsize);
-  auto& diag = c.create_if_not_there<Diagnostics> (num_elems, num_tracers, params.theta_hydrostatic_mode);
-  auto& vrm  = c.create_if_not_there<VerticalRemapManager>(num_elems);
+  // Homme creates its own functors and requests their buffers
+  // in the FunctorsBuffersManager
+  request_functors_buffers_c();
 
-  const bool need_dirk = (params.time_step_type==TimeStepType::ttype7_imex ||
-                          params.time_step_type==TimeStepType::ttype9_imex ||
-                          params.time_step_type==TimeStepType::ttype10_imex  );
-
-  // Request buffer sizes in FunctorsBuffersManager and then
-  // return the total bytes using the calculated buffer size.
+  // Objects that Homme does not know about (EAMxx-side usage of Homme)
   auto& fbm  = c.create_if_not_there<FunctorsBuffersManager>();
-  fbm.request_size(caar.requested_buffer_size());
-  fbm.request_size(hvf.requested_buffer_size());
-  fbm.request_size(diag.requested_buffer_size());
-  fbm.request_size(ff.requested_buffer_size());
-  fbm.request_size(vrm.requested_buffer_size());
-  // Functors whose creation depends on the Homme namelist.
-  if (params.transport_alg == 0) {
-    auto& esf = c.create_if_not_there<EulerStepFunctor>(num_elems);
-    fbm.request_size(esf.requested_buffer_size());
-  } else {
-#ifdef HOMME_ENABLE_COMPOSE
-    auto& ct = c.create_if_not_there<ComposeTransport>(num_elems);
-    fbm.request_size(ct.requested_buffer_size());
-#endif
-  }
-  if (need_dirk) {
-    // Create dirk functor only if needed
-    auto& dirk = c.create_if_not_there<DirkFunctor>(num_elems);
-    fbm.request_size(dirk.requested_buffer_size());
-  }
   if (m_instance->fv_phys_active()) {
     auto& gfr = c.create_if_not_there<GllFvRemap>();
     fbm.request_size(gfr.requested_buffer_size());

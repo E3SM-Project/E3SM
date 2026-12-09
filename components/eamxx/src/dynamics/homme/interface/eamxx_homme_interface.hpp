@@ -17,6 +17,8 @@
 namespace Homme {
 extern "C" {
   void initialize_dp3d_from_ps_c ();
+  // Create Homme functors (if needed) and request their buffers in the FunctorsBuffersManager
+  void request_functors_buffers_c ();
 } // extern "C"
 }
 
