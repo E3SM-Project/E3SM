@@ -69,6 +69,19 @@ private:
                    const util::TimeStamp& t0,
                    const RunType run_type);
 
+  // Complete Homme's init1 phase, then set up the gll<->pg remapper (pg grids only)
+  // and the views of the dyn fields in Homme's data structures.
+  void complete_homme_init1 (const std::shared_ptr<FieldManager>& fm);
+
+  // Finish restarting Homme's dyn state (restart runs only), restoring Homme's step counter
+  void restart_dyn_state ();
+
+  // Set the Homme step counter in the restart extra data (startup runs only)
+  void set_nsteps_extra_data ();
+
+  // Init the T and uv "at the end of the last Homme step" from the ICs (startup runs, GLL physics only)
+  void init_gll_prev_state (const std::shared_ptr<FieldManager>& fm);
+
   // Init Homme's dyn state from the ICs on the GLL grid (startup runs only)
   void init_dyn_state_from_gll_ic (const std::shared_ptr<FieldManager>& fm,
                                    const std::shared_ptr<FieldManager>& gll_ic_fm,
