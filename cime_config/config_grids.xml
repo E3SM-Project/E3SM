@@ -2206,7 +2206,8 @@
       <grid name="rof">r0125</grid>
       <grid name="glc">null</grid>
       <grid name="wav">null</grid>
-      <mask>ICOS10</mask>
+      <!-- <mask>ICOS10</mask> -->
+      <mask>oRRS18to6v3</mask>
     </model_grid>
 
     <model_grid alias="ne512pg2_r0125_oRRS18to6v3">
