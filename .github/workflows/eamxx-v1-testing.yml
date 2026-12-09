@@ -1,18 +1,26 @@
 name: eamxx-v1
 
 on:
-  # Runs on PRs against master
+  # Runs on all PRs (the filter [master] would prevent testing stacked PRs)
   pull_request:
-    branches: [ master ]
     types: [opened, synchronize, ready_for_review, reopened]
     paths:
       # first, yes to these
       - '.github/workflows/eamxx-v1-testing.yml'
-      - 'cime_config/machine/config_machines.xml'
-      - 'cime_config/machine/cmake_macros/ghci-snl*.cmake'
+      - 'cime_config/machines/config_machines.xml'
+      - 'cime_config/machines/cmake_macros/ghci*.cmake'
       - 'components/eamxx/**'
-      - 'components/homme/**'
+      # Only the homme files that eamxx builds (not standalone-only stuff, like machine files or tests)
+      # NOTE: keep this homme list in sync with eamxx-sa-testing.yml and e3sm-gh-testing.yml
+      - 'components/homme/CMakeLists.txt'
+      - 'components/homme/src/**'
+      - 'components/homme/cmake/HommeMacros.cmake'
+      - 'components/homme/cmake/SetHostPaths.cmake'
+      - 'components/homme/cmake/homme_git_sha.h.in'
+      - 'components/homme/cmake/FindExtrae.cmake'
+      - 'components/homme/cmake/FindZoltan.cmake'
       - 'components/eam/src/physics/rrtmgp/**'
+      - 'components/eam/src/physics/cosp2/**'
       - 'externals/ekat'
       - 'externals/mam4xx'
       - 'externals/haero'
@@ -25,13 +33,6 @@ on:
   # Manual run is used to bless
   workflow_dispatch:
     inputs:
-      job_to_run:
-        description: 'Job to run'
-        required: true
-        type: choice
-        options:
-          - gnu
-          - all
       bless:
         description: 'Generate baselines'
         required: true
@@ -46,11 +47,13 @@ defaults:
     shell: bash -leo pipefail {0}
 
 concurrency:
-  # Two runs are in the same group if they are testing the same git ref
+  # Two runs are in the same group if they have the same trigger and test the same git ref
   #  - if trigger=pull_request, the ref is refs/pull/<PR_NUMBER>/merge
   #  - for other triggers, the ref is the branch tested
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
+  # Only PR pushes supersede older runs. Cancelling scheduled/dispatched runs would let
+  # e.g. the nightly cron kill a manual (possibly bless) run on master.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   # Submit to cdash only for nightlies or if the user explicitly forced a submission via workflow dispatch
@@ -61,31 +64,22 @@ env:
   flags: ${{ github.event_name == 'workflow_dispatch' && inputs.bless && '-o -g -b master' || '-c -b master' }}
 
 jobs:
-  gnu:
-    if: |
-      ${{
-        github.event_name != 'workflow_dispatch' ||
-        (
-          github.event.inputs.job_to_run == 'gnu' ||
-          github.event.inputs.job_to_run == 'all'
-        )
-      }}
-    runs-on:  [self-hosted, gnu, ghci-snl]
+  tests:
+    if: ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}
+    runs-on: [self-hosted, e3sm, '${{ matrix.runner }}']
     strategy:
-      matrix:
-        test:
-          - full_name: ERS_Ln9.ne4_ne4.F2000-SCREAMv1-AQP1.ghci-snl_gnu.eamxx-output-preset-2--eamxx-L72
-            short_name: ERS_Ln9.ne4_ne4.F2000-SCREAMv1-AQP1.eamxx-output-preset-2
-          - full_name: ERS_P16_Ln22.ne30pg2_ne30pg2.FIOP-SCREAMv1-DP.ghci-snl_gnu.eamxx-dpxx-arm97
-            short_name: ERS_P16_Ln22.ne30pg2_ne30pg2.FIOP-SCREAMv1-DP.eamxx-dpxx-arm97
-          - full_name: ERS_Ln22.ne4pg2_ne4pg2.F2010-SCREAMv1.ghci-snl_gnu.eamxx-small_kernels--eamxx-output-preset-5
-            short_name: ERS_Ln22.ne4pg2_ne4pg2.F2010-SCREAMv1.eamxx-small_kernels--eamxx-output-preset-5
-          - full_name: REP_D_Ln5.ne4pg2_oQU480.F2010-EAMxx-MAM4xx.ghci-snl_gnu.eamxx-L72
-            short_name: REP_D_Ln5.ne4pg2_oQU480.F2010-EAMxx-MAM4xx.eamxx-L72
-          - full_name: ERS.ne4pg2_ne4pg2.F2010-SCREAMv1.ghci-snl_gnu.eamxx-prod
-            short_name: ERS.ne4pg2_ne4pg2.F2010-SCREAMv1.eamxx-prod
       fail-fast: false
-    name: gnu / ${{ matrix.test.short_name }}
+      matrix:
+        include:
+          - {runner: intel, name: ERS_Ln22.ne4pg2_ne4pg2.F2010-SCREAMv1.ghci_intel.eamxx-L72--eamxx-internal_diagnostics_level}
+          - {runner: intel, name: ERS.ne4pg2_ne4pg2.F2010-SCREAMv1.ghci_intel.eamxx-output-prod}
+          - {runner: intel, name: REP_D_Ln5.ne4pg2_oQU480.F2010-EAMxx-MAM4xx.ghci_intel.eamxx-L72}
+          - {runner: gnu, name: ERS.ne4pg2_ne4pg2.F2010-SCREAMv1.ghci_gnu.eamxx-output-prod}
+          - {runner: gnu, name: ERS_P16_Ln22.ne30pg2_ne30pg2.FIOP-SCREAMv1-DP.ghci_gnu.eamxx-dpxx-arm97}
+          - {runner: cuda, name: ERS_Ln5.ne4pg2_oQU480.F2010-EAMxx-MAM4xx.ghci_gnu-cuda.eamxx-L72--eamxx-small_kernels}
+          - {runner: cuda, name: ERS.ne4pg2_ne4pg2.F2010-SCREAMv1.ghci_gnu-cuda.eamxx-output-prod}
+          - {runner: hip, name: ERS.ne4pg2_ne4pg2.F2010-SCREAMv1.ghci_gnu-hip.eamxx-output-prod--eamxx-small_kernels}
+    name: ${{ matrix.name }}
     steps:
       - name: Check out the repository
         uses: actions/checkout@v7
@@ -94,28 +88,36 @@ jobs:
           show-progress: false
           submodules: recursive
       - name: Show action trigger
-        uses: ./.github/actions/show-workflow-trigger
+        uses: e3sm-project/automation/show-trigger@v1
       - name: Run test
         id: run-tests
         run: |
-          ./cime/scripts/create_test ${{ matrix.test.full_name }} ${{ env.flags }} --wait
+          ./cime/scripts/create_test ${{ matrix.name }} ${{ env.flags }} --wait
+      - name: Print TestStatus.log
+        if: ${{ always() && steps.run-tests.outcome == 'failure' }}
+        run: |
+          for f in /tmp/${{ matrix.name }}*/TestStatus.log; do
+            echo "::group::$f"
+            cat "$f"
+            echo "::endgroup::"
+          done
       - name: Upload log files
         if: ${{ always() }}
         uses: actions/upload-artifact@v7
         with:
-          name: logs.${{ matrix.test.short_name }}
+          name: logs.${{ matrix.name }}
           path: |
-            /tmp/${{ matrix.test.full_name }}*/TestStatus
-            /tmp/${{ matrix.test.full_name }}*/TestStatus.log
-            /tmp/${{ matrix.test.full_name }}*/bld/**/*.bldlog.*
-            /tmp/${{ matrix.test.full_name }}*/run/**/*.log.*
-            /tmp/${{ matrix.test.full_name }}*/run/**/*.cprnc.out
+            /tmp/${{ matrix.name }}*/TestStatus
+            /tmp/${{ matrix.name }}*/TestStatus.log
+            /tmp/${{ matrix.name }}*/bld/**/*.bldlog.*
+            /tmp/${{ matrix.name }}*/run/**/*.log.*
+            /tmp/${{ matrix.name }}*/run/**/*.cprnc.out
           retention-days: 14
       - name: Upload nc files
         if: ${{ failure() && steps.run-tests.outcome == 'failure' }}
         uses: actions/upload-artifact@v7
         with:
-          name: outputs.${{ matrix.test.short_name }}
+          name: outputs.${{ matrix.name }}
           path: |
-            /tmp/${{ matrix.test.full_name }}*/run/**/*.nc*
+            /tmp/${{ matrix.name }}*/run/**/*.nc*
           retention-days: 14

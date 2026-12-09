@@ -369,11 +369,11 @@ void calc_first_order_upwind_step_host_impl(
   ekat::host_to_device(ptr_to_arr((const Real**)vs, N)    , nk, vs_d);
   ekat::host_to_device(ptr_to_arr((const Real**)qnx, N)   , nk, qnx_d);
 
-  Kokkos::Array<view_1d, N> fluxes_a, vs_a, qnx_a;
+  Kokkos::Array<uview_1d, N> fluxes_a, vs_a, qnx_a;
   for (Int i = 0; i < N; ++i) {
-    fluxes_a[i] = fluxes_d[i];
-    vs_a[i]     = vs_d[i];
-    qnx_a[i]    = qnx_d[i];
+    fluxes_a[i] = uview_1d(fluxes_d[i]);
+    vs_a[i]     = uview_1d(vs_d[i]);
+    qnx_a[i]    = uview_1d(qnx_d[i]);
   }
 
   // Call core function from kernel
@@ -381,9 +381,9 @@ void calc_first_order_upwind_step_host_impl(
   Kokkos::parallel_for(policy, KOKKOS_LAMBDA(const MemberType& team) {
     view_1d_ptr_array fluxes_ptr, vs_ptr, qnx_ptr;
     for (int i = 0; i < N; ++i) {
-      fluxes_ptr[i] = (uview_1d*)(&fluxes_a[i]);
-      vs_ptr[i]     = (uview_1d*)(&vs_a[i]);
-      qnx_ptr[i]    = (uview_1d*)(&qnx_a[i]);
+      fluxes_ptr[i] = &fluxes_a[i];
+      vs_ptr[i]     = &vs_a[i];
+      qnx_ptr[i]    = &qnx_a[i];
     }
     uview_1d urho_d(rho_d), uinv_rho_d(inv_rho_d), uinv_dz_d(inv_dz_d);
     P3F::calc_first_order_upwind_step<N>(urho_d, uinv_rho_d, uinv_dz_d, team, nk, kbot, k_qxtop, kdir, dt_sub, fluxes_ptr, vs_ptr, qnx_ptr);
@@ -443,11 +443,11 @@ void generalized_sedimentation_host_impl(
   host_to_device(ptr_to_arr((const Real**)vs, N)    , nk, vs_d);
   host_to_device(ptr_to_arr((const Real**)qnx, N)   , nk, qnx_d);
 
-  Kokkos::Array<view_1d, N> fluxes_a, vs_a, qnx_a;
+  Kokkos::Array<uview_1d, N> fluxes_a, vs_a, qnx_a;
   for (Int i = 0; i < N; ++i) {
-    fluxes_a[i] = fluxes_d[i];
-    vs_a[i]     = vs_d[i];
-    qnx_a[i]    = qnx_d[i];
+    fluxes_a[i] = uview_1d(fluxes_d[i]);
+    vs_a[i]     = uview_1d(vs_d[i]);
+    qnx_a[i]    = uview_1d(qnx_d[i]);
   }
 
   // Call core function from kernel
@@ -455,9 +455,9 @@ void generalized_sedimentation_host_impl(
   Kokkos::parallel_for(policy, KOKKOS_LAMBDA(const MemberType& team) {
     view_1d_ptr_array fluxes_ptr, vs_ptr, qnx_ptr;
     for (int i = 0; i < N; ++i) {
-      fluxes_ptr[i] = (uview_1d*)(&fluxes_a[i]);
-      vs_ptr[i]     = (uview_1d*)(&vs_a[i]);
-      qnx_ptr[i]    = (uview_1d*)(&qnx_a[i]);
+      fluxes_ptr[i] = &fluxes_a[i];
+      vs_ptr[i]     = &vs_a[i];
+      qnx_ptr[i]    = &qnx_a[i];
     }
     uview_1d urho_d(rho_d), uinv_rho_d(inv_rho_d), uinv_dz_d(inv_dz_d);
 
@@ -1476,22 +1476,25 @@ Int p3_main_host(
     inv_rho("inv_rho", nj, nk_pack), ze_ice("ze_ice", nj, nk_pack), ze_rain("ze_rain", nj, nk_pack), prec("prec", nj, nk_pack),
     rho("rho", nj, nk_pack), rhofacr("rhofacr", nj, nk_pack), rhofaci("rhofaci", nj, nk_pack),  acn("acn", nj, nk_pack), qv_sat_l("qv_sat", nj, nk_pack),
     qv_sat_i("qv_sat_i", nj, nk_pack), sup("sup", nj, nk_pack), qv_supersat_i("qv_supersat", nj, nk_pack), tmparr2("tmparr2", nj, nk_pack),
-    exner("exner", nj, nk_pack), diag_vm_qi("diag_vm_qi", nj, nk_pack),
+     exner("exner", nj, nk_pack), diag_equiv_reflectivity("diag_equiv_reflectivity", nj, nk_pack),
+     diag_vm_qi("diag_vm_qi", nj, nk_pack),
     diag_diam_qi("diag_diam_qi", nj, nk_pack), pratot("pratot", nj, nk_pack), prctot("prctot", nj, nk_pack), qtend_ignore("qtend_ignore", nj, nk_pack),
     ntend_ignore("ntend_ignore", nj, nk_pack), mu_c("mu_c", nj, nk_pack), lamc("lamc", nj, nk_pack), qr_evap_tend("qr_evap_tend", nj, nk_pack),
-    v_qc("v_qc", nj, nk_pack), v_nc("v_nc", nj, nk_pack), flux_qx("flux_qx", nj, nk_pack), flux_nx("flux_nx", nj, nk_pack), v_qit("v_qit", nj, nk_pack),
-    v_nit("v_nit", nj, nk_pack), flux_nit("flux_nit", nj, nk_pack), flux_bir("flux_bir", nj, nk_pack), flux_qir("flux_qir", nj, nk_pack),
-    flux_qit("flux_qit", nj, nk_pack), v_qr("v_qr", nj, nk_pack), v_nr("v_nr", nj, nk_pack);
+     v_qc("v_qc", nj, nk_pack), v_nc("v_nc", nj, nk_pack), flux_qx("flux_qx", nj, nk_pack), flux_nx("flux_nx", nj, nk_pack), v_qit("v_qit", nj, nk_pack),
+     v_nit("v_nit", nj, nk_pack), flux_nit("flux_nit", nj, nk_pack), flux_bir("flux_bir", nj, nk_pack), flux_qir("flux_qir", nj, nk_pack),
+     flux_qit("flux_qit", nj, nk_pack), v_qr("v_qr", nj, nk_pack), v_nr("v_nr", nj, nk_pack);
+   P3F::view_1d<bool> nucleationPossible("nucleationPossible", nj),
+     hydrometeorsPresent("hydrometeorsPresent", nj);
 
   P3F::P3Temporaries temporaries{
     mu_r, T_atm, lamr, logn0r, nu, cdist, cdist1, cdistr, inv_cld_frac_i,
     inv_cld_frac_l, inv_cld_frac_r, qc_incld, qr_incld, qi_incld, qm_incld,
     nc_incld, nr_incld, ni_incld, bm_incld, inv_dz, inv_rho, ze_ice, ze_rain,
     prec, rho, rhofacr, rhofaci, acn, qv_sat_l, qv_sat_i, sup, qv_supersat_i,
-    tmparr2, exner, diag_vm_qi, diag_diam_qi,
+    tmparr2, exner, diag_equiv_reflectivity, diag_vm_qi, diag_diam_qi,
     pratot, prctot, qtend_ignore, ntend_ignore, mu_c, lamc, qr_evap_tend,
     v_qc, v_nc, flux_qx, flux_nx, v_qit, v_nit, flux_nit, flux_bir, flux_qir,
-    flux_qit, v_qr, v_nr
+    flux_qit, v_qr, v_nr, nucleationPossible, hydrometeorsPresent
   };
 #endif
 

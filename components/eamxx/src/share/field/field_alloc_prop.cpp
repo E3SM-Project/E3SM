@@ -61,12 +61,12 @@ subview (const int idim, const int k, const bool dynamic) const {
 
   // LayoutRight is preserved if:
   //  - parent allows LayoutRight AND subview is at dim 0 (pointer shift, rest contiguous), OR
-  //  - parent allows LayoutRight AND subview is at dim 1 AND parent rank >= 3
-  //    (subview_1 returns ViewLR with non-trivial stride_0, but dims 1..N-1 remain contiguous), OR
+  //  - parent allows LayoutRight AND subview is at dim 1 AND parent rank == 3
+  //    (subview_1 returns view with LayoutRightPadded, which is a special case of LayoutRight), OR
   //  - parent rank == 1 (result is rank-0, no stride issues)
   props.m_allows_layout_right = m_layout.rank()==1
                                  || (m_allows_layout_right and idim==0)
-                                 || (m_allows_layout_right and idim==1 and m_layout.rank()>=3);
+                                 || (m_allows_layout_right and idim==1 and m_layout.rank()==3);
 
   props.m_subview_info = SubviewInfo(idim,k,m_layout.dim(idim),dynamic);
 
@@ -85,6 +85,21 @@ subview (const int idim, const int k, const bool dynamic) const {
   }
   // give it an invalid value because subviews don't get allocated
   props.m_alloc_size = -1;
+  return props;
+}
+
+FieldAllocProp FieldAllocProp::broadcast (const layout_type& tgt) const
+{
+  EKAT_REQUIRE_MSG (is_committed(),
+      "Error! Broadcast requires alloc properties to be committed.\n");
+
+  FieldAllocProp props(*this);
+  props.m_layout = tgt.clone();
+
+  // Broadcasting is done via stride-0 views, so neither contiguity nor LayoutRight hold
+  props.m_contiguous = false;
+  props.m_allows_layout_right = false;
+
   return props;
 }
 

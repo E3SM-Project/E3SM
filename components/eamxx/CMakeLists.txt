@@ -42,7 +42,6 @@ endif()
 set (EKAT_CMAKE_PATH ${CMAKE_CURRENT_SOURCE_DIR}/../../externals/ekat/cmake)
 list(APPEND CMAKE_MODULE_PATH
      ${CMAKE_CURRENT_SOURCE_DIR}/cmake
-     ${CMAKE_CURRENT_SOURCE_DIR}/../cmake/modules
      ${EKAT_CMAKE_PATH}
      ${EKAT_CMAKE_PATH}/tpls
 )
@@ -499,6 +498,12 @@ if (NOT SCREAM_CIME_BUILD)
   endif()
 
   add_subdirectory(${EKAT_SOURCE_DIR} ${CMAKE_BINARY_DIR}/externals/ekat)
+endif()
+
+# E3SM does not support Kokkos being compiled as a cmake language (CUDA/HIP sources are compiled as CXX)
+if (Kokkos_ENABLE_COMPILE_AS_CMAKE_LANGUAGE OR Kokkos_ENABLE_MULTIPLE_CMAKE_LANGUAGES)
+  message (FATAL_ERROR "Kokkos_ENABLE_COMPILE_AS_CMAKE_LANGUAGE and Kokkos_ENABLE_MULTIPLE_CMAKE_LANGUAGES "
+                       "must be OFF: E3SM only supports Kokkos' default compile mode.")
 endif()
 
 include(EkatMpiUtils)

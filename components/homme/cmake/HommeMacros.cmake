@@ -126,6 +126,11 @@ macro(createTestExec execName execType macroNP macroNC
     TARGET_COMPILE_DEFINITIONS(${execName} PUBLIC HOMMEXX_BENCHMARK_NOFORCING)
   ENDIF()
 
+  # Some functors in preqx targets have issues on CUDA with large teams.
+  if ("${execType}" STREQUAL "preqx_kokkos")
+    target_compile_definitions (${execName} PUBLIC HOMMEXX_CUDA_MAX_WARP_PER_TEAM=8)
+  endif()
+
   target_link_libraries(${execName} csm_share)
 
   IF (CXXLIB_SUPPORTED_CACHE)
@@ -187,15 +192,6 @@ macro(createTestExec execName execType macroNP macroNC
     TARGET_LINK_LIBRARIES(${execName} ${Extrae_LIBRARY})
   ENDIF ()
 
-  IF (HOMME_USE_TRILINOS)
-    TARGET_LINK_LIBRARIES(${execName} ${Trilinos_LIBRARIES} ${Trilinos_TPL_LIBRARIES})
-  ENDIF()
-
-
-  IF (HOMME_USE_ARKODE AND "${execType}" STREQUAL "theta-l")
-    TARGET_LINK_LIBRARIES(${execName} sundials_farkode_mod)
-    TARGET_LINK_LIBRARIES(${execName} sundials_arkode)
-  ENDIF ()
 
   INSTALL(TARGETS ${execName} RUNTIME DESTINATION tests)
 
@@ -288,17 +284,6 @@ macro(createExecLib libName execType libSrcs inclDirs macroNP
     TARGET_LINK_LIBRARIES(${libName} PUBLIC ${Extrae_LIBRARY})
   ENDIF ()
 
-  IF (HOMME_USE_TRILINOS)
-    TARGET_LINK_LIBRARIES(${libName} PUBLIC ${Trilinos_LIBRARIES} ${Trilinos_TPL_LIBRARIES})
-  ENDIF()
-
-  IF (HOMME_USE_ARKODE AND "${execType}" STREQUAL "theta-l")
-    TARGET_LINK_LIBRARIES(${libName} PUBLIC sundials_farkode)
-    TARGET_LINK_LIBRARIES(${libName} PUBLIC sundials_arkode)
-    TARGET_LINK_LIBRARIES(${libName} PUBLIC sundials_nvecserial)
-    TARGET_LINK_LIBRARIES(${libName} PUBLIC sundials_fnvecserial)
-  ENDIF ()
-
 endmacro(createExecLib)
 
 macro (copyDirFiles testDir)
@@ -320,9 +305,6 @@ macro (copyDirFiles testDir)
     FILE(COPY ${singleFile} DESTINATION ${testDir})
   ENDFOREACH ()
   FOREACH (singleFile ${MESH_FILES})
-    FILE(COPY ${singleFile} DESTINATION ${testDir})
-  ENDFOREACH ()
-  FOREACH (singleFile ${TRILINOS_XML_FILE})
     FILE(COPY ${singleFile} DESTINATION ${testDir})
   ENDFOREACH ()
 
@@ -370,17 +352,24 @@ macro (setUpTestDir TEST_DIR)
     MESSAGE(FATAL_ERROR "In test ${TEST_NAME} NUM_CPUS not defined. Quitting")
   ENDIF ()
   IF (NOT ${HOMME_QUEUING})
-    IF (${NUM_CPUS} GREATER ${MAX_NUM_PROCS})
-      # Cap NUM_CPUS at MAX_NUM_PROCS.  When CIME passes USE_NUM_PROCS (e.g.
+    # Individual tests may set MAX_NUM_CPUS in their .cmake file to cap the
+    # maximum MPI rank count for that test (e.g. for RRM meshes or
+    # multi-element semi-Lagrangian halos).
+    SET(_HOMME_MAX_PROCS ${MAX_NUM_PROCS})
+    IF (MAX_NUM_CPUS AND MAX_NUM_CPUS LESS _HOMME_MAX_PROCS)
+      SET(_HOMME_MAX_PROCS ${MAX_NUM_CPUS})
+    ENDIF ()
+    IF (${NUM_CPUS} GREATER ${_HOMME_MAX_PROCS})
+      # Cap NUM_CPUS at _HOMME_MAX_PROCS.  When CIME passes USE_NUM_PROCS (e.g.
       # from a _P96 test option), test_execs/CMakeLists.txt maps it to
       # MAX_NUM_PROCS so it is treated as "up to N ranks available" rather than
       # "every test must use exactly N ranks".
-      MESSAGE(STATUS "Test ${TEST_NAME}: lowering NUM_CPUS from ${NUM_CPUS} to ${MAX_NUM_PROCS} (MAX_NUM_PROCS=${MAX_NUM_PROCS})")
-      SET(NUM_CPUS ${MAX_NUM_PROCS})
+      MESSAGE(STATUS "Test ${TEST_NAME}: lowering NUM_CPUS from ${NUM_CPUS} to ${_HOMME_MAX_PROCS} (MAX_NUM_PROCS=${MAX_NUM_PROCS}, MAX_NUM_CPUS=${MAX_NUM_CPUS})")
+      SET(NUM_CPUS ${_HOMME_MAX_PROCS})
     ENDIF ()
-    # Raise NUM_CPUS toward MAX_NUM_PROCS when there is headroom.  Find the
+    # Raise NUM_CPUS toward _HOMME_MAX_PROCS when there is headroom.  Find the
     # largest valid MPI count for this test's problem size: the largest divisor
-    # of the total element count that is <= MAX_NUM_PROCS.  For a cube-sphere
+    # of the total element count that is <= _HOMME_MAX_PROCS.  For a cube-sphere
     # grid (topology "cube" or no topology set) total_elements = 6*ne^2; for a
     # planar grid total_elements = ne_x*ne_y.  We scan all namelist files for
     # ne/ne_x/ne_y, using the first file that contains a non-zero value.  This
@@ -389,7 +378,7 @@ macro (setUpTestDir TEST_DIR)
     # non-zero ne (e.g. swtc6-short-exodus.nl sorts before swtc6-short.nl).
     # Both hard-coded values (e.g. ne = 10) and CMake-variable references
     # (e.g. ne = ${HOMME_TEST_NE}) are handled.
-    IF (${NUM_CPUS} LESS ${MAX_NUM_PROCS} AND NAMELIST_FILES)
+    IF (${NUM_CPUS} LESS ${_HOMME_MAX_PROCS} AND NAMELIST_FILES)
       SET(_HOMME_TOTAL_ELEM 0)
       FOREACH (_HOMME_NL_FILE ${NAMELIST_FILES})
        IF (EXISTS "${_HOMME_NL_FILE}" AND _HOMME_TOTAL_ELEM EQUAL 0)
@@ -427,29 +416,26 @@ macro (setUpTestDir TEST_DIR)
         ENDIF ()
        ENDIF ()
       ENDFOREACH ()
-      # Determine the best MPI count to use, up to MAX_NUM_PROCS.
+      # Determine the best MPI count to use, up to _HOMME_MAX_PROCS.
       #
       # When total_elem is still 0 after scanning all namelists (e.g. a pure
-      # RRM mesh-file test with no regular namelist), or when
-      # total_elem >= MAX_NUM_PROCS (every rank gets at least one element),
-      # raise directly to MAX_NUM_PROCS.  HOMME's SFC partitioner handles
-      # uneven distributions, so exact divisibility is not required.
+      # RRM mesh-file test with ne = 0 and no regular namelist), keep the
+      # test's authored NUM_CPUS rather than blindly raising to _HOMME_MAX_PROCS,
+      # since the mesh file may have fewer elements than _HOMME_MAX_PROCS.
       #
-      # Only apply the divisor search when total_elem < MAX_NUM_PROCS, where
+      # Only apply the divisor search when total_elem < _HOMME_MAX_PROCS, where
       # we must cap at total_elem to avoid giving some ranks zero elements.
       IF (_HOMME_TOTAL_ELEM EQUAL 0)
-        # Unknown grid size (e.g., RRM mesh file): raise to MAX_NUM_PROCS.
-        SET(_HOMME_BEST_CPUS ${MAX_NUM_PROCS})
-        MESSAGE(STATUS "Test ${TEST_NAME}: raising NUM_CPUS from ${NUM_CPUS} to ${_HOMME_BEST_CPUS} (total_elem unknown/mesh-file, MAX_NUM_PROCS=${MAX_NUM_PROCS})")
-        SET(NUM_CPUS ${_HOMME_BEST_CPUS})
-      ELSEIF (_HOMME_TOTAL_ELEM GREATER_EQUAL ${MAX_NUM_PROCS})
-        # Large grid: every rank gets >= 1 element at MAX_NUM_PROCS.
-        SET(_HOMME_BEST_CPUS ${MAX_NUM_PROCS})
-        MESSAGE(STATUS "Test ${TEST_NAME}: raising NUM_CPUS from ${NUM_CPUS} to ${_HOMME_BEST_CPUS} (total_elem=${_HOMME_TOTAL_ELEM}, MAX_NUM_PROCS=${MAX_NUM_PROCS})")
+        # Unknown grid size (e.g., RRM mesh file): keep authored NUM_CPUS.
+        MESSAGE(STATUS "Test ${TEST_NAME}: keeping NUM_CPUS at ${NUM_CPUS} (total_elem unknown/mesh-file, max_procs=${_HOMME_MAX_PROCS})")
+      ELSEIF (_HOMME_TOTAL_ELEM GREATER_EQUAL ${_HOMME_MAX_PROCS})
+        # Large grid: every rank gets >= 1 element at _HOMME_MAX_PROCS.
+        SET(_HOMME_BEST_CPUS ${_HOMME_MAX_PROCS})
+        MESSAGE(STATUS "Test ${TEST_NAME}: raising NUM_CPUS from ${NUM_CPUS} to ${_HOMME_BEST_CPUS} (total_elem=${_HOMME_TOTAL_ELEM}, max_procs=${_HOMME_MAX_PROCS})")
         SET(NUM_CPUS ${_HOMME_BEST_CPUS})
       ELSE ()
-        # Small grid (total_elem < MAX_NUM_PROCS): find the largest divisor
-        # of total_elem that is <= MAX_NUM_PROCS so no rank gets 0 elements.
+        # Small grid (total_elem < _HOMME_MAX_PROCS): find the largest divisor
+        # of total_elem that is <= _HOMME_MAX_PROCS so no rank gets 0 elements.
         # Algorithm: linear scan downward from total_elem (the natural cap)
         # to NUM_CPUS+1, stopping at the first candidate that evenly divides
         # total_elem.
@@ -464,7 +450,7 @@ macro (setUpTestDir TEST_DIR)
           MATH(EXPR _HOMME_CANDIDATE "${_HOMME_CANDIDATE} - 1")
         ENDWHILE ()
         IF (_HOMME_BEST_CPUS GREATER ${NUM_CPUS})
-          MESSAGE(STATUS "Test ${TEST_NAME}: raising NUM_CPUS from ${NUM_CPUS} to ${_HOMME_BEST_CPUS} (total_elem=${_HOMME_TOTAL_ELEM}, MAX_NUM_PROCS=${MAX_NUM_PROCS})")
+          MESSAGE(STATUS "Test ${TEST_NAME}: raising NUM_CPUS from ${NUM_CPUS} to ${_HOMME_BEST_CPUS} (total_elem=${_HOMME_TOTAL_ELEM}, max_procs=${_HOMME_MAX_PROCS})")
           SET(NUM_CPUS ${_HOMME_BEST_CPUS})
         ENDIF ()
       ENDIF ()
@@ -473,24 +459,6 @@ macro (setUpTestDir TEST_DIR)
   FILE(APPEND ${THIS_TEST_SCRIPT} "NUM_CPUS=${NUM_CPUS}\n") # new line
   FILE(APPEND ${THIS_TEST_SCRIPT} "EXEC=${EXEC_NAME}\n")
 
-  #not making it more general due to jsrun, p9/gpu, loading modules...
-  if (HOMME_MACHINE MATCHES "summit-gpu")
-    #cmake 3.17
-    #foreach(varn varv IN ZIP_LISTS ${varnames} ${varvals})
-    #  file(APPEND ${THIS_TEST_SCRIPT} "${varn}=\"${varv}\"")
-    #  FILE(APPEND ${THIS_TEST_SCRIPT} "\n") # new line
-    #endforeach()
-
-    list(LENGTH varnames len1)
-    math(EXPR len2 "${len1} - 1")
-
-    foreach(val RANGE ${len2})
-      list(GET varnames ${val} varn)
-      list(GET varvals ${val} varv)
-      file(APPEND ${THIS_TEST_SCRIPT} "${varn}=\"${varv}\"")
-      FILE(APPEND ${THIS_TEST_SCRIPT} "\n") # new line
-    endforeach()
-  endif()
 
   FILE(APPEND ${THIS_TEST_SCRIPT} "\n") # new line
 
@@ -594,9 +562,9 @@ macro(resetTestVariables)
   SET(NC_OUTPUT_CHECKREF)
   SET(TESTCASE_REF_TOL)
   SET(NUM_CPUS)
+  SET(MAX_NUM_CPUS)
   SET(OMP_NAMELIST_FILES)
   SET(OMP_NUM_THREADS)
-  SET(TRILINOS_XML_FILE)
 endmacro(resetTestVariables)
 
 macro(printTestSummary)
@@ -663,12 +631,6 @@ macro(printTestSummary)
   IF (NOT "${OMP_NC_OUTPUT_FILES}" STREQUAL "")
     MESSAGE(STATUS "  omp_nc_output_files=")
     FOREACH (singleFile ${OMP_NC_OUTPUT_FILES})
-      MESSAGE(STATUS "    ${singleFile}")
-    ENDFOREACH ()
-  ENDIF ()
-  IF (NOT "${TRILINOS_XML_FILE}" STREQUAL "")
-    MESSAGE(STATUS "  trilinos_xml_file=")
-    FOREACH (singleFile ${TRILINOS_XML_FILE})
       MESSAGE(STATUS "    ${singleFile}")
     ENDFOREACH ()
   ENDIF ()
@@ -751,7 +713,6 @@ macro(createTest testFile)
   FILE(GLOB NCL_FILES ${NCL_FILES})
   FILE(GLOB MESH_FILES ${MESH_FILES})
   FILE(GLOB OMP_NAMELIST_FILES ${OMP_NAMELIST_FILES})
-  FILE(GLOB TRILINOS_XML_FILE ${TRILINOS_XML_FILE})
 
   # Determine if the executable this tests depeds upon is built
   LIST(FIND EXEC_LIST ${EXEC_NAME} FIND_INDEX)
@@ -923,6 +884,12 @@ function(check_transport_error_norms
   # available with some of these tests. This function encapsulates the setup
   # steps to add a check after a tracer transport test runs. See
   # TransportCheckErrorNorms.cmake.in for details.
+  # This is called from the test file, before the test is created (see createTest). If the
+  # executable of the test is not built, the test is not created, so don't create the check either.
+  list(FIND EXEC_LIST "${EXEC_NAME}" TCEN_EXEC_INDEX)
+  if (TCEN_EXEC_INDEX LESS 0)
+    return()
+  endif()
   configure_file(
     ${HOMME_SOURCE_DIR}/cmake/TransportCheckErrorNorms.cmake.in
     ${HOMME_BINARY_DIR}/tests/${TEST_NAME}/check.cmake

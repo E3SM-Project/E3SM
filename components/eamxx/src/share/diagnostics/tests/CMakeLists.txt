@@ -19,9 +19,19 @@ if (NOT SCREAM_ONLY_GENERATE_BASELINES)
     SOURCES field_at_pressure_level_tests.cpp
   )
 
+  # Test the level-index diagnostic used by field_at_pressure_level
+  CreateDiagTest(pressure_level_index
+    SOURCES pressure_level_index_tests.cpp
+  )
+
   # Test interpolating a field at a specific height
   CreateDiagTest(field_at_height
     SOURCES field_at_height_tests.cpp
+  )
+
+  # Test the level-index diagnostic used by field_at_height
+  CreateDiagTest(height_level_index
+    SOURCES height_level_index_tests.cpp
   )
 
   # Test potential temperature diagnostic
@@ -124,6 +134,11 @@ if (NOT SCREAM_ONLY_GENERATE_BASELINES)
     SOURCES field_prev_test.cpp
   )
 
+  # Test field_broadcast
+  CreateDiagTest(field_broadcast
+    SOURCES field_broadcast_test.cpp
+  )
+
   # Test field_over_dt
   CreateDiagTest(field_over_dt
     SOURCES field_over_dt_test.cpp
@@ -162,9 +177,24 @@ if (NOT SCREAM_ONLY_GENERATE_BASELINES)
     SOURCES binary_ops_test.cpp
   )
 
+  # Test elementwise math functions (log, exp, sqrt, abs)
+  CreateDiagTest(unary_math
+    SOURCES unary_math_test.cpp
+  )
+
+  # Test the hash that identifies equivalent diags
+  CreateDiagTest(diag_hash
+    SOURCES diag_hash_test.cpp
+  )
+
   # Test histogram
   CreateDiagTest(histogram
     SOURCES histogram_test.cpp
     MPI_RANKS 1 ${SCREAM_TEST_MAX_RANKS}
+  )
+
+  # Test a diag with several outputs, and the base class rules for it
+  CreateDiagTest(multi_output
+    SOURCES multi_output_test.cpp
   )
 endif()

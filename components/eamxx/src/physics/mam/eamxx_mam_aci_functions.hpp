@@ -7,6 +7,34 @@
 
 namespace scream {
 
+#ifdef MAM4XX_EVAL_DIAGNOSTICS
+namespace detail {
+
+static constexpr Real max_exact_ndrop_nsubmix_aggregate = 16777216;
+
+KOKKOS_INLINE_FUNCTION
+void accumulate_ndrop_nsubmix(const int nsubmix, const bool reset,
+                              Real &latest, Real &sum, Real &maximum) {
+  const Real count = static_cast<Real>(nsubmix);
+  EKAT_KERNEL_REQUIRE_MSG(
+      nsubmix > 0 &&
+          nsubmix <= static_cast<int>(max_exact_ndrop_nsubmix_aggregate) &&
+          (reset || (sum >= 0 &&
+                     sum <= max_exact_ndrop_nsubmix_aggregate - count)),
+      "ndrop nsubmix is invalid or exceeds the exact integer output range");
+  latest = count;
+  if(reset) {
+    sum     = count;
+    maximum = count;
+  } else {
+    sum += count;
+    maximum = count > maximum ? count : maximum;
+  }
+}
+
+}  // namespace detail
+#endif
+
 namespace {
 
 void compute_w0_and_rho(const int ncol,
@@ -93,6 +121,7 @@ void compute_subgrid_scale_velocities(
 
 void compute_nucleate_ice_tendencies(
     const mam4::NucleateIce &nucleate_ice, mam4::ThreadTeamPolicy team_policy,
+    const mam_coupling::WetAtmosphere &wet_atmosphere,
     const mam_coupling::DryAtmosphere &dry_atmosphere,
     const mam_coupling::AerosolState &dry_aero, const MAMAci::view_2d wsubice,
     const MAMAci::view_2d aitken_dry_dia, const int nlev, const double dt,
@@ -124,7 +153,7 @@ void compute_nucleate_ice_tendencies(
 
         // Store atmopsheric vars (Tmid, Pmid, cloud fraction, qv, wsubmin)
         mam4::Atmosphere atm =
-            atmosphere_for_column(dry_atmosphere, icol);
+            atmosphere_for_column(wet_atmosphere, dry_atmosphere, icol);
 
         // Update the updraft velocity needed by nucleation to be "wsubice"
         // in the atm object
@@ -192,6 +221,7 @@ void store_liquid_cloud_fraction(
 
 void call_function_dropmixnuc(
     mam4::ThreadTeamPolicy team_policy, const Real dt,
+    mam_coupling::WetAtmosphere &wet_atmosphere,
     mam_coupling::DryAtmosphere &dry_atmosphere, const MAMAci::view_2d rpdel,
     const MAMAci::const_view_2d kvh_mid, const MAMAci::view_2d kvh_int,
     const MAMAci::view_2d wsub, const MAMAci::view_2d cloud_frac,
@@ -204,6 +234,12 @@ void call_function_dropmixnuc(
     MAMAci::view_3d coltend_cw, MAMAci::view_2d qcld,
     MAMAci::view_2d ndropcol, MAMAci::view_2d ndropmix, MAMAci::view_2d nsource,
     MAMAci::view_2d wtke, MAMAci::view_3d ccn,
+#ifdef MAM4XX_EVAL_DIAGNOSTICS
+    mam_coupling::view_1d ndrop_nsubmix,
+    mam_coupling::view_1d ndrop_sum_nsubmix,
+    mam_coupling::view_1d ndrop_max_nsubmix,
+    const bool reset_ndrop_nsubmix_accumulators,
+#endif
 
     // ## outputs to be used by other processes ##
     // qqcw_fld_work should be directly assigned to the cloud borne aerosols
@@ -228,11 +264,11 @@ void call_function_dropmixnuc(
   // Extract atmosphere variables
   MAMAci::const_view_2d T_mid  = dry_atmosphere.T_mid;
   MAMAci::const_view_2d p_mid  = dry_atmosphere.p_mid;
-  MAMAci::const_view_2d zm     = dry_atmosphere.z_mid;
+  MAMAci::const_view_2d zm     = wet_atmosphere.z_mid;
   MAMAci::const_view_2d pdel   = dry_atmosphere.p_del;
   MAMAci::const_view_2d p_int  = dry_atmosphere.p_int;
   MAMAci::const_view_2d nc     = dry_atmosphere.nc;
-  MAMAci::const_view_2d atm_dz = dry_atmosphere.dz;
+  MAMAci::const_view_2d atm_dz = wet_atmosphere.dz;
 
   //----------------------------------------------------------------------
   // ## Declare local variables for class variables
@@ -299,7 +335,7 @@ void call_function_dropmixnuc(
 
         // get atmospheric quantities
         mam4::Atmosphere atm =
-            atmosphere_for_column(dry_atmosphere, icol);
+            atmosphere_for_column(wet_atmosphere, dry_atmosphere, icol);
 
         // Compute kvh at interfaces
         const auto kvh_mid_col = ekat::subview(kvh_mid, icol);
@@ -350,6 +386,9 @@ void call_function_dropmixnuc(
               }
             });
         team.team_barrier();
+#ifdef MAM4XX_EVAL_DIAGNOSTICS
+        int nsubmix = 0;
+#endif
         mam4::ndrop::dropmixnuc(
             team, dt, ekat::subview(T_mid, icol), ekat::subview(p_mid, icol),
             ekat::subview(p_int, icol), ekat::subview(pdel, icol),
@@ -366,8 +405,11 @@ void call_function_dropmixnuc(
             ptend_q_view, ekat::subview(tendnd, icol),
             ekat::subview(factnum, icol), ekat::subview(ndropcol, icol),
             ekat::subview(ndropmix, icol), ekat::subview(nsource, icol),
-            ekat::subview(wtke, icol), ekat::subview(ccn, icol), coltend_view,
-            coltend_cw_view, top_lev,
+#ifdef MAM4XX_EVAL_DIAGNOSTICS
+            nsubmix,
+#endif
+            ekat::subview(wtke, icol), ekat::subview(ccn, icol),
+            coltend_view, coltend_cw_view, top_lev,
             // work arrays
             raercol_cw_view, raercol_view, ekat::subview(nact, icol),
             ekat::subview(mact, icol), ekat::subview(eddy_diff, icol),
@@ -378,6 +420,15 @@ void call_function_dropmixnuc(
             ekat::subview(srcn, icol), ekat::subview(source, icol),
             ekat::subview(dz, icol), ekat::subview(csbot_cscen, icol),
             ekat::subview(raertend, icol), ekat::subview(qqcwtend, icol));
+
+#ifdef MAM4XX_EVAL_DIAGNOSTICS
+        Kokkos::single(Kokkos::PerTeam(team), [&]() {
+          detail::accumulate_ndrop_nsubmix(
+              nsubmix, reset_ndrop_nsubmix_accumulators,
+              ndrop_nsubmix(icol), ndrop_sum_nsubmix(icol),
+              ndrop_max_nsubmix(icol));
+        });
+#endif
       });
 }
 
@@ -440,6 +491,7 @@ void update_interstitial_aerosols(
 
 void call_hetfrz_compute_tendencies(
     mam4::ThreadTeamPolicy team_policy, mam4::Hetfrz &hetfrz_,
+    mam_coupling::WetAtmosphere &wet_atm_,
     mam_coupling::DryAtmosphere &dry_atm_,
     mam_coupling::AerosolState &dry_aero_, MAMAci::view_3d factnum,
     const double dt, const int nlev,
@@ -450,6 +502,7 @@ void call_hetfrz_compute_tendencies(
     MAMAci::view_3d diagnostic_scratch) {
   mam4::Hetfrz hetfrz                        = hetfrz_;
   mam_coupling::AerosolState dry_aero        = dry_aero_;
+  mam_coupling::WetAtmosphere wet_atmosphere = wet_atm_;
   mam_coupling::DryAtmosphere dry_atmosphere = dry_atm_;
 
   Kokkos::parallel_for(
@@ -460,7 +513,7 @@ void call_hetfrz_compute_tendencies(
         //   tendencies class.
 
         mam4::Atmosphere atm =
-            atmosphere_for_column(dry_atmosphere, icol);
+            atmosphere_for_column(wet_atmosphere, dry_atmosphere, icol);
         mam4::Surface surf{};
         set_min_background_mmr(team, dry_aero, icol);
         mam4::Prognostics progs =

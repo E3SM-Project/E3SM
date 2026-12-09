@@ -1,9 +1,6 @@
 [submodule "fates"]
 	path = components/elm/src/external_models/fates
 	url = git@github.com:NGEET/fates.git
-[submodule "sbetr"]
-	path = components/elm/src/external_models/sbetr
-	url = git@github.com:BeTR-biogeochemistry-modeling/sbetr.git
 [submodule "rrtmgp"]
 	path = components/eam/src/physics/rrtmgp/external
 	url = git@github.com:E3SM-Project/rte-rrtmgp.git
@@ -76,4 +73,23 @@
 
 [submodule "externals/mam4xx"]
 	path = externals/mam4xx
-	url = git@github.com:eagles-project/mam4xx.git
+	url = git@github.com:E3SM-Project/mam4xx.git
+
+[submodule "components/omega/external/yaml-cpp"]
+	path = components/omega/external/yaml-cpp
+	url = https://github.com/jbeder/yaml-cpp.git
+[submodule "components/omega/external/GSW-C"]
+	path = components/omega/external/GSW-C
+	url = git@github.com:E3SM-Project/GSW-C.git
+[submodule "components/omega/external/cpptrace"]
+	path = components/omega/external/cpptrace
+	url = https://github.com/jeremy-rifkin/cpptrace.git
+[submodule "components/omega/external/spdlog"]
+	path = components/omega/external/spdlog
+	url = git@github.com:gabime/spdlog.git
+[submodule "components/mpas-albany-landice/src/FastIsostasy"]
+	path = components/mpas-albany-landice/src/FastIsostasy
+	url = git@github.com:palma-ice/FastIsostasy.git
+[submodule "components/mpas-albany-landice/src/fesm-utils"]
+	path = components/mpas-albany-landice/src/fesm-utils
+	url = https://github.com/fesmc/fesm-utils

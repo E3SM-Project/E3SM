@@ -3,82 +3,18 @@
 #include "share/field/field_reader.hpp"
 #include "share/grid/point_grid.hpp"
 #include "share/grid/grid_import_export.hpp"
+#include "share/util/gid_directory.hpp"
+#include "share/util/eamxx_alltoallv.hpp"
 #include "share/scorpio_interface/eamxx_scorpio_interface.hpp"
 #include "share/util/eamxx_timing.hpp"
+#include "share/util/eamxx_utils.hpp"
 
 #include <algorithm>
+#include <limits>
 #include <numeric>
 #include <filesystem>
 
 namespace scream {
-
-// Anonymous namespace to define a couple of utilities we need below
-namespace {
-
-struct RealsClose {
-  // Find the unique lat/lon values
-  bool operator()(Real a, Real b) const {
-    // To avoid issues with rounding when lat/lon were stored in nc file,
-    // only compare up to 4 digits after decimal point
-    return std::round(a * 10000) < std::round(b * 10000);
-  }
-};
-
-// Check whether two grids store the same GID values on every rank.
-// Fast path: if the dofs_gids fields alias each other (same allocation), return true immediately.
-// Fallback: compare global dof counts, then compare local GID arrays element-by-element.
-bool grids_have_same_gids (const std::shared_ptr<const AbstractGrid>& g1,
-                           const std::shared_ptr<const AbstractGrid>& g2)
-{
-  using gid_type = AbstractGrid::gid_type;
-
-  const auto gids1 = g1->get_dofs_gids();
-  const auto gids2 = g2->get_dofs_gids();
-
-  // Fast path: identical backing allocation
-  if (gids1.is_aliasing(gids2)) {
-    return true;
-  }
-
-  // Different allocations: verify sizes then compare values
-  if (g1->get_num_global_dofs() != g2->get_num_global_dofs()) {
-    return false;
-  }
-  if (g1->get_num_local_dofs() != g2->get_num_local_dofs()) {
-    return false;
-  }
-
-  const auto h1 = gids1.get_view<const gid_type*, Host>();
-  const auto h2 = gids2.get_view<const gid_type*, Host>();
-  const int n = g1->get_num_local_dofs();
-  return std::equal(h1.data(), h1.data()+n, h2.data());
-}
-
-// Helper fcn to gather the union of sets across MPI ranks
-std::vector<Real> allgatherv_vec (const std::vector<Real>& my_vals, const ekat::Comm& comm)
-{
-  // Step 1: Gather sizes of each local set
-  int my_size = my_vals.size();
-  std::vector<int> count(comm.size());
-  comm.all_gather(&my_size,count.data(),1);
-
-  // Step 2: compute offsets
-  std::vector<int> disp(comm.size(),0);
-  for (int i=1; i<comm.size(); ++i) {
-    disp[i] = disp[i-1] + count[i-1];
-  }
-
-  // Step 3: Gather all values from each rank
-  std::vector<Real> all_vals(disp.back()+count.back());
-  MPI_Allgatherv (my_vals.data(),my_size,ekat::get_mpi_type<Real>(),
-                  all_vals.data(),count.data(),disp.data(),
-                  ekat::get_mpi_type<Real>(),comm.mpi_comm());
-
-  // Step 4: remove duplicates
-  std::set<Real,RealsClose> vals_set(all_vals.begin(),all_vals.end());
-  return std::vector<Real>(vals_set.begin(),vals_set.end());
-}
-} // Anonymous namespace
 
 // -------------------------------------------------------------
 
@@ -187,6 +123,31 @@ build (const std::shared_ptr<const AbstractGrid>& grid,
 
   auto built_from_src = grid_ncol==ncol_a;
 
+  // Figure out if the tgt grid is structured, i.e., if it can be seen as an (nx,ny) array of
+  // points, with x being the fastest varying index (gid = iy*nx + ix). We rely on the map file
+  // having dst_grid_rank=2 and dst_grid_dims=[nx,ny]. Since we need lat/lon to tell
+  // whether the grid is lat-lon or curvilinear, we also require yc_b to be present.
+  std::vector<int> layout;
+  if (built_from_src and scorpio::has_var(map_file,"yc_b") and
+      scorpio::has_dim(map_file,"dst_grid_rank") and
+      scorpio::get_dimlen(map_file,"dst_grid_rank")==2) {
+    layout.resize(2);
+    const bool was_open = scorpio::is_file_open(map_file);
+    if (not was_open) {
+      scorpio::register_file(map_file,scorpio::Read);
+    }
+    scorpio::read_var(map_file,"dst_grid_dims",layout.data());
+    if (not was_open) {
+      scorpio::release_file(map_file);
+    }
+    EKAT_REQUIRE_MSG (layout[0]>0 and layout[1]>0 and layout[0]*layout[1]==ncol_b,
+      "[HorizRemapperData] Error! The map file dst_grid_dims are incompatible with the n_b dimension.\n"
+      " - map file: " + map_file + "\n"
+      " - dst_grid_dims: [" + ekat::join(layout,",") + "]\n"
+      " - n_b  : " + std::to_string(ncol_b) + "\n");
+  }
+  const bool structured = not layout.empty();
+
   const int nlev = grid->get_num_vertical_levels();
   const auto& comm = grid->get_comm();
   std::string suffix = built_from_src ? "_b" : "_a";
@@ -196,22 +157,22 @@ build (const std::shared_ptr<const AbstractGrid>& grid,
   // Only read the lat/lon/area vars if they are present. If one is present, we assume they all are
   if (scorpio::has_var(map_file,"yc"+suffix)) {
     std::map<FieldTag,std::string> tag_rename = { {COL,"n"+suffix} };
-    auto deg = none.rename("deg");
+    // CF requires lat/lon units to be degrees_north/degrees_east.
+    auto degN = none.rename("degrees_north");
+    auto degE = none.rename("degrees_east");
 
     const auto& layout2d = gen_grid->get_2d_scalar_layout();
-    auto lat  = gen_grid->create_geometry_data("lat", layout2d,deg).alias("yc"+suffix,tag_rename);
-    auto lon  = gen_grid->create_geometry_data("lon", layout2d,deg).alias("xc"+suffix,tag_rename);
+    auto lat  = gen_grid->create_geometry_data("lat", layout2d,degN).alias("yc"+suffix,tag_rename);
+    auto lon  = gen_grid->create_geometry_data("lon", layout2d,degE).alias("xc"+suffix,tag_rename);
     auto area = gen_grid->create_geometry_data("area",layout2d,sr ).alias("area"+suffix,tag_rename);
     auto gids = gen_grid->get_partitioned_dim_gids().alias("gids",tag_rename);
     read_fields(map_file,{lat,lon,area},gids,comm);
+  }
 
-    // If this is a remap TO a lat-lon grid, setup some geo data that our output classes
-    // will use to write to file using (lat,lon) layout rather than (ncol)
-    if (built_from_src and
-        scorpio::has_dim(map_file,"dst_grid_rank") and
-        scorpio::get_dimlen(map_file,"dst_grid_rank")==2) {
-      setup_latlon_data(gen_grid,map_file);
-    }
+  // If this is a remap TO a structured grid, setup some geo data that our output classes
+  // will use to write to file using (lat,lon) layout rather than (ncol)
+  if (structured) {
+    setup_structured_data(gen_grid,layout[0],layout[1],map_file);
   }
 
   if (built_from_src) {
@@ -264,26 +225,42 @@ get_my_triplets (const std::vector<Triplet>& triplets)
 {
   using gid_type = AbstractGrid::gid_type;
 
-  // Create a grid where the GIDs are the id of rows or cols of the triplets we read
-  // We pick row/col based on which side of the remap was the input grid
-  std::set<gid_type> unique_gids;
-  for (const auto& t : triplets) {
-    unique_gids.insert(m_coarsening ? t.col : t.row);
-  }
-  auto io_grid = std::make_shared<PointGrid> ("helper",unique_gids.size(),0,m_src_grid->get_comm());
-  auto io_grid_gids_h = io_grid->get_dofs_gids().get_view<gid_type*,Host>();
-  int k = 0;
-  for (auto gid : unique_gids) {
-    io_grid_gids_h(k++) = gid;
-  }
-  io_grid->get_dofs_gids().sync_to_dev();
+  const auto& comm = m_src_grid->get_comm();
+  const int nranks = comm.size();
 
-  // Group triplets to export by their gid
-  std::map<int,std::vector<Triplet>> io_triplets;
-  const auto& io_grid_gid2lid = io_grid->get_gid2lid_map();
-  for (const auto& t : triplets) {
-    auto io_lid = io_grid_gid2lid.at(m_coarsening ? t.col : t.row);
-    io_triplets[io_lid].emplace_back(t.row,t.col,t.w);
+  // Each triplet is needed by the rank that owns its row/col on the fine grid
+  // (i.e., the col if coarsening, the row if refining)
+  auto fine_grid = m_coarsening ? m_src_grid : m_tgt_grid;
+  auto fine_gid = [&](const Triplet& t) { return m_coarsening ? t.col : t.row; };
+
+  // Find who owns the fine grid gid of each triplet we read
+  const int ntriplets = triplets.size();
+  Field::view_host_t<gid_type*> gids ("",ntriplets);
+  for (int i=0; i<ntriplets; ++i) {
+    gids[i] = fine_gid(triplets[i]);
+  }
+  auto fine_gids_h = fine_grid->get_dofs_gids().get_view<const gid_type*,Host>();
+  GidDirectory<gid_type> directory (comm,fine_gids_h);
+  const auto owners = directory.lookup(gids);
+  const auto& owner_pids = owners.pids;
+  const auto& owner_lids = owners.lids;
+
+  // Group the triplets by owner. Within each owner, keep the order in which we read them
+  std::vector<int> send_counts (nranks,0);
+  for (int i=0; i<ntriplets; ++i) {
+    EKAT_REQUIRE_MSG (owner_pids[i]>=0,
+        "Error! Could not find the owner of one of the gids in the map file.\n"
+        "  - gid: " + std::to_string(gids[i]) + "\n"
+        "  - fine grid name: " + fine_grid->name() + "\n");
+    ++send_counts[owner_pids[i]];
+  }
+  std::vector<int> cursor (nranks,0);
+  for (int p=1; p<nranks; ++p) {
+    cursor[p] = cursor[p-1] + send_counts[p-1];
+  }
+  std::vector<Triplet> send_triplets (ntriplets);
+  for (int i=0; i<ntriplets; ++i) {
+    send_triplets[cursor[owner_pids[i]]++] = triplets[i];
   }
 
   // Create data type for a triplet
@@ -296,20 +273,31 @@ get_my_triplets (const std::vector<Triplet>& triplets)
   MPI_Type_create_struct (3,lengths,displacements,types,&mpi_triplet_t);
   MPI_Type_commit(&mpi_triplet_t);
 
-  // Create import-export and gather the triplets we need for our local mat-vec
-  auto fine_grid = m_coarsening ? m_src_grid : m_tgt_grid;
-  std::map<int,std::vector<Triplet>> my_triplets_map;
-  GridImportExport imp_exp (fine_grid,io_grid);
-  imp_exp.gather(mpi_triplet_t,io_triplets,my_triplets_map);
+  // Send the triplets to their owners
+  std::vector<Triplet> my_triplets;
+  std::vector<int> recv_counts;
+  alltoallv(comm,send_triplets,send_counts,my_triplets,recv_counts,false,mpi_triplet_t);
   MPI_Type_free(&mpi_triplet_t);
 
-  std::vector<Triplet> my_triplets;
-  for (auto& it : my_triplets_map) {
-    my_triplets.reserve(my_triplets.size()+it.second.size());
-    std::move(it.second.begin(),it.second.end(),std::back_inserter(my_triplets));
+  // Sort the triplets we received by the lid of their fine grid gid. We use a stable sort so that,
+  // within a lid, triplets are ordered by sending rank, and then by the order in which they were read.
+  const auto& gid2lid = fine_grid->get_gid2lid_map();
+  const int nmine = my_triplets.size();
+  std::vector<int> my_lids (nmine);
+  for (int i=0; i<nmine; ++i) {
+    my_lids[i] = gid2lid.at(fine_gid(my_triplets[i]));
+  }
+  std::vector<int> order (nmine);
+  std::iota(order.begin(),order.end(),0);
+  std::stable_sort(order.begin(),order.end(),
+                   [&](const int a, const int b) { return my_lids[a]<my_lids[b]; });
+  std::vector<Triplet> sorted_triplets;
+  sorted_triplets.reserve(nmine);
+  for (int i : order) {
+    sorted_triplets.push_back(my_triplets[i]);
   }
 
-  return my_triplets;
+  return sorted_triplets;
 }
 
 void HorizRemapperData::
@@ -395,106 +383,112 @@ create_crs_matrix_structures (std::vector<Triplet>& triplets)
 }
 
 void HorizRemapperData::
-setup_latlon_data(const std::shared_ptr<AbstractGrid>& grid,
-                  const std::string& map_file)
+setup_structured_data(const std::shared_ptr<AbstractGrid>& grid,
+                      const int nx, const int ny,
+                      const std::string& map_file)
 {
   using namespace ShortFieldTagsNames;
   using namespace ekat::units;
 
-  // Add lat/lon to the temp grid, and read from map file
+  const int ncols = grid->get_num_local_dofs();
+  const auto min_gid = grid->get_global_min_dof_gid();
+  auto gids_h = grid->get_dofs_gids().get_view<const AbstractGrid::gid_type*,Host>();
+
   auto degN = none.rename("degrees_north");
   auto degE = none.rename("degrees_east");
 
-  // Declare lat/lon and read them from the map file.
-  // WARNING: the vars/dims names are different from what eamxx uses
-  auto pt_lat = grid->get_geometry_data("lat");
-  auto pt_lon = grid->get_geometry_data("lon");
+  // Detect whether the grid is lat-lon, i.e., whether the lat (lon) of a point only depends on
+  // its y (x) index. For each y (x) index, we need the spread of the lat (lon) values among
+  // the points with that index. Each rank computes the local max and min of the values for each
+  // index, and a SINGLE all-reduce with MAX gives the global max and (by reducing -min) min.
+  // The grid is lat-lon iff the spread is small for all indices. Since the reduced arrays are
+  // the same on all ranks, all ranks reach the same verdict, with no need for further communication
+  // (and no rank can bail out early, leaving the others stuck in a collective).
+  // The size of the message is 2*(nx+ny), independent of the number of points/ranks.
+  // If swap_latlon=true, we test the hypothesis that lat (instead of lon) is the fastest varying index.
+  // If the check passes, slow_vals/fast_vals store the values of the quantity that depends on y/x.
+  const bool has_latlon = grid->has_geometry_data("lat") and grid->has_geometry_data("lon");
+  auto factors = [&](const bool swap_latlon, std::vector<Real>& slow_vals, std::vector<Real>& fast_vals) {
+    auto pt_lat_h = grid->get_geometry_data("lat").get_view<const Real*,Host>();
+    auto pt_lon_h = grid->get_geometry_data("lon").get_view<const Real*,Host>();
+    auto pt_slow_h = swap_latlon ? pt_lon_h : pt_lat_h;
+    auto pt_fast_h = swap_latlon ? pt_lat_h : pt_lon_h;
 
-  RealsClose cmp;
-  std::set<Real,RealsClose> my_lats(cmp), my_lons(cmp);
+    constexpr Real sentinel = std::numeric_limits<Real>::lowest();
+    constexpr Real tol = 1e-3;
 
-  auto pt_lat_h = pt_lat.get_view<const Real*,Host>();
-  auto pt_lon_h = pt_lon.get_view<const Real*,Host>();
-  for (int i=0; i<grid->get_num_local_dofs(); ++i) {
-    my_lats.insert(pt_lat_h(i));
-    my_lons.insert(pt_lon_h(i));
-  }
+    // Slots 0..ny-1 are for the quantity that depends on y, slots ny..ny+nx-1 for the one that depends on x.
+    const int nslots = ny+nx;
+    std::vector<Real> my_vals(2*nslots,sentinel), all_vals(2*nslots);
+    Real* my_max     = my_vals.data();
+    Real* my_neg_min = my_vals.data() + nslots;
+    auto update = [&](const int slot, const Real v) {
+      my_max[slot]     = std::max(my_max[slot],v);
+      my_neg_min[slot] = std::max(my_neg_min[slot],-v);
+    };
+    for (int i=0; i<ncols; ++i) {
+      const auto pos = gids_h(i) - min_gid;
+      update(pos / nx,pt_slow_h(i));
+      update(ny + pos % nx,pt_fast_h(i));
+    }
+    grid->get_comm().all_reduce(my_vals.data(),all_vals.data(),2*nslots,MPI_MAX);
 
-  const auto& comm = grid->get_comm();
-  auto lats = allgatherv_vec(std::vector<Real>(my_lats.begin(),my_lats.end()),comm);
-  auto lons = allgatherv_vec(std::vector<Real>(my_lons.begin(),my_lons.end()),comm);
-  int nlat = lats.size();
-  int nlon = lons.size();
-  
-  // Re-create lat/lon geometry data with only lat (or lon) dim
-  grid->delete_geometry_data("lat");
-  grid->delete_geometry_data("lon");
-  auto lat = grid->create_geometry_data("lat",FieldLayout({CMP},{nlat},{"lat"}),degN);
-  auto lon = grid->create_geometry_data("lon",FieldLayout({CMP},{nlon},{"lon"}),degE);
-  
-  auto lat_h = lat.get_view<Real*,Host>();
-  auto lon_h = lon.get_view<Real*,Host>();
-  std::copy_n(lats.begin(),nlat,lat_h.data());
-  std::copy_n(lons.begin(),nlon,lon_h.data());
-  lat.sync_to_dev();
-  lon.sync_to_dev();
-
-  auto scalar2d = grid->get_2d_scalar_layout();
-  auto lat_idx = grid->create_geometry_data("lat_idx",scalar2d,none,DataType::IntType);
-  auto lon_idx = grid->create_geometry_data("lon_idx",scalar2d,none,DataType::IntType);
-  lat_idx.get_header().set_extra_data("save_as_geo_data",false);
-  lon_idx.get_header().set_extra_data("save_as_geo_data",false);
-
-  auto lat_idx_h = lat_idx.get_view<int*,Host>();
-  auto lon_idx_h = lon_idx.get_view<int*,Host>();
-  constexpr Real tol = 1e-3;
-  const auto lat_beg = lat_h.data();
-  const auto lon_beg = lon_h.data();
-  for (int i=0; i<grid->get_num_local_dofs(); ++i) {
-    auto lat_it = std::upper_bound(lat_beg,lat_beg+nlat,pt_lat_h(i));
-    auto lon_it = std::upper_bound(lon_beg,lon_beg+nlon,pt_lon_h(i));
-    if (lat_it == lat_beg) {
-      lat_idx_h(i) = 0;
-    } else if (lat_it == lat_beg+nlat) {
-      lat_idx_h(i) = std::distance(lat_beg,lat_it)-1;
-    } else {
-      auto prev = std::distance(lat_beg,lat_it)-1;
-      auto next = prev+1;
-      if (std::abs(pt_lat_h(i)- lat_h(prev))<std::abs(pt_lat_h(i)- lat_h(next))) {
-        lat_idx_h(i) = prev;
-      } else {
-        lat_idx_h(i) = next;
+    for (int k=0; k<nslots; ++k) {
+      const Real vmax =  all_vals[k];
+      const Real vmin = -all_vals[nslots+k];
+      // A slot that nobody filled (not expected) cannot be part of a lat-lon grid
+      if (vmax==sentinel or (vmax-vmin)>tol) {
+        return false;
       }
     }
-    EKAT_REQUIRE_MSG (std::abs(pt_lat_h(i)- lat_h(lat_idx_h(i)))<tol,
-      "[LatLonGrid] Error! Something went wrong when computing lat idx fields.\n"
-      " - curr col idx: " + std::to_string(i) + "\n"
-      " - curr col lat: " + std::to_string(pt_lat_h(i)) + "\n"
-      " - lat idx     : " + std::to_string(lat_idx_h(i)) + "\n"
-      " - lat values  : " + ekat::join(lats,",") + "\n");
+    slow_vals.resize(ny);
+    fast_vals.resize(nx);
+    std::copy_n(all_vals.data(),ny,slow_vals.data());
+    std::copy_n(all_vals.data()+ny,nx,fast_vals.data());
+    return true;
+  };
 
-    if (lon_it == lon_beg) {
-      lon_idx_h(i) = 0;
-    } else if (lon_it == lon_beg+nlon) {
-      lon_idx_h(i) = std::distance(lon_beg,lon_it)-1;
-    } else {
-      auto prev = std::distance(lon_beg,lon_it)-1;
-      auto next = prev+1;
-      if (std::abs(pt_lon_h(i)- lon_h(prev))<std::abs(pt_lon_h(i)- lon_h(next))) {
-        lon_idx_h(i) = prev;
-      } else {
-        lon_idx_h(i) = next;
-      }
+  std::vector<Real> lats, lons;
+  bool latlon = has_latlon and factors(false,lats,lons);
+
+  if (has_latlon and not latlon) {
+    // If lat were the fastest varying index, the grid would be lat-lon. Treating it as curvilinear
+    // still produces a valid (and self-consistent) output, but the dims named lat/lon would not be
+    // the lat/lon axes. Since this is likely an error in the map file, warn the user.
+    // Note: all ranks participate in the (collective) check, but only the root prints
+    std::vector<Real> dummy_slow, dummy_fast;
+    if (factors(true,dummy_slow,dummy_fast) and grid->get_comm().am_i_root()) {
+      console_logger(ekat::logger::LogLevel::warn)->warn(
+        "[HorizRemapperData] Warning! The tgt grid in the map file looks like a lat-lon grid, but with lat as the fastest varying index.\n"
+        "  EAMxx requires x (lon) to be the fastest varying index for lat-lon grids, so the grid will be treated as curvilinear.\n"
+        "  The dims named lat/lon in the output file will have length ny=" + std::to_string(ny) + " and nx=" + std::to_string(nx) + ",\n"
+        "  and lat/lon will be 2d variables. If this is not what you want, check the map file.\n"
+        "   - map file: " + map_file + "\n");
     }
-    EKAT_REQUIRE_MSG (std::abs(pt_lon_h(i)- lon_h(lon_idx_h(i)))<tol,
-      "[LatLonGrid] Error! Something went wrong when computing lon idx fields.\n"
-      " - curr col idx: " + std::to_string(i) + "\n"
-      " - curr col lon: " + std::to_string(pt_lon_h(i)) + "\n"
-      " - lon idx     : " + std::to_string(lon_idx_h(i)) + "\n"
-      " - lon values  : " + ekat::join(lons,",") + "\n");
   }
-  lat_idx.sync_to_dev();
-  lon_idx.sync_to_dev();
+
+  // The geo data "structured_dims"=[ny,nx] marks the grid as structured: IO replaces the COL dim
+  // with the dims (lat,lon), of length ny and nx. This is the case for both lat-lon and curvilinear
+  // grids. The difference between them is the layout of lat/lon: 1d coordinate arrays for lat-lon grids,
+  // and regular fields over the columns for curvilinear grids.
+  auto dims = grid->create_geometry_data("structured_dims",FieldLayout({CMP},{2},{"structured_dims"}),none,DataType::IntType);
+  dims.get_header().set_extra_data("save_as_geo_data",false);
+  auto dims_h = dims.get_view<int*,Host>();
+  dims_h(0) = ny;
+  dims_h(1) = nx;
+  dims.sync_to_dev();
+
+  if (latlon) {
+    // Replace lat/lon with 1d coordinate arrays
+    grid->delete_geometry_data("lat");
+    grid->delete_geometry_data("lon");
+    auto lat = grid->create_geometry_data("lat",FieldLayout({CMP},{ny},{"lat"}),degN);
+    auto lon = grid->create_geometry_data("lon",FieldLayout({CMP},{nx},{"lon"}),degE);
+    std::copy_n(lats.data(),ny,lat.get_view<Real*,Host>().data());
+    std::copy_n(lons.data(),nx,lon.get_view<Real*,Host>().data());
+    lat.sync_to_dev();
+    lon.sync_to_dev();
+  }
 }
 
 std::shared_ptr<const HorizRemapperData>
@@ -509,8 +503,8 @@ get_data (const std::shared_ptr<const AbstractGrid>& src_grid,
     // are compatible with the src/tgt grids of shared_data. Two grids are
     // considered compatible if they store the same GID values on every rank
     // (they may or may not share the same backing allocation).
-    EKAT_REQUIRE_MSG (grids_have_same_gids(src_grid, shared_data->m_src_grid) and
-                      grids_have_same_gids(tgt_grid, shared_data->m_tgt_grid),
+    EKAT_REQUIRE_MSG (src_grid->has_same_gids_as(*shared_data->m_src_grid) and
+                      tgt_grid->has_same_gids_as(*shared_data->m_tgt_grid),
         "Error! Trying to retrieve remap data using a grid that is unrelated to the one(s) used before.\n"
         " - map file: " + map_file + "\n"
         " - src grid name: " + src_grid->name() + "\n"
@@ -540,8 +534,8 @@ get_data (const std::shared_ptr<const AbstractGrid>& grid,
     // is compatible with the src or tgt grid of shared_data. Two grids are
     // considered compatible if they store the same GID values on every rank
     // (they may or may not share the same backing allocation).
-    EKAT_REQUIRE_MSG (grids_have_same_gids(grid, shared_data->m_src_grid) or
-                      grids_have_same_gids(grid, shared_data->m_tgt_grid),
+    EKAT_REQUIRE_MSG (grid->has_same_gids_as(*shared_data->m_src_grid) or
+                      grid->has_same_gids_as(*shared_data->m_tgt_grid),
         "Error! Trying to retrieve remap data using a grid that is unrelated to the one(s) used before.\n"
         " - map file: " + map_file + "\n"
         " - grid name: " + grid->name() + "\n");

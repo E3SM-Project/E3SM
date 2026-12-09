@@ -302,7 +302,7 @@ TEST_CASE("io_remap_test","io_remap_test")
     read_fields(filename,fields,gids,io_comm);
 
     // Check the "test" metadata, which should match the field name
-    // Note: the FieldAtPressureLevel diag should get the attribute from its input field,
+    // Note: the FieldVerticalInterp diag should get the attribute from its input field,
     //       so the valuf for "Y_int"_at_XPa should be "Y_int"
     std::string att_val;
     for (auto& fname : fnames) {
@@ -368,7 +368,7 @@ TEST_CASE("io_remap_test","io_remap_test")
     read_fields(filename,fields,gids,io_comm);
 
     // Check the "test" metadata, which should match the field name
-    // Note: the FieldAtPressureLevel diag should get the attribute from its input field,
+    // Note: the FieldVerticalInterp diag should get the attribute from its input field,
     //       so the valuf for "Y_int"_at_XPa should be "Y_int"
     std::string att_val;
     for (auto& fname : fnames) {
@@ -448,7 +448,7 @@ TEST_CASE("io_remap_test","io_remap_test")
     read_fields(filename,fields,gids,io_comm);
 
     // Check the "test" metadata, which should match the field name
-    // Note: the FieldAtPressureLevel diag should get the attribute from its input field,
+    // Note: the FieldVerticalInterp diag should get the attribute from its input field,
     //       so the valuf for "Y_int"_at_XPa should be "Y_int"
     std::string att_val;
     for (auto& fname : fnames) {
@@ -695,7 +695,8 @@ ekat::ParameterList set_output_params(const std::string& name, const std::string
 
   vos_type fields_out = {"Y_flat", "Y_mid", "Y_int", "V_mid", "V_int"};
   if (p_ref>=0) {
-    fields_out.push_back("Y_int_at_"+std::to_string(p_ref)+"Pa");
+    const auto p = std::to_string(p_ref);
+    fields_out.push_back("Y_int_at_"+p+"Pa := Y_int.interp(p_mid="+p+",units='Pa')");
   }
   if (!vert_remap && !horiz_remap) {
     fields_out.push_back("p_surf");

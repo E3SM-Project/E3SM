@@ -3,6 +3,8 @@
 
 #include "share/field/field.hpp"
 
+#include <array>
+
 namespace scream
 {
 
@@ -96,17 +98,50 @@ get_strided_view_type<DT, HD> {
                     "Error! Source field allocation is not compatible with the "
                     "requested value type.\n");
 
+    // Check if this field is a broadcast of another field
+    if (m_header->is_broadcast()) {
+      // Get the strided view of the source field (whose rank is smaller than DstRank),
+      // and build a rank-DstRank view, with the same pointer, and stride 0 along
+      // the broadcasted dims. NOTE: we MUST build the src field, since only the Field
+      // structure can build the original view (from which we grab the strides)
+      const auto& src = m_header->template get_extra_data<Field>("bcast_src");
+      const auto& src_layout = src.get_header().get_identifier().get_layout();
+
+      DstValueType* ptr = nullptr;
+      std::array<size_t,MaxRank> src_strides = {0};
+      auto get_src_strides = [&](const auto& v) {
+        ptr = v.data();
+        for (int i=0; i<src_layout.rank(); ++i) {
+          src_strides[i] = v.stride(i);
+        }
+      };
+      switch (src_layout.rank()) {
+        case 0: get_src_strides(src.get_strided_view<data_nd_t<DstValueType,0>,HD>()); break;
+        case 1: get_src_strides(src.get_strided_view<data_nd_t<DstValueType,1>,HD>()); break;
+        case 2: get_src_strides(src.get_strided_view<data_nd_t<DstValueType,2>,HD>()); break;
+        case 3: get_src_strides(src.get_strided_view<data_nd_t<DstValueType,3>,HD>()); break;
+        case 4: get_src_strides(src.get_strided_view<data_nd_t<DstValueType,4>,HD>()); break;
+        case 5: get_src_strides(src.get_strided_view<data_nd_t<DstValueType,5>,HD>()); break;
+        default:
+          EKAT_ERROR_MSG ("Error! Unexpected source rank in broadcast field.\n"
+                          " - field name: " + name() + "\n");
+      }
+
+      auto tgt_layout = m_header->get_identifier().get_layout();
+      // We already check broadcast works when we created this field
+      auto dim_map = src_layout.broadcast_map(tgt_layout).value();
+      Kokkos::LayoutStride kl;
+      for (int i=0; i<DstRank; ++i) {
+        kl.dimension[i] = fl.dim(i);
+        kl.stride[i]    = dim_map[i]>=0 ? src_strides[dim_map[i]] : 0;
+      }
+      return DstView(ptr,kl);
+    }
+
     // Check if this field is a subview of another field
     const auto parent = m_header->get_parent();
     if (parent != nullptr) {
-      // Parent field has correct layout to reinterpret the view into N+1-dim view,
-      // for single-slice subfield, and N-dim view for multi-slice subfield.
-      // So create the parent field on the fly, use it to get the N+{1,0}-dim view,
-      // then subview it. NOTE: we can set protected members, since f is the same
-      // type of this class.
-      Field f;
-      f.m_header = parent;
-      f.m_data = m_data;
+      Field f(parent, m_data, m_is_read_only);
 
       // get subview info to determine whether we are single- or multi-slicing
       const auto& sv_alloc_prop = m_header->get_alloc_properties();
@@ -117,19 +152,19 @@ get_strided_view_type<DT, HD> {
 
       // k_end has not been set by a multi-slice subfield function
       if (k_end == -1) {
-        // Take an (n + 1)-dimensional == DstRank (== 2D, in practice) view
-        // with normal LayoutRight
-        auto v_np1 = f.get_ND_view<HD, DstValueType, DstRank + 1>();
-
         // As of now, we can only single-slice subview at first or second dimension.
         EKAT_REQUIRE_MSG(idim == 0 || idim == 1,
                         "Error! Subview dimension index is out of bounds.\n");
 
-        // Use correct subview utility
-        if (idim == 0) {
-          return DstView(ekat::subview(v_np1, k));
+        if constexpr (DstRank < MaxRank) {
+          auto parent_view = f.get_strided_view<data_nd_t<DstValueType, DstRank + 1>, HD>();
+          if (idim == 0) {
+            return ekat::subview(parent_view, k);
+          } else {
+            return ekat::subview_1(parent_view, k);
+          }
         } else {
-          return DstView(ekat::subview_1(v_np1, k));
+          EKAT_ERROR_MSG("Error! Cannot single-slice a field beyond MaxRank.\n");
         }
       // k_end has been set, so we're multi-slicing
       } else if (k_end > 0) {
@@ -137,10 +172,9 @@ get_strided_view_type<DT, HD> {
         EKAT_REQUIRE_MSG(DstRank == fl.rank(),
                         "Error! Destination view rank must be equal to parent "
                         "field's rank for multi-sliced subview.\n");
-        auto v_fullsize = f.get_ND_view<HD, DstValueType, DstRank>();
 
-        return DstView(ekat::subview(
-            v_fullsize, Kokkos::make_pair<int, int>(k, k_end), idim));
+        auto parent_view = f.get_strided_view<data_nd_t<DstValueType, DstRank>, HD>();
+        return ekat::subview(parent_view, Kokkos::make_pair<int, int>(k, k_end), idim);
       }
     }
   }
@@ -158,15 +192,25 @@ auto Field::get_ND_view () const
   EKAT_REQUIRE_MSG (N==1 || N==fl.rank(),
       "Error! Input Rank must either be 1 (flat array) or the actual field rank.\n");
 
+  EKAT_REQUIRE_MSG (m_header->get_alloc_properties().allows_layout_right(),
+    "Error! Cannot build a LayoutRight view of this field; use get_strided_view.\n"
+    " - field name: " + name() + "\n");
+
   // Check if this field is a subview of another field
   const auto parent = m_header->get_parent();
   if (parent!=nullptr) {
     // Parent field has correct layout to reinterpret the view into N+1-dim view
     // So create the parent field on the fly, use it to get the N+1-dim view, then subview it.
-    // NOTE: we can set protected members, since f is the same type of this class.
-    Field f;
-    f.m_header = parent;
-    f.m_data   = m_data;
+    Field f(parent, m_data, m_is_read_only);
+
+    // Special case where parent view is not LayoutRight and we are requesting a 0-D view
+    if constexpr (N==0) {
+      if (not parent->get_alloc_properties().allows_layout_right()) {
+        const auto& info = m_header->get_alloc_properties().get_subview_info();
+        auto parent_view = f.get_strided_view<data_nd_t<T,1>,HD>();
+        return get_view_type<data_nd_t<T,N>,HD>(ekat::subview(parent_view,info.slice_idx));
+      }
+    }
 
     auto v_np1 = f.get_ND_view<HD,T,N+1>();
 
@@ -179,12 +223,12 @@ auto Field::get_ND_view () const
     EKAT_REQUIRE_MSG (idim==0 || idim==1,
         "Error! Subview dimension index is out of bounds.\n");
 
-    EKAT_REQUIRE_MSG (idim==0 || N>1,
-        "Error! Cannot subview a rank-2 (or less) view along 2nd dimension "
+    EKAT_REQUIRE_MSG (idim==0 || N+1==3,
+        "Error! Cannot subview a non-rank-3 view along 2nd dimension "
         "without losing LayoutRight.\n");
 
     // Use SFINAE-ed get_subview helper function to pick correct
-    // subview impl. If N+1<=2 and idim!=0, the code craps out in the check above.
+    // subview impl. If N+1!=3 and idim!=0, the code craps out in the check above.
     if (idim==0) {
       return ekat::subview(v_np1,k);
     } else {

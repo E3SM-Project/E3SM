@@ -121,8 +121,8 @@ struct Functions {
     static inline constexpr Real MCSP_shear_max            = 200.0;    // max shear value for MCSP to be active
     static inline constexpr Real MCSP_t_coeff_default      = 0.3;      // default MCSP temperature coefficient
     static inline constexpr Real MCSP_q_coeff_default      = 0.0;      // default MCSP sp. humidity coefficient
-    static inline constexpr Real MCSP_u_coeff_default      = 0.0;      // default MCSP U-wind coefficient
-    static inline constexpr Real MCSP_v_coeff_default      = 0.0;      // default MCSP V-wind coefficient
+    static inline constexpr Real MCSP_mom_coeff_default    = 0.0;      // default MCSP momentum coefficient (fraction of shear)
+    static inline constexpr Real MCSP_mom_tau              = 3600.0;   // MCSP momentum tendency timescale [s]
     // Default values for ZmRuntimeOpt fields
     static inline constexpr Real alfa                      = 0.14;     // default downdraft proportionality factor
     static inline constexpr Real ke                        = 2.5E-6;   // default evaporation efficiency
@@ -155,6 +155,8 @@ struct Functions {
       alfa                = params.get<Real>("alfa",                ZMC::alfa);
       ke                  = params.get<Real>("ke",                  ZMC::ke);
       dmpdz               = params.get<Real>("dmpdz",               ZMC::dmpdz);
+      frac_turb_entr      = params.get<Real>("frac_turb_entr",      0);
+      frac_turb_detr      = params.get<Real>("frac_turb_detr",      0);
       tpert_fix           = params.get<bool>("tpert_fix",           true);
       tpert_fac           = params.get<Real>("tpert_fac",           2);
       tiedke_add          = params.get<Real>("tiedke_add",          ZMC::tiedke_add);
@@ -175,8 +177,8 @@ struct Functions {
       mcsp_enabled        = params.get<bool>("mcsp_enabled",        true);
       mcsp_t_coeff        = params.get<Real>("mcsp_t_coeff",        ZMC::MCSP_t_coeff_default);
       mcsp_q_coeff        = params.get<Real>("mcsp_q_coeff",        ZMC::MCSP_q_coeff_default);
-      mcsp_u_coeff        = params.get<Real>("mcsp_u_coeff",        ZMC::MCSP_u_coeff_default);
-      mcsp_v_coeff        = params.get<Real>("mcsp_v_coeff",        ZMC::MCSP_v_coeff_default);
+      mcsp_mom_coeff      = params.get<Real>("mcsp_mom_coeff",      ZMC::MCSP_mom_coeff_default);
+      mcsp_use_full_shear = params.get<bool>("mcsp_use_full_shear", false);
 
       // determine SVP table size (add two to make the table slightly too big, just in case)
       plenest = static_cast<Int>(ZMC::tmax-ZMC::tmin) + 3;
@@ -232,6 +234,8 @@ struct Functions {
       os << indent << "alfa            : " << alfa           << "\n";
       os << indent << "ke              : " << ke             << "\n";
       os << indent << "dmpdz           : " << dmpdz          << "\n";
+      os << indent << "frac_turb_entr  : " << frac_turb_entr << "\n";
+      os << indent << "frac_turb_detr  : " << frac_turb_detr << "\n";
       os << indent << "tpert_fix       : " << tpert_fix      << "\n";
       os << indent << "tpert_fac       : " << tpert_fac      << "\n";
       os << indent << "tiedke_add      : " << tiedke_add     << "\n";
@@ -253,8 +257,8 @@ struct Functions {
       os << indent << "mcsp_enabled    : " << mcsp_enabled   << "\n";
       os << indent << "mcsp_t_coeff    : " << mcsp_t_coeff   << "\n";
       os << indent << "mcsp_q_coeff    : " << mcsp_q_coeff   << "\n";
-      os << indent << "mcsp_u_coeff    : " << mcsp_u_coeff   << "\n";
-      os << indent << "mcsp_v_coeff    : " << mcsp_v_coeff   << "\n";
+      os << indent << "mcsp_mom_coeff  : " << mcsp_mom_coeff << "\n";
+      os << indent << "mcsp_use_full_shear : " << mcsp_use_full_shear << "\n";
       os << std::endl;
       os.flags(saved_flags);
     }
@@ -263,6 +267,8 @@ struct Functions {
     Real alfa;              // max downdraft mass flux fraction
     Real ke;                // evaporation efficiency
     Real dmpdz;             // fractional mass entrainment rate [1/m]
+    Real frac_turb_entr;    // turbulent fractional entrainment rate added to the updraft [1/m]; positive increases mixing (0 disables)
+    Real frac_turb_detr;    // turbulent fractional detrainment rate added to the updraft [1/m]; positive increases mixing (0 disables)
     bool tpert_fix;         // flag to disable using applying tpert to PBL-rooted convection
     Real tpert_fac;         // tunable temperature perturbation factor
     Real tiedke_add;        // tunable temperature perturbation
@@ -286,8 +292,8 @@ struct Functions {
     bool mcsp_enabled;      // flag for mesoscale coherent structure parameterization (MSCP)
     Real mcsp_t_coeff;      // MCSP coefficient for temperature tendencies
     Real mcsp_q_coeff;      // MCSP coefficient for specific humidity tendencies
-    Real mcsp_u_coeff;      // MCSP coefficient for zonal momentum tendencies
-    Real mcsp_v_coeff;      // MCSP coefficient for meridional momentum tendencies
+    Real mcsp_mom_coeff;    // MCSP momentum coefficient (dimensionless fraction of the shear)
+    bool mcsp_use_full_shear; // use full (u,v) shear vector instead of zonal-only shear
     // saturation vapor pressure (svp) table
     Int plenest;            // saturation vapor pressure table size
     view_1d<Real> estbl;    // saturation vapor pressure table values
@@ -412,10 +418,10 @@ struct Functions {
     ZmOutputTend() = default;
 
     // variable counters for device-side only
-    static constexpr int num_1d_intgr =  5; // number of 1D integer views
+    static constexpr int num_1d_intgr =  3; // number of 1D integer views
     static constexpr int num_1d_scalr =  6; // number of 1D scalar views
-    static constexpr int num_2d_midlv = 24; // number of 2D mid-point views
-    static constexpr int num_2d_intfc =  3; // number of 2D interface views
+    static constexpr int num_2d_midlv = 22; // number of 2D mid-point views
+    static constexpr int num_2d_intfc =  5; // number of 2D interface views
     static constexpr int num_3d_midlv =  1; // number of 3D mid-point views (ncol,nwind,nlev)
     static constexpr int num_f_midlv  = 13; // number of fortran-bridge (LayoutLeft) 2D mid-point views
     static constexpr int num_f_intfc  =  3; // number of fortran-bridge (LayoutLeft) 2D interface views
@@ -445,9 +451,7 @@ struct Functions {
     uview_2d<Real>   mass_flux;      // output convective mass flux             [mb/s]
     // variables only needed for calling the C++ version of ZM
     uview_1d<Int>    msemax_klev;    // level indices of max MSE
-    uview_1d<Int>    jctop;          // top-of-deep-convection indices
-    uview_1d<Int>    jcbot;          // base of cloud indices
-    uview_1d<Int>    jt;             // top level index of convection
+    uview_1d<Int>    cldtop_klev;    // top level index of convection
     Int              ktm = 0;        // highest cloud-top level index over active columns
     Int              kbm = 0;        // highest cloud-base level index over active columns
     uview_1d<Scalar> dcape;          // CAPE generated by dycor (dCAPE)         [J/kg/s]
@@ -561,6 +565,7 @@ struct Functions {
     // -------------------------------------------------------------------------
     void init_all(int ncol, int nlev_mid); // initialize all variables in struct
     void init_tmp(int ncol, int nlev_mid); // initialize temporary tendencies variables only
+    void init_out(int ncol, int nlev_mid); // initialize output variables that zm_conv_evap writes only for active columns
   };
 
   // -----------------------------------------------------------------------------------------------
@@ -614,7 +619,7 @@ struct Functions {
     const uview_1d<const Real>& eu,         // mass entraining from updraft
     const uview_1d<const Real>& ed,         // mass entraining from downdraft
     const uview_1d<const Real>& dp,         // delta pressure between interfaces
-    const Int& jt,                          // index of cloud top for this column
+    const Int& cldtop_klev,                          // index of cloud top for this column
     const Int& mx,                          // index of cloud bottom for this column
     const Int& ktm,                         // Highest top level for any column
     const Int& kbm,                         // Highest bottom level for any column
@@ -640,7 +645,7 @@ struct Functions {
     const uview_1d<const Real>& eu, // mass entraining from updraft
     const uview_1d<const Real>& ed, // mass entraining from downdraft
     const uview_1d<const Real>& dp, // gathered pressure delta between interfaces
-    const Int& jt, // index of cloud top for each column
+    const Int& cldtop_klev, // index of cloud top for each column
     const Int& mx, // index of cloud top for each column
     const Int& ktm, // Highest top level for any column
     const Int& kbm, // Highest bottom level for any column
@@ -754,8 +759,10 @@ struct Functions {
     const Int& pver, // number of mid-point vertical levels
     const uview_1d<const Real>& state_pmid, // physics state mid-point pressure
     const uview_1d<const Real>& state_u, // physics state u momentum
+    const uview_1d<const Real>& state_v, // physics state v momentum
     // Outputs
-    Real& mcsp_shear);
+    Real& shear_u,  // zonal component of storm-relative shear
+    Real& shear_v); // meridional component of storm-relative shear
 
   KOKKOS_FUNCTION
   static void zm_conv_mcsp_tend(
@@ -766,7 +773,7 @@ struct Functions {
     const Int& pver, // number of mid-point vertical levels
     const Int& pverp, // number of interface vertical levels
     const Real& ztodt, // 2x physics time step
-    const Int& jctop, // cloud top level indices
+    const Int& cldtop_klev, // cloud top level index (sentinel -1 when inactive)
     const uview_1d<const Real>& state_pmid, // physics state mid-point pressure
     const uview_1d<const Real>& state_pint, // physics state interface pressure
     const uview_1d<const Real>& state_pdel, // physics state pressure thickness
@@ -814,9 +821,7 @@ struct Functions {
     const uview_2d<const Real>& q_star, // for DCAPE - prev sp. humidity           [kg/kg]  [ncol,pver]
     // Outputs
     const uview_1d<Int>& msemax_klev, // level index of max MSE                  [ncol]
-    const uview_1d<Int>& jctop, // top-of-deep-convection index            [ncol]
-    const uview_1d<Int>& jcbot, // base of cloud index                     [ncol]
-    const uview_1d<Int>& jt, // top level index of convection           [ncol]
+    const uview_1d<Int>& cldtop_klev, // top level index of convection           [ncol]
     const uview_1d<Int>& active, // deep convection activity flag (1/0)     [ncol]
     const uview_1d<Real>& prec, // output precipitation                    [m/s]    [ncol]
     const uview_2d<Real>& heat, // dry static energy tendency              [W/kg]   [ncol,pver]
@@ -878,7 +883,7 @@ struct Functions {
     const Int& pverp, // number of interface vertical levels
     const Int& msg, // number of levels to ignore at model top
     const Int& jb, // updraft base level
-    const Int& jt, // updraft top level
+    const Int& cldtop_klev, // updraft top level
     // Inputs/Outputs
     Int& j0, // level where updraft begins detraining
     // Inputs
@@ -903,7 +908,7 @@ struct Functions {
     const Int& msg, // number of levels to ignore at model top
     const Int& jb, // updraft base level
     // Inputs/Outputs
-    Int& jt, // updraft top level
+    Int& cldtop_klev, // updraft top level
     // Inputs
     const Int& j0, // level where updraft begins detraining
     // Inputs/Outputs
@@ -953,7 +958,7 @@ struct Functions {
     const Int& jb, // updraft base level
     const Int& lel, // updraft parcel launch level
     // Outputs
-    Int& jt, // updraft plume top
+    Int& cldtop_klev, // updraft plume top
     Int& jlcl, // updraft lifting cond level
     Int& j0, // level where detrainment begins (starting at h_env_min)
     Int& jd, // level of downdraft
@@ -986,7 +991,7 @@ struct Functions {
     const Real& cape_threshold_in, // CAPE threshold for "cloud work function" (i.e. A)
     const Int& lcl, // index of lcl
     const Int& lel, // index of launch leve
-    const Int& jt, // top of updraft
+    const Int& cldtop_klev, // top of updraft
     const Int& mx, // base of updraft
     const Real& dsubcld, // thickness of subcloud layer
     const uview_1d<const Real>& z_mid, // altitude (m)
@@ -1022,9 +1027,9 @@ struct Functions {
     const Int& pver, // number of mid-point vertical levels
     const Int& pverp, // number of interface vertical levels
     const Int& msg, // number of levels to ignore at model top
-    const Int& jt, // level index of updraft top
+    const Int& cldtop_klev, // level index of updraft top
     const Int& mx, // level index of updraft base
-    const Int& ktm, // min jt over all columns
+    const Int& ktm, // min cldtop_klev over all columns
     const Int& kbm, // min mx over all columns
     const Real& dsubcld, // sub-cloud layer thickness
     const uview_1d<const Real>& p_del, // pressure thickness

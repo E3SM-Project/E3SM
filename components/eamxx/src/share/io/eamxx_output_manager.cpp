@@ -93,26 +93,19 @@ setup (const std::shared_ptr<fm_type>& field_mgr,
       const auto grid = field_mgr->get_grids_manager()->get_grid_nonconst(sname);
       const auto& gname = grid->name();
 
-      // If this is a GLL grid (or Dyn Grid, with GLL grid set as aux_io_grid)
+      // If this is a GLL grid (or Dyn Grid, with GLL grid set as its unique grid)
       // and PG2 fields were found above, we must reset the grid COL tag name to
       // be "ncol_d" to avoid conflicting lengths with ncol on the PG2 grid.
       if (pg2_grid_in_io_streams) {
         const auto& grid_pl = fields_pl.sublist(sname);
         auto io_grid = grid;
 
-        std::string output_data_layout = "default";
+        auto output_layout = OutputDataLayout::Unique;
         if (grid_pl.isParameter("output_data_layout")) {
-          output_data_layout = grid_pl.get<std::string>("output_data_layout");
+          output_layout = str2output_layout(grid_pl.get<std::string>("output_data_layout"));
         }
-        auto aux_grid = grid->get_aux_grid(output_data_layout);
-        if (aux_grid) {
-          io_grid = aux_grid;
-        } else {
-          EKAT_REQUIRE_MSG (output_data_layout=="native" or output_data_layout=="default",
-              "Error! Non-default output layout requested, but no aux grid found in this grid.\n"
-              " - grid name: " + grid->name() + "\n"
-              " - output_data_layout: " + output_data_layout + "\n"
-              " - suppored output layout choices: " + ekat::join(grid->get_aux_grids_keys(),",") + "\n");
+        if (output_layout==OutputDataLayout::Unique) {
+          io_grid = grid->get_unique_grid();
         }
 
         if (io_grid->name()=="physics_gll") {
@@ -144,16 +137,8 @@ setup (const std::shared_ptr<fm_type>& field_mgr,
       for (const auto& fn : grid->get_geometry_data_names()) {
         const auto& f = grid->get_geometry_data(fn);
 
-        if (f.rank()==0) {
-          // Right now, this only happens for `dx_short`, a single scalar
-          // coming from iop. Since that scalar is easily recomputed
-          // upon restart, we can skip this
-          // NOTE: without this, the code crash while attempting to get a
-          //       pio decomp for this var, since there are no dimensions.
-          //       Perhaps you can explore setting the var as a global att
-          continue;
-        } else if (f.get_header().has_extra_data("save_as_geo_data") and
-                   not f.get_header().get_extra_data<bool>("save_as_geo_data")) {
+        if (f.get_header().has_extra_data("save_as_geo_data") and
+            not f.get_header().get_extra_data<bool>("save_as_geo_data")) {
           // This field is NOT to be saved as geo data
           continue;
         }
@@ -684,7 +669,7 @@ setup_internals (const std::shared_ptr<fm_type>& field_mgr,
         }
       }
       fields_pl.sublist(gname).set("field_names",fnames);
-      fields_pl.sublist(gname).set<std::string>("output_data_layout","native");
+      fields_pl.sublist(gname).set<std::string>("output_data_layout",e2str(OutputDataLayout::Native));
     }
     m_filename_prefix = m_params.get<std::string>("filename_prefix");
 
@@ -813,6 +798,7 @@ setup_file (      IOFileSpecs& filespecs,
     scorpio::define_time(filename,time_units,"time");
 
     scorpio::define_var(filename,"time",time_units,{}, "double", "double",true);
+    scorpio::set_attribute<std::string> (filename,"time","axis","T");
     if (use_leap_year()) {
       scorpio::set_attribute (filename,"time","calendar","gregorian");
     } else {
@@ -876,6 +862,10 @@ setup_file (      IOFileSpecs& filespecs,
     // we can immediately check whether we should output it or not.
     // Note: m_grid_name_to_geo_data is reset to empty after this loop, so the loop runs ONCE,
     //       which means geo streams are lazy-inited on the first setup_file call
+
+    // We keep track of what was added, since diff grids may STILL have the same geo data,
+    // and we can't add it twice (e.g., dyn and phys grids have same vertical coord geo data)
+    std::set<std::string> added_fids;
     for (auto& kv : m_grid_name_to_geo_data) {
       auto& geo_data = kv.second;
       auto& fields = geo_data.fields;
@@ -887,6 +877,35 @@ setup_file (      IOFileSpecs& filespecs,
             it = fields.erase(it);
             continue;
           }
+        }
+        if (it->get_header().has_extra_data("io_output_if_any_dim_exists")) {
+          // If NONE of the required dim is in the output file, this field is not needed
+          auto req_dims = it->get_header().get_extra_data<std::vector<std::string>>("io_output_if_any_dim_exists");
+          bool any_there = false;
+          for (auto dim : req_dims)
+            any_there |= scorpio::has_dim(filename, dim);
+
+          if (not any_there) {
+            it = fields.erase(it);
+            continue;
+          }
+        }
+
+        auto fid = it->get_header().get_identifier().clone();
+        auto fl = fid.get_layout().clone();
+        for (int i=0; i<fl.rank(); ++i) {
+          auto t = fl.tags()[i];
+          auto dimname = fl.names()[i];
+          if (geo_data.grid->has_special_tag_name(t))
+            dimname = geo_data.grid->get_special_tag_name(t);
+
+          dimname += (dimname=="dim" or dimname=="bin") ? std::to_string(fl.dims()[i]) : "";
+          fl.rename_dim(i,dimname);
+        }
+        fid.reset_layout(fl);
+        if (added_fids.count(fid.get_id_string())>0) {
+          it = fields.erase(it);
+          continue;
         }
         ++it;
       }
@@ -901,8 +920,9 @@ setup_file (      IOFileSpecs& filespecs,
     // Ensure that the above block runs only once (the 1st time we run this function)
     m_grid_name_to_geo_data.clear();
 
+    // Grid data is always written in the model precision, regardless of the fp_precision of the other fields
     for (auto& it : m_geo_data_streams) {
-      it->setup_output_file(filename,fp_precision,mode);
+      it->setup_output_file(filename,"real",mode);
     }
   }
 

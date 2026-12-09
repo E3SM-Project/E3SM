@@ -47,7 +47,7 @@ contains
     use hybrid_mod,  only : hybrid_t
     use element_mod, only : element_t
     use dimensions_mod, only : np
-    use physical_constants, only : dd_pi, domain_size
+    use physical_constants, only : domain_size
     use parallel_mod, only: global_shared_buf, global_shared_sum
 
     type(element_t)      , intent(in) :: elem(:)
@@ -192,9 +192,9 @@ contains
     avg_min_dx = global_shared_sum(2)/dble(nelem)
 
     ! Physical units for area
-    min_area = min_area*scale_factor*scale_factor/1000000_real_kind
-    max_area = max_area*scale_factor*scale_factor/1000000_real_kind
-    avg_area = avg_area*scale_factor*scale_factor/1000000_real_kind
+    min_area = min_area*scale_factor*scale_factor/1000000.0_real_kind
+    max_area = max_area*scale_factor*scale_factor/1000000.0_real_kind
+    avg_area = avg_area*scale_factor*scale_factor/1000000.0_real_kind
 
     ! for an equation du/dt = i c u, leapfrog is stable for |c u dt| < 1
     ! Consider a gravity wave at the equator, c=340m/s  
@@ -475,13 +475,14 @@ contains
 
     !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
     !  TENSOR, RESOLUTION-AWARE HYPERVISCOSITY
-    !  The tensorVisc() array is computed in cube_mod.F90
+    !  The tensorVisc() array is computed in metric_mod.F90::metric_atomic(),
+    !  shared by both the spherical and planar geometries.
     !  this block of code will DSS it so the tensor if C0
     !  and also make it bilinear in each element.
     !  Oksana Guba
     !
     !  The tensorVisc_2() array (used by the sponge-layer/nu_top tensor
-    !  viscosity, controlled by laplace_scaling) is computed in cube_mod.F90
+    !  viscosity, controlled by laplace_scaling) is computed alongside it
     !  in the same way as tensorVisc, and is DSS'd/bilinearized below with
     !  an independent block, gated on laplace_scaling rather than
     !  hypervis_scaling (the two controls are independent of one another).
@@ -738,7 +739,7 @@ contains
     use element_mod, only : element_t
     use hybrid_mod, only : hybrid_t
 
-    type(element_t), intent(in) :: elem(:)	
+    type(element_t), intent(in) :: elem(:)
     integer              , intent(in) :: npts,nets,nete
     real (kind=real_kind), intent(in) :: h(npts,npts,nets:nete)  ! computed soln
     real (kind=real_kind), intent(in) :: ht(npts,npts,nets:nete) ! true soln

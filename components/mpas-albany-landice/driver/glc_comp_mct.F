@@ -48,6 +48,18 @@ module glc_comp_mct
   use iso_c_binding, only : c_char, c_loc, c_ptr, c_int
   use mpas_c_interfacing, only : mpas_f_to_c_string, mpas_c_to_f_string
 
+#ifdef HAVE_MOAB
+  use shr_kind_mod    , only: cxx => SHR_KIND_CXX
+  use mpas_moabmesh
+  use seq_comm_mct,     only: MBGLID
+  use seq_comm_mct,     only: num_moab_exports
+  use iMOAB, only: iMOAB_DefineTagStorage, iMOAB_SetDoubleTagStorage, &
+                   iMOAB_GetMeshInfo, iMOAB_GetDoubleTagStorage
+#ifdef MOABDEBUG
+  use iMOAB, only: iMOAB_WriteMesh
+#endif
+#endif
+
   ! MALI modules
   use li_core
   use li_core_interface
@@ -66,6 +78,14 @@ module glc_comp_mct
   private :: glc_domain_mct
 
 ! !PRIVATE MODULE VARIABLES
+#ifdef HAVE_MOAB
+  private :: glc_domain_moab
+  integer , private :: mblsize, totalmbls, totalmbls_r
+  ! moab arrays for exchange with the coupler; tag storage is (cell, field) ordered,
+  ! while import/export routines expect (field, cell), hence the transpose twins
+  real (kind=RKIND) , allocatable, private :: g2x_gm(:,:), g2x_gm2(:,:)
+  real (kind=RKIND) , allocatable, private :: x2g_gm(:,:), x2g_gm2(:,:)
+#endif
 
   integer, private :: my_task
 
@@ -80,6 +100,7 @@ module glc_comp_mct
   integer :: glcLogUnit ! unit number for glc log
 
   logical  :: ocn_c2_glctf           ! .true.  => ocn to glc thermal forcing coupling on
+  logical  :: shelfMaskUngrounded    ! .true.  => ice-shelf geometry sent to ocn excludes grounded ice
 
   ! MPAS Datatypes
   !type (dm_info), pointer :: dminfo
@@ -88,6 +109,7 @@ module glc_comp_mct
   integer :: itimestep, &  ! time step number for MPAS
              glc_cpl_dt    ! length of coupling interval in seconds - set by coupler/ESMF
   character (len=*), parameter :: coupleAlarmID = 'coupling'  ! the MPAS alarm for coupling intervals
+  character (len=*), parameter :: dataModeStreamName = 'data-mode-input'  ! the thickness stream buildnml writes in data mode
 
 !=======================================================================
 
@@ -179,11 +201,20 @@ contains
     integer (kind=I8KIND) :: numDivs
     character(len=StrKIND) :: start_timestamp
     character(len=StrKIND) :: iotype
+    character(len=StrKIND) :: glc2ocn_shelf_mask ! mask for the ice-shelf geometry sent to ocn
     logical :: streamsExists
     integer :: mesh_iotype
 
     logical, pointer :: tempLogicalConfig, config_create_all_logs_in_e3sm
     character(len=StrKIND), pointer :: tempCharConfig
+
+#ifdef HAVE_MOAB
+    integer :: ierrmb, numco, tagtype, tagindex, ent_type
+    character(CXX) :: tagname
+#ifdef MOABDEBUG
+    character(CXX) :: outfile, wopts
+#endif
+#endif
 
 
     interface
@@ -535,6 +566,18 @@ contains
     ! Determine if ocn to glc thermal forcing coupling is on
     call seq_infodata_GetData(infodata, ocn_c2_glctf=ocn_c2_glctf)
 
+    ! Determine the mask applied to the ice-shelf geometry sent to the ocean
+    call seq_infodata_GetData(infodata, glc2ocn_shelf_mask=glc2ocn_shelf_mask)
+    select case (trim(glc2ocn_shelf_mask))
+    case ('below_sea_level')
+       shelfMaskUngrounded = .false.
+    case ('ungrounded')
+       shelfMaskUngrounded = .true.
+    case default
+       call mpas_log_write('glc_comp_mct ERROR: unknown glc2ocn_shelf_mask: ' // &
+                           trim(glc2ocn_shelf_mask), MPAS_LOG_CRIT)
+    end select
+
     ! Initialize the MALI core
     ierr = domain % core % core_init(domain, timeStamp)
     if ( ierr /= 0 ) then
@@ -547,6 +590,18 @@ contains
 !
 !-----------------------------------------------------------------------
     call t_stopf ('mali_init')
+
+#ifdef HAVE_MOAB
+    call init_moab_mpas(domain, glcID, MBGLID)
+    call mpas_log_write('initialized MOAB MPAS land ice instance... ')
+#ifdef MOABDEBUG
+    if (MBGLID .ge. 0 ) then !  we are on glc comp pes
+       outfile = 'GLC_mpas.h5m'//C_NULL_CHAR
+       wopts   = ';PARALLEL=WRITE_PART'//C_NULL_CHAR
+       ierrmb = iMOAB_WriteMesh(MBGLID, trim(outfile), trim(wopts))
+    endif
+#endif
+#endif
 
 !-----------------------------------------------------------------------
 !
@@ -601,6 +656,54 @@ contains
 
     nsend = mct_avect_nRattr(g2x_g)
     nrecv = mct_avect_nRattr(x2g_g)
+
+#ifdef HAVE_MOAB
+    ! initialize moab tag storage for the coupling fields, on cells;
+    ! also allocate the arrays used to move data between MALI and the tags
+    mblsize = lsize
+    totalmbls = mblsize * nsend  ! size of the double array for g2x fields
+    allocate ( g2x_gm (lsize, nsend) )
+    allocate ( g2x_gm2(nsend, lsize) )
+    g2x_gm  = 0.0_RKIND
+    g2x_gm2 = 0.0_RKIND
+
+    tagtype = 1  ! dense, double
+    numco = 1    ! one value per cell
+    ent_type = 1 ! cells
+    tagname = trim(seq_flds_g2x_fields)//C_NULL_CHAR
+    ierrmb = iMOAB_DefineTagStorage(MBGLID, tagname, tagtype, numco, tagindex)
+    if ( ierrmb /= 0 ) then
+       call mpas_log_write('cannot define tags for MOAB g2x fields', MPAS_LOG_ERR)
+    endif
+    ierrmb = iMOAB_SetDoubleTagStorage ( MBGLID, tagname, totalmbls, ent_type, g2x_gm )
+    if ( ierrmb /= 0 ) then
+       call mpas_log_write('fail to zero MOAB g2x fields', MPAS_LOG_ERR)
+    endif
+
+    totalmbls_r = mblsize * nrecv  ! size of the double array for x2g fields
+    allocate ( x2g_gm (lsize, nrecv) )
+    allocate ( x2g_gm2(nrecv, lsize) )
+    x2g_gm  = 0.0_RKIND
+    x2g_gm2 = 0.0_RKIND
+
+    tagname = trim(seq_flds_x2g_fields)//C_NULL_CHAR
+    ierrmb = iMOAB_DefineTagStorage(MBGLID, tagname, tagtype, numco, tagindex)
+    if ( ierrmb /= 0 ) then
+       call mpas_log_write('cannot define tags for MOAB x2g fields', MPAS_LOG_ERR)
+    endif
+    ierrmb = iMOAB_SetDoubleTagStorage ( MBGLID, tagname, totalmbls_r, ent_type, x2g_gm )
+    if ( ierrmb /= 0 ) then
+       call mpas_log_write('fail to zero MOAB x2g fields', MPAS_LOG_ERR)
+    endif
+
+    ! add domain tags and fill them with the same values used for the mct domain
+    tagname = trim(seq_flds_dom_fields)//C_NULL_CHAR
+    ierrmb = iMOAB_DefineTagStorage(MBGLID, tagname, tagtype, numco, tagindex)
+    if ( ierrmb /= 0 ) then
+       call mpas_log_write('cannot define tags for MOAB dom fields', MPAS_LOG_ERR)
+    endif
+    call glc_domain_moab(MBGLID)
+#endif
 
 !-----------------------------------------------------------------------
 !
@@ -736,10 +839,26 @@ contains
 !
 !-----------------------------------------------------------------------
 
-    call glc_export_mct(g2x_g, errorCode)
+#ifdef HAVE_MOAB
+    g2x_gm2 = 0.0_RKIND
+    call glc_export_mct(g2x_gm2, errorCode)
     if (errorCode /= 0) then
        call mpas_log_write('Error in glc_export_mct', MPAS_LOG_CRIT)
     endif
+    ! set the initial g2x fields into the MOAB tags on cells
+    g2x_gm = transpose(g2x_gm2)
+    tagname = trim(seq_flds_g2x_fields)//C_NULL_CHAR
+    ent_type = 1 ! cells
+    ierrmb = iMOAB_SetDoubleTagStorage ( MBGLID, tagname, totalmbls, ent_type, g2x_gm )
+    if ( ierrmb /= 0 ) then
+       call mpas_log_write('fail to set MOAB g2x fields', MPAS_LOG_ERR)
+    endif
+#else
+    call glc_export_mct(g2x_g%rAttr, errorCode)
+    if (errorCode /= 0) then
+       call mpas_log_write('Error in glc_export_mct', MPAS_LOG_CRIT)
+    endif
+#endif
 
     ! Setup clock for initial runs
 ! Some MPASO ocean pools handled here, but we don't have them.
@@ -828,7 +947,15 @@ contains
       type (MPAS_Time_Type) :: currTime
       character(len=StrKIND) :: timeStamp, streamName
       integer :: err, err_tmp, globalErr, streamDirection, iam
-      logical :: solveVelo, streamActive
+      logical :: solveVelo, streamActive, readDataMode
+#ifdef HAVE_MOAB
+      integer :: ierrmb, ent_type
+      character(CXX) :: tagname
+#ifdef MOABDEBUG
+      integer :: cur_glc_stepno
+      character(CXX) :: outfile, wopts, lnum
+#endif
+#endif
 
       iam = domain % dminfo % my_proc_id
 
@@ -860,7 +987,18 @@ contains
       err = ior(err, err_tmp)
 
       ! Import state from coupler
-      call glc_import_mct(x2g_g, err_tmp)
+#ifdef HAVE_MOAB
+      tagname = trim(seq_flds_x2g_fields)//C_NULL_CHAR
+      ent_type = 1 ! cells
+      ierrmb = iMOAB_GetDoubleTagStorage ( MBGLID, tagname, totalmbls_r, ent_type, x2g_gm )
+      if ( ierrmb /= 0 ) then
+         call mpas_log_write('fail to get MOAB x2g fields', MPAS_LOG_ERR)
+      endif
+      x2g_gm2 = transpose(x2g_gm)
+      call glc_import_mct(x2g_gm2, err_tmp)
+#else
+      call glc_import_mct(x2g_g%rAttr, err_tmp)
+#endif
       err = ior(err,err_tmp)
 
       ! Initialize time average fields
@@ -915,12 +1053,27 @@ contains
          ! Could add, e.g., linear interpolation later.
 
          ! NOTE: If any input ("forcing") files here contain fields that the coupler also passes, 
-         ! the input file versions here will clobber the fields passed from the coupler. 
-         
+         ! the input file versions here will clobber the fields passed from the coupler.
+
+         ! In data mode, a new thickness record replaces the thickness after li_timestep has
+         ! computed the masks and surfaces from it, so these need updating before they are
+         ! written or exported.
+         readDataMode = .false.
+         if (mpas_stream_mgr_stream_exists(domain % streamManager, dataModeStreamName)) then
+            readDataMode = mpas_stream_mgr_ringing_alarms(domain % streamManager, streamID=dataModeStreamName, &
+                                                          direction=MPAS_STREAM_INPUT, ierr=err_tmp)
+            err = ior(err, err_tmp)
+         end if
+
          call mpas_stream_mgr_read(domain % streamManager, whence=MPAS_STREAM_LATEST_BEFORE, saveActualWhen = .true., ierr=err_tmp)
          err = ior(err, err_tmp)
          call mpas_stream_mgr_reset_alarms(domain % streamManager, direction=MPAS_STREAM_INPUT, ierr=err_tmp)
          err = ior(err, err_tmp)
+
+         if (readDataMode) then
+            call update_masks_and_geometry(err_tmp)
+            err = ior(err, err_tmp)
+         end if
 
          ! call analysis driver compute, restart, write subroutines
          ! (note: alarms and timers are handled by the analysis member code)
@@ -1026,7 +1179,26 @@ contains
 !      end do
 
       ! Export state to coupler
-      call glc_export_mct(g2x_g, err_tmp)
+#ifdef HAVE_MOAB
+      g2x_gm2 = 0.0_RKIND
+      call glc_export_mct(g2x_gm2, err_tmp)
+      g2x_gm = transpose(g2x_gm2)
+      tagname = trim(seq_flds_g2x_fields)//C_NULL_CHAR
+      ent_type = 1 ! cells
+      ierrmb = iMOAB_SetDoubleTagStorage ( MBGLID, tagname, totalmbls, ent_type, g2x_gm )
+      if ( ierrmb /= 0 ) then
+         call mpas_log_write('fail to set MOAB g2x fields', MPAS_LOG_ERR)
+      endif
+#ifdef MOABDEBUG
+      call seq_timemgr_EClockGetData( EClock, stepno=cur_glc_stepno )
+      write(lnum,"(I0.2)") cur_glc_stepno
+      outfile = 'glc_export_'//trim(lnum)//'.h5m'//C_NULL_CHAR
+      wopts   = 'PARALLEL=WRITE_PART'//C_NULL_CHAR
+      ierrmb = iMOAB_WriteMesh(MBGLID, outfile, wopts)
+#endif
+#else
+      call glc_export_mct(g2x_g%rAttr, err_tmp)
+#endif
       err = ior(err,err_tmp)
 
       ! Move time levels back the way MPAS will expect them on the next time step
@@ -1114,6 +1286,13 @@ contains
     end if
 
     call mpas_framework_finalize(domain % dminfo, domain, io_system)
+
+#ifdef HAVE_MOAB
+    if (allocated(g2x_gm))  deallocate(g2x_gm)
+    if (allocated(g2x_gm2)) deallocate(g2x_gm2)
+    if (allocated(x2g_gm))  deallocate(x2g_gm)
+    if (allocated(x2g_gm2)) deallocate(x2g_gm2)
+#endif
 
     ! Reset I/O logs
     call shr_file_setLogUnit (shrlogunit)
@@ -1370,6 +1549,120 @@ contains
 !-----------------------------------------------------------------------
   end subroutine glc_domain_mct!}}}
 
+#ifdef HAVE_MOAB
+!***********************************************************************
+!
+! !IROUTINE: glc_domain_moab
+!
+! !INTERFACE:
+  subroutine glc_domain_moab( mbid )!{{{
+
+! !DESCRIPTION:
+!  Set the domain tags (lat, lon, area, mask, frac) on the MOAB mesh for MALI;
+!  same values as the mct domain set by glc_domain_mct
+
+    use shr_const_mod, only: SHR_CONST_PI
+    use iMOAB, only: iMOAB_SetDoubleTagStorage, iMOAB_GetMeshInfo
+
+    implicit none
+    integer, intent(in) :: mbid  ! moab app id for the MALI mesh on component pes
+
+    real(kind=RKIND), allocatable :: data(:)
+    real(kind=RKIND) :: r2d
+    integer :: i, n, ierr, arrsize, ent_type
+    character(CXX) :: tagname
+
+    type (block_type), pointer :: block_ptr
+    type (mpas_pool_type), pointer :: meshPool
+    integer, pointer :: nCellsSolve
+    real (kind=RKIND), dimension(:), pointer :: lonCell, latCell, areaCell
+
+    integer nvert(3), nvise(3), nbl(3), nsurf(3), nvisBC(3)
+
+    r2d = 180.0_RKIND / SHR_CONST_PI
+
+    ! find out the number of local cells in the moab mesh
+    ierr = iMOAB_GetMeshInfo ( mbid, nvert, nvise, nbl, nsurf, nvisBC )
+    if ( ierr /= 0 ) then
+       call mpas_log_write('fail to get moab mesh info for MALI', MPAS_LOG_ERR)
+    endif
+    arrsize = nvise(1)
+    allocate(data(arrsize))
+    ent_type = 1 ! cells
+
+    n = 0
+    block_ptr => domain % blocklist
+    do while(associated(block_ptr))
+      call mpas_pool_get_subpool(block_ptr % structs, 'mesh', meshPool)
+      call mpas_pool_get_dimension(meshPool, 'nCellsSolve', nCellsSolve)
+      call mpas_pool_get_array(meshPool, 'lonCell', lonCell)
+      do i = 1, nCellsSolve
+        n = n + 1
+        data(n) = lonCell(i) * r2d
+      end do
+      block_ptr => block_ptr % next
+    end do
+    tagname = 'lon'//C_NULL_CHAR
+    ierr = iMOAB_SetDoubleTagStorage ( mbid, tagname, arrsize, ent_type, data )
+    if ( ierr /= 0 ) then
+       call mpas_log_write('fail to set moab lon tag for MALI', MPAS_LOG_ERR)
+    endif
+
+    n = 0
+    block_ptr => domain % blocklist
+    do while(associated(block_ptr))
+      call mpas_pool_get_subpool(block_ptr % structs, 'mesh', meshPool)
+      call mpas_pool_get_dimension(meshPool, 'nCellsSolve', nCellsSolve)
+      call mpas_pool_get_array(meshPool, 'latCell', latCell)
+      do i = 1, nCellsSolve
+        n = n + 1
+        data(n) = latCell(i) * r2d
+      end do
+      block_ptr => block_ptr % next
+    end do
+    tagname = 'lat'//C_NULL_CHAR
+    ierr = iMOAB_SetDoubleTagStorage ( mbid, tagname, arrsize, ent_type, data )
+    if ( ierr /= 0 ) then
+       call mpas_log_write('fail to set moab lat tag for MALI', MPAS_LOG_ERR)
+    endif
+
+    n = 0
+    block_ptr => domain % blocklist
+    do while(associated(block_ptr))
+      call mpas_pool_get_subpool(block_ptr % structs, 'mesh', meshPool)
+      call mpas_pool_get_dimension(meshPool, 'nCellsSolve', nCellsSolve)
+      call mpas_pool_get_array(meshPool, 'areaCell', areaCell)
+      ! Note: only supporting planar meshes, same as glc_domain_mct
+      do i = 1, nCellsSolve
+        n = n + 1
+        data(n) = areaCell(i) * 0.24635127E-13_RKIND  ! This is the conversion factor to rad^2
+      end do
+      block_ptr => block_ptr % next
+    end do
+    tagname = 'area'//C_NULL_CHAR
+    ierr = iMOAB_SetDoubleTagStorage ( mbid, tagname, arrsize, ent_type, data )
+    if ( ierr /= 0 ) then
+       call mpas_log_write('fail to set moab area tag for MALI', MPAS_LOG_ERR)
+    endif
+
+    ! For now, assume mask and frac are 1 everywhere, same as glc_domain_mct
+    data(:) = 1.0_RKIND
+    tagname = 'mask'//C_NULL_CHAR
+    ierr = iMOAB_SetDoubleTagStorage ( mbid, tagname, arrsize, ent_type, data )
+    if ( ierr /= 0 ) then
+       call mpas_log_write('fail to set moab mask tag for MALI', MPAS_LOG_ERR)
+    endif
+    tagname = 'frac'//C_NULL_CHAR
+    ierr = iMOAB_SetDoubleTagStorage ( mbid, tagname, arrsize, ent_type, data )
+    if ( ierr /= 0 ) then
+       call mpas_log_write('fail to set moab frac tag for MALI', MPAS_LOG_ERR)
+    endif
+
+    deallocate(data)
+
+!-----------------------------------------------------------------------
+  end subroutine glc_domain_moab!}}}
+#endif
 
 !=================================================================================
 
@@ -1378,7 +1671,9 @@ contains
 
 ! !INPUT/OUTPUT PARAMETERS:
 
-    type(mct_aVect)   , intent(inout) :: x2g_g
+    ! raw field data, shaped (nfields, ncells); the mct caller passes the
+    ! attribute vector rAttr array, the moab caller passes the transposed tag data
+    real (kind=RKIND), dimension(:,:), intent(in) :: x2g_g
 
 ! !OUTPUT PARAMETERS:
 
@@ -1414,14 +1709,26 @@ contains
                                                OceanDensity
    real (kind=RKIND), dimension(:,:), pointer :: ismip6shelfMelt_3dThermalForcing
    integer, dimension(:,:), pointer :: orig3dOceanMask
+   real (kind=RKIND), dimension(:), pointer :: iceOceanInterfaceTemperature
    real(kind=RKIND), pointer :: config_invalid_value_TF
+   real(kind=RKIND), pointer :: config_min_floating_frac, config_invalid_value_ocn_intr_temp
    character(len=StrKIND), pointer :: config_smb_source
-   real(kind=RKIND) :: fractionalMaskVal
+   real(kind=RKIND) :: fractionalMaskVal, floatingFraction
+   logical, pointer :: ismip6ShelfMeltActive, extrapOceanDataActive
+   logical :: importTF, importTFMask
 
     errorCode = 0
 
+    ! the 3-D thermal forcing and its mask are fields of packages that are
+    ! inactive when no option uses them, even if the coupler sends them
+    call mpas_pool_get_package(domain % packages, 'ismip6ShelfMeltActive', ismip6ShelfMeltActive)
+    call mpas_pool_get_package(domain % packages, 'extrapOceanDataActive', extrapOceanDataActive)
+
     call mpas_pool_get_config(domain % configs, 'config_invalid_value_TF', config_invalid_value_TF)
     call mpas_pool_get_config(domain % configs, 'config_smb_source', config_smb_source)
+    call mpas_pool_get_config(domain % configs, 'config_min_floating_frac', config_min_floating_frac)
+    call mpas_pool_get_config(domain % configs, 'config_invalid_value_ocn_intr_temp', &
+                              config_invalid_value_ocn_intr_temp)
 
     n = 0
     block => domain % blocklist
@@ -1440,45 +1747,66 @@ contains
          call mpas_pool_get_array(geometryPool, 'sfcMassBal', sfcMassBal)
          call mpas_pool_get_array(geometryPool, 'floatingBasalMassBal',floatingBasalMassBal)
          call mpas_pool_get_array(thermalPool, 'surfaceTemperature',surfaceTemperature)
+         call mpas_pool_get_array(thermalPool, 'iceOceanInterfaceTemperature', iceOceanInterfaceTemperature)
          call mpas_pool_get_array(geometryPool, 'ismip6shelfMelt_3dThermalForcing', ismip6shelfMelt_3dThermalForcing)
          call mpas_pool_get_array(extrapOceanDataPool, 'orig3dOceanMask', orig3dOceanMask)
 !         call mpas_pool_get_array(thermalPool, 'basalOceanHeatflx',basalOceanHeatflx)
          !call mpas_pool_get_array(geometryPool, 'OceanDensity',OceanDensity)
 
-         if (nISMIP6OceanLayers > 0) then
-            orig3dOceanMask(:,:) = 0
-            ismip6shelfMelt_3dThermalForcing(:,:) = 0.0_RKIND
-         endif
+         importTF = (nISMIP6OceanLayers > 0) .and. ismip6ShelfMeltActive
+         importTFMask = (nISMIP6OceanLayers > 0) .and. extrapOceanDataActive
+         if (importTFMask) orig3dOceanMask(:,:) = 0
+         if (importTF) ismip6shelfMelt_3dThermalForcing(:,:) = 0.0_RKIND
          do i = 1, nCellsSolve
             n = n + 1
             if (trim(config_smb_source) == 'coupler') then
-               sfcMassBal(i) = x2g_g % rAttr(index_x2g_Flgl_qice, n)
+               sfcMassBal(i) = x2g_g(index_x2g_Flgl_qice, n)
             elseif (trim(config_smb_source) == 'file') then
                ! do nothing, use data read-in from file
             else
                call mpas_log_write("Unknown value for 'config_smb_source'", MPAS_LOG_ERR)
                errorCode = ior(errorCode, 1)
             endif
-            floatingBasalMassBal(i) = x2g_g % rAttr(index_x2g_Fogx_qiceli, n)
+            ! net ice-shelf melt from the ocean, already normalized by the floating
+            ! fraction; floatingBasalMassBal is positive for accretion
+            if (index_x2g_Foxo_ismf > 0) then
+               floatingBasalMassBal(i) = -x2g_g(index_x2g_Foxo_ismf, n)
+            else
+               floatingBasalMassBal(i) = 0.0_RKIND
+            endif
+
+            ! ice-ocean interface temperature from the ocean, weighted by the ocean
+            ! floating fraction; invalid where too little floating ice contributes
+            floatingFraction = 0.0_RKIND
+            if ((index_x2g_So_liflfrac > 0) .and. (index_x2g_So_tfrz_isf > 0)) then
+               floatingFraction = x2g_g(index_x2g_So_liflfrac, n)
+            endif
+            if (floatingFraction > config_min_floating_frac) then
+               iceOceanInterfaceTemperature(i) = x2g_g(index_x2g_So_tfrz_isf, n) / floatingFraction
+            else
+               iceOceanInterfaceTemperature(i) = config_invalid_value_ocn_intr_temp
+            endif
             if (nISMIP6OceanLayers > 0) then
+            if (importTF .or. importTFMask) then
                do iLev = 1, nISMIP6OceanLayers
-                  fractionalMaskVal = x2g_g % rAttr(index_x2g_So_tf3d_mask(iLev), n)
+                  fractionalMaskVal = x2g_g(index_x2g_So_tf3d_mask(iLev), n)
                   if (fractionalMaskVal > 0.5_RKIND) then
                      ! Only use MALI grid cells that have at least 50% overlap with MPAS-Ocean cells
                      ! if valid, mark our integer mask as 1 and scale the TF value by the fractional mask
-                     orig3dOceanMask(iLev,i) = 1
-                     ismip6shelfMelt_3dThermalForcing(iLev, i) = x2g_g % rAttr(index_x2g_So_tf3d(iLev), n) / fractionalMaskVal
+                     if (importTFMask) orig3dOceanMask(iLev,i) = 1
+                     if (importTF) ismip6shelfMelt_3dThermalForcing(iLev, i) = &
+                        x2g_g(index_x2g_So_tf3d(iLev), n) / fractionalMaskVal
                   else
                      ! if not using, insert 0 in mask and bad val in TF field
-                     orig3dOceanMask(iLev,i) = 0
-                     ismip6shelfMelt_3dThermalForcing(iLev, i) = config_invalid_value_TF
+                     if (importTFMask) orig3dOceanMask(iLev,i) = 0
+                     if (importTF) ismip6shelfMelt_3dThermalForcing(iLev, i) = config_invalid_value_TF
                   endif
                enddo
             endif
-!            surfaceTemperature(i) = x2g_g % rAttr(index_x2g_Sl_tsrf, n)
-!JW            basalOceanHeatflx(i) = x2g_g % rAttr(index_x2g_Fogo_qiceh, n)
-!            basalOceanHeatflx(i) = x2g_g % rAttr(index_x2g_Fogx_qicehi, n)
-            !OceanDensity (i) = x2g_g % rAttr(, n)
+            endif
+!            surfaceTemperature(i) = x2g_g(index_x2g_Sl_tsrf, n)
+!JW            basalOceanHeatflx(i) = x2g_g(index_x2g_Fogo_qiceh, n)
+            !OceanDensity (i) = x2g_g(, n)
          end do
 
          block => block % next
@@ -1496,7 +1824,10 @@ contains
 
    !-------------------------------------------------------------------
 
-   type(mct_aVect) , intent(inout) :: g2x_g
+   ! raw field data, shaped (nfields, ncells); the mct caller passes the
+   ! attribute vector rAttr array, the moab caller passes an array that is
+   ! transposed afterwards and set into the moab tags
+   real (kind=RKIND), dimension(:,:), intent(inout) :: g2x_g
    integer, intent(out) :: errorCode
 
    !-------------------------------------------------------------------
@@ -1506,7 +1837,9 @@ contains
    type (block_type), pointer :: block
 
    real (kind=RKIND), pointer :: config_sea_level
+   real (kind=RKIND), pointer :: config_ice_density
    character(len=StrKIND), pointer :: config_basal_mass_bal_float
+   character(len=StrKIND), pointer :: config_thermal_solver
 
    type (mpas_pool_type), pointer :: meshPool
    type (mpas_pool_type), pointer :: geometryPool
@@ -1516,14 +1849,15 @@ contains
    integer, pointer :: nCellsSolve, nVertLevels
 
    real (kind=RKIND), dimension(:), pointer :: upperSurface
-   real (kind=RKIND), dimension(:), pointer :: layerThicknessFractions
    real (kind=RKIND), dimension(:), pointer :: thickness
    real (kind=RKIND), dimension(:), pointer :: avgBareIceAblationApplied
    real (kind=RKIND), dimension(:), pointer :: avgCalvingFlux
    real (kind=RKIND), dimension(:), pointer :: avgFaceMeltFlux
    real (kind=RKIND), dimension(:), pointer :: avgFloatingBMBFlux
-   real (kind=RKIND), dimension(:,:), pointer :: temperature
+   real (kind=RKIND), dimension(:), pointer :: bedTopography
+   real (kind=RKIND), dimension(:), pointer :: basalConductiveFlux
    integer, dimension(:), pointer :: cellMask
+   real (kind=RKIND) :: belowSeaLevelMask
    !-------------------------------------------------------------------
 
     errorCode = 0
@@ -1533,6 +1867,8 @@ contains
 
     call mpas_pool_get_config(domain % configs, 'config_sea_level', config_sea_level)
     call mpas_pool_get_config(domain % configs, 'config_basal_mass_bal_float', config_basal_mass_bal_float)
+    call mpas_pool_get_config(domain % configs, 'config_ice_density', config_ice_density)
+    call mpas_pool_get_config(domain % configs, 'config_thermal_solver', config_thermal_solver)
 
     do while (associated(block))
          call mpas_pool_get_subpool(block % structs, 'mesh', meshPool)
@@ -1545,9 +1881,7 @@ contains
          call mpas_pool_get_subpool(block % structs, 'timeAveraging', timeAveragingPool)
 
          call mpas_pool_get_array(geometryPool, 'upperSurface', upperSurface)
-         call mpas_pool_get_array(meshPool, 'layerThicknessFractions', layerThicknessFractions)
          call mpas_pool_get_array(geometryPool, 'thickness', Thickness, timeLevel = 1)
-         call mpas_pool_get_array(thermalPool, 'temperature', temperature)
 
          call mpas_pool_get_array(timeAveragingPool, 'avgBareIceAblationApplied', avgBareIceAblationApplied)
          call mpas_pool_get_array(timeAveragingPool, 'avgCalvingFlux', avgCalvingFlux)
@@ -1555,50 +1889,75 @@ contains
          call mpas_pool_get_array(timeAveragingPool, 'avgFloatingBMBFlux', avgFloatingBMBFlux)
 
          call mpas_pool_get_array(geometryPool, 'cellMask', cellMask)
+         call mpas_pool_get_array(geometryPool, 'bedTopography', bedTopography)
+         call mpas_pool_get_array(thermalPool, 'basalConductiveFlux', basalConductiveFlux)
 
          do i = 1, nCellsSolve
             n = n + 1
 
             ! Fogg_rofl
-            g2x_g % rAttr(index_g2x_Fogg_rofl,n) = avgBareIceAblationApplied(i) 
+            g2x_g(index_g2x_Fogg_rofl,n) = avgBareIceAblationApplied(i) 
             ! Figg_rofi
-            g2x_g % rAttr(index_g2x_Figg_rofi,n) = 0.0 ! placeholder
+            g2x_g(index_g2x_Figg_rofi,n) = 0.0 ! placeholder
             ! Fogg_rofi
-            g2x_g % rAttr(index_g2x_Fogg_rofi,n) = avgCalvingFlux(i) 
-            g2x_g % rAttr(index_g2x_Fogg_rofi,n) = g2x_g % rAttr(index_g2x_Fogg_rofi,n) + avgFaceMeltFlux(i)
+            g2x_g(index_g2x_Fogg_rofi,n) = avgCalvingFlux(i) 
+            g2x_g(index_g2x_Fogg_rofi,n) = g2x_g(index_g2x_Fogg_rofi,n) + avgFaceMeltFlux(i)
             if (trim(config_basal_mass_bal_float) == 'ismip6') then
                ! if MALI is calculating ISMF, add that to rofi
                ! In some configurations, ISMF will be calculated in coupler or MPAS-Ocean
                ! Note avgFloatingBMBFlux is + for mass gain to ice sheet, so sign should be flipped for rofi
-               g2x_g % rAttr(index_g2x_Fogg_rofi,n) = g2x_g % rAttr(index_g2x_Fogg_rofi,n) - avgFloatingBMBFlux(i)
+               g2x_g(index_g2x_Fogg_rofi,n) = g2x_g(index_g2x_Fogg_rofi,n) - avgFloatingBMBFlux(i)
             endif
 
-            g2x_g % rAttr(index_g2x_Sg_topo, n) = max(0.0, upperSurface(i)) !updated to avoid warning for values below sea level
-            g2x_g % rAttr(index_g2x_Sg_tbot, n) = temperature(nVertlevels,i) - SHR_CONST_TKTRIP
-            ! layerThickness is not populated on init, so calculating like this instead:
-            g2x_g % rAttr(index_g2x_Sg_dztbot, n) = layerThicknessFractions(nVertLevels) * thickness(i) / 2.0
-            g2x_g % rAttr(index_g2x_Sg_lithop, n) = Thickness(i)*SHR_CONST_RHOICE*SHR_CONST_G
+            g2x_g(index_g2x_Sg_topo, n) = max(0.0, upperSurface(i)) !updated to avoid warning for values below sea level
 
             !!!Mask configurations
-            g2x_g % rAttr(index_g2x_Sg_ice_covered, n) = li_mask_is_ice_int(cellMask(i))
+            g2x_g(index_g2x_Sg_ice_covered, n) = li_mask_is_ice_int(cellMask(i))
             ! Sg_icemask should be 1 in locations where GLC will use a SMB value
             ! This is cells with ice or bare land (no ocean cells)
             ! This can easily be checked by any cells where upperSurface is
             ! above sea level!
             if (upperSurface(i) > config_sea_level) then
-               g2x_g % rAttr(index_g2x_Sg_icemask, n) = 1
+               g2x_g(index_g2x_Sg_icemask, n) = 1
             else
-               g2x_g % rAttr(index_g2x_Sg_icemask, n) = 0
+               g2x_g(index_g2x_Sg_icemask, n) = 0
             endif
 
             ! icemask_coupled_fluxes for now should be the same as icemask
             ! If we add in the ability to prevent the ice sheet from evolving
             ! (i.e., to ignore these fluxes) then this should be set to 0 everywhere.
-            g2x_g % rAttr(index_g2x_Sg_icemask_coupled_fluxes, n) = g2x_g % rAttr(index_g2x_Sg_icemask, n)
+            g2x_g(index_g2x_Sg_icemask_coupled_fluxes, n) = g2x_g(index_g2x_Sg_icemask, n)
 
-            ! Add masks used for ice shelf basal melt calculation
-            g2x_g % rAttr(index_g2x_Sg_icemask_floating, n) = li_mask_is_floating_ice_int(cellMask(i))
-            g2x_g % rAttr(index_g2x_Sg_icemask_grounded, n) = li_mask_is_grounded_ice_int(cellMask(i))
+            ! Fields for ice-shelf coupling with the ocean.  They are masked by
+            ! where the bed is below sea level (where ocean can be present) so the
+            ! ocean can renormalize them by the remapped mask.  With
+            ! glc2ocn_shelf_mask = 'ungrounded', grounded ice is excluded from the
+            ! mask, so the ocean sees only floating ice in partially grounded cells.
+            ! Floating ice is always in the mask, so the floating mask (and the
+            ! ice-shelf fluxes normalized by it) is the same either way.
+            if (bedTopography(i) <= config_sea_level) then
+               belowSeaLevelMask = 1.0_RKIND
+            else
+               belowSeaLevelMask = 0.0_RKIND
+            endif
+            if (shelfMaskUngrounded .and. li_mask_is_grounded_ice(cellMask(i))) then
+               belowSeaLevelMask = 0.0_RKIND
+            endif
+            g2x_g(index_g2x_Sg_below_sea_level_mask, n) = belowSeaLevelMask
+            g2x_g(index_g2x_Sg_lithop, n) = belowSeaLevelMask * thickness(i) * config_ice_density * SHR_CONST_G
+            g2x_g(index_g2x_Sg_icemask_floating, n) = belowSeaLevelMask * li_mask_is_floating_ice_int(cellMask(i))
+            g2x_g(index_g2x_Sg_icemask_grounded, n) = belowSeaLevelMask * li_mask_is_grounded_ice_int(cellMask(i))
+
+            ! conductive heat flux at the base of floating ice (positive down, into
+            ! the ocean); zero if the thermal solver is not computing it and for ice
+            ! too thin to be dynamically active, where the temperature gradient over
+            ! the bottom half-layer is too poorly resolved to be meaningful
+            if ((trim(config_thermal_solver) /= 'none') .and. li_mask_is_floating_ice(cellMask(i)) &
+                .and. li_mask_is_dynamic_ice(cellMask(i))) then
+               g2x_g(index_g2x_Fogg_hcond, n) = basalConductiveFlux(i)
+            else
+               g2x_g(index_g2x_Fogg_hcond, n) = 0.0_RKIND
+            endif
 
          end do
 
@@ -1804,6 +2163,55 @@ contains
 
     end subroutine datetime!}}}
 
+   !-----------------------------------------------------------------------
+   !  routine update_masks_and_geometry
+   !
+   !> \brief   Recompute masks and surfaces from the current thickness
+   !> \details
+   !>  Called after data mode reads a new thickness record, so that the masks
+   !>  and surfaces written to history files and exported to the coupler
+   !>  agree with the new thickness.
+   !-----------------------------------------------------------------------
+   subroutine update_masks_and_geometry(err)!{{{
+
+      use li_mask, only: li_calculate_mask
+      use li_advection, only: li_update_geometry
+
+      integer, intent(out) :: err
+
+      type (block_type), pointer :: block
+      type (mpas_pool_type), pointer :: meshPool, velocityPool, geometryPool
+      integer :: err_tmp
+
+      err = 0
+
+      block => domain % blocklist
+      do while (associated(block))
+         call mpas_pool_get_subpool(block % structs, 'mesh', meshPool)
+         call mpas_pool_get_subpool(block % structs, 'velocity', velocityPool)
+         call mpas_pool_get_subpool(block % structs, 'geometry', geometryPool)
+
+         call li_calculate_mask(meshPool, velocityPool, geometryPool, err_tmp)
+         err = ior(err, err_tmp)
+
+         block => block % next
+      end do
+
+      call mpas_dmpar_field_halo_exch(domain, 'cellMask')
+      call mpas_dmpar_field_halo_exch(domain, 'edgeMask')
+      call mpas_dmpar_field_halo_exch(domain, 'vertexMask')
+
+      block => domain % blocklist
+      do while (associated(block))
+         call mpas_pool_get_subpool(block % structs, 'geometry', geometryPool)
+
+         call li_update_geometry(geometryPool)
+
+         block => block % next
+      end do
+
+   end subroutine update_masks_and_geometry!}}}
+
     subroutine init_ocean_z_levels(domain, err)
        use glc_zocnclass_mod
 
@@ -1817,6 +2225,7 @@ contains
        integer, pointer :: nISMIP6OceanLayers
        real (kind=RKIND), dimension(:), pointer :: ismip6shelfMelt_zOcean
        real (kind=RKIND), dimension(:,:), pointer :: ismip6shelfMelt_zBndsOcean
+       logical, pointer :: ismip6ShelfMeltActive
        integer :: cpl_num_zocn, iLev
 
        err = 0
@@ -1835,6 +2244,15 @@ contains
           return
        endif
        call seq_infodata_PutData(infodata, glc_nzoc=cpl_num_zocn)
+
+       ! the z-levels are stored in fields of the ismip6ShelfMelt package, which is
+       ! inactive when no option uses 3-D ocean thermal forcing
+       call mpas_pool_get_package(domain % packages, 'ismip6ShelfMeltActive', ismip6ShelfMeltActive)
+       if ((nISMIP6OceanLayers > 0) .and. (.not. ismip6ShelfMeltActive)) then
+          call mpas_log_write("Not storing the coupler's $i ocean z-levels: no option uses " // &
+                              "3-D ocean thermal forcing", intArgs=(/nISMIP6OceanLayers/))
+          return
+       endif
 
        block_ptr => domain % blocklist
        do while(associated(block_ptr))
