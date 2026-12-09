@@ -3,7 +3,6 @@
 
 #include <field_types.hpp>
 
-#include <memory>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -51,5 +50,14 @@ void harness_register_field(void* handle, const char* name, int extent,
       FieldView{make_field_view(dtype_from_fortran(dtype), extent, data)};
   harness->register_field(std::string{name}, view);
 }
+
+HarnessResult harness_run_process(void* handle, const char *name, int ymd, int tod) {
+  Harness* harness = static_cast<Harness*>(handle);
+  if (!harness->run_process(name, ymd, tod)) {
+    return HarnessResult{false, "the given process did not run"};
+  }
+  return HarnessResult{true};
+}
+
 } // extern "c"
 } // namespace e3sm::emulator

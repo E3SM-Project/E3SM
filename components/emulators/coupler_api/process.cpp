@@ -3,7 +3,6 @@
 #include "field_types.hpp"
 
 #include <algorithm>
-#include <sstream>
 #include <stdexcept>
 #include <string>
 

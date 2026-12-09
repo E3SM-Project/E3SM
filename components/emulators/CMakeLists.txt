@@ -12,8 +12,17 @@ endif()
 # Default the download cache to downloads/ in the source tree, but respect a
 # value the user (or the test script) passes. Set before include(FetchContent),
 # which otherwise defines its own default.
-set(FETCHCONTENT_BASE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/downloads"
-    CACHE PATH "FetchContent dependency cache")
+if(STANDALONE_MODE)
+  set(FETCHCONTENT_BASE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/downloads"
+      CACHE PATH "FetchContent dependency cache")
+else()
+  # Inside E3SM the cache belongs to the case's build tree: a case build must not
+  # write into the source tree, and its generator (Ninja) differs from a
+  # standalone build's, which FetchContent's sub-builds cannot share.
+  set(FETCHCONTENT_BASE_DIR "${CMAKE_CURRENT_BINARY_DIR}/downloads"
+      CACHE PATH "FetchContent dependency cache")
+endif()
+
 include(FetchContent)
 
 # Tests are on by default only for standalone builds, not inside E3SM.

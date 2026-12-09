@@ -43,7 +43,6 @@ module @COMP@_comp_mct
    use shr_sys_mod,      only: shr_sys_flush, shr_sys_abort
    use shr_mpi_mod,      only: shr_mpi_bcast, shr_mpi_commrank
    use shr_dmodel_mod,   only: shr_dmodel_readgrid
-   use emulator_cpl7_mod
 #ifdef HAVE_MOAB
    use iso_c_binding,    only: C_NULL_CHAR
    use seq_comm_mct,     only: @MOAB_APPID@
@@ -104,7 +103,8 @@ contains
          ! a continue. A hybrid run starts from the configured initial condition.
          continue_run = trim(start_type) == 'continue' .or. trim(start_type) == 'branch'
          if (trim(start_type) /= 'startup' .and. .not. continue_run) then
-            call shr_sys_abort(tag//' startup, hybrid, continue and branch runs are supported, not '//trim(start_type))
+            call shr_sys_abort(tag//' unsupported start type: '//trim(start_type)// &
+                              '(try `startup`, `hybrid`, `continue` or `branch`)'
          end if
 
          emulator_config = 'emulator_config.yaml'

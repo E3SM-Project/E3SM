@@ -18,10 +18,6 @@ struct ExternalField {
   FieldView data;
 };
 
-/**
-  std::vector<ExternalField> to_external;
-  std::vector<ExternalField> from_external;
-*/
 struct ExternalBindings {
   std::vector<ExternalField> to_external;
   std::vector<ExternalField> from_external;
@@ -49,8 +45,7 @@ public:
 
   void run(const ProcessRunOpts opts) {
     throw std::runtime_error("ExternalComponent::run: External only exchanges "
-                             "external buffers and cannot "
-                             "be run");
+                             "external buffers and cannot be run");
   }
   std::span<const int> get_local_gids() { return coupling_.get_local_gids(); }
 

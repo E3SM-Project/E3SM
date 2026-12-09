@@ -3,6 +3,15 @@
 
 extern "C" {
 
+struct HarnessDescriptor {
+  int    f_comm; // Fortran MPI communicator -- recover C comm with MPI_Comm_f2c
+  char*  config_path;
+  char*  plan_path;
+  char*  x2c_fields;
+  char*  c2x_fields;
+  double coupling_dt;
+};
+
 struct GridDesc_Ctype {
   int grid_type;
   int nx;
@@ -19,10 +28,16 @@ struct ExternalField_Ctype {
   int extent;
 };
 
-void* harness_create();
-void harness_destroy(void* handle);
-void harness_register_field(void* handle, const char* name, int extent,
-                            int dtype, void* data);
+struct HarnessResult {
+  bool  ok;
+  char *error_message;
+};
+
+void*         harness_create();
+void          harness_destroy(void* handle);
+HarnessResult harness_run_process(void* handle, const char *name, int ymd, int tod);
+void          harness_register_field(void* handle, const char* name, int extent,
+                                     int dtype, void* data);
 
 }
 #endif

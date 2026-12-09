@@ -38,6 +38,13 @@ contains
          character(kind=c_char), intent(in) :: name(*)
          integer(c_int), value :: extent, dtype
       end subroutine
+
+      subroutine c_harness_run_process(handle, name, ymd, tod) bind(C, name="harness_run_process")
+         import :: c_ptr, c_char, c_int
+         type(c_ptr), value :: handle
+         character(kind=c_char), intent(in) :: name(*)
+         integer(c_int), value :: ymd, tod
+      end subroutine
    end interface
 
 end module api_functions_mod
