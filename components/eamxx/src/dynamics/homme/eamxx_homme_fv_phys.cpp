@@ -21,34 +21,10 @@
 #include <ekat_pack.hpp>
 #include <ekat_pack_utils.hpp>
 
-// Parse a name of the form "physics_pgn". Return -1 if not an FV physics grid
-// name, otherwise N in pgN.
-static int get_phys_grid_fv_param (const std::string& grid_name) {
-  if (grid_name.size() < 11) return -1;
-  if (grid_name.substr(0, 10) != "physics_pg") return -1;
-  const auto param = grid_name.substr(10, std::string::npos);
-  int N;
-  std::istringstream ss(param);
-  try {
-    ss >> N;
-  } catch (...) {
-    N = -1;
-  }
-  return N;
-}
-
 namespace scream {
 
-bool HommeDynamics::fv_phys_active () const {
-  return m_phys_grid_pgN > 0;
-}
-
-void HommeDynamics::fv_phys_set_grids () {
-  m_phys_grid_pgN = get_phys_grid_fv_param(m_phys_grid->name());
-}
-
 void HommeDynamics::fv_phys_requested_buffer_size_in_bytes () const {
-  if (not fv_phys_active()) return;
+  if (not m_instance->fv_phys_active()) return;
   using namespace Homme;
   auto& c = Context::singleton();
   auto& gfr = c.create_if_not_there<GllFvRemap>();
@@ -78,7 +54,7 @@ static void copy_prev (const int ncols, const int npacks,
 }
 
 void HommeDynamics::fv_phys_dyn_to_fv_phys (const util::TimeStamp& ts) {
-  if (not fv_phys_active()) return;
+  if (not m_instance->fv_phys_active()) return;
   constexpr int N = HOMMEXX_PACK_SIZE;
   using Pack = ekat::Pack<Real,N>;
   const auto nlevs = m_phys_grid->get_num_vertical_levels();
@@ -111,7 +87,7 @@ void HommeDynamics::fv_phys_dyn_to_fv_phys (const util::TimeStamp& ts) {
 // Q state: Map get_group_in("tracers", gn) to Homme's FQ.
 // T,uv tendencies: Map F(T,M)_phys to Homme's F(T,M) tendency arrays.
 void HommeDynamics::fv_phys_pre_process () {
-  if (not fv_phys_active()) return;
+  if (not m_instance->fv_phys_active()) return;
   remap_fv_phys_to_dyn();
 }
 
@@ -119,12 +95,12 @@ void HommeDynamics::fv_phys_pre_process () {
 // phis, T_mid, omega, horiz_winds, tracers, pseudo_density). Then call
 // update_pressure to update p_mid,int.
 void HommeDynamics::fv_phys_post_process () {
-  if (not fv_phys_active()) return;
+  if (not m_instance->fv_phys_active()) return;
   fv_phys_dyn_to_fv_phys(end_of_step_ts());
 }
 
 void HommeDynamics::remap_dyn_to_fv_phys () const {
-  if (not fv_phys_active()) return;
+  if (not m_instance->fv_phys_active()) return;
   const auto& gn = m_phys_grid->name();
 
   const auto& params = Homme::Context::singleton().get<Homme::SimulationParams>();
@@ -145,7 +121,7 @@ void HommeDynamics::remap_dyn_to_fv_phys () const {
 }
 
 void HommeDynamics::remap_fv_phys_to_dyn () const {
-  if (not fv_phys_active()) return;
+  if (not m_instance->fv_phys_active()) return;
   const auto& gn = m_phys_grid->name();
 
   const auto& params = Homme::Context::singleton().get<Homme::SimulationParams>();
@@ -202,7 +178,7 @@ void HommeDynamics::fv_phys_rrtmgp_active_gases_remap (const RunType run_type) {
     const auto& pgn = m_phys_grid->name();
     constexpr int NGP = HOMMEXX_NP;
     const int ngll = NGP*NGP;
-    const int npg = m_phys_grid_pgN*m_phys_grid_pgN;
+    const int npg = m_instance->get_fv_phys_pgN()*m_instance->get_fv_phys_pgN();
     const int nelem = m_dyn_grid->get_num_local_dofs()/ngll;
     { // CGLL -> DGLL
       const auto nlev = m_dyn_grid->get_num_vertical_levels();
