@@ -113,7 +113,10 @@ class StatisticalTest(ABC):
                 "reason": "Insufficient samples",
             }
 
-        if np.allclose(a, b, equal_nan=True):
+        # Only skip the test for exactly identical samples (e.g. BFB runs). np.allclose's
+        # default atol=1e-8 would treat any variable smaller than ~1e-8 (e.g. precipitation
+        # fluxes in m/s) as identical, so such variables were never tested.
+        if a.shape == b.shape and np.array_equal(a, b):
             return {
                 "statistic": 0.0,
                 "pvalue": 1.0,
@@ -1121,7 +1124,9 @@ def _get_testable_variables(dataset):
             continue
         try:
             arr = dataset[v].values
-            if not np.all(np.isnan(arr)) and not np.allclose(arr, arr.flat[0]):
+            # Skip constant fields. Use a relative tolerance only (atol=0): with the default
+            # atol=1e-8, a field whose values are all below ~1e-8 would count as constant.
+            if not np.all(np.isnan(arr)) and not np.allclose(arr, arr.flat[0], atol=0.0):
                 vars_out.append(v)
         except (ValueError, TypeError):
             continue
