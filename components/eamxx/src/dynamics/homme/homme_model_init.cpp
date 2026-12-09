@@ -40,11 +40,9 @@ run (const std::shared_ptr<FieldManager>& fm,
      const RunType run_type)
 {
   auto instance = HommeInstance::get();
-  if (not instance->has_dyn_field("v_dyn")) {
-    // The Homme atm process is not in use (e.g., only the grids are), so there is no Homme state to init.
-    ModelInit::run(fm,t0,run_type);
-    return;
-  }
+  EKAT_REQUIRE_MSG (instance->has_dyn_field("v_dyn"),
+      "Error! HommeModelInit requires the 'homme' atm process, but it seems to be absent.\n"
+      "       The Homme grids manager cannot be used without it.\n");
 
   auto gm = fm->get_grids_manager();
   const std::string gll = "physics_gll";
