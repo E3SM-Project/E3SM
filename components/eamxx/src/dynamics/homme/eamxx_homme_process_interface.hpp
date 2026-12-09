@@ -81,14 +81,6 @@ protected:
   void compute_horizontal_derivs_of_car_velocity ();
   void compute_local_strain_components3d ();
 
-  // fv_phys refers to the horizontal finite volume (FV) grid for column
-  // parameterizations nested inside the horizontal element grid. The grid names
-  // are "physics_pgN", where N in practice is 2. Whether the physics grid is a FV one
-  // is stored in the HommeInstance. The routines below use Homme's own remapper
-  // between the dyn and the FV physics grid, and are only to be called if fv_phys is active.
-  void fv_phys_pre_process();
-  void fv_phys_post_process();
-
 protected:
   void run_impl        (const double dt);
   void finalize_impl   ();

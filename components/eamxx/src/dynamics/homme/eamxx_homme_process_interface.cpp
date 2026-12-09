@@ -632,7 +632,21 @@ void HommeDynamics::homme_pre_process (const double dt) {
   const auto ftype = params.ftype;
 
   if (m_instance->fv_phys_active()) {
-    fv_phys_pre_process();
+    // Remap the forcings (the T, uv tendencies and the updated tracers) from the physics grid to
+    // Homme's forcing data structures, using Homme's own remapper: Q state is mapped from the
+    // tracers group to Homme's FQ, while the T,uv tendencies are mapped from F(T,M)_phys to
+    // Homme's F(T,M) tendency arrays.
+    const auto& gn = m_phys_grid->name();
+    Field Km, Kh;
+    if (params.do_3d_turbulence) {
+      Km = get_field_in("eddy_diff_mom_horiz",gn);
+      Kh = get_field_in("eddy_diff_heat_horiz",gn);
+    }
+    m_instance->remap_fv_phys_to_dyn(
+      m_instance->get_phys_field("FT_phys"),
+      m_instance->get_phys_field("FM_phys"),
+      get_group_in("tracers", gn).monolithic_field(),
+      Km, Kh);
   } else {
     // Remap FT, FM, and Q->FQ (bwd)
     m_forcing_remapper->remap_bwd();
@@ -681,6 +695,38 @@ void HommeDynamics::homme_pre_process (const double dt) {
   }
 }
 
+namespace {
+
+// Convert, in place, the field T (which contains VTheta_dp) into a temperature:
+// VTheta_dp->VTheta->Theta->T. All fields are (COL,LEV).
+// Convert, in place, the field T (which contains vtheta_dp) into a temperature:
+//   vtheta_dp -> (virtual) potential temperature -> potential temperature -> T
+// All fields are (COL,LEV).
+void convert_vtheta_dp_to_T (const Field& T, const Field& dp, const Field& qv, const Field& p_mid)
+{
+  using Pack = ekat::Pack<Real,SCREAM_PACK_SIZE>;
+  using PF   = PhysicsFunctions<DefaultDevice>;
+
+  auto T_v  = T.get_view<Pack**>();
+  auto dp_v = dp.get_view<const Pack**>();
+  auto qv_v = qv.get_view<const Pack**>();
+  auto p_v  = p_mid.get_view<const Pack**>();
+
+  const auto& layout = T.get_header().get_identifier().get_layout();
+  const int ncols  = layout.dim(0);
+  const int npacks = ekat::npack<Pack>(layout.dim(1));
+
+  using MDR = Kokkos::MDRangePolicy<DefaultDevice::execution_space,Kokkos::Rank<2>>;
+  Kokkos::parallel_for(MDR({0,0},{ncols,npacks}),
+    KOKKOS_LAMBDA (const int i, const int k) {
+      auto val = T_v(i,k) / dp_v(i,k);
+      val = PF::calculate_temperature_from_virtual_temperature(val,qv_v(i,k));
+      T_v(i,k) = PF::calculate_T_from_theta(val,p_v(i,k));
+    });
+}
+
+} // anonymous namespace
+
 void HommeDynamics::homme_post_process () {
   const auto& pgn = m_phys_grid->name();
   const auto& c = Homme::Context::singleton();
@@ -699,99 +745,47 @@ void HommeDynamics::homme_post_process () {
     get_internal_field("w_int_dyn").get_header().get_alloc_properties().reset_subview_idx(tl.n0);
   }
 
-  if (m_instance->fv_phys_active()) {
-    fv_phys_post_process();
-    return;
+  const bool fv_phys = m_instance->fv_phys_active();
+  if (fv_phys) {
+    // Remap Homme's state to the physics grid, using Homme's own remapper. T_mid is a temperature.
+    Field strain3d_fv;
+    if (params.do_3d_turbulence) {
+      strain3d_fv = get_field_out("tke_shear_strain3d_components", pgn);
+    }
+    m_instance->remap_dyn_to_fv_phys(
+      get_field_out("ps", pgn),
+      get_field_out("phis", pgn),
+      get_field_out("T_mid", pgn),
+      get_field_out("omega", pgn),
+      get_field_out("horiz_winds", pgn),
+      get_group_out("tracers",pgn).monolithic_field(),
+      get_field_out("pseudo_density", pgn),
+      strain3d_fv);
+  } else {
+    // Remap outputs to ref grid (fwd). T_mid holds VTheta_dp
+    m_state_remapper->remap_fwd();
   }
 
-  // Remap outputs to ref grid (fwd)
-  m_state_remapper->remap_fwd();
+  // Compute p_int/p_mid (wet and dry) on the physics grid
+  update_pressure(m_phys_grid);
 
-  using ColOps = ColumnOps<DefaultDevice,Real>;
-  using PF = PhysicsFunctions<DefaultDevice>;
-  using TPF = ekat::TeamPolicyFactory<KT::ExeSpace>;
+  if (not fv_phys) {
+    convert_vtheta_dp_to_T(get_field_out("T_mid",pgn),
+                           get_field_out("pseudo_density",pgn),
+                           get_field_in("qv",pgn),
+                           get_field_out("p_mid",pgn));
+  }
 
-  // Convert VTheta_dp->T, store T,uv, and possibly w in FT, FM,
-  // compute p_int on ref grid.
-  const auto dp_view = get_field_out("pseudo_density").get_view<Pack**>();
-  const auto p_mid_view = get_field_out("p_mid").get_view<Pack**>();
-  const auto p_int_view = get_field_out("p_int").get_view<Pack**>();
-  const auto dp_dry_view    = get_field_out("pseudo_density_dry").get_view<Pack**>();
-  const auto p_dry_int_view = get_field_out("p_dry_int").get_view<Pack**>();
-  const auto p_dry_mid_view = get_field_out("p_dry_mid").get_view<Pack**>();
-  const auto Q_view   = get_group_out("Q",pgn).monolithic_field().get_view<Pack***>();
+  // Store T and uv at the end of the dyn timestep (to back out tendencies later)
+  m_instance->get_phys_field("FT_phys").deep_copy(get_field_out("T_mid",pgn));
+  m_instance->get_phys_field("FM_phys").deep_copy(get_field_out("horiz_winds",pgn));
 
-  const auto T_view  = get_field_out("T_mid").get_view<Pack**>();
-  const auto T_prev_view = m_instance->get_phys_field("FT_phys").get_view<Pack**>();
-
-  m_instance->get_phys_field("FM_phys").deep_copy(get_field_out("horiz_winds"));
-
-  const auto ncols = m_phys_grid->get_num_local_dofs();
-  const auto nlevs = m_phys_grid->get_num_vertical_levels();
-  const auto npacks= ekat::npack<Pack>(nlevs);
-
-  const auto policy = TPF::get_thread_range_parallel_scan_team_policy(ncols,npacks);
-
-  // Establish the boundary condition for the TOA
-  const auto& hvcoord = c.get<Homme::HybridVCoord>();
-  const auto ps0 = hvcoord.ps0 * hvcoord.hybrid_ai0;
-
-  Kokkos::parallel_for(policy, KOKKOS_LAMBDA (const KT::MemberType& team) {
-    const int& icol = team.league_rank();
-
-    auto qv  = ekat::subview(Q_view,icol,0);
-    // TODO: Here we update the wet and dry pressure coordinates which is the same set of code used
-    //       in the update_pressure() subroutine.  A low-priority todo item would clean-up the
-    //       interface to call update_pressure here or change that routine so that it can be
-    //       called within the top-level Kokkos parallel_for loop.
-    // Compute p_int and p_mid
-    auto dp = ekat::subview(dp_view,icol);
-    auto p_mid = ekat::subview(p_mid_view,icol);
-    auto p_int = ekat::subview(p_int_view,icol);
-
-    ColOps::column_scan<true>(team,nlevs,dp,p_int,ps0);
-    team.team_barrier();
-    ColOps::compute_midpoint_values(team,nlevs,p_int,p_mid);
-    team.team_barrier();
-    // Compute p_dry_int and p_dry_mid
-    auto dp_dry = ekat::subview(dp_dry_view,icol);
-    auto p_dry_mid = ekat::subview(p_dry_mid_view,icol);
-    auto p_dry_int = ekat::subview(p_dry_int_view,icol);
-
-    Kokkos::parallel_for(Kokkos::TeamVectorRange(team,npacks), [&](const int& jpack) {
-      dp_dry(jpack) = dp(jpack) * (1.0 - qv(jpack));
-    });
-    ColOps::column_scan<true>(team,nlevs,dp_dry,p_dry_int,ps0);
-    team.team_barrier();
-    ColOps::compute_midpoint_values(team,nlevs,p_dry_int,p_dry_mid);
-    team.team_barrier();
-
-    // Convert VTheta_dp->VTheta->Theta->T
-    auto T      = ekat::subview(T_view,icol);
-    auto T_prev = ekat::subview(T_prev_view,icol);
-
-    Kokkos::parallel_for(Kokkos::TeamVectorRange(team,npacks),
-                         [&](const int ilev) {
-      // VTheta_dp->VTheta->Theta->T
-      auto& T_val = T(ilev);
-      T_val /= dp(ilev);
-      T_val = PF::calculate_temperature_from_virtual_temperature(T_val,qv(ilev));
-      T_val = PF::calculate_T_from_theta(T_val,p_mid(ilev));
-
-      // Store T at end of the dyn timestep (to back out tendencies later)
-      T_prev(ilev) = T_val;
-    });
-  }); //op()
-
-  if (has_energy_fixer()) {
-
-      get_field_out("vapor_flux").deep_copy(0);
-      get_field_out("ice_flux").deep_copy(0);
-      get_field_out("water_flux").deep_copy(0);
-      get_field_out("heat_flux").deep_copy(0);
-
-  }; //if fixer
-
+  if (not fv_phys and has_energy_fixer()) {
+    get_field_out("vapor_flux").deep_copy(0);
+    get_field_out("ice_flux").deep_copy(0);
+    get_field_out("water_flux").deep_copy(0);
+    get_field_out("heat_flux").deep_copy(0);
+  }
 }//homme_post_proc
 
 void HommeDynamics::print_homme_info () {
@@ -870,9 +864,6 @@ void HommeDynamics::restart_homme_state () {
     }
   }
 
-  using TPF = ekat::TeamPolicyFactory<KT::ExeSpace>;
-  using PF = PhysicsFunctions<DefaultDevice>;
-
   const auto& pgn = m_phys_grid->name();
 
   // All internal fields should have been read from restart file.
@@ -888,10 +879,6 @@ void HommeDynamics::restart_homme_state () {
   if (m_instance->fv_phys_active()) {
     return;
   }
-
-  const int nlevs = m_phys_grid->get_num_vertical_levels();
-  const int ncols = m_phys_grid->get_num_local_dofs();
-  const int npacks = ekat::npack<Pack>(nlevs);
 
   // NOTE: when restarting stuff like T_prev, and other "previous steps" quantities that HommeDynamics
   //       uses for tendencies calculation, we need to compute them in the *exact same way* as they
@@ -911,26 +898,24 @@ void HommeDynamics::restart_homme_state () {
   ic_remapper.register_field(get_internal_field("vtheta_dp_dyn"),m_instance->get_phys_field("FT_phys"));
   ic_remapper.register_field(get_internal_field("v_dyn"),m_instance->get_phys_field("FM_phys"));
   ic_remapper.register_field(get_internal_field("dp3d_dyn"),get_field_out("pseudo_density",pgn));
-  auto qv_prev_ref = std::make_shared<Field>();
+  Field qv_prev;
   auto Q_dyn = m_instance->get_dyn_field("Q_dyn");
   if (params.ftype==Homme::ForcingAlg::FORCING_2) {
     auto Q_old = get_group_in("Q",pgn).monolithic_field();
     ic_remapper.register_field(Q_dyn,Q_old);
 
     // Grab qv_ref_old from Q_old
-    *qv_prev_ref = Q_old.get_component(0);
+    qv_prev = Q_old.get_component(0);
   } else {
     using namespace ShortFieldTagsNames;
 
     // NOTE: we need the end-of-homme-step qv on the ref grid, to do the Theta->T conversion
     //       to compute T_prev *in the same way as homme_post_process* did in the original run.
     FieldIdentifier qv_prev_id("qv_prev_phys",m_phys_grid->get_3d_scalar_layout(LEV),ekat::units::none,pgn);
-    Field qv_prev_phys(qv_prev_id);
-    qv_prev_phys.get_header().get_alloc_properties().request_allocation(HOMMEXX_PACK_SIZE);
-    qv_prev_phys.allocate_view();
-    ic_remapper.register_field(Q_dyn.get_component(0),qv_prev_phys);
-
-    *qv_prev_ref = qv_prev_phys;
+    qv_prev = Field(qv_prev_id);
+    qv_prev.get_header().get_alloc_properties().request_allocation(HOMMEXX_PACK_SIZE);
+    qv_prev.allocate_view();
+    ic_remapper.register_field(Q_dyn.get_component(0),qv_prev);
   }
   ic_remapper.registration_ends();
   ic_remapper.remap_fwd();
@@ -938,39 +923,19 @@ void HommeDynamics::restart_homme_state () {
   // Now that we have dp_ref, we can recompute pressure
   update_pressure(m_phys_grid);
 
-  // FT_ref contains vtheta_dp, so convert it to actual temperature
-  auto T_prev_view = m_instance->get_phys_field("FT_phys").get_view<Pack**>();
-  auto dp_view     = get_field_out("pseudo_density",pgn).get_view<const Pack**>();
-  auto p_mid_view  = get_field_out("p_mid").get_view<Pack**>();
-  auto qv_view     = qv_prev_ref->get_view<Pack**>();
-
-  const auto policy = TPF::get_default_team_policy(ncols,npacks);
-  Kokkos::parallel_for(policy, KOKKOS_LAMBDA (const KT::MemberType& team){
-    const int icol = team.league_rank();
-
-    auto p_mid = ekat::subview(p_mid_view,icol);
-    auto qv    = ekat::subview(qv_view,icol);
-
-    Kokkos::parallel_for(Kokkos::TeamVectorRange(team,npacks),
-                         [&](const int& ilev) {
-      // T_prev as of now contains vtheta_dp. Convert to temperature
-      auto& T_prev = T_prev_view(icol,ilev);
-      T_prev /= dp_view(icol,ilev);
-      T_prev = PF::calculate_temperature_from_virtual_temperature(T_prev,qv(ilev));
-      T_prev = PF::calculate_T_from_theta(T_prev,p_mid(ilev));
-    });
-  });
-  Kokkos::fence();
+  // FT_phys contains vtheta_dp, so convert it to actual temperature
+  convert_vtheta_dp_to_T(m_instance->get_phys_field("FT_phys"),
+                         get_field_out("pseudo_density",pgn),
+                         qv_prev,
+                         get_field_out("p_mid"));
 
   // Update the time stamp of the fields we inited in here (to avoid triggering invalid output in IO)
   get_field_out("pseudo_density",pgn).get_header().get_tracking().update_time_stamp(start_of_step_ts());
 }
 
 // =========================================================================================
-// Note: Any update to this routine will also need to be made within the homme_post_process
-//       routine, which is responsible for updating the pressure every timestep.  There is a
-//       TODO item to consolidate how we update the pressure during initialization and run, but
-//       for now we have two locations where we do this.
+// Compute p_int/p_mid and the dry versions, from the pseudo density and qv. This is used
+// during initialization, and at the end of every Homme step (in homme_post_process).
 void HommeDynamics::update_pressure(const std::shared_ptr<const AbstractGrid>& grid) {
   using ColOps = ColumnOps<DefaultDevice,Real>;
   using TPF = ekat::TeamPolicyFactory<KT::ExeSpace>;
@@ -1020,57 +985,5 @@ void HommeDynamics::update_pressure(const std::shared_ptr<const AbstractGrid>& g
   });
 }
 // =========================================================================================
-
-// ==================== FV physics grid (fv_phys) ====================
-// Remap the forcings (the T, uv tendencies and the updated tracers) from the physics grid to Homme's
-// forcing data structures: Q state is mapped from get_group_in("tracers", gn) to Homme's FQ,
-// while the T,uv tendencies are mapped from F(T,M)_phys to Homme's F(T,M) tendency arrays.
-void HommeDynamics::fv_phys_pre_process () {
-  const auto& gn = m_phys_grid->name();
-
-  const auto& params = Homme::Context::singleton().get<Homme::SimulationParams>();
-  Field Km, Kh;
-  if (params.do_3d_turbulence) {
-    Km = get_field_in("eddy_diff_mom_horiz",gn);
-    Kh = get_field_in("eddy_diff_heat_horiz",gn);
-  }
-
-  m_instance->remap_fv_phys_to_dyn(
-    m_instance->get_phys_field("FT_phys"),
-    m_instance->get_phys_field("FM_phys"),
-    get_group_in("tracers", gn).monolithic_field(),
-    Km, Kh);
-}
-
-// Remap Homme state to get_field_out("x", m_phys_grid->name()) for x in (ps,
-// phis, T_mid, omega, horiz_winds, tracers, pseudo_density). Then update the
-// T,uv state at the end of the Homme step (used to form the next tendencies),
-// and p_mid,int. The time stamps of the outputs are updated by the base class.
-void HommeDynamics::fv_phys_post_process () {
-  const auto& params = Homme::Context::singleton().get<Homme::SimulationParams>();
-  const auto& pgn = m_phys_grid->name();
-
-  Field strain3d_fv;
-  if (params.do_3d_turbulence) {
-    strain3d_fv = get_field_out("tke_shear_strain3d_components", pgn);
-  }
-  auto Q = get_group_out("tracers",pgn).monolithic_field();
-
-  m_instance->remap_dyn_to_fv_phys(
-    get_field_out("ps", pgn),
-    get_field_out("phis", pgn),
-    get_field_out("T_mid", pgn),
-    get_field_out("omega", pgn),
-    get_field_out("horiz_winds", pgn),
-    Q,
-    get_field_out("pseudo_density", pgn),
-    strain3d_fv);
-
-  // Store the T and uv at the end of the Homme step, to form the tendencies at the next step
-  m_instance->get_phys_field("FT_phys").deep_copy(get_field_out("T_mid",pgn));
-  m_instance->get_phys_field("FM_phys").deep_copy(get_field_out("horiz_winds",pgn));
-
-  update_pressure(m_phys_grid);
-}
 
 } // namespace scream
