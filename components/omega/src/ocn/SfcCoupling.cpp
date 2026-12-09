@@ -623,13 +623,17 @@ void OcnToCplFields::copyToHost() {
    // affine in each cell, so converting the mean is exact for salinity.
    parallelFor(
        {(int)AvgSfcTemperature.extent(0)}, KOKKOS_LAMBDA(int Cell) {
-          const Real Ct         = LocAvgSfcTemp(Cell);
-          const Real Sa         = LocAvgSfcSalinity(Cell);
-          const Real Pt         = LocEosChoice == EosType::Teos10Eos
-                                      ? LocTeos10.calcPtFromCt(Sa, Ct)
-                                      : Ct;
-          LocInSituTemp(Cell)   = Pt + TkFrz; // C to K temperature conversion
-          LocPracSalinity(Cell) = LocSalinityConv.calcSpFromSa(Cell, Sa);
+          const Real Ct       = LocAvgSfcTemp(Cell);
+          const Real Sa       = LocAvgSfcSalinity(Cell);
+          const Real Pt       = LocEosChoice == EosType::Teos10Eos
+                                    ? LocTeos10.calcPtFromCt(Sa, Ct)
+                                    : Ct;
+          LocInSituTemp(Cell) = Pt + TkFrz; // C to K temperature conversion
+          // The Baltic Sea offset is negative, so very fresh water there
+          // would convert to negative Practical Salinity, which sea ice
+          // cannot handle
+          LocPracSalinity(Cell) =
+              Math::max(LocSalinityConv.calcSpFromSa(Cell, Sa), Real(0.0));
        });
 
    deepCopy(AvgSfcTemperatureH, InSituTempScratch);

@@ -232,6 +232,16 @@ device is then one multiply-add, and the inverse is exact. Because the map is
 affine, converting a time-averaged Absolute Salinity gives the time average of
 Practical Salinity.
 
+Zero sea pressure means the conversion neglects surface pressure (from sea
+ice and the atmosphere), as does the exported temperature, which is potential
+temperature referenced to zero pressure. Surface pressure enters the coupling
+only through the freezing point used for the melt potential.
+
+The Baltic Sea offset is negative (about -0.087), so Absolute Salinity below
+about 0.087 g/kg there converts to negative Practical Salinity.
+`calcSpFromSa` itself is not clamped, so that `calcSaFromSp` stays its exact
+inverse; `SfcCoupling` clamps the exported value at zero.
+
 Latitudes south of 86 S (`SalinityConversion::MinLatDeg`), beyond the TEOS-10
 SAAR atlas, are clamped to 86 S before calling GSW-C; without the clamp, GSW-C
 returns an error value. Latitudes are likewise clamped to 90 N
