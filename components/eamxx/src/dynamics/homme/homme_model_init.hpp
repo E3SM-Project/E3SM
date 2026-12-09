@@ -61,9 +61,8 @@ private:
   std::shared_ptr<FieldManager>
   create_gll_ic_field_manager (const std::shared_ptr<FieldManager>& fm) const;
 
-  // N in pgN, and the name of the pgN grid. N<0 if the physics grid is not a FV one.
-  int         m_pgN = -1;
-  std::string m_pg_grid;
+  // The name of the pgN grid. Empty if the physics grid is not a FV one.
+  std::string pg_grid_name () const;
 };
 
 } // namespace scream
