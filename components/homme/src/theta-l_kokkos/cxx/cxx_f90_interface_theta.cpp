@@ -373,6 +373,56 @@ void init_elements_c (const int& num_elems)
   c.create_ref<ElementsForcing>(e.m_forcing);
 }
 
+void request_functors_buffers_c ()
+{
+  // Creates (if not already there) the functors that need buffers, and asks
+  // the FunctorsBuffersManager for the amount of memory they need. This does
+  // NOT allocate the buffers, nor does it call setup() or init_buffers() on
+  // the functors; init_functors_c does that later. This allows clients that
+  // need to know the total buffer size *before* allocating memory (e.g.,
+  // EAMxx) to do so without knowing which functors Homme uses.
+  // Functors are created with the lazy constructors, so that they get
+  // completed (via setup()) in init_functors_c.
+  auto& c = Context::singleton();
+
+  const auto& params = c.get<SimulationParams>();
+  const int num_elems = c.get<Elements>().num_elems();
+  const int num_tracers = c.get<Tracers>().num_tracers();
+
+  auto& caar = c.create_if_not_there<CaarFunctor>(num_elems,params);
+  auto& hvf  = c.create_if_not_there<HyperviscosityFunctor>(num_elems,params);
+  auto& ff   = c.create_if_not_there<ForcingFunctor>(num_elems,num_elems,params.qsize);
+  auto& diag = c.create_if_not_there<Diagnostics>(num_elems,num_tracers,params.theta_hydrostatic_mode);
+  auto& vrm  = c.create_if_not_there<VerticalRemapManager>(num_elems);
+  auto& fbm  = c.create_if_not_there<FunctorsBuffersManager>();
+
+  fbm.request_size(caar.requested_buffer_size());
+  fbm.request_size(hvf.requested_buffer_size());
+  fbm.request_size(diag.requested_buffer_size());
+  fbm.request_size(ff.requested_buffer_size());
+  fbm.request_size(vrm.requested_buffer_size());
+
+  // Functors whose creation depends on the Homme namelist
+  if (params.transport_alg == 0) {
+    auto& esf = c.create_if_not_there<EulerStepFunctor>(num_elems);
+    fbm.request_size(esf.requested_buffer_size());
+  }
+#ifdef HOMME_ENABLE_COMPOSE
+  else {
+    auto& ct = c.create_if_not_there<ComposeTransport>(num_elems);
+    fbm.request_size(ct.requested_buffer_size());
+  }
+#endif
+
+  const bool need_dirk = (params.time_step_type==TimeStepType::ttype7_imex ||
+                          params.time_step_type==TimeStepType::ttype9_imex ||
+                          params.time_step_type==TimeStepType::ttype10_imex  );
+  if (need_dirk) {
+    auto& dirk = c.create_if_not_there<DirkFunctor>(num_elems);
+    fbm.request_size(dirk.requested_buffer_size());
+  }
+}
+
 void init_functors_c (const int& allocate_buffer)
 {
   auto& c = Context::singleton();
@@ -477,24 +527,10 @@ void init_functors_c (const int& allocate_buffer)
 
   // If memory in the buffer manager was previously allocated, skip allocation here
   if (allocate_buffer) {
-    // Make the functor request their buffer to the buffers manager
+    // Make the functors request their buffer to the buffers manager
     // Note: diagnostics also needs buffers
-    fbm.request_size(caar.requested_buffer_size());
-    if (params.transport_alg == 0)
-      fbm.request_size(c.get<EulerStepFunctor>().requested_buffer_size());
-#ifdef HOMME_ENABLE_COMPOSE
-    else
-      fbm.request_size(c.get<ComposeTransport>().requested_buffer_size());
-#endif
-    fbm.request_size(hvf.requested_buffer_size());
-    fbm.request_size(diag.requested_buffer_size());
-    fbm.request_size(ff.requested_buffer_size());
-    fbm.request_size(vrm.requested_buffer_size());
+    request_functors_buffers_c();
     fbm.request_size(limiter.requested_buffer_size());
-    if (need_dirk) {
-      const auto& dirk = Context::singleton().get<DirkFunctor>();
-      fbm.request_size(dirk.requested_buffer_size());
-    }
 
     // Allocate the buffers in the FunctorsBuffersManager, then tell the functors to grab their buffers
     fbm.allocate();
