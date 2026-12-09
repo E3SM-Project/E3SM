@@ -45,8 +45,8 @@ create_dag(const group_type& atm_procs)
     auto& unmet = it.second;
     std::set<int> to_be_erased;
     for (auto fid : unmet) {
-      auto check = m_fid_to_last_provider.find(fid);
-      if (check!=m_fid_to_last_provider.end()) {
+      auto check = m_fid_to_providers.find(fid);
+      if (check!=m_fid_to_providers.end()) {
         // We found this 'unmet' dependency. So a process, which appears
         // later in the time-step dag, will compute it. It's not a 'real'
         // unmet dependency, but rather a dependency on the prev. time step.
@@ -54,7 +54,8 @@ create_dag(const group_type& atm_procs)
         begin_ts.children.push_back(id);
 
         end_ts.required.insert(check->first);
-        m_nodes[check->second].children.push_back(end_ts.id);
+        // The last provider in the step feeds the next step
+        m_nodes[check->second.back()].children.push_back(end_ts.id);
 
         // This fid is not really an unmet dep. Mark it to be erased from unmet.
         to_be_erased.insert(fid);
@@ -419,7 +420,6 @@ void AtmProcDAG::write_dag (const std::string& fname, const int verbosity) const
 
 void AtmProcDAG::cleanup () {
   m_nodes.clear();
-  m_fid_to_last_provider.clear();
   m_fid_to_providers.clear();
   m_unmet_deps.clear();
   m_has_unmet_deps = false;
@@ -520,7 +520,6 @@ add_nodes (const group_type& atm_procs)
 
 void AtmProcDAG::add_provider (const int fid_id, const int node_id) {
   // Nodes are added in run order, so providers are appended in run order
-  m_fid_to_last_provider[fid_id] = node_id;
   auto& providers = m_fid_to_providers[fid_id];
   if (providers.empty() or providers.back()!=node_id) {
     providers.push_back(node_id);

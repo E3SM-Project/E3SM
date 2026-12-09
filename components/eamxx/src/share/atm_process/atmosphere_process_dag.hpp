@@ -73,9 +73,6 @@ protected:
   // Store groups so we can print info of their members if need be
   std::map<FieldIdentifier,FieldGroup>    m_gr_fid_to_group;
 
-  // Map each field id to its last provider in the whole time step
-  std::map<int,int>               m_fid_to_last_provider;
-
   // Map each field id to all its providers, in the order they run
   std::map<int,std::vector<int>>  m_fid_to_providers;
 
