@@ -42,18 +42,17 @@ CreateUnitTestFromExec (shoc_p3_monolithic shoc_p3
       FIXTURES_SETUP shoc_p3_monolithic)
 
 # Finally, compare output of the two tests
-include (BuildCprnc)
-BuildCprnc()
+include (CompareNCFiles)
 
 set (SRC_FILE "shoc_p3_monolithic.INSTANT.nsteps_x3.np1.${RUN_T0}.nc")
 set (TGT_FILE "shoc_p3_subcycled.INSTANT.nsteps_x1.np1.${RUN_T0}.nc")
 set (TEST_NAME check_subcycling)
-add_test (NAME ${TEST_NAME}
-          COMMAND cmake -P ${CMAKE_BINARY_DIR}/bin/CprncTest.cmake ${SRC_FILE} ${TGT_FILE}
-          WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
-set_tests_properties(${TEST_NAME} PROPERTIES
-      LABELS shoc p3 infrastructure
-      FIXTURES_REQUIRED "shoc_p3_monolithic;shoc_p3_subcycled")
+CompareNCFiles (
+  TEST_NAME ${TEST_NAME}
+  SRC_FILE ${SRC_FILE}
+  TGT_FILE ${TGT_FILE}
+  LABELS shoc p3 infrastructure
+  FIXTURES_REQUIRED "shoc_p3_monolithic;shoc_p3_subcycled")
 
 # Check calculation of shoc tendencies when the parent group is subcycled
 set (script ${SCREAM_BASE_DIR}/scripts/check-tendencies)

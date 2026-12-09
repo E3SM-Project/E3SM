@@ -11,8 +11,3 @@ CreateScorpioTargets()
 # Then csm_share
 include (${SCREAM_BASE_DIR}/cmake/tpls/CsmShare.cmake)
 CreateCsmShareTarget()
-
-if (NOT SCREAM_LIB_ONLY)
-  include(BuildCprnc)
-  BuildCprnc()
-endif()
