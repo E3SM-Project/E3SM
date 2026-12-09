@@ -70,9 +70,7 @@ protected:
   // Log some info about Homme's setup
   void print_homme_info ();
 
-  // Propagates initial conditions to homme
-  void initialize_homme_state ();
-  // Restart homme
+  // Finish restarting homme (HommeModelInit already restarted its state)
   void restart_homme_state ();
 
   // Updates p_mid
@@ -95,8 +93,7 @@ protected:
   int m_phys_grid_pgN;
   void fv_phys_set_grids();
   void fv_phys_requested_buffer_size_in_bytes() const;
-  void fv_phys_initialize_impl();
-  void fv_phys_dyn_to_fv_phys(const util::TimeStamp& t, const bool restart = false);
+  void fv_phys_dyn_to_fv_phys(const util::TimeStamp& t);
   void fv_phys_pre_process();
   void fv_phys_post_process();
   // See [rrtmgp active gases] in eamxx_homme_fv_phys.cpp.
@@ -106,8 +103,7 @@ protected:
 public:
   // Fast boolean function returning whether physics PGN is being used.
   bool fv_phys_active() const;
-  struct GllFvRemapTmp;
-  void remap_dyn_to_fv_phys(GllFvRemapTmp* t = nullptr) const;
+  void remap_dyn_to_fv_phys() const;
   void remap_fv_phys_to_dyn() const;
 
 protected:
@@ -147,7 +143,6 @@ protected:
   // grid is GLL. They are UniqueGridRemappers on the dyn grid, so dyn->phys is fwd, and phys->dyn is bwd.
   std::shared_ptr<AbstractRemapper>   m_forcing_remapper;
   std::shared_ptr<AbstractRemapper>   m_state_remapper;
-  std::shared_ptr<AbstractRemapper>   m_ic_remapper;
 
   // The dynamics and reference grids
   std::shared_ptr<const AbstractGrid> m_dyn_grid;  // Dynamics DGLL
