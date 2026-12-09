@@ -7,6 +7,8 @@
 #include "HommexxEnums.hpp"
 #include "SimulationParams.hpp"
 #include "ElementsForcing.hpp"
+#include "FunctorsBuffersManager.hpp"
+#include "GllFvRemap.hpp"
 #include "EulerStepFunctor.hpp"
 #include "ComposeTransport.hpp"
 #include "Diagnostics.hpp"
@@ -187,39 +189,31 @@ void HommeDynamics::create_requests ()
   add_group<Updated>("tracers",pgn,N, MonolithicAlloc::Required);
 
   // Dynamics grid states
-  create_helper_field("v_dyn",        {EL,TL,CMP,GP,GP,LEV}, {nelem,NTL,2,NP,NP,nlev_mid}, dgn);
-  create_helper_field("vtheta_dp_dyn",{EL,TL,    GP,GP,LEV}, {nelem,NTL,  NP,NP,nlev_mid}, dgn);
-  create_helper_field("dp3d_dyn",     {EL,TL,    GP,GP,LEV}, {nelem,NTL,  NP,NP,nlev_mid}, dgn);
-  create_helper_field("w_int_dyn",    {EL,TL,    GP,GP,ILEV},{nelem,NTL,  NP,NP,nlev_int}, dgn);
-  create_helper_field("phi_int_dyn",  {EL,TL,    GP,GP,ILEV},{nelem,NTL,  NP,NP,nlev_int}, dgn);
-  create_helper_field("ps_dyn",       {EL,TL,    GP,GP},     {nelem,NTL,  NP,NP         }, dgn);
-  create_helper_field("phis_dyn",     {EL,       GP,GP},     {nelem,      NP,NP         }, dgn);
-  create_helper_field("omega_dyn",    {EL,       GP,GP,LEV}, {nelem,      NP,NP,nlev_mid}, dgn);
-  create_helper_field("Qdp_dyn",      {EL,TL,CMP,GP,GP,LEV}, {nelem,QTL,HOMMEXX_QSIZE_D,NP,NP,nlev_mid},dgn);
+  m_instance->create_dyn_field("v_dyn",        {EL,TL,CMP,GP,GP,LEV}, {nelem,NTL,2,NP,NP,nlev_mid});
+  m_instance->create_dyn_field("vtheta_dp_dyn",{EL,TL,    GP,GP,LEV}, {nelem,NTL,  NP,NP,nlev_mid});
+  m_instance->create_dyn_field("dp3d_dyn",     {EL,TL,    GP,GP,LEV}, {nelem,NTL,  NP,NP,nlev_mid});
+  m_instance->create_dyn_field("w_int_dyn",    {EL,TL,    GP,GP,ILEV},{nelem,NTL,  NP,NP,nlev_int});
+  m_instance->create_dyn_field("phi_int_dyn",  {EL,TL,    GP,GP,ILEV},{nelem,NTL,  NP,NP,nlev_int});
+  m_instance->create_dyn_field("ps_dyn",       {EL,TL,    GP,GP},     {nelem,NTL,  NP,NP         });
+  m_instance->create_dyn_field("phis_dyn",     {EL,       GP,GP},     {nelem,      NP,NP         });
+  m_instance->create_dyn_field("omega_dyn",    {EL,       GP,GP,LEV}, {nelem,      NP,NP,nlev_mid});
+  m_instance->create_dyn_field("Qdp_dyn",      {EL,TL,CMP,GP,GP,LEV}, {nelem,QTL,HOMMEXX_QSIZE_D,NP,NP,nlev_mid});
   // Forcing (the tracers one, FQ_dyn, needs the number of tracers: see set_computed_group_impl)
-  create_helper_field("FT_dyn",       {EL,       GP,GP,LEV}, {nelem,      NP,NP,nlev_mid}, dgn);
-  create_helper_field("FM_dyn",       {EL,CMP,   GP,GP,LEV}, {nelem,    3,NP,NP,nlev_mid}, dgn);
+  m_instance->create_dyn_field("FT_dyn",       {EL,       GP,GP,LEV}, {nelem,      NP,NP,nlev_mid});
+  m_instance->create_dyn_field("FM_dyn",       {EL,CMP,   GP,GP,LEV}, {nelem,    3,NP,NP,nlev_mid});
 
   // The T and uv at the end of the last Homme step, on the physics grid. They are used to
   // compute the T and uv tendencies, so they need to be inited by HommeModelInit too.
   const int ncols_phys = m_phys_grid->get_num_local_dofs();
-  create_helper_field("FT_phys",{COL,LEV},    {ncols_phys,  nlev_mid},pgn);
-  create_helper_field("FM_phys",{COL,CMP,LEV},{ncols_phys,2,nlev_mid},pgn);
-  m_instance->add_phys_field("FT_phys",m_helper_fields.at("FT_phys"));
-  m_instance->add_phys_field("FM_phys",m_helper_fields.at("FM_phys"));
+  m_instance->create_phys_field("FT_phys",{COL,LEV},    {ncols_phys,  nlev_mid});
+  m_instance->create_phys_field("FM_phys",{COL,CMP,LEV},{ncols_phys,2,nlev_mid});
   if (params.do_3d_turbulence) {
-    create_helper_field("Km_dyn",       {EL,       GP,GP,LEV}, {nelem,      NP,NP,nlev_mid}, dgn);
-    create_helper_field("Kh_dyn",       {EL,       GP,GP,LEV}, {nelem,      NP,NP,nlev_mid}, dgn);
-    create_helper_field("grad_Ux_dyn",  {EL,CMP,   GP,GP,LEV}, {nelem,2,    NP,NP,nlev_mid}, dgn);
-    create_helper_field("grad_Uy_dyn",  {EL,CMP,   GP,GP,LEV}, {nelem,2,    NP,NP,nlev_mid}, dgn);
-    create_helper_field("grad_Uz_dyn",  {EL,CMP,   GP,GP,LEV}, {nelem,2,    NP,NP,nlev_mid}, dgn);
-    create_helper_field("shear_strain3d_components_dyn", {EL,CMP,GP,GP,LEV}, {nelem,6,NP,NP,nlev_mid}, dgn);
-  }
-
-  share_dyn_fields_with_instance({"v_dyn","vtheta_dp_dyn","dp3d_dyn","w_int_dyn","phi_int_dyn",
-                                  "ps_dyn","phis_dyn","omega_dyn","Qdp_dyn","FT_dyn","FM_dyn"});
-  if (params.do_3d_turbulence) {
-    share_dyn_fields_with_instance({"Km_dyn","Kh_dyn","shear_strain3d_components_dyn"});
+    m_instance->create_dyn_field("Km_dyn",       {EL,       GP,GP,LEV}, {nelem,      NP,NP,nlev_mid});
+    m_instance->create_dyn_field("Kh_dyn",       {EL,       GP,GP,LEV}, {nelem,      NP,NP,nlev_mid});
+    m_instance->create_dyn_field("grad_Ux_dyn",  {EL,CMP,   GP,GP,LEV}, {nelem,2,    NP,NP,nlev_mid});
+    m_instance->create_dyn_field("grad_Uy_dyn",  {EL,CMP,   GP,GP,LEV}, {nelem,2,    NP,NP,nlev_mid});
+    m_instance->create_dyn_field("grad_Uz_dyn",  {EL,CMP,   GP,GP,LEV}, {nelem,2,    NP,NP,nlev_mid});
+    m_instance->create_dyn_field("shear_strain3d_components_dyn", {EL,CMP,GP,GP,LEV}, {nelem,6,NP,NP,nlev_mid});
   }
 
   // For BFB restart, we need to read in the state on the dyn grid. The state above has NTL time slices,
@@ -236,20 +230,20 @@ void HommeDynamics::create_requests ()
   // NOTE: 'true' is for 'dynamic' subfield; the idx of the subfield slice will move
   //       during execution (this class will take care of moving it, by calling
   //       reset_subview_idx on each field).
-  add_internal_field (m_helper_fields.at("v_dyn").subfield(1,tl.n0,true),{"RESTART"});
-  add_internal_field (m_helper_fields.at("vtheta_dp_dyn").subfield(1,tl.n0,true),{"RESTART"});
-  add_internal_field (m_helper_fields.at("dp3d_dyn").subfield(1,tl.n0,true),{"RESTART"});
-  add_internal_field (m_helper_fields.at("phi_int_dyn").subfield(1,tl.n0,true),{"RESTART"});
-  add_internal_field (m_helper_fields.at("ps_dyn").subfield(1,tl.n0,true),{"RESTART"});
-  add_internal_field (m_helper_fields.at("Qdp_dyn").subfield(1,tl.n0_qdp,true),{"RESTART"});
+  add_internal_field (m_instance->get_dyn_field("v_dyn").subfield(1,tl.n0,true),{"RESTART"});
+  add_internal_field (m_instance->get_dyn_field("vtheta_dp_dyn").subfield(1,tl.n0,true),{"RESTART"});
+  add_internal_field (m_instance->get_dyn_field("dp3d_dyn").subfield(1,tl.n0,true),{"RESTART"});
+  add_internal_field (m_instance->get_dyn_field("phi_int_dyn").subfield(1,tl.n0,true),{"RESTART"});
+  add_internal_field (m_instance->get_dyn_field("ps_dyn").subfield(1,tl.n0,true),{"RESTART"});
+  add_internal_field (m_instance->get_dyn_field("Qdp_dyn").subfield(1,tl.n0_qdp,true),{"RESTART"});
   if (not params.theta_hydrostatic_mode) {
-    add_internal_field (m_helper_fields.at("w_int_dyn").subfield(1,tl.n0,true),{"RESTART"});
+    add_internal_field (m_instance->get_dyn_field("w_int_dyn").subfield(1,tl.n0,true),{"RESTART"});
   }
 
   // The output manager pulls from the atm process fields. Add
   // helper fields for the case that a user request output.
-  add_internal_field (m_helper_fields.at("omega_dyn"));
-  add_internal_field (m_helper_fields.at("phis_dyn"),{"RESTART"});
+  add_internal_field (m_instance->get_dyn_field("omega_dyn"));
+  add_internal_field (m_instance->get_dyn_field("phis_dyn"),{"RESTART"});
 
   if (not m_instance->fv_phys_active()) {
     // Dynamics backs out tendencies from the states, and passes those to Homme.
@@ -324,7 +318,10 @@ size_t HommeDynamics::requested_buffer_size_in_bytes() const
     auto& dirk = c.create_if_not_there<DirkFunctor>(num_elems);
     fbm.request_size(dirk.requested_buffer_size());
   }
-  fv_phys_requested_buffer_size_in_bytes();
+  if (m_instance->fv_phys_active()) {
+    auto& gfr = c.create_if_not_there<GllFvRemap>();
+    fbm.request_size(gfr.requested_buffer_size());
+  }
 
   size_t requested_bytes = fbm.allocated_size()*sizeof(Real);
   if (params.do_3d_turbulence) {
@@ -395,7 +392,7 @@ void HommeDynamics::initialize_impl (const RunType run_type)
   // is enabled, so start from a benign value (to avoid NaNs in an initial output).
   // NOTE: with the pg grid, HommeModelInit has already done this, before the first D->P remap.
   if (not m_instance->fv_phys_active() and params.do_3d_turbulence) {
-    m_helper_fields.at("shear_strain3d_components_dyn").deep_copy(0);
+    m_instance->get_dyn_field("shear_strain3d_components_dyn").deep_copy(0);
     get_field_out("tke_shear_strain3d_components").deep_copy(0);
   }
 
@@ -422,12 +419,12 @@ void HommeDynamics::initialize_impl (const RunType run_type)
     // ftype!=FORCING_0:
     //  1) remap Q_pgn->FQ_dyn
     // Remap Q directly into FQ, tendency computed in pre_process step
-    m_forcing_remapper->register_field(m_helper_fields.at("FQ_dyn"),get_group_out("Q",pgn).monolithic_field());
-    m_forcing_remapper->register_field(m_helper_fields.at("FT_dyn"),m_helper_fields.at("FT_phys"));
+    m_forcing_remapper->register_field(m_instance->get_dyn_field("FQ_dyn"),get_group_out("Q",pgn).monolithic_field());
+    m_forcing_remapper->register_field(m_instance->get_dyn_field("FT_dyn"),m_instance->get_phys_field("FT_phys"));
 
     // FM has 3 components on dyn grid, but only 2 on phys grid
-    auto& FM_phys = m_helper_fields.at("FM_phys");
-    auto& FM_dyn  = m_helper_fields.at("FM_dyn");
+    auto FM_phys = m_instance->get_phys_field("FM_phys");
+    auto FM_dyn  = m_instance->get_dyn_field("FM_dyn");
     m_forcing_remapper->register_field(FM_dyn.get_component(0),FM_phys.get_component(0));
     m_forcing_remapper->register_field(FM_dyn.get_component(1),FM_phys.get_component(1));
 
@@ -437,16 +434,16 @@ void HommeDynamics::initialize_impl (const RunType run_type)
     m_state_remapper->register_field(get_internal_field("v_dyn"),get_field_out("horiz_winds"));
     m_state_remapper->register_field(get_internal_field("dp3d_dyn"), get_field_out("pseudo_density"));
     m_state_remapper->register_field(get_internal_field("ps_dyn"), get_field_out("ps"));
-    m_state_remapper->register_field(m_helper_fields.at("Q_dyn"),get_group_out("Q",pgn).monolithic_field());
-    m_state_remapper->register_field(m_helper_fields.at("omega_dyn"), get_field_out("omega"));
+    m_state_remapper->register_field(m_instance->get_dyn_field("Q_dyn"),get_group_out("Q",pgn).monolithic_field());
+    m_state_remapper->register_field(m_instance->get_dyn_field("omega_dyn"), get_field_out("omega"));
 
     if (params.do_3d_turbulence) {
       // Remap SHOC eddy diffusivities from physics grid to dynamics grid.
-      m_forcing_remapper->register_field(m_helper_fields.at("Km_dyn"),get_field_in("eddy_diff_mom_horiz",pgn));
-      m_forcing_remapper->register_field(m_helper_fields.at("Kh_dyn"),get_field_in("eddy_diff_heat_horiz",pgn));
+      m_forcing_remapper->register_field(m_instance->get_dyn_field("Km_dyn"),get_field_in("eddy_diff_mom_horiz",pgn));
+      m_forcing_remapper->register_field(m_instance->get_dyn_field("Kh_dyn"),get_field_in("eddy_diff_heat_horiz",pgn));
 
       // Remap horizontal/local strain tensor components from dynamics to physics grid.
-      m_state_remapper->register_field(m_helper_fields.at("shear_strain3d_components_dyn"), get_field_out("tke_shear_strain3d_components"));
+      m_state_remapper->register_field(m_instance->get_dyn_field("shear_strain3d_components_dyn"), get_field_out("tke_shear_strain3d_components"));
     }
 
     m_forcing_remapper->registration_ends();
@@ -579,9 +576,8 @@ void HommeDynamics::set_computed_group_impl (const FieldGroup& group)
     const int nelem = m_dyn_grid->get_num_local_dofs()/(NGP*NGP);
     const int nlevs = m_dyn_grid->get_num_vertical_levels();
     using namespace ShortFieldTagsNames;
-    create_helper_field("FQ_dyn",{EL,CMP,GP,GP,LEV},{nelem,qsize,NGP,NGP,nlevs},m_dyn_grid->name());
-    create_helper_field("Q_dyn" ,{EL,CMP,GP,GP,LEV},{nelem,qsize,NGP,NGP,nlevs},m_dyn_grid->name());
-    share_dyn_fields_with_instance({"FQ_dyn","Q_dyn"});
+    m_instance->create_dyn_field("FQ_dyn",{EL,CMP,GP,GP,LEV},{nelem,qsize,NGP,NGP,nlevs});
+    m_instance->create_dyn_field("Q_dyn" ,{EL,CMP,GP,GP,LEV},{nelem,qsize,NGP,NGP,nlevs});
   }
 }
 
@@ -604,8 +600,8 @@ void HommeDynamics::homme_pre_process (const double dt) {
   // Homme step
   auto T  = get_field_in("T_mid",pgn).get_view<const Pack**>();
   auto v  = get_field_in("horiz_winds",pgn).get_view<const Pack***>();
-  auto FT = m_helper_fields.at("FT_phys").get_view<Pack**>();
-  auto FM = m_helper_fields.at("FM_phys").get_view<Pack***>();
+  auto FT = m_instance->get_phys_field("FT_phys").get_view<Pack**>();
+  auto FM = m_instance->get_phys_field("FM_phys").get_view<Pack***>();
 
   // If there are other atm procs updating the vertical velocity,
   // then we need to compute forcing for w as well
@@ -664,7 +660,7 @@ void HommeDynamics::homme_pre_process (const double dt) {
     const auto n0 = tl.n0;  // The time level where pd coupling remapped into
     constexpr int NVL = HOMMEXX_NUM_LEV;
     const int qsize = params.qsize;
-    const auto Q_dyn = m_helper_fields.at("Q_dyn").get_view<Homme::Scalar*****>();
+    const auto Q_dyn = m_instance->get_dyn_field("Q_dyn").get_view<Homme::Scalar*****>();
     Kokkos::parallel_for(Kokkos::RangePolicy<>(0,Q.size()),KOKKOS_LAMBDA(const int idx) {
       const int ie = idx / (qsize*NP*NP*NVL);
       const int iq = (idx / (NP*NP*NVL)) % qsize;
@@ -726,9 +722,9 @@ void HommeDynamics::homme_post_process () {
   const auto Q_view   = get_group_out("Q",pgn).monolithic_field().get_view<Pack***>();
 
   const auto T_view  = get_field_out("T_mid").get_view<Pack**>();
-  const auto T_prev_view = m_helper_fields.at("FT_phys").get_view<Pack**>();
+  const auto T_prev_view = m_instance->get_phys_field("FT_phys").get_view<Pack**>();
 
-  m_helper_fields.at("FM_phys").deep_copy(get_field_out("horiz_winds"));
+  m_instance->get_phys_field("FM_phys").deep_copy(get_field_out("horiz_winds"));
 
   const auto ncols = m_phys_grid->get_num_local_dofs();
   const auto nlevs = m_phys_grid->get_num_vertical_levels();
@@ -797,39 +793,6 @@ void HommeDynamics::homme_post_process () {
   }; //if fixer
 
 }//homme_post_proc
-
-void HommeDynamics::
-create_helper_field (const std::string& name,
-                     const std::vector<FieldTag>& tags,
-                     const std::vector<int>& dims,
-                     const std::string& grid)
-{
-  FieldIdentifier id(name,FieldLayout{tags,dims},ekat::units::none,grid);
-
-  const auto lt = id.get_layout().type();
-
-  // Only request packed field for 3d quantities
-  int pack_size = 1;
-  if (lt==LayoutType::Scalar3D || lt==LayoutType::Vector3D || lt==LayoutType::Tensor3D) {
-    pack_size = HOMMEXX_PACK_SIZE;
-  }
-
-  // Create the field. Init with NaN's, so we spot instances of uninited memory usage
-  Field f(id);
-  f.get_header().get_alloc_properties().request_allocation(pack_size);
-  f.allocate_view();
-  f.deep_copy(ekat::invalid<Real>());
-
-  m_helper_fields[name] = f;
-}
-
-void HommeDynamics::
-share_dyn_fields_with_instance (const std::vector<std::string>& names)
-{
-  for (const auto& n : names) {
-    m_instance->add_dyn_field(n,m_helper_fields.at(n));
-  }
-}
 
 void HommeDynamics::print_homme_info () {
   using TPF = ekat::TeamPolicyFactory<KT::ExeSpace>;
@@ -945,11 +908,11 @@ void HommeDynamics::restart_homme_state () {
 
   // Use a separate remapper for initial_conditions (dyn->phys, since we are restarting)
   UniqueGridRemapper ic_remapper(m_dyn_grid);
-  ic_remapper.register_field(get_internal_field("vtheta_dp_dyn"),m_helper_fields.at("FT_phys"));
-  ic_remapper.register_field(get_internal_field("v_dyn"),m_helper_fields.at("FM_phys"));
+  ic_remapper.register_field(get_internal_field("vtheta_dp_dyn"),m_instance->get_phys_field("FT_phys"));
+  ic_remapper.register_field(get_internal_field("v_dyn"),m_instance->get_phys_field("FM_phys"));
   ic_remapper.register_field(get_internal_field("dp3d_dyn"),get_field_out("pseudo_density",pgn));
   auto qv_prev_ref = std::make_shared<Field>();
-  auto Q_dyn = m_helper_fields.at("Q_dyn");
+  auto Q_dyn = m_instance->get_dyn_field("Q_dyn");
   if (params.ftype==Homme::ForcingAlg::FORCING_2) {
     auto Q_old = get_group_in("Q",pgn).monolithic_field();
     ic_remapper.register_field(Q_dyn,Q_old);
@@ -961,10 +924,13 @@ void HommeDynamics::restart_homme_state () {
 
     // NOTE: we need the end-of-homme-step qv on the ref grid, to do the Theta->T conversion
     //       to compute T_prev *in the same way as homme_post_process* did in the original run.
-    create_helper_field("qv_prev_phys",{COL,LEV},{ncols,nlevs},pgn);
-    ic_remapper.register_field(Q_dyn.get_component(0),m_helper_fields.at("qv_prev_phys"));
+    FieldIdentifier qv_prev_id("qv_prev_phys",m_phys_grid->get_3d_scalar_layout(LEV),ekat::units::none,pgn);
+    Field qv_prev_phys(qv_prev_id);
+    qv_prev_phys.get_header().get_alloc_properties().request_allocation(HOMMEXX_PACK_SIZE);
+    qv_prev_phys.allocate_view();
+    ic_remapper.register_field(Q_dyn.get_component(0),qv_prev_phys);
 
-    *qv_prev_ref = m_helper_fields.at("qv_prev_phys");
+    *qv_prev_ref = qv_prev_phys;
   }
   ic_remapper.registration_ends();
   ic_remapper.remap_fwd();
@@ -973,7 +939,7 @@ void HommeDynamics::restart_homme_state () {
   update_pressure(m_phys_grid);
 
   // FT_ref contains vtheta_dp, so convert it to actual temperature
-  auto T_prev_view = m_helper_fields.at("FT_phys").get_view<Pack**>();
+  auto T_prev_view = m_instance->get_phys_field("FT_phys").get_view<Pack**>();
   auto dp_view     = get_field_out("pseudo_density",pgn).get_view<const Pack**>();
   auto p_mid_view  = get_field_out("p_mid").get_view<Pack**>();
   auto qv_view     = qv_prev_ref->get_view<Pack**>();
@@ -995,9 +961,6 @@ void HommeDynamics::restart_homme_state () {
     });
   });
   Kokkos::fence();
-
-  // Erase also qv_prev_phys (if we created it).
-  m_helper_fields.erase("qv_prev_phys");
 
   // Update the time stamp of the fields we inited in here (to avoid triggering invalid output in IO)
   get_field_out("pseudo_density",pgn).get_header().get_tracking().update_time_stamp(start_of_step_ts());
@@ -1057,5 +1020,57 @@ void HommeDynamics::update_pressure(const std::shared_ptr<const AbstractGrid>& g
   });
 }
 // =========================================================================================
+
+// ==================== FV physics grid (fv_phys) ====================
+// Remap the forcings (the T, uv tendencies and the updated tracers) from the physics grid to Homme's
+// forcing data structures: Q state is mapped from get_group_in("tracers", gn) to Homme's FQ,
+// while the T,uv tendencies are mapped from F(T,M)_phys to Homme's F(T,M) tendency arrays.
+void HommeDynamics::fv_phys_pre_process () {
+  const auto& gn = m_phys_grid->name();
+
+  const auto& params = Homme::Context::singleton().get<Homme::SimulationParams>();
+  Field Km, Kh;
+  if (params.do_3d_turbulence) {
+    Km = get_field_in("eddy_diff_mom_horiz",gn);
+    Kh = get_field_in("eddy_diff_heat_horiz",gn);
+  }
+
+  m_instance->remap_fv_phys_to_dyn(
+    m_instance->get_phys_field("FT_phys"),
+    m_instance->get_phys_field("FM_phys"),
+    get_group_in("tracers", gn).monolithic_field(),
+    Km, Kh);
+}
+
+// Remap Homme state to get_field_out("x", m_phys_grid->name()) for x in (ps,
+// phis, T_mid, omega, horiz_winds, tracers, pseudo_density). Then update the
+// T,uv state at the end of the Homme step (used to form the next tendencies),
+// and p_mid,int. The time stamps of the outputs are updated by the base class.
+void HommeDynamics::fv_phys_post_process () {
+  const auto& params = Homme::Context::singleton().get<Homme::SimulationParams>();
+  const auto& pgn = m_phys_grid->name();
+
+  Field strain3d_fv;
+  if (params.do_3d_turbulence) {
+    strain3d_fv = get_field_out("tke_shear_strain3d_components", pgn);
+  }
+  auto Q = get_group_out("tracers",pgn).monolithic_field();
+
+  m_instance->remap_dyn_to_fv_phys(
+    get_field_out("ps", pgn),
+    get_field_out("phis", pgn),
+    get_field_out("T_mid", pgn),
+    get_field_out("omega", pgn),
+    get_field_out("horiz_winds", pgn),
+    Q,
+    get_field_out("pseudo_density", pgn),
+    strain3d_fv);
+
+  // Store the T and uv at the end of the Homme step, to form the tendencies at the next step
+  m_instance->get_phys_field("FT_phys").deep_copy(get_field_out("T_mid",pgn));
+  m_instance->get_phys_field("FM_phys").deep_copy(get_field_out("horiz_winds",pgn));
+
+  update_pressure(m_phys_grid);
+}
 
 } // namespace scream

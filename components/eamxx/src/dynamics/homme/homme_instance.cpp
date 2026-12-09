@@ -60,13 +60,37 @@ std::shared_ptr<HommeInstance> HommeInstance::get ()
   return instance;
 }
 
-void HommeInstance::add_dyn_field (const std::string& name, const Field& f)
+namespace {
+
+// Create a field (allocated, and inited to NaN to spot uninited memory usage),
+// with Homme's pack size for 3d fields
+Field create_field (const std::string& name,
+                    const std::vector<FieldTag>& tags,
+                    const std::vector<int>& dims,
+                    const std::string& grid)
 {
-  EKAT_REQUIRE_MSG (f.get_header().get_identifier().get_grid_name()=="dynamics",
-      "Error! HommeInstance can only store fields on the dynamics grid.\n"
-      " - field name: " + name + "\n"
-      " - grid name : " + f.get_header().get_identifier().get_grid_name() + "\n");
-  m_dyn_fields[name] = f;
+  using namespace ShortFieldTagsNames;
+
+  FieldIdentifier id(name,FieldLayout{tags,dims},ekat::units::none,grid);
+
+  // Create the field. Init with NaN's, so we spot instances of uninited memory usage.
+  // Only request packed allocation for 3d quantities (the ones with a vertical dimension)
+  Field f(id);
+  if (tags.back()==LEV or tags.back()==ILEV)
+    f.get_header().get_alloc_properties().request_allocation(HOMMEXX_PACK_SIZE);
+  f.allocate_view();
+  f.deep_copy(ekat::invalid<Real>());
+  return f;
+}
+
+} // anonymous namespace
+
+void HommeInstance::
+create_dyn_field (const std::string& name,
+                  const std::vector<FieldTag>& tags,
+                  const std::vector<int>& dims)
+{
+  m_dyn_fields[name] = create_field(name,tags,dims,"dynamics");
 }
 
 Field HommeInstance::get_dyn_field (const std::string& name) const
@@ -76,9 +100,14 @@ Field HommeInstance::get_dyn_field (const std::string& name) const
   return m_dyn_fields.at(name);
 }
 
-void HommeInstance::add_phys_field (const std::string& name, const Field& f)
+void HommeInstance::
+create_phys_field (const std::string& name,
+                   const std::vector<FieldTag>& tags,
+                   const std::vector<int>& dims)
 {
-  m_phys_fields[name] = f;
+  EKAT_REQUIRE_MSG (not m_phys_grid_name.empty(),
+      "Error! The physics grid name was not set in the HommeInstance.\n");
+  m_phys_fields[name] = create_field(name,tags,dims,m_phys_grid_name);
 }
 
 Field HommeInstance::get_phys_field (const std::string& name) const
