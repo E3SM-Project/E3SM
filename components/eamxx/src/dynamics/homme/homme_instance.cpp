@@ -415,7 +415,11 @@ void HommeInstance::
 remap_dyn_to_fv_phys (const Field& ps, const Field& phis,
                       const Field& T, const Field& omega,
                       const Field& uv, const Field& q,
-                      const Field& dp, const Field& strain3d_fv)
+                      const Field& dp, const Field& strain3d_fv,
+                      const Field& wthl_leonard_base_fv,
+                      const Field& wqt_leonard_base_fv,
+                      const Field& uw_leonard_base_fv,
+                      const Field& vw_leonard_base_fv)
 {
   EKAT_REQUIRE_MSG (m_pgN>0, "Error! The FV physics grid was not setup in HommeInstance.\n");
 
@@ -439,7 +443,37 @@ remap_dyn_to_fv_phys (const Field& ps, const Field& phis,
   const auto dp_p = Homme::GllFvRemap::Phys2T(dp.get_view<Real**>().data(), nelem, npg, nlev);
 
   const auto& params = c.get<Homme::SimulationParams>();
-  if (params.do_3d_turbulence) {
+  const bool do_leonard = params.do_leonard;
+  if (params.do_3d_turbulence && do_leonard) {
+    const auto strain3d_components_gll = Homme::GllFvRemap::CPhys3T(
+      get_dyn_field("shear_strain3d_components_dyn").get_view<const Real*****>().data(),
+      nelem, NGP*NGP, 6, nlev);
+    const auto strain3d_components_fv = Homme::GllFvRemap::Phys3T(
+      strain3d_fv.get_view<Real***>().data(), nelem, npg, 6, nlev);
+    const auto wthl_leonard_base_gll = Homme::GllFvRemap::CPhys2T(
+      get_dyn_field("wthl_leonard_base_dyn").get_view<const Real****>().data(), nelem, NGP*NGP, nlev);
+    const auto wthl_leonard_base_fv_p = Homme::GllFvRemap::Phys2T(
+      wthl_leonard_base_fv.get_view<Real**>().data(), nelem, npg, nlev);
+    const auto wqt_leonard_base_gll = Homme::GllFvRemap::CPhys2T(
+      get_dyn_field("wqt_leonard_base_dyn").get_view<const Real****>().data(), nelem, NGP*NGP, nlev);
+    const auto wqt_leonard_base_fv_p = Homme::GllFvRemap::Phys2T(
+      wqt_leonard_base_fv.get_view<Real**>().data(), nelem, npg, nlev);
+    const auto uw_leonard_base_gll = Homme::GllFvRemap::CPhys2T(
+      get_dyn_field("uw_leonard_base_dyn").get_view<const Real****>().data(), nelem, NGP*NGP, nlev);
+    const auto uw_leonard_base_fv_p = Homme::GllFvRemap::Phys2T(
+      uw_leonard_base_fv.get_view<Real**>().data(), nelem, npg, nlev);
+    const auto vw_leonard_base_gll = Homme::GllFvRemap::CPhys2T(
+      get_dyn_field("vw_leonard_base_dyn").get_view<const Real****>().data(), nelem, NGP*NGP, nlev);
+    const auto vw_leonard_base_fv_p = Homme::GllFvRemap::Phys2T(
+      vw_leonard_base_fv.get_view<Real**>().data(), nelem, npg, nlev);
+    gfr.run_dyn_to_fv_phys(time_idx, ps_p, phis_p, T_p, omega_p,
+                           &strain3d_components_gll, &strain3d_components_fv,
+                           &wthl_leonard_base_gll, &wthl_leonard_base_fv_p,
+                           &wqt_leonard_base_gll, &wqt_leonard_base_fv_p,
+                           &uw_leonard_base_gll, &uw_leonard_base_fv_p,
+                           &vw_leonard_base_gll, &vw_leonard_base_fv_p,
+                           uv_p, q_p, &dp_p);
+  } else if (params.do_3d_turbulence) {
     const auto strain3d_components_gll = Homme::GllFvRemap::CPhys3T(
       get_dyn_field("shear_strain3d_components_dyn").get_view<const Real*****>().data(),
       nelem, NGP*NGP, 6, nlev);
@@ -447,10 +481,36 @@ remap_dyn_to_fv_phys (const Field& ps, const Field& phis,
       strain3d_fv.get_view<Real***>().data(), nelem, npg, 6, nlev);
     gfr.run_dyn_to_fv_phys(time_idx, ps_p, phis_p, T_p, omega_p,
                            &strain3d_components_gll, &strain3d_components_fv,
+                           nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr,
+                           uv_p, q_p, &dp_p);
+  } else if (do_leonard) {
+    const auto wthl_leonard_base_gll = Homme::GllFvRemap::CPhys2T(
+      get_dyn_field("wthl_leonard_base_dyn").get_view<const Real****>().data(), nelem, NGP*NGP, nlev);
+    const auto wthl_leonard_base_fv_p = Homme::GllFvRemap::Phys2T(
+      wthl_leonard_base_fv.get_view<Real**>().data(), nelem, npg, nlev);
+    const auto wqt_leonard_base_gll = Homme::GllFvRemap::CPhys2T(
+      get_dyn_field("wqt_leonard_base_dyn").get_view<const Real****>().data(), nelem, NGP*NGP, nlev);
+    const auto wqt_leonard_base_fv_p = Homme::GllFvRemap::Phys2T(
+      wqt_leonard_base_fv.get_view<Real**>().data(), nelem, npg, nlev);
+    const auto uw_leonard_base_gll = Homme::GllFvRemap::CPhys2T(
+      get_dyn_field("uw_leonard_base_dyn").get_view<const Real****>().data(), nelem, NGP*NGP, nlev);
+    const auto uw_leonard_base_fv_p = Homme::GllFvRemap::Phys2T(
+      uw_leonard_base_fv.get_view<Real**>().data(), nelem, npg, nlev);
+    const auto vw_leonard_base_gll = Homme::GllFvRemap::CPhys2T(
+      get_dyn_field("vw_leonard_base_dyn").get_view<const Real****>().data(), nelem, NGP*NGP, nlev);
+    const auto vw_leonard_base_fv_p = Homme::GllFvRemap::Phys2T(
+      vw_leonard_base_fv.get_view<Real**>().data(), nelem, npg, nlev);
+    gfr.run_dyn_to_fv_phys(time_idx, ps_p, phis_p, T_p, omega_p,
+                           nullptr, nullptr,
+                           &wthl_leonard_base_gll, &wthl_leonard_base_fv_p,
+                           &wqt_leonard_base_gll, &wqt_leonard_base_fv_p,
+                           &uw_leonard_base_gll, &uw_leonard_base_fv_p,
+                           &vw_leonard_base_gll, &vw_leonard_base_fv_p,
                            uv_p, q_p, &dp_p);
   } else {
     gfr.run_dyn_to_fv_phys(time_idx, ps_p, phis_p, T_p, omega_p,
-                           nullptr, nullptr, uv_p, q_p, &dp_p);
+                           nullptr, nullptr, nullptr, nullptr, nullptr, nullptr,
+                           nullptr, nullptr, nullptr, nullptr, uv_p, q_p, &dp_p);
   }
   Kokkos::fence();
 }

@@ -83,11 +83,17 @@ public:
   //  - uv: (COL,CMP=2,LEV)
   //  - q: (COL,CMP,LEV), with one component per tracer
   //  - strain3d_fv: (COL,CMP=6,LEV). Only used (and must be valid) if 3d turbulence is on.
-  // The method also needs the field shear_strain3d_components_dyn, if 3d turbulence is on.
+  //  - *_leonard_base_fv: (COL,LEV). Only used (and must be valid) if Leonard is on.
+  // The method also needs the corresponding dynamics-grid helper fields when either
+  // 3d turbulence or Leonard is enabled.
   void remap_dyn_to_fv_phys (const Field& ps, const Field& phis,
                              const Field& T, const Field& omega,
                              const Field& uv, const Field& q,
-                             const Field& dp, const Field& strain3d_fv = Field());
+                             const Field& dp, const Field& strain3d_fv = Field(),
+                             const Field& wthl_leonard_base_fv = Field(),
+                             const Field& wqt_leonard_base_fv = Field(),
+                             const Field& uw_leonard_base_fv = Field(),
+                             const Field& vw_leonard_base_fv = Field());
 
   // Remap the forcing fields from the FV physics grid to the dyn grid, into Homme's
   // forcing data structures, and DSS the result.
