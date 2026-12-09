@@ -6,7 +6,7 @@ if (COMP_NAME STREQUAL gptl)
   string(APPEND CPPDEFS " -DHAVE_NANOTIME -DBIT64 -DHAVE_SLASHPROC -DHAVE_GETTIMEOFDAY")
 endif()
 string(APPEND CPPDEFS " -DTHRUST_IGNORE_CUB_VERSION_CHECK")
-# Determine if case uses EAMxx / Kokkos
+# Determine if case uses Kokkos (EAMxx or Omega)
 if (NOT DEFINED COMP_ATM AND EXISTS "${CASEROOT}/env_case.xml")
   file(READ "${CASEROOT}/env_case.xml" _env_case_content)
   if (_env_case_content MATCHES "<entry id=\"COMP_ATM\"[^>]*value=\"([^\"]*)\"")
@@ -14,14 +14,21 @@ if (NOT DEFINED COMP_ATM AND EXISTS "${CASEROOT}/env_case.xml")
   endif()
 endif()
 
-if (COMP_ATM STREQUAL "scream" OR USE_KOKKOS OR CAM_TARGET MATCHES "kokkos")
+if (NOT DEFINED COMP_OCN AND EXISTS "${CASEROOT}/env_case.xml")
+  file(READ "${CASEROOT}/env_case.xml" _env_case_content)
+  if (_env_case_content MATCHES "<entry id=\"COMP_OCN\"[^>]*value=\"([^\"]*)\"")
+    set(COMP_OCN "${CMAKE_MATCH_1}")
+  endif()
+endif()
+
+if (COMP_ATM STREQUAL "scream" OR COMP_OCN STREQUAL "omega" OR USE_KOKKOS OR CAM_TARGET MATCHES "kokkos")
   set(CASE_USES_KOKKOS TRUE)
 else()
   set(CASE_USES_KOKKOS FALSE)
 endif()
 
 if (CASE_USES_KOKKOS)
-  # EAMxx / Kokkos path:
+  # EAMxx / Omega / Kokkos path:
   # Must use -noacc so NVHPC/crayftn does not generate __acc_compiled conflicts with Kokkos/CUDA.
   # Remove -Mstack_arrays set by generic nvidiagpu.cmake since it is not safe with -noacc builds.
   # -Mnostackarrays (the old PGI negation flag) was removed in NVHPC 25.x; use
