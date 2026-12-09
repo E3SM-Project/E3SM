@@ -1,0 +1,39 @@
+name: 'xml-node-changed'
+description: >
+  For a pull_request, tells whether the nodes of an XML file selected by an XPath differ between the PR base
+  and the PR merge commit, and whether any file other than that XML file changed. Meant to refine a
+  'paths' filter that lists a big XML file (e.g., cime_config/machines/config_machines.xml, which defines
+  ALL machines): the caller runs its jobs if 'changed' OR 'other-files-changed' is true.
+  Comparison ignores comments and formatting whitespace. On any error, or if the selector matches nothing in
+  both versions, both outputs are 'true', so that the caller errs on the side of running.
+
+  The repo must be checked out with fetch-depth >= 2 (the PR merge commit and its parents).
+  A sparse checkout of this action's folder is enough, since file contents are read through git.
+  Only meaningful for pull_request events: the caller should skip the check for other events.
+
+inputs:
+  file:
+    description: 'Path (relative to the repo root) of the XML file'
+    required: true
+  xpath:
+    description: "XPath of the node(s) to compare, e.g. .//machine[@MACH='ghci'] (ElementTree XPath subset)"
+    required: true
+
+outputs:
+  changed:
+    description: "'true' if the selected node(s) differ between PR base and head"
+    value: ${{ steps.check.outputs.changed }}
+  other-files-changed:
+    description: "'true' if any file other than 'file' changed in the PR"
+    value: ${{ steps.check.outputs.other-files-changed }}
+
+runs:
+  using: composite
+  steps:
+    - name: Compare the XML node
+      id: check
+      shell: bash
+      env:
+        XML_FILE: ${{ inputs.file }}
+        XML_XPATH: ${{ inputs.xpath }}
+      run: python3 "${{ github.action_path }}/xml_node_changed.py"
