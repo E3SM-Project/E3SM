@@ -8,6 +8,11 @@
 #include <ekat_math_utils.hpp>
 #include <ekat_units.hpp>
 
+#include <cmath>
+#include <cstdlib>
+#include <optional>
+#include <string>
+
 namespace scream {
 namespace physics {
 
@@ -229,7 +234,47 @@ constexpr Scalar Constants<Scalar>::QSMALL;
 template <typename Scalar>
 constexpr Scalar Constants<Scalar>::QTENDSMALL;
 
+namespace detail {
+// NOTE: strtod because from_chars for floating point is missing on some
+//       compilers we support (e.g. compy).
+template <typename Scalar>
+bool str2scalar (const std::string& s, Scalar& value) {
+  if (s.empty()) return false;
+
+  char* endptr;
+  const char* startptr = s.c_str();
+  const double d = std::strtod(startptr,&endptr);
+
+  if (endptr==startptr or *endptr!='\0') return false;
+  // strtod also takes "nan"/"inf"; those are names (e.g., of fields) to us, not numbers.
+  if (not std::isfinite(d)) return false;
+
+  value = static_cast<Scalar>(d);
+  return true;
+}
+} // namespace detail
+
+// Parses s as a named physical constant (see Constants::dictionary), or as a numeric literal.
+// A literal has no units of its own, so it gets invalid units. Returns nothing if s is neither
+// (e.g., it is the name of a field). The dictionary is checked first: a lookup is cheaper than
+// a strtod, and named constants are the common case.
+template <typename Scalar>
+std::optional<Quantity<Scalar>> parse_constant (const std::string& s)
+{
+  const auto& dict = Constants<Scalar>::dictionary();
+  const auto it = dict.find(s);
+  if (it!=dict.end()) {
+    return it->second;
+  }
+  Scalar value;
+  if (detail::str2scalar(s,value)) {
+    return Quantity<Scalar>(value);
+  }
+  return std::nullopt;
+}
+
 } // namespace physics
+
 } // namespace scream
 
 #endif // EAMXX_PHYSICS_CONSTANTS_HPP
