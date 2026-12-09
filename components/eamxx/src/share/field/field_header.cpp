@@ -9,7 +9,7 @@ FieldHeader::FieldHeader (const identifier_type& id)
 {
   m_tracking   = std::make_shared<FieldTracking>();
   m_alloc_prop = std::make_shared<FieldAllocProp>(get_type_size(id.data_type()));
-  m_extra_data = std::make_shared<extra_data_type>();
+  m_extra_data = std::make_shared<ExtraData>();
 
   // Let's add immediately this att, so that users don't need to check
   // if it already exist before adding string attributes for io.
@@ -23,12 +23,12 @@ set_extra_data (const std::string& key,
                 const bool throw_if_existing)
 {
   if (throw_if_existing) {
-    EKAT_REQUIRE_MSG (m_extra_data->find(key)==m_extra_data->end(),
+    EKAT_REQUIRE_MSG (m_extra_data->user.find(key)==m_extra_data->user.end(),
                         "Error! Key '" + key + "' already existing in "
                         "the extra data map of field '" + m_identifier.get_id_string() + "'.\n");
-    (*m_extra_data)[key] = data;
+    m_extra_data->user[key] = data;
   } else {
-    (*m_extra_data)[key] = data;
+    m_extra_data->user[key] = data;
   }
 }
 
@@ -135,6 +135,11 @@ create_subfield_header (const FieldIdentifier& id,
   // Create alloc props
   fh->m_alloc_prop = std::make_shared<FieldAllocProp>(parent->get_alloc_properties().subview(idim,k,dynamic));
 
+  // A slice of constant data is constant (and already synced, since the parent was)
+  if (parent->is_constant()) {
+    fh->set_constant();
+  }
+
   return fh;
 }
 
@@ -163,6 +168,11 @@ create_subfield_header(const FieldIdentifier& id,
   // Create alloc props
   fh->m_alloc_prop = std::make_shared<FieldAllocProp>(
       parent->get_alloc_properties().subview(idim, k_beg, k_end));
+
+  // A slice of constant data is constant (and already synced, since the parent was)
+  if (parent->is_constant()) {
+    fh->set_constant();
+  }
 
   return fh;
 }

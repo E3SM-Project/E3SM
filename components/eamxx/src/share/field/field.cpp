@@ -141,6 +141,24 @@ Field::get_const() const {
   return f;
 }
 
+void Field::set_constant () const {
+  // The data must have no other way in, so that nothing can change it after this: only a field
+  // that owns its data, with no subfields (yet), can be constant. A subfield of a constant
+  // field is constant, see subfield().
+  EKAT_REQUIRE_MSG (m_header->get_parent()==nullptr,
+      "Error! Only a field that is not a subfield can be set constant.\n"
+      " - field name: " + name() + "\n");
+  for (const auto& c : m_header->get_children()) {
+    EKAT_REQUIRE_MSG (c.expired(),
+        "Error! A field with subfields cannot be set constant.\n"
+        " - field name: " + name() + "\n");
+  }
+
+  // Host and device must agree before the data is locked, since syncing is not possible after
+  sync_to_host();
+  m_header->set_constant();
+}
+
 Field
 Field::clone(const int flags) const {
   return clone(name(),flags);
