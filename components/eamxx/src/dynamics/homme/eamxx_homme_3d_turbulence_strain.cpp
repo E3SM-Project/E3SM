@@ -196,7 +196,7 @@ void HommeDynamics::compute_local_strain_components3d ()
   auto grad_Uy_dyn = m_instance->get_dyn_field("grad_Uy_dyn").template get_view<Real*****>();
   auto grad_Uz_dyn = m_instance->get_dyn_field("grad_Uz_dyn").template get_view<Real*****>();
 
-  auto& shear_components_field = m_instance->get_dyn_field("shear_strain3d_components_dyn");
+  auto shear_components_field = m_instance->get_dyn_field("shear_strain3d_components_dyn");
   const auto& shear_components_layout = shear_components_field.get_header().get_identifier().get_layout();
   auto shear_components_dyn = shear_components_field.template get_view<Real*****>();
 
