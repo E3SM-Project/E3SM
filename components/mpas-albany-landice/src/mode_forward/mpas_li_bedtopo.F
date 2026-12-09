@@ -1129,6 +1129,15 @@ contains
             call isos_init(isosFastIsostasy, trim(config_fastisostasy_parameter_file), 'isostasy', &
                            nFastIsostasyX, nFastIsostasyY, fastisostasyDx, fastisostasyDy)
 
+            ! The elastic displacement and sea-surface height are refreshed every dt_diagnostics, so
+            ! tie it to the coupling interval, which MALI also uses to drive the viscous update.
+            ! The value in the FastIsostasy parameter file is ignored.
+            call mpas_log_write("Setting FastIsostasy dt_diagnostics to config_fastisostasy_coupling_interval " // &
+                 "($i yr); the value in the parameter file ($r yr) is ignored.", &
+                 intArgs=(/config_fastisostasy_coupling_interval/), &
+                 realArgs=(/real(isosFastIsostasy%par%dt_diagnostics, RKIND)/))
+            isosFastIsostasy%par%dt_diagnostics = real(config_fastisostasy_coupling_interval, wp)
+
             if (config_do_restart) then
                ! Use timestamped restart filenames constructed earlier
                isosFastIsostasy%par%restart = trim(restart_filename)
