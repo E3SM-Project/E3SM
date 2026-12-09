@@ -41,7 +41,7 @@ void run_caar_f90 (const int& nm1, const int& n0, const int& np1,
                    Real*& phi_i_ptr, Real*& v_ptr,
                    Real*& vn0_ptr, Real*& etadot_dpdn_ptr, Real*& omega_p_ptr);
 
-void run_limiter_f90 (const int& np1, Real*& dp_ptr, Real*& vtheta_dp_ptr);
+void run_limiter_f90 (const int& np1, const int& nold, Real*& dp_ptr, Real*& vtheta_dp_ptr);
 void cleanup_f90();
 } // extern "C"
 
@@ -473,9 +473,12 @@ TEST_CASE("caar_opt", "caar_opt_testing") {
     data.np1 = np1;
     caar.set_rk_stage_data(data);
 
-    limiter.run(np1);
+    // Time level holding the "old" state, used to rebuild theta in limited layers
+    const int nold = (np1+1)%NUM_TIME_LEVELS;
 
-    run_limiter_f90(np1+1, dp3d_ptr, vtheta_dp_ptr);
+    limiter.run(np1, nold);
+
+    run_limiter_f90(np1+1, nold+1, dp3d_ptr, vtheta_dp_ptr);
 
     auto h_dp3d      = Kokkos::create_mirror_view(elems.m_state.m_dp3d);
     auto h_vtheta_dp = Kokkos::create_mirror_view(elems.m_state.m_vtheta_dp);
