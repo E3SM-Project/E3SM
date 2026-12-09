@@ -971,9 +971,10 @@ void AtmosphereDriver::run_model_init ()
     model_init = std::make_shared<ModelInit>(params);
   }
   model_init->set_logger(m_atm_logger);
-  if (restart) {
-    model_init->set_restart_extra_data(m_atm_process_group->get_restart_extra_data());
-  } else if (m_iop_data_manager) {
+  // The extra data is only read from file for restarts, but for initial runs ModelInit
+  // may need to set it (e.g., HommeModelInit sets the Homme step counter)
+  model_init->set_restart_extra_data(m_atm_process_group->get_restart_extra_data());
+  if (not restart and m_iop_data_manager) {
     model_init->set_iop_data_manager(m_iop_data_manager);
   }
   model_init->run(m_field_mgr,m_current_ts,m_run_type);
