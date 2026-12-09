@@ -235,6 +235,8 @@ contains
     logical                  :: esmf_map_flag  ! .true. => use esmf for mapping
     logical                  :: ocn_present    ! .true.  => ocn is present
     logical                  :: atm_present    ! .true.  => atm is present
+    logical                  :: lnd_present    ! .true.  => lnd is present
+    integer                  :: arearead_g2o   ! areas read from the glc2ocn flux map
     logical                  :: ice_present    ! .true.  => ice is present
     logical                  :: cpl_compute_maps_online    ! .true.  => maps are computed online
     logical                  :: samegrid_ao    ! samegrid atm and ocean
@@ -294,6 +296,7 @@ contains
     call seq_infodata_getData(infodata , &
          ocn_present=ocn_present       , &
          atm_present=atm_present       , &
+         lnd_present=lnd_present       , &
          ice_present=ice_present       , &
          flood_present=flood_present   , &
          vect_map=vect_map             , &
@@ -1023,10 +1026,17 @@ contains
                 endif
              endif
              if (glcshelf_c2_ocn) then !ice shelf coupled properties
-                ! fluxes and the floating-ice mask: the conservative flux map
+                ! fluxes and the floating-ice mask: the conservative flux map.  As in
+                ! driver-mct's component_init_aream, without lnd glc's aream is read
+                ! from this map's area_a, and without atm the ocn's aream from its
+                ! area_b, so the ice-shelf fluxes are conservative on the map's areas
+                ! even when glc's model areas differ from them (a planar ice-sheet mesh)
+                arearead_g2o = 0
+                if (.not. lnd_present) arearead_g2o = arearead_g2o + 1
+                if (.not. atm_present) arearead_g2o = arearead_g2o + 2
                 call moab_map_read_pair(mapper_Fg2o, mbgxid, mboxid, mbintxgo, &
                      glc(1)%cplcompid, ocn(1)%cplcompid, 'glc2ocn_fmapname:', 'glc2ocn_fmaptype:', &
-                     'flux_g2o', 'mapper_Fg2o', samegrid_og, esmf_map_flag)
+                     'flux_g2o', 'mapper_Fg2o', samegrid_og, esmf_map_flag, arearead=arearead_g2o)
                 ! the ice-shelf geometry states use their own map if the case names one
                 ! and otherwise the conservative flux map
                 call shr_mct_queryConfigFile(mpicom_CPLID, 'seq_maps.rc', &

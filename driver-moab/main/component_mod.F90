@@ -395,8 +395,8 @@ contains
 
   !===============================================================================
 
-  subroutine component_init_aream(infodata, rof_c2_ocn, samegrid_ao, samegrid_al, &
-       samegrid_ro, samegrid_lg)
+  subroutine component_init_aream(infodata, rof_c2_ocn, glcshelf_c2_ocn, samegrid_ao, samegrid_al, &
+       samegrid_ro, samegrid_lg, samegrid_og)
 
     !---------------------------------------------------------------
     ! Initialize the model area (aream) field in each component domain
@@ -412,7 +412,10 @@ contains
     ! for diagnostic purposes.
     !
     ! NOTE: in driver-mct, this routine would re-open mapping weight files and just
-    ! read the areas.  driver-moab has already read in all the areas during the mapping init
+    ! read the areas.  driver-moab has already read in all the areas during the mapping init.
+    ! With ice-shelf coupling (glcshelf_c2_ocn, distinct ocn and glc grids), the glc aream
+    ! without lnd, and the ocn aream without atm, come from the glc2ocn flux map, read in
+    ! prep_ocn_init.
     !
     ! Uses
     use prep_ocn_mod,       only : prep_ocn_get_mapper_Fa2o
@@ -436,10 +439,12 @@ contains
     ! Arguments
     type (seq_infodata_type) , intent(inout) :: infodata      ! coupler information/metadata
     logical                  , intent(in)    :: rof_c2_ocn    ! true if rof couples directly to ocn
+    logical                  , intent(in)    :: glcshelf_c2_ocn ! glc ice shelves couple to ocn (areas read in prep_ocn_init)
     logical                  , intent(in)    :: samegrid_ao   ! true if atm and ocn share the same grid
     logical                  , intent(in)    :: samegrid_al   ! true if atm and lnd share the same grid
     logical                  , intent(in)    :: samegrid_ro   ! true if rof and ocn share the same grid
     logical                  , intent(in)    :: samegrid_lg   ! true if lnd and glc share the same grid
+    logical                  , intent(in)    :: samegrid_og   ! true if ocn and glc share the same grid
     !
     ! Local variables
     type(mct_ggrid), pointer :: dom_s, dom_d

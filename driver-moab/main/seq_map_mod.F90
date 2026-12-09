@@ -201,7 +201,7 @@ contains
   end subroutine moab_map_app_register
 
   subroutine moab_map_read_pair(mapper, src_mbid, tgt_mbid, intx_mbid, src_cplcompid, tgt_cplcompid, &
-       maprcname, maprctype, map_identifier, mbname, samegrid, esmf_map)
+       maprcname, maprctype, map_identifier, mbname, samegrid, esmf_map, arearead)
     type(seq_map),    intent(inout) :: mapper
     integer,          intent(in)    :: src_mbid, tgt_mbid, intx_mbid, src_cplcompid, tgt_cplcompid
     character(len=*), intent(in)    :: maprcname, maprctype   ! seq_maps.rc keys
@@ -209,7 +209,11 @@ contains
     character(len=*), intent(in)    :: mbname
     logical,          intent(in)    :: samegrid
     logical,          intent(in), optional :: esmf_map
+    integer,          intent(in), optional :: arearead  ! 0 (default) none, 1 area_a into the
+                                                        ! source aream, 2 area_b into the target
+                                                        ! aream, 3 both
     character(len=32) :: wgtid
+    integer :: aread
     character(len=*), parameter :: subname = "(moab_map_read_pair) "
     if (samegrid) call shr_sys_abort(subname//' ERROR: '//trim(mbname)// &
          ' needs distinct grids and a map file in the moab driver')
@@ -221,9 +225,11 @@ contains
     mapper%intx_context = 100*src_cplcompid + tgt_cplcompid
     mapper%weight_identifier = wgtid
     mapper%mbname = mbname
-    ! FV-FV map, no area reading (the target aream comes from the component's own maps)
+    ! FV-FV map; by default no area reading (aream comes from the component's own maps)
+    aread = 0
+    if (present(arearead)) aread = arearead
     call moab_map_init_rcfile(mapper, 3, 'seq_maps.rc', maprcname, maprctype, samegrid, &
-         0, wgtid, trim(mbname)//' MOAB initialization', esmf_map)
+         aread, wgtid, trim(mbname)//' MOAB initialization', esmf_map)
   end subroutine moab_map_read_pair
 
   subroutine moab_map_app_finalize(src_mbid, intx_mbid, src_cplcompid, tgt_cplcompid, appname)
