@@ -411,10 +411,25 @@ void HommeInstance::finish_dyn_state_restart ()
   });
 }
 
-void HommeInstance::init_fv_phys (const int pgN)
+void HommeInstance::set_phys_grid_name (const std::string& grid_name)
 {
-  EKAT_REQUIRE_MSG (pgN>0, "Error! Invalid pgN value: " + std::to_string(pgN) + "\n");
-  m_pgN = pgN;
+  m_phys_grid_name = grid_name;
+  m_pgN = -1;
+
+  // Parse a name of the form "physics_pgN"
+  const std::string prefix = "physics_pg";
+  if (grid_name.size()>prefix.size() and grid_name.substr(0,prefix.size())==prefix) {
+    try {
+      m_pgN = std::stoi(grid_name.substr(prefix.size()));
+    } catch (...) {
+      m_pgN = -1;
+    }
+  }
+}
+
+void HommeInstance::init_fv_phys ()
+{
+  EKAT_REQUIRE_MSG (m_pgN>0, "Error! The physics grid is not a FV one.\n");
 
   using namespace Homme;
   auto& c = Context::singleton();

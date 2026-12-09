@@ -15,25 +15,6 @@
 namespace scream
 {
 
-namespace {
-
-// Parse a name of the form "physics_pgn". Return -1 if not an FV physics grid
-// name, otherwise N in pgN.
-int get_phys_grid_fv_param (const std::string& grid_name)
-{
-  const std::string prefix = "physics_pg";
-  if (grid_name.size()<=prefix.size() or grid_name.substr(0,prefix.size())!=prefix) {
-    return -1;
-  }
-  try {
-    return std::stoi(grid_name.substr(prefix.size()));
-  } catch (...) {
-    return -1;
-  }
-}
-
-} // anonymous namespace
-
 void HommeModelInit::
 run (const std::shared_ptr<FieldManager>& fm,
      const util::TimeStamp& t0,
@@ -47,17 +28,8 @@ run (const std::shared_ptr<FieldManager>& fm,
   auto gm = fm->get_grids_manager();
   const std::string gll = "physics_gll";
 
-  // Is the physics grid a FV one?
-  m_pgN = -1;
-  m_pg_grid = "";
-  for (const auto& gn : gm->get_grid_names()) {
-    const int N = get_phys_grid_fv_param(gn);
-    if (N>0) {
-      m_pgN = N;
-      m_pg_grid = gn;
-    }
-  }
-  const bool pg = m_pgN>0;
+  // Is the physics grid a FV one? The instance was told the physics grid name by the grids manager.
+  const bool fv_phys = instance->fv_phys_active();
   const bool restart = run_type==RunType::Restart;
 
   const auto& params = Homme::Context::singleton().get<Homme::SimulationParams>();
@@ -68,7 +40,7 @@ run (const std::shared_ptr<FieldManager>& fm,
   if (restart) {
     init_all_grids(fm,t0,run_type);
     load_restart_extra_data();
-  } else if (pg) {
+  } else if (fv_phys) {
     gll_ic_fm = create_gll_ic_field_manager(fm);
     init_all_grids(gll_ic_fm,t0,run_type);
     finalize_startup(gll_ic_fm,t0);
@@ -85,17 +57,17 @@ run (const std::shared_ptr<FieldManager>& fm,
   prim_complete_init1_phase_f90 ();
 
   // 3) Init the gll<->pg remapper, and set the views of the dyn fields in Homme's data structures
-  if (pg) {
-    instance->init_fv_phys(m_pgN);
+  if (fv_phys) {
+    instance->init_fv_phys();
   }
   instance->init_views ();
 
   // The first D->P remap during initialization happens before the dycore has computed
   // the strain components, so start from a benign value. Homme overwrites them after each
   // dynamics step when 3D turbulence is enabled.
-  if (pg and params.do_3d_turbulence) {
+  if (fv_phys and params.do_3d_turbulence) {
     instance->get_dyn_field("shear_strain3d_components_dyn").deep_copy(0);
-    fm->get_field("tke_shear_strain3d_components",m_pg_grid).deep_copy(0);
+    fm->get_field("tke_shear_strain3d_components",pg_grid_name()).deep_copy(0);
   }
 
   // 4) Init the dyn state
@@ -113,11 +85,11 @@ run (const std::shared_ptr<FieldManager>& fm,
     auto gll2dyn = std::make_shared<UniqueGridRemapper>(gm->get_grid("dynamics"));
     auto tracers_gll = gll_ic_fm->get_field_group("tracers",gll).monolithic_field();
 
-    if (pg) {
+    if (fv_phys) {
       // The monolithic tracers field in the IC field manager may not have the tracers in the
       // same order as the one on the pg grid (and Homme's tracers follow the latter),
       // so copy the tracers (by name) in a field with the right order.
-      const auto pg_tracers = fm->get_field_group("tracers",m_pg_grid);
+      const auto pg_tracers = fm->get_field_group("tracers",pg_grid_name());
       const int nq = pg_tracers.size();
       FieldIdentifier fid("tracers",gm->get_grid(gll)->get_3d_vector_layout(ShortFieldTagsNames::LEV,nq),
                           ekat::units::none,gll);
@@ -156,7 +128,7 @@ run (const std::shared_ptr<FieldManager>& fm,
       std::any_cast<int&>(*it->second) = nstep;
     }
 
-    if (not pg) {
+    if (not fv_phys) {
       // HommeDynamics computes forcings as "value coming in from AD minus value at the end of
       // last Homme run". At the first step there is no such value, so use the ICs.
       instance->get_phys_field("FT_phys").deep_copy(fm->get_field("T_mid",gll));
@@ -165,8 +137,8 @@ run (const std::shared_ptr<FieldManager>& fm,
   }
 
   // 6) For FV physics grids, remap the dyn state to the physics grid
-  if (pg) {
-    const auto& pgn = m_pg_grid;
+  if (fv_phys) {
+    const auto& pgn = pg_grid_name();
     auto get = [&](const std::string& name) { return fm->get_field(name,pgn); };
 
     Field strain3d_fv;
@@ -222,7 +194,7 @@ get_fields (const std::shared_ptr<FieldManager>& fm,
             const std::string& grid_name)
 {
   auto fields = ModelInit::get_fields(fm,group_name,grid_name);
-  if (m_pgN<0) {
+  if (not HommeInstance::get()->fv_phys_active()) {
     return fields;
   }
 
@@ -232,7 +204,7 @@ get_fields (const std::shared_ptr<FieldManager>& fm,
     return {};
   }
 
-  if (grid_name==m_pg_grid and group_name=="STARTUP") {
+  if (grid_name==pg_grid_name() and group_name=="STARTUP") {
     // The IC file only has data on the GLL grid. The state fields are inited by remapping
     // the dyn state, so skip them. In fact, skip anything that is not constant or topography.
     const auto& overrides = m_params.sublist("constant_fields").sublist("overrides");
@@ -248,10 +220,16 @@ HommeModelInit::strmap_t<std::string> HommeModelInit::
 get_topography_file_names (const std::string& grid_name) const
 {
   auto names = ModelInit::get_topography_file_names(grid_name);
-  if (grid_name==m_pg_grid) {
+  if (grid_name==pg_grid_name()) {
     names.erase("phis");
   }
   return names;
+}
+
+std::string HommeModelInit::pg_grid_name () const
+{
+  auto instance = HommeInstance::get();
+  return instance->fv_phys_active() ? instance->get_phys_grid_name() : "";
 }
 
 std::shared_ptr<FieldManager> HommeModelInit::
@@ -263,7 +241,7 @@ create_gll_ic_field_manager (const std::shared_ptr<FieldManager>& fm) const
   auto gm = fm->get_grids_manager();
   auto gll = gm->get_grid("physics_gll");
   const auto& gln = gll->name();
-  const auto& pgn = m_pg_grid;
+  const auto& pgn = pg_grid_name();
 
   auto units = [&](const std::string& name) {
     return fm->get_field(name,pgn).get_header().get_identifier().get_units();
