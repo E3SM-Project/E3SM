@@ -3,7 +3,8 @@
 
 extern "C" {
 
-struct HarnessDescriptor {
+// Allows the creation of a harness given data from a CPL7 Fortran "shim".
+struct CPL7HarnessDescriptor {
   int    f_comm; // Fortran MPI communicator -- recover C comm with MPI_Comm_f2c
   char*  config_path;
   char*  plan_path;
@@ -33,7 +34,7 @@ struct HarnessResult {
   char *error_message;
 };
 
-void*         harness_create();
+void*         harness_create_from_cpl7(CPL7HarnessDescriptor descriptor);
 void          harness_destroy(void* handle);
 HarnessResult harness_run_process(void* handle, const char *name, int ymd, int tod);
 void          harness_register_field(void* handle, const char* name, int extent,
