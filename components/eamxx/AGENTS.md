@@ -1,8 +1,9 @@
 <!-- markdownlint-disable -->
 # EAMxx (SCREAM) Agent Guide
 
-This guide covers standalone testing of EAMxx modifications. It does NOT
-require a supported HPC machine.
+This guide covers standalone testing of EAMxx modifications, which does NOT
+require a supported HPC machine, and a coding convention for the dry-air
+fraction (see the end of this file).
 
 ## One-Time Environment Setup
 
@@ -85,3 +86,31 @@ cd components/eamxx
 rm -rf ctest-build/copilot-testing/full_debug/CMake*
 ./scripts/test-all-eamxx -m copilot-testing -t dbg --config-only
 ```
+
+## Dry-air Fraction and Water Loading
+
+Tracers (`qv`, `qc`, ...) are wet mixing ratios, per unit total mass
+`pseudo_density`. With water loading on, `pseudo_density` also includes the
+condensates listed in `driver_options: water_loading_condensates`, so the
+dry-air fraction is `q_dry = 1 - qv - q_cond`, not `1 - qv`. See
+`docs/developer/mixing_ratios.md`.
+
+- Do not write `1 - qv` for the dry-air fraction. Compute `q_dry` with
+  `compute_q_dry` (`src/share/physics/eamxx_water_loading.hpp`) and pass it to
+  the `PhysicsFunctions` functions that take it: the `*_q_dry` conversions,
+  `calculate_virtual_temperature(T, q_dry, qv)` and
+  `calculate_dz(..., q_dry, qv, water_loading)`.
+- R* involves only dry air and vapor: `R* = Rd*q_dry + Rv*qv`, with `q_dry`
+  and `qv` both per unit total mass. Pass the wet `qv`, never a dry `qv`, and
+  never a dry mass as `pseudo_density`.
+- Look for hidden uses of `1 - qv` when porting or reviewing code, especially
+  older hydrostatic physics from EAM/CAM. They assume a layer holds only dry
+  air and vapor. Typical forms: virtual temperature `T*(1 + zvir*qv)`, gas
+  constant `Rd + (Rv - Rd)*qv`, wet/dry conversions `q/(1 - qv)` and
+  `q/(1 + qv_dry)`, dry density `rho*(1 - qv)`, dry mass `dp*(1 - qv)`. Replace
+  them with the forms above, or, if changing them is out of scope, flag them
+  in your summary.
+- Formulas kept only so that `water_loading=false` stays bit-for-bit are
+  tagged `// BFB-only: ...`. Do not copy them into new code.
+- Existing exceptions (code that still uses `pseudo_density_dry`, and SHOC's
+  `thv`) are listed in `docs/developer/mixing_ratios.md`.
