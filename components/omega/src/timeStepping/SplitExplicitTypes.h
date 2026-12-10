@@ -47,6 +47,8 @@ struct SplitExplicitScratch {
    Array2DReal IterVelocityTend;
    Array2DReal TransportVelocityAdd;
 
+   // Barotropic time stepper only needs 1D edge mask at the surface
+   Array1DReal EdgeMask;
    // Barotropic time stepper needs these HorzMesh/VertCoord/Eos arrays
    // on barotropic decomposition
    Array1DReal DepthMeanSpecificVolume;
@@ -55,7 +57,6 @@ struct SplitExplicitScratch {
    Array1DReal DcEdge;
    Array1DReal DvEdge;
    Array1DReal FEdge;
-   Array2DReal EdgeMask;
    Array2DReal WeightsOnEdge;
    Array1DI4 MinLayerEdgeBot;
    Array1DI4 MaxLayerEdgeTop;

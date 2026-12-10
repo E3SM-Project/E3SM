@@ -259,7 +259,7 @@ void SplitExplicitBarotropicPCStepper::doBarotropicVelocityUpdate(
              const I4 Cell0 = CellsOnEdge(IEdge, 0);
              const I4 Cell1 = CellsOnEdge(IEdge, 1);
 
-             const Real Mask = EdgeMask(IEdge, KMin);
+             const Real Mask = EdgeMask(IEdge);
 
              Real CoriolisTend = 0._Real;
              for (I4 J = 0; J < NEdgesOnEdge(IEdge); ++J) {
@@ -336,7 +336,7 @@ void SplitExplicitBarotropicPCStepper::doBarotropicVelocityUpdate(
                 return;
              }
 
-             const Real Mask = EdgeMask(IEdge, KMin);
+             const Real Mask = EdgeMask(IEdge);
              const I4 Cell0  = CellsOnEdge(IEdge, 0);
              const I4 Cell1  = CellsOnEdge(IEdge, 1);
 
