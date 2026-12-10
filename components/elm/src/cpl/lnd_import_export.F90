@@ -34,10 +34,9 @@ contains
     use elm_varctl       , only: co2_type, co2_ppmv, iulog, use_c13, create_glacier_mec_landunit, &
                                  metdata_type, metdata_bypass, metdata_biases, co2_file, aero_file, use_atm_downscaling_to_topunit
     use elm_varctl       , only: const_climate_hist, add_temperature, add_co2, use_cn, use_fates
-    use elm_varctl       , only: startdate_add_temperature, startdate_add_co2
+    use elm_varctl       , only: startdate_add_temperature, startdate_add_co2, NLFilename_in
     use elm_varcon       , only: rair, o2_molar_const, c13ratio
-    use elm_time_manager , only: get_nstep, get_step_size, get_curr_calday, get_curr_date 
-    use controlMod       , only: NLFilename
+    use elm_time_manager , only: get_nstep, get_step_size, get_curr_calday, get_curr_date
     use shr_const_mod    , only: SHR_CONST_TKFRZ, SHR_CONST_STEBOL
     use domainMod        , only: ldomain
     use shr_kind_mod     , only: r8 => shr_kind_r8, CL => shr_kind_CL
@@ -748,7 +747,7 @@ contains
             if (masterproc .and. i .eq. 1) then 
               ! Read pop_dens streams namelist to get filename
               nu_nml = getavu()
-              open(nu_nml, file=trim(NLFilename), status='old', iostat=nml_error )
+              open(nu_nml, file=trim(NLFilename_in), status='old', iostat=nml_error )
               call find_nlgroup_name(nu_nml, 'popd_streams', status=nml_error)
               if (nml_error == 0) then
                   read(nu_nml, nml=popd_streams,iostat=nml_error)
@@ -817,7 +816,7 @@ contains
           if (atm2lnd_vars%loaded_bypassdata .eq. 0 .and. masterproc .and. i .eq. 1) then 
             ! Read light_streams namelist to get filename
             nu_nml = getavu()
-            open( nu_nml, file=trim(NLFilename), status='old', iostat=nml_error )
+            open( nu_nml, file=trim(NLFilename_in), status='old', iostat=nml_error )
             call find_nlgroup_name(nu_nml, 'light_streams', status=nml_error)
             if (nml_error == 0) then
               read(nu_nml, nml=light_streams,iostat=nml_error)
@@ -894,7 +893,7 @@ contains
           if (atm2lnd_vars%loaded_bypassdata .eq. 0 .or. (mon .eq. 1 .and. day .eq. 1 .and. tod .eq. 0)) then 
             if (masterproc .and. i .eq. 1) then 
               nu_nml = getavu()
-              open( nu_nml, file=trim(NLFilename), status='old', iostat=nml_error )
+              open( nu_nml, file=trim(NLFilename_in), status='old', iostat=nml_error )
               call find_nlgroup_name(nu_nml, 'ndepdyn_nml', status=nml_error)
               if (nml_error == 0) then
                 read(nu_nml, nml=ndepdyn_nml,iostat=nml_error)

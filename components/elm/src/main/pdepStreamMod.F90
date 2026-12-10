@@ -15,8 +15,7 @@ module pdepStreamMod
   use shr_mct_mod
   use mct_mod
   use spmdMod     , only: mpicom, masterproc, comp_id, iam
-  use elm_varctl  , only: iulog
-  use controlMod  , only: NLFilename
+  use elm_varctl  , only: iulog, NLFilename_in
   use abortutils  , only: endrun
   use fileutils   , only: getavu, relavu
   use decompMod   , only: bounds_type, ldecomp, gsmap_lnd_gdc2glo 
@@ -86,7 +85,7 @@ contains
    ! Read pdepdyn_nml namelist
    if (masterproc) then
       nu_nml = getavu()
-      open( nu_nml, file=trim(NLFilename), status='old', iostat=nml_error )
+      open( nu_nml, file=trim(NLFilename_in), status='old', iostat=nml_error )
       call shr_nl_find_group_name(nu_nml, 'pdepdyn_nml', status=nml_error)
       if (nml_error == 0) then
          read(nu_nml, nml=pdepdyn_nml,iostat=nml_error)

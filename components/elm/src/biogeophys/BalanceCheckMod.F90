@@ -169,7 +169,7 @@ contains
      use column_varcon     , only : icol_road_perv, icol_road_imperv
      use landunit_varcon   , only : istice_mec, istice, istdlak, istsoil,istcrop,istwet
      use elm_varctl        , only : create_glacier_mec_landunit, use_IM2_hillslope_hydrology
-     use elm_initializeMod , only : surfalb_vars  
+     use elm_instMod       , only : surfalb_vars
      use CanopyStateType   , only : canopystate_type
      use subgridAveMod
      !
@@ -952,7 +952,7 @@ contains
      use column_varcon     , only : icol_road_perv, icol_road_imperv
      use landunit_varcon   , only : istice_mec, istdlak, istsoil,istcrop,istwet
      use elm_varctl        , only : create_glacier_mec_landunit
-     use elm_initializeMod , only : surfalb_vars
+     use elm_instMod       , only : surfalb_vars
      use CanopyStateType   , only : canopystate_type
      use subgridAveMod     , only : c2g, urbanf, unity
      !

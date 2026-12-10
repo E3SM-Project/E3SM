@@ -54,8 +54,7 @@ contains
     use column_varcon   , only : icol_road_imperv, icol_road_perv
     use elm_varpar      , only : nlevsoi, nlevgrnd, maxpatch_pft
     use elm_varpar      , only : nlayer, nlayert
-    use elm_varctl      , only : use_var_soil_thick, use_IM2_hillslope_hydrology
-    use SoilWaterMovementMod, only : zengdecker_2009_with_var_soil_thick
+    use elm_varctl      , only : use_var_soil_thick, use_IM2_hillslope_hydrology, zengdecker_2009_with_var_soil_thick
     !
     ! !ARGUMENTS:
     type(bounds_type)        , intent(in)    :: bounds
@@ -760,9 +759,8 @@ contains
      use elm_varcon       , only : pondmx, tfrz, watmin,denice,denh2o
      use elm_varpar       , only : nlevsoi, nlevgrnd
      use column_varcon    , only : icol_roof, icol_road_imperv
-     use elm_varctl       , only : use_var_soil_thick
+     use elm_varctl       , only : use_var_soil_thick, zengdecker_2009_with_var_soil_thick
      use domainMod        , only : ldomain
-     use SoilWaterMovementMod, only : zengdecker_2009_with_var_soil_thick
      !
      ! !ARGUMENTS:
      type(bounds_type)        , intent(in)    :: bounds
@@ -1095,8 +1093,7 @@ contains
      use elm_varpar       , only : nlevsoi, nlevgrnd, nlayer, nlayert
      use elm_varcon       , only : pondmx, tfrz, watmin,rpi, secspday, nlvic
      use column_varcon    , only : icol_roof, icol_road_imperv, icol_road_perv
-     use elm_varctl       , only : use_var_soil_thick, use_firn_percolation_and_compaction
-     use SoilWaterMovementMod, only : zengdecker_2009_with_var_soil_thick
+     use elm_varctl       , only : use_var_soil_thick, use_firn_percolation_and_compaction, zengdecker_2009_with_var_soil_thick
      use pftvarcon        , only : rsub_top_globalmax
      use LandunitType     , only : lun_pp
      use landunit_varcon  , only : istice_mec, istice
@@ -1773,7 +1770,7 @@ contains
      use pftvarcon        , only : rsub_top_globalmax
      use domainMod        , only : ldomain
      use ocn2lndType      , only : ocn2lnd_type 
-     use SoilWaterMovementMod, only : zengdecker_2009_with_var_soil_thick
+     use elm_varctl       , only : zengdecker_2009_with_var_soil_thick
      !
      ! !ARGUMENTS:
      type(bounds_type)        , intent(in)    :: bounds

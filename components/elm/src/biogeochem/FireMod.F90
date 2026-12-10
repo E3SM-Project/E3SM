@@ -18,13 +18,12 @@ module FireMod
   use shr_strdata_mod        , only : shr_strdata_type, shr_strdata_create, shr_strdata_print
   use shr_strdata_mod        , only : shr_strdata_advance
   use shr_log_mod            , only : errMsg => shr_log_errMsg
-  use elm_varctl             , only : iulog
+  use elm_varctl             , only : iulog, NLFilename_in
   use elm_varpar             , only : nlevdecomp, ndecomp_pools
   use elm_varcon             , only : dzsoi_decomp
   use pftvarcon              , only : fsr_pft, fd_pft, noveg
   use spmdMod                , only : masterproc, mpicom, comp_id
   use fileutils              , only : getavu, relavu
-  use controlMod             , only : NLFilename
   use decompMod              , only : gsmap_lnd_gdc2glo
   use domainMod              , only : ldomain
   use abortutils             , only : endrun
@@ -1533,7 +1532,7 @@ contains
    ! Read popd_streams namelist
    if (masterproc) then
       nu_nml = getavu()
-      open( nu_nml, file=trim(NLFilename), status='old', iostat=nml_error )
+      open( nu_nml, file=trim(NLFilename_in), status='old', iostat=nml_error )
       call find_nlgroup_name(nu_nml, 'popd_streams', status=nml_error)
       if (nml_error == 0) then
          read(nu_nml, nml=popd_streams,iostat=nml_error)
@@ -1684,7 +1683,7 @@ subroutine lnfm_init( bounds )
    ! Read light_streams namelist
    if (masterproc) then
       nu_nml = getavu()
-      open( nu_nml, file=trim(NLFilename), status='old', iostat=nml_error )
+      open( nu_nml, file=trim(NLFilename_in), status='old', iostat=nml_error )
       call find_nlgroup_name(nu_nml, 'light_streams', status=nml_error)
       if (nml_error == 0) then
          read(nu_nml, nml=light_streams,iostat=nml_error)

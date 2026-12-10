@@ -20,7 +20,7 @@ module restFileMod
   use elm_varctl           , only : create_glacier_mec_landunit, iulog 
   use elm_varcon           , only : c13ratio, c14ratio
   use elm_varcon           , only : nameg, namet, namel, namec, namep, nameCohort
-  use CH4Mod               , only : ch4_type
+  use CH4Type              , only : ch4_type
   use CNStateType          , only : cnstate_type
   
 
@@ -1241,7 +1241,7 @@ contains
     ! !USES:
     use fileutils      , only : getavu, relavu
     use elm_nlUtilsMod , only : find_nlgroup_name
-    use controlMod     , only : NLFilename
+    use elm_varctl     , only : NLFilename_in
     use shr_mpi_mod    , only : shr_mpi_bcast
     !
     ! !ARGUMENTS:
@@ -1269,7 +1269,7 @@ contains
     ! Read namelist
     if (masterproc) then
        nu_nml = getavu()
-       open( nu_nml, file=trim(NLFilename), status='old', iostat=nml_error )
+       open( nu_nml, file=trim(NLFilename_in), status='old', iostat=nml_error )
        call find_nlgroup_name(nu_nml, 'finidat_consistency_checks', status=nml_error)
        if (nml_error == 0) then
           read(nu_nml, nml=finidat_consistency_checks,iostat=nml_error)
