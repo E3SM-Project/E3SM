@@ -941,11 +941,18 @@ static void rrtmgp_lw(
     val |= p_lay(0, 0) < p_lay(0, nlay-1);
   }, Kokkos::LOr<bool>(top_at_1));
 
-  // Surface temperature
+  // Limit temperatures for gas optics look-up tables
+  limit_to_bounds_k(t_lay, k_dist_lw_k->get_temp_min(), k_dist_lw_k->get_temp_max(), t_lay_limited);
+  limit_to_bounds_k(t_lev, k_dist_lw_k->get_temp_min(), k_dist_lw_k->get_temp_max(), t_lev_limited);
+
+  // Surface temperature, limited to the gas optics table range like t_lev and t_lay
   TIMED_KERNEL(Kokkos::parallel_for(ncol, KOKKOS_LAMBDA(int icol) {
-    t_sfc(icol) = t_lev(icol, conv::merge(nlay, 0, top_at_1));
+    t_sfc(icol) = t_lev_limited(icol, conv::merge(nlay, 0, top_at_1));
   }));
-  Kokkos::deep_copy(emis_sfc , 0.98);
+  // The surface interface temperature is obtained by inverting surf_lw_flux_up
+  // assuming blackbody emission, so use emissivity 1 here for consistency; then the
+  // upward LW at the surface reproduces surf_lw_flux_up from the surface models.
+  Kokkos::deep_copy(emis_sfc , 1.0);
 
   // Get Gaussian quadrature weights
   // TODO: move this crap out of userland!
@@ -971,10 +978,6 @@ static void rrtmgp_lw(
 
   Kokkos::deep_copy(gauss_Ds,  gauss_Ds_host);
   Kokkos::deep_copy(gauss_wts, gauss_wts_host);
-
-  // Limit temperatures for gas optics look-up tables
-  limit_to_bounds_k(t_lay, k_dist_lw_k->get_temp_min(), k_dist_lw_k->get_temp_max(), t_lay_limited);
-  limit_to_bounds_k(t_lev, k_dist_lw_k->get_temp_min(), k_dist_lw_k->get_temp_max(), t_lev_limited);
 
   // Do gas optics
   k_dist.gas_optics(ncol, nlay, top_at_1, p_lay, p_lev, t_lay_limited, t_sfc, gas_concs, col_gas, optics, lw_sources, view_t<RealT**>(), t_lev_limited);
