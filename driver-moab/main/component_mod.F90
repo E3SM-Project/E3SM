@@ -644,6 +644,11 @@ subroutine component_init_areacor_moab (comp, samegrid, mbccid, mbcxid, seq_flds
                     call shr_sys_flush(logunit)
                     call shr_sys_abort()
                  endif
+              elseif (rarea * raream /= 0.0_R8) then
+                 ! a masked cell can still exchange fluxes with some components (e.g.
+                 ! ocean cells under ice shelves with glc), so correct it too
+                 factors(i,1) = rarea/raream
+                 factors(i,2) = 1.0_R8/factors(i,1)
               endif
            enddo
          endif ! if .not.samegrid
