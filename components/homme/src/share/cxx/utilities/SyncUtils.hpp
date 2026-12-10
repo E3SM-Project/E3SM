@@ -37,7 +37,7 @@ template <typename Source_T, typename Dest_T>
 typename std::enable_if
   <
     (exec_view_mappable<Source_T, Scalar * [NUM_TIME_LEVELS][NP][NP][NUM_LEV_P]>::value &&
-     host_view_mappable<Dest_T, Real * [NUM_TIME_LEVELS][NUM_INTERFACE_LEV][NP][NP]>::value),
+    host_view_mappable<Dest_T, F90Real * [NUM_TIME_LEVELS][NUM_INTERFACE_LEV][NP][NP]>::value),
     void
   >::type
 sync_to_host(Source_T source, Dest_T dest)
@@ -63,7 +63,7 @@ template <typename Source_T, typename Dest_T>
 typename std::enable_if
   <
     (exec_view_mappable<Source_T, Scalar ** [NP][NP][NUM_LEV]>::value &&
-     host_view_mappable<Dest_T, Real ** [NUM_PHYSICAL_LEV][NP][NP]>::value),
+    host_view_mappable<Dest_T, F90Real ** [NUM_PHYSICAL_LEV][NP][NP]>::value),
     void
   >::type
 sync_to_host(Source_T source, Dest_T dest)
@@ -89,7 +89,7 @@ template <typename Source_T, typename Dest_T>
 typename std::enable_if
   <
     (exec_view_mappable<Source_T, Scalar * [NUM_TIME_LEVELS][2][NP][NP][NUM_LEV]>::value &&
-     host_view_mappable<Dest_T, Real * [NUM_TIME_LEVELS][NUM_PHYSICAL_LEV][2][NP][NP]>::value),
+    host_view_mappable<Dest_T, F90Real * [NUM_TIME_LEVELS][NUM_PHYSICAL_LEV][2][NP][NP]>::value),
     void
   >::type
 sync_to_host(Source_T source, Dest_T dest)
@@ -117,7 +117,7 @@ template <typename Source_T, typename Dest_T>
 typename std::enable_if
   <
     (exec_view_mappable<Source_T, Scalar * [NP][NP][NUM_LEV]>::value &&
-     host_view_mappable<Dest_T, Real * [NUM_PHYSICAL_LEV][NP][NP]>::value),
+    host_view_mappable<Dest_T, F90Real * [NUM_PHYSICAL_LEV][NP][NP]>::value),
     void
   >::type
 sync_to_host(Source_T source, Dest_T dest)
@@ -141,7 +141,7 @@ template <typename Source_T, typename Dest_T>
 typename std::enable_if
   <
     (exec_view_mappable<Source_T, Real * [NP][NP]>::value &&
-     host_view_mappable<Dest_T, Real * [NP][NP]>::value),
+    host_view_mappable<Dest_T, F90Real * [NP][NP]>::value),
     void
   >::type
 sync_to_host(Source_T source, Dest_T dest)
@@ -160,7 +160,7 @@ sync_to_host(Source_T source, Dest_T dest)
 template <typename Source_T, typename Dest_T>
 typename std::enable_if<
     (exec_view_mappable<Source_T, Scalar[NP][NP][NUM_LEV]>::value &&
-         host_view_mappable<Dest_T, Real[NUM_PHYSICAL_LEV][NP][NP]>::value),
+         host_view_mappable<Dest_T, F90Real[NUM_PHYSICAL_LEV][NP][NP]>::value),
     void>::type
 sync_to_host(Source_T source, Dest_T dest) {
   typename Source_T::host_mirror_type source_mirror =
@@ -181,7 +181,7 @@ template <int DIM, typename Source_T, typename Dest_T>
 typename std::enable_if
   <
     (exec_view_mappable<Source_T, Scalar * [DIM][NP][NP][NUM_LEV]>::value &&
-     host_view_mappable<Dest_T, Real * [NUM_PHYSICAL_LEV][DIM][NP][NP]>::value),
+    host_view_mappable<Dest_T, F90Real * [NUM_PHYSICAL_LEV][DIM][NP][NP]>::value),
     void
   >::type
 sync_to_host(Source_T source, Dest_T dest)
@@ -207,7 +207,7 @@ template <typename Source_T, typename Dest_T>
 typename std::enable_if
   <
     (exec_view_mappable<Source_T, Scalar * [Q_NUM_TIME_LEVELS][QSIZE_D][NP][NP][NUM_LEV]>::value &&
-     host_view_mappable<Dest_T, Real * [Q_NUM_TIME_LEVELS][QSIZE_D][NUM_PHYSICAL_LEV][NP][NP]>::value),
+    host_view_mappable<Dest_T, F90Real * [Q_NUM_TIME_LEVELS][QSIZE_D][NUM_PHYSICAL_LEV][NP][NP]>::value),
     void
   >::type
 sync_to_host(Source_T source, Dest_T dest)
@@ -234,7 +234,7 @@ sync_to_host(Source_T source, Dest_T dest)
 template <typename Source_T, typename Dest_T>
 typename std::enable_if<
     (exec_view_mappable<Source_T, Real[10][NUM_PHYSICAL_LEV + 2]>::value &&
-         host_view_mappable<Dest_T, Real[NUM_PHYSICAL_LEV + 2][10]>::value),
+         host_view_mappable<Dest_T, F90Real[NUM_PHYSICAL_LEV + 2][10]>::value),
     void>::type
 sync_to_host(Source_T source, Dest_T dest) {
   typename Source_T::host_mirror_type source_mirror =
@@ -254,7 +254,7 @@ template <typename Source_T, typename Dest_T>
 typename std::enable_if
   <
     (exec_view_mappable<Source_T, Scalar * [NP][NP][NUM_LEV_P]>::value &&
-     host_view_mappable<Dest_T, Real * [NUM_INTERFACE_LEV][NP][NP]>::value),
+    host_view_mappable<Dest_T, F90Real * [NUM_INTERFACE_LEV][NP][NP]>::value),
     void
   >::type
 sync_to_host(Source_T source, Dest_T dest)
@@ -278,7 +278,7 @@ template <typename Source_T, typename Dest_T>
 typename std::enable_if
   <
     (exec_view_mappable<Source_T, Scalar * [NP][NP][NUM_LEV]>::value &&
-     host_view_mappable< Dest_T, Real * [NUM_INTERFACE_LEV][NP][NP]>::value),
+    host_view_mappable< Dest_T, F90Real * [NUM_INTERFACE_LEV][NP][NP]>::value),
     void
   >::type
 sync_to_host_p2i(Source_T source, Dest_T dest)
@@ -325,7 +325,7 @@ template <typename Source_T, typename Dest_T>
 typename std::enable_if
   <
     (exec_view_mappable<Source_T, Scalar * [NUM_TIME_LEVELS][NP][NP][NUM_LEV_P]>::value &&
-     host_view_mappable<Dest_T, Real * [NUM_TIME_LEVELS][NUM_INTERFACE_LEV][NP][NP]>::value),
+    host_view_mappable<Dest_T, F90Real * [NUM_TIME_LEVELS][NUM_INTERFACE_LEV][NP][NP]>::value),
     void
   >::type
 sync_to_host(Source_T source, Dest_T dest, const int src_tl, const int dst_tl)
@@ -350,7 +350,7 @@ template <typename Source_T, typename Dest_T>
 typename std::enable_if
   <
     (exec_view_mappable<Source_T, Scalar ** [NP][NP][NUM_LEV]>::value &&
-     host_view_mappable<Dest_T, Real ** [NUM_PHYSICAL_LEV][NP][NP]>::value),
+    host_view_mappable<Dest_T, F90Real ** [NUM_PHYSICAL_LEV][NP][NP]>::value),
     void
   >::type
 sync_to_host(Source_T source, Dest_T dest, const int src_tl, const int dst_tl)
@@ -375,7 +375,7 @@ template <typename Source_T, typename Dest_T>
 typename std::enable_if
   <
     (exec_view_mappable<Source_T, Scalar * [NUM_TIME_LEVELS][2][NP][NP][NUM_LEV]>::value &&
-     host_view_mappable<Dest_T, Real * [NUM_TIME_LEVELS][NUM_PHYSICAL_LEV][2][NP][NP]>::value),
+    host_view_mappable<Dest_T, F90Real * [NUM_TIME_LEVELS][NUM_PHYSICAL_LEV][2][NP][NP]>::value),
     void
   >::type
 sync_to_host(Source_T source, Dest_T dest, const int src_tl, const int dst_tl)
@@ -401,7 +401,7 @@ template <typename Source_T, typename Dest_T>
 typename std::enable_if
   <
     (exec_view_mappable<Source_T, Scalar * [Q_NUM_TIME_LEVELS][QSIZE_D][NP][NP][NUM_LEV]>::value &&
-     host_view_mappable<Dest_T, Real * [Q_NUM_TIME_LEVELS][QSIZE_D][NUM_PHYSICAL_LEV][NP][NP]>::value),
+    host_view_mappable<Dest_T, F90Real * [Q_NUM_TIME_LEVELS][QSIZE_D][NUM_PHYSICAL_LEV][NP][NP]>::value),
     void
   >::type
 sync_to_host(Source_T source, Dest_T dest, const int src_tl, const int dst_tl)
@@ -428,7 +428,7 @@ sync_to_host(Source_T source, Dest_T dest, const int src_tl, const int dst_tl)
 template <typename Source_T, typename Dest_T>
 typename std::enable_if
   <
-    (host_view_mappable<Source_T, Real**[NUM_PHYSICAL_LEV][NP][NP]>::value &&
+    (host_view_mappable<Source_T, F90Real**[NUM_PHYSICAL_LEV][NP][NP]>::value &&
      exec_view_mappable<Dest_T, Scalar**[NP][NP][NUM_LEV]>::value),
     void
   >::type
@@ -457,7 +457,7 @@ sync_to_device(Source_T source, Dest_T dest) {
 template <typename Source_T, typename Dest_T>
 typename std::enable_if
   <
-    (host_view_mappable<Source_T, Real*[NUM_TIME_LEVELS][NUM_INTERFACE_LEV][NP][NP]>::value &&
+    (host_view_mappable<Source_T, F90Real*[NUM_TIME_LEVELS][NUM_INTERFACE_LEV][NP][NP]>::value &&
      exec_view_mappable<Dest_T, Scalar*[NUM_TIME_LEVELS][NP][NP][NUM_LEV_P]>::value),
     void
   >::type
@@ -482,7 +482,7 @@ sync_to_device(Source_T source, Dest_T dest) {
 template <typename Source_T, typename Dest_T>
 typename std::enable_if
   <
-    (host_view_mappable<Source_T, Real*[NUM_TIME_LEVELS][NUM_PHYSICAL_LEV][2][NP][NP]>::value &&
+    (host_view_mappable<Source_T, F90Real*[NUM_TIME_LEVELS][NUM_PHYSICAL_LEV][2][NP][NP]>::value &&
      exec_view_mappable<Dest_T, Scalar*[NUM_TIME_LEVELS][2][NP][NP][NUM_LEV]>::value),
     void
   >::type
@@ -508,7 +508,7 @@ sync_to_device(Source_T source, Dest_T dest) {
 template <typename Source_T, typename Dest_T>
 typename std::enable_if
   <
-    (host_view_mappable<Source_T, Real*[NUM_PHYSICAL_LEV][2][NP][NP]>::value &&
+    (host_view_mappable<Source_T, F90Real*[NUM_PHYSICAL_LEV][2][NP][NP]>::value &&
      exec_view_mappable<Dest_T, Scalar*[2][NP][NP][NUM_LEV]>::value),
     void
   >::type
@@ -532,7 +532,7 @@ sync_to_device(Source_T source, Dest_T dest) {
 template <int DIM, typename Source_T, typename Dest_T>
 typename std::enable_if
   <
-    (host_view_mappable<Source_T, Real * [NUM_PHYSICAL_LEV][DIM][NP][NP]>::value &&
+    (host_view_mappable<Source_T, F90Real * [NUM_PHYSICAL_LEV][DIM][NP][NP]>::value &&
      exec_view_mappable<Dest_T, Scalar * [DIM][NP][NP][NUM_LEV]>::value),
     void
   >::type
@@ -558,7 +558,7 @@ sync_to_device(Source_T source, Dest_T dest)
 template <typename Source_T, typename Dest_T>
 typename std::enable_if
   <
-    (host_view_mappable<Source_T, Real * [NP][NP]>::value &&
+    (host_view_mappable<Source_T, F90Real * [NP][NP]>::value &&
      exec_view_mappable<Dest_T, Real * [NP][NP]>::value),
     void
   >::type
@@ -578,7 +578,7 @@ sync_to_device(Source_T source, Dest_T dest)
 template <typename Source_T, typename Dest_T>
 typename std::enable_if
   <
-    (host_view_mappable<Source_T, Real * [2][NP][NP]>::value &&
+    (host_view_mappable<Source_T, F90Real * [2][NP][NP]>::value &&
      exec_view_mappable<Dest_T, Real * [2][NP][NP]>::value),
     void
   >::type
@@ -599,7 +599,7 @@ sync_to_device(Source_T source, Dest_T dest)
 template <typename Source_T, typename Dest_T>
 typename std::enable_if
   <
-    (host_view_mappable<Source_T,Real * [Q_NUM_TIME_LEVELS][QSIZE_D][NUM_PHYSICAL_LEV][NP][NP]>::value &&
+    (host_view_mappable<Source_T, F90Real * [Q_NUM_TIME_LEVELS][QSIZE_D][NUM_PHYSICAL_LEV][NP][NP]>::value &&
      exec_view_mappable<Dest_T,Scalar * [Q_NUM_TIME_LEVELS][QSIZE_D][NP][NP][NUM_LEV]>::value),
     void
   >::type
@@ -627,7 +627,7 @@ sync_to_device(Source_T source, Dest_T dest)
 template <typename Source_T, typename Dest_T>
 typename std::enable_if
   <
-    (host_view_mappable<Source_T, Real*[NUM_PHYSICAL_LEV][NP][NP]>::value &&
+    (host_view_mappable<Source_T, F90Real*[NUM_PHYSICAL_LEV][NP][NP]>::value &&
      exec_view_mappable<Dest_T, Scalar*[NP][NP][NUM_LEV]>::value),
     void
   >::type
@@ -654,7 +654,7 @@ sync_to_device(Source_T source, Dest_T dest)
 template <typename Source_T, typename Dest_T>
 typename std::enable_if
   <
-    (host_view_mappable<Source_T, Real*[NUM_INTERFACE_LEV][NP][NP]>::value &&
+    (host_view_mappable<Source_T, F90Real*[NUM_INTERFACE_LEV][NP][NP]>::value &&
      exec_view_mappable<Dest_T, Scalar*[NP][NP][NUM_LEV_P]>::value),
     void
   >::type
@@ -678,7 +678,7 @@ sync_to_device(Source_T source, Dest_T dest)
 template <typename Source_T, typename Dest_T>
 typename std::enable_if
   <
-    (host_view_mappable<Source_T, Real * [NUM_INTERFACE_LEV][NP][NP]>::value &&
+    (host_view_mappable<Source_T, F90Real * [NUM_INTERFACE_LEV][NP][NP]>::value &&
      exec_view_mappable<Dest_T, Scalar * [NP][NP][NUM_LEV]>::value),
     void
   >::type

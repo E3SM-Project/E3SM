@@ -376,14 +376,26 @@ void slmm_get_mpi_pattern (homme::Int* sl_mpi) {
 }
 
 void slmm_init_local_mesh (
-  homme::Int ie, homme::Cartesian3D* neigh_corners, homme::Int nnc,
-  homme::Cartesian3D* p_inside, homme::Int)
+  homme::Int ie, homme::FortranCartesian3D* neigh_corners, homme::Int nnc,
+  homme::FortranCartesian3D* p_inside, homme::Int)
 {
   amb::dev_init_threads();
+
+  homme::FA3<homme::Real> neigh_corners_c("Mesh corners", 3, 4, nnc);
+  for (homme::Int ci = 0; ci < nnc; ++ci)
+    for (homme::Int vi = 0; vi < 4; ++vi) {
+      const auto& p = neigh_corners[4*ci + vi];
+      neigh_corners_c(0,vi,ci) = p.x;
+      neigh_corners_c(1,vi,ci) = p.y;
+      neigh_corners_c(2,vi,ci) = p.z;
+    }
+  const homme::Real p_inside_c[3] = {
+    static_cast<homme::Real>(p_inside->x),
+    static_cast<homme::Real>(p_inside->y),
+    static_cast<homme::Real>(p_inside->z)};
+
   homme::g_advecter->init_local_mesh_if_needed(
-    ie - 1, homme::FA3<const homme::Real>(
-      reinterpret_cast<const homme::Real*>(neigh_corners), 3, 4, nnc),
-    reinterpret_cast<const homme::Real*>(p_inside));
+    ie - 1, neigh_corners_c, p_inside_c);
   amb::dev_fin_threads();
 }
 
@@ -394,10 +406,13 @@ void slmm_init_finalize () {
   amb::dev_fin_threads();
 }
 
-void slmm_check_ref2sphere (homme::Int ie, homme::Cartesian3D* p) {
+void slmm_check_ref2sphere (homme::Int ie, homme::FortranCartesian3D* p) {
   amb::dev_init_threads();
-  homme::g_advecter->check_ref2sphere(
-    ie - 1, reinterpret_cast<const homme::Real*>(p));
+  const homme::Real p_c[3] = {
+    static_cast<homme::Real>(p->x),
+    static_cast<homme::Real>(p->y),
+    static_cast<homme::Real>(p->z)};
+  homme::g_advecter->check_ref2sphere(ie - 1, p_c);
   amb::dev_fin_threads();
 }
 
