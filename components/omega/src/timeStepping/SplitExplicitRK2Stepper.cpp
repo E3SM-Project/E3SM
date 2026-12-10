@@ -59,23 +59,11 @@ void SplitExplicitRK2Stepper::finalizeInit() {
        SplitExplicitBarotropicStepperType::PredictorCorrector)
       LOG_CRITICAL("Invalid split-explicit barotropic time stepper");
 
-   // Reuse the default decomposition and halo when their widths match.
    auto *DefMachEnv = MachEnv::getDefault();
    auto *DefDecomp  = Decomp::getDefault();
-   if (SEConfig.BarotropicHaloWidth == 0) {
-#ifdef OMEGA_TARGET_DEVICE
-      SEConfig.BarotropicHaloWidth = 8 * DefDecomp->HaloWidth;
-#else
-      SEConfig.BarotropicHaloWidth = DefDecomp->HaloWidth;
-#endif
-   }
-
-   if (SEConfig.BarotropicHaloWidth < 3) {
-      ABORT_ERROR("BarotropicHaloWidth must be at least 3, got {}",
-                  SEConfig.BarotropicHaloWidth);
-   }
 
    const I4 BarotropicHaloWidth = SEConfig.BarotropicHaloWidth;
+   // Reuse the default decomposition and halo when their widths match.
    if (BarotropicHaloWidth == DefDecomp->HaloWidth) {
       BarotropicDecomp = DefDecomp;
       BarotropicHalo   = MeshHalo;
