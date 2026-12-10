@@ -90,6 +90,12 @@ rm -rf ctest-build/copilot-testing/full_debug/CMake*
 
 ## Coding Conventions
 
+Apply these conventions when writing new code and when reviewing or auditing
+existing code. In a review or audit, report each violation with its file and
+line. Some code doesn't follow these conventions on purpose: the `// BFB-only:`
+formulas and the exceptions listed in `docs/developer/mixing_ratios.md`. Report
+those as known exceptions, not as new findings.
+
 ### Dry-air Fraction and Water Loading
 
 Tracers (`qv`, `qc`, ...) are wet mixing ratios, per unit total mass
