@@ -76,7 +76,7 @@ void SplitExplicitBarotropicPCStepper::init(const AuxiliaryState *InAuxState,
    if (!InBarotropicDecomp)
       LOG_CRITICAL("Invalid barotropic decomp");
    if (!InBarotropicHalo)
-      LOG_CRITICAL("Invalid barotropic decomp");
+      LOG_CRITICAL("Invalid barotropic halo");
 
    AuxState         = InAuxState;
    Scratch          = InScratch;
