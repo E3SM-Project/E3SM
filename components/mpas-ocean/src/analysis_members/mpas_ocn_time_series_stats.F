@@ -1650,6 +1650,12 @@ subroutine set_alarms(domain, instance, series, alarms, err)
       end if
     else
       reset_time = when
+      if (current_time == alarms(b) % start_time) then
+        ! a window that starts right now (e.g. at the start of a job
+        ! with 'initial_time' as the reference time) starts fresh at
+        ! the first compute, as at every later reset time above
+        series % buffers(b) % reset_flag = 1
+      end if
     end if
 
     ! set next duration time and flag
