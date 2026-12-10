@@ -117,3 +117,25 @@ dry-air fraction is `q_dry = 1 - qv - q_cond`, not `1 - qv`. See
   tagged `// BFB-only: ...`. Do not copy them into new code.
 - Existing exceptions (code that still uses `pseudo_density_dry`, and SHOC's
   `thv`) are listed in `docs/developer/mixing_ratios.md`.
+
+### Pressure and Mass
+
+Today the pressure fields (`p_mid`, `p_int`, `p_dry_mid`, `p_dry_int`) hold pi,
+the hydrostatic coordinate, built from `pseudo_density`. They may become the
+actual nonhydrostatic pressure, which differs from the mass above a level. Do
+not rely on them being hydrostatic.
+
+- Never use pressure fields (`p_mid`, `p_int`, `p_dry_mid`, `p_dry_int`) or
+  their differences as a mass. Layer mass is `pseudo_density` (Pa).
+  Column mass is the sum of `pseudo_density` over g.
+- pi, the hydrostatic coordinate, is a mass even though it is in Pa. Name and
+  describe it as mass, and keep "pressure" for the actual pressure.
+- If you need pi, build it from `pseudo_density`:
+  pi_int = p_top + cumulative sum of `pseudo_density`.
+- Do not compute heights from R T dln(p_mid) or R T dln(p_int). Use
+  `calculate_dz`, or ln(pi) if the scheme is written in log-pressure coordinates.
+- Avoid the hybrid coefficients (`hyam`, `hybm`, `hyai`, `hybi`) in physics
+  when possible, to allow more general vertical coordinates in the future.
+  They give the correct pi only at the start of the physics step. Once a
+  process changes the mass, the levels move and no longer match the hybrid levels.
+- Call layer mass `pseudo_density` in new code, not `pdel` or `dp`.
