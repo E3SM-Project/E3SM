@@ -267,10 +267,10 @@ Build types tested: sp (single precision), dbg (debug), fpe (floating point exce
 5. Feature branch names should use this pattern: ```<github username>/<source code area or component>/<feature-description>```
 6. New features should be coordinated via E3SM management and science plan
 
-## Testing EAMxx Modifications (for AI Agents)
+## Modifying EAMxx (for AI Agents)
 
-When modifying files under `components/eamxx/**`, see `components/eamxx/AGENTS.md`
-for standalone testing instructions.
+When modifying files under `components/eamxx/**`, read `components/eamxx/AGENTS.md`:
+standalone testing and EAMxx coding conventions (dry-air fraction / water loading).
 
 ## Rules for pull request (PR) description
 1. PR description should have two parts.  The fist should be a brief description in plain

@@ -1,11 +1,12 @@
 <!-- markdownlint-disable -->
 # EAMxx (SCREAM) Agent Guide
 
-This guide covers standalone testing of EAMxx modifications, which does NOT
-require a supported HPC machine, and a coding convention for the dry-air
-fraction (see the end of this file).
+Guidance for AI agents working in EAMxx: standalone testing, which does NOT
+require a supported HPC machine, and a growing list of coding conventions.
 
-## One-Time Environment Setup
+## Standalone Testing
+
+### One-Time Environment Setup
 
 Run the setup script from the repository root:
 ```bash
@@ -32,7 +33,7 @@ If the setup script does not work for your environment, install these manually:
   ```
 - **Environment variable:** `export SCREAM_INPUT_ROOT=$HOME/e3sm-inputdata && mkdir -p $SCREAM_INPUT_ROOT`
 
-## One-Time Configure
+### One-Time Configure
 
 Run configure ONCE from the `components/eamxx` directory:
 ```bash
@@ -51,7 +52,7 @@ If input data download fails (e.g., `web.lcrc.anl.gov` is unreachable), create
 empty placeholder files. Configure only checks that the files exist; the actual data
 is only needed when running tests that use it.
 
-## Incremental Build and Test
+### Incremental Build and Test
 
 After each code change, go directly to the build directory and run make/ctest:
 ```bash
@@ -70,7 +71,7 @@ Build type to directory name mapping:
 | `-t opt` | `release` |
 | `-t fpe` | `debug_nopack_fpe` |
 
-## Reconfiguring
+### Reconfiguring
 
 If you need a different build type, configure again:
 ```bash
@@ -87,7 +88,9 @@ rm -rf ctest-build/copilot-testing/full_debug/CMake*
 ./scripts/test-all-eamxx -m copilot-testing -t dbg --config-only
 ```
 
-## Dry-air Fraction and Water Loading
+## Coding Conventions
+
+### Dry-air Fraction and Water Loading
 
 Tracers (`qv`, `qc`, ...) are wet mixing ratios, per unit total mass
 `pseudo_density`. With water loading on, `pseudo_density` also includes the
