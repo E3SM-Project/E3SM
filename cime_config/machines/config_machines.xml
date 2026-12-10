@@ -3392,6 +3392,7 @@
     <TEST_MEMLEAK_TOLERANCE>0.20</TEST_MEMLEAK_TOLERANCE>
     <environment_variables>
       <env name="OMP_STACKSIZE">128M</env>
+      <env name="METIS_ROOT">/usr/workspace/e3sm/apps/metis/dane-intel-2025.2.0-serial/5.1.0</env>
     </environment_variables>
     <environment_variables BUILD_THREADED="TRUE">
       <env name="OMP_PROC_BIND">spread</env>
@@ -3404,6 +3405,7 @@
       <env name="PNETCDF_PATH">/usr/workspace/e3sm/apps/pnetcdf/dane-intel-2025.2.0-mvapich2-2.3.7/1.14.1</env>
       <env name="PNETCDF_HINTS">romio_ds_write=disable;romio_ds_read=disable;romio_cb_write=disable;romio_cb_read=disable;romio_no_indep_rw=false</env>
       <env name="TEMPESTREMAP_ROOT">/usr/workspace/e3sm/apps/tempestremap/dane-intel-2025.2.0-mvapich2-2.3.7/master</env>
+      <env name="PARMETIS_ROOT">/usr/workspace/e3sm/apps/parmetis/dane-intel-2025.2.0-mvapich2-2.3.7/4.0.3</env>
     </environment_variables>
     <environment_variables compiler="intel" mpilib="mvapich2" DEBUG="TRUE">
       <env name="MOAB_ROOT">/usr/workspace/e3sm/apps/moab/dane-intel-2025.2.0-mvapich2-2.3.7-debug/master</env>
@@ -3418,6 +3420,7 @@
       <env name="PNETCDF_PATH">/usr/workspace/e3sm/apps/pnetcdf/dane-intel-2025.2.0-openmpi-4.1.2/1.14.1</env>
       <env name="PNETCDF_HINTS">romio_ds_write=disable;romio_ds_read=disable;romio_cb_write=disable;romio_cb_read=disable;romio_no_indep_rw=false</env>
       <env name="TEMPESTREMAP_ROOT">/usr/workspace/e3sm/apps/tempestremap/dane-intel-2025.2.0-openmpi-4.1.2/master</env>
+      <env name="PARMETIS_ROOT">/usr/workspace/e3sm/apps/parmetis/dane-intel-2025.2.0-openmpi-4.1.2/4.0.3</env>
       <env name="OMPI_MCA_io">romio321</env>
       <env name="OMPI_MCA_sharedfp">^lockedfile,individual</env>
     </environment_variables>
@@ -3515,6 +3518,8 @@
       <env name="PNETCDF_PATH">$ENV{PNETCDF_DIR}</env>
       <env name="TEMPESTREMAP_ROOT">/usr/workspace/e3sm/apps/tempestremap/tuo-crayamd-mpich-9.0.1/master</env>
       <env name="MOAB_ROOT">/usr/workspace/e3sm/apps/moab/tuo-crayamd-mpich-9.0.1/master/</env>
+      <env name="METIS_ROOT">/usr/workspace/e3sm/apps/metis/tuo-crayamd-serial/5.1.0</env>
+      <env name="PARMETIS_ROOT">/usr/workspace/e3sm/apps/parmetis/tuo-crayamd-mpich-9.0.1/4.0.3</env>
     </environment_variables>
     <environment_variables compiler="crayamd-mphipcc">
       <env name="FC">/usr/tce/packages/cray-mpich/cray-mpich-9.0.1-cce-20.0.0a-magic/bin/mpicrayftn</env>
