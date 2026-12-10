@@ -52,7 +52,7 @@ SplitExplicitInit::readConfigOptions(const TimeInterval &TimeStep,
    I4 &BarotropicHaloWidth = SEConfig.BarotropicHaloWidth;
    if (BarotropicHaloWidthStr == "Auto") {
 #ifdef OMEGA_TARGET_DEVICE
-      BarotropicHaloWidth = 8 * HaloWidth;
+      BarotropicHaloWidth = IsUnsplit ? HaloWidth : 8 * HaloWidth;
 #else
       BarotropicHaloWidth = HaloWidth;
 #endif
