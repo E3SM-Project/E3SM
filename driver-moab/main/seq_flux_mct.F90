@@ -1531,7 +1531,7 @@ contains
 
   !===============================================================================
 
-  subroutine seq_flux_atmocn_moab(infodata, tod, dt, a2x, o2x, xao, mbid, mbfid, w2x)
+  subroutine seq_flux_atmocn_moab(infodata, tod, dt, a2x, o2x, xao, mbid, mbfid)
     use shr_moab_mod,     only: mbGetnCells,mbGetCellTagVals,mbSetCellTagVals
 
     !-----------------------------------------------------------------------
@@ -1545,14 +1545,13 @@ contains
     type(mct_aVect)         , intent(inout)      :: xao
     integer(in)             , intent(in)         :: mbid ! input atm moab app
     integer(in)             , intent(in)         :: mbfid ! flux moab app
-    type(mct_aVect), optional, intent(in)        :: w2x  ! w2x_ax or w2x_ox
     !
     ! Local variables
     !
     logical     :: flux_albav   ! flux avg option
     logical     :: dead_comps   ! .true.  => dead components are used
     integer     :: n            ! indices
-      integer     :: nloc, nloca, nloco    ! number of gridcells
+    integer     :: nloc         ! number of gridcells
     logical,save:: first_call = .true.
     logical     :: cold_start      ! .true. to initialize internal fields in shr_flux diurnal
     logical     :: read_restart    ! .true. => continue run
@@ -1687,8 +1686,6 @@ contains
 
 
     nloc = mbGetnCells(mbid)
-    nloca = mct_aVect_lsize(a2x)
-    nloco = mct_aVect_lsize(o2x)
     nlocf = mbGetnCells(mbfid)
 
     if (nloc /= nlocf) then

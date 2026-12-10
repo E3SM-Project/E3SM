@@ -249,7 +249,7 @@ contains
              endif
           endif
        endif
-       call shr_sys_flush(logunit)  !TODO ??? is this in Tony's code
+       call shr_sys_flush(logunit)
       if (ice_c2_wav .and. wav_ice_coup /= 'none') then
           if (iamroot_CPLID) then
              write(logunit,*) ' '
