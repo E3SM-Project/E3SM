@@ -132,7 +132,32 @@ These tests focus on differences in variability:
 
 RCS supports two complementary analysis modes for comprehensive climate validation:
 
-#### Spatiotemporal Analysis (Default, Recommended)
+
+#### All-mean analysis (Default, Recommended)
+
+This mode computes area-weighted global spatial means at each timestep, then
+performs a mean over the dataset's time dimension. A single statistical test
+per variable comparing the distributions of these global means across all instances.
+
+**Procedure:**
+
+1. For each instance in each ensemble:
+   - Variables with vertical dimensions (lev/ilev) are averaged vertically
+   - Compute spatial mean at each timestep using grid cell areas as weights
+2. Average all timesteps for each instance
+3. Remove NaN values from both distributions
+4. Perform selected statistical test comparing the two distributions
+5. Variable fails if p-value < α (default: 0.01, or 0.001 for Anderson-Darling)
+
+**Characteristics:**
+
+- Sensitive to global systematic biases
+- Single test per variable (more conservative, reduces multiple testing issues)
+- Requires area weights for proper spatial averaging
+- Handles NaN values from land/ocean masks gracefully
+- **Recommended for most use cases**
+
+#### Spatiotemporal Analysis (Alternative)
 
 This mode computes area-weighted global spatial means at each timestep, then
 performs a single statistical test per variable comparing the distributions of
@@ -154,7 +179,6 @@ these global means across all instances and timesteps.
 - Single test per variable (more conservative, reduces multiple testing issues)
 - Requires area weights for proper spatial averaging
 - Handles NaN values from land/ocean masks gracefully
-- **Recommended for most use cases**
 
 #### Temporal Analysis (Alternative)
 
