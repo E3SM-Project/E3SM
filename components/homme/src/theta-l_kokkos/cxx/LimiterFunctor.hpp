@@ -47,9 +47,9 @@ struct LimiterFunctor {
   ElementsState       m_state;
   Buffers             m_buffers;
   ElementsGeometry    m_geometry;
-  
-  double              m_dp3d_thresh;
-  double              m_vtheta_thresh;           
+
+  Real                m_dp3d_thresh;
+  Real                m_vtheta_thresh;
 
   // Limiter warnings are capped per limiter call on each MPI task. The prints
   // can be compiled out with HOMMEXX_DISABLE_LIMITER_WARNINGS, which is only
