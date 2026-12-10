@@ -6,3 +6,7 @@ same namelist settings as the water cycle production sims
 
 Run these for at least 1 day to see all output.
 Also use the CMIP6 compsets.
+
+The MPAS-Ocean restart in the reference directory has been converted to the
+E3SM Earth radius (SHR_CONST_REARTH); the other files are unchanged from the
+v3 historical run.
