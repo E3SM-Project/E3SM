@@ -8,7 +8,7 @@ module shr_moab_mod
  use shr_sys_mod,      only: shr_sys_abort
  use seq_comm_mct,     only: logunit
  use seq_comm_mct,     only: atm_pg_active, mbaxid, mb_scm_atm, mb_scm_land, mblxid, mb_dead_comps, &
-                              mb_scm_ocn, mboxid, mb_scm_ice, mbixid
+                              mb_scm_ocn, mboxid, mb_scm_ice, mbixid, mbwxid
  use shr_kind_mod,     only: CXX => shr_kind_CXX
  use shr_kind_mod    , only: R8 => SHR_KIND_R8
  use mct_mod,          only: mct_aVect
@@ -28,6 +28,12 @@ contains
 
  integer function mbGetEntityType(moabid)
    integer, intent(in) :: moabid
+
+   ! The WW3 coupler mesh is always a point cloud (vertices only).
+   if (mbwxid >= 0 .and. moabid == mbwxid) then
+      mbGetEntityType = 0 ! vertices
+      return
+   endif
 
    if (((mb_scm_atm .and. (mbaxid .eq. moabid)) .or. &
        (.not. atm_pg_active .and. (mbaxid .eq. moabid)) .or. &

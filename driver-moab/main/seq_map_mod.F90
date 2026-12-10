@@ -476,10 +476,10 @@ contains
     src_tag_entity_type = mapper%tag_entity_type
     tgt_tag_entity_type = mapper%tag_entity_type
     if (valid_moab_context) then
-       src_tag_entity_type = 0
-       tgt_tag_entity_type = 0
-       if (moab_mesh_discretization(mapper%src_mbid) == 3) src_tag_entity_type = 1
-       if (moab_mesh_discretization(mapper%tgt_mbid) == 3) tgt_tag_entity_type = 1
+       ! Same source of truth as the copy/rearrange path below and the rest of
+       ! the MOAB driver: 0 for point clouds (GLL atm, SCM, WW3), 1 for cells.
+       src_tag_entity_type = mbGetEntityType(mapper%src_mbid)
+       tgt_tag_entity_type = mbGetEntityType(mapper%tgt_mbid)
     endif
 
     ! SCM/DP coupler meshes are cloned from mbaxid, so they have identical
