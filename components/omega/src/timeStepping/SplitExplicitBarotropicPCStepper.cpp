@@ -172,10 +172,13 @@ void SplitExplicitBarotropicPCStepper::doBarotropicVelocityUpdate(
    transferDepthMeanSpecificVolume(EqState->DepthMeanSpecificVolume);
    OMEGA_SCOPE(DepthMeanSpecVol, Scratch->DepthMeanSpecificVolume);
 
+   // We can simplify the computation below if we know that barotropic
+   // and default decompositions are identical
+   bool FastPath = BarotropicDecomp == Decomp::getDefault();
    // Compute the baroclinic pseudo thickness on edges
    parallelForOuter(
        "computeBtrBaroclinicPseudoThicknessEdge",
-       {BarotropicDecomp->NEdgesOwned},
+       {FastPath ? BarotropicDecomp->NEdgesAll : BarotropicDecomp->NEdgesOwned},
        KOKKOS_LAMBDA(I4 IEdge, const TeamMember &Team) {
           const I4 KMin = MinLayerEdgeBot(IEdge);
           const I4 KMax = MaxLayerEdgeTop(IEdge);
@@ -193,7 +196,10 @@ void SplitExplicitBarotropicPCStepper::doBarotropicVelocityUpdate(
                  BaroclinicPseudoThicknessEdge(IEdge) = PseudoThicknessSum;
               });
        });
-   BarotropicHalo->exchangeFullArrayHalo(BaroclinicPseudoThicknessEdge, OnEdge);
+   if (!FastPath) {
+      BarotropicHalo->exchangeFullArrayHalo(BaroclinicPseudoThicknessEdge,
+                                            OnEdge);
+   }
 
    //-----------------------------------------------------------------------
    // Communication-avoiding barotropic subcycling:
