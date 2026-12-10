@@ -21,7 +21,7 @@ void Functions<S,D>::zm_conv_mcsp_tend(
   const Int& pver, // number of mid-point vertical levels
   const Int& pverp, // number of interface vertical levels
   const Real& ztodt, // physics time step
-  const Int& jctop, // cloud top level indices
+  const Int& cldtop_klev, // cloud top level index (sentinel -1 when inactive)
   const uview_1d<const Real>& state_pmid, // physics state mid-point pressure
   const uview_1d<const Real>& state_pint, // physics state interface pressure
   const uview_1d<const Real>& state_pdel, // physics state pressure thickness
@@ -29,6 +29,8 @@ void Functions<S,D>::zm_conv_mcsp_tend(
   const uview_1d<const Real>& state_q, // physics state specific humidity
   const uview_1d<const Real>& state_u, // physics state u momentum
   const uview_1d<const Real>& state_v, // physics state v momentum
+  const Real& shear_u, // zonal component of storm-relative shear
+  const Real& shear_v, // meridional component of storm-relative shear
   const uview_1d<const Real>& ptend_zm_s, // input ZM tendency for dry energy (DSE)
   const uview_1d<const Real>& ptend_zm_q, // input ZM tendency for specific humidity (qv)
   // Inputs/Outputs
@@ -54,10 +56,12 @@ void Functions<S,D>::zm_conv_mcsp_tend(
   //----------------------------------------------------------------------------
   // initialize variables
 
-  const bool do_mcsp_t = (runtime_opt.mcsp_t_coeff > 0);
-  const bool do_mcsp_q = (runtime_opt.mcsp_q_coeff > 0);
-  const bool do_mcsp_u = (runtime_opt.mcsp_u_coeff > 0);
-  const bool do_mcsp_v = (runtime_opt.mcsp_v_coeff > 0);
+  const bool do_mcsp_t   = (runtime_opt.mcsp_t_coeff > 0);
+  const bool do_mcsp_q   = (runtime_opt.mcsp_q_coeff > 0);
+  // momentum is active for any non-zero coefficient; a negative coefficient
+  // flips the leading sign in the tendency, switching up-gradient forcing
+  // (default) to down-gradient forcing.
+  const bool do_mcsp_mom = (runtime_opt.mcsp_mom_coeff != 0);
 
   // Allocate temporary arrays
   uview_1d<Real> mcsp_tend_s, mcsp_tend_q, mcsp_tend_u, mcsp_tend_v;
@@ -86,17 +90,42 @@ void Functions<S,D>::zm_conv_mcsp_tend(
   team.team_barrier();
 
   //----------------------------------------------------------------------------
-  // calculate shear
+  // derive the scalar shear metric used for gating/scaling
 
-  zm_conv_mcsp_calculate_shear(team, pver, state_pmid, state_u, mcsp_shear);
+  // The shear vector is computed by zm_conv_mcsp_calculate_shear() prior to
+  // zm_conv_main() so that it can also be used to scale the evaporation
+  // efficiency in zm_conv_evap().
+  // The momentum forcing always follows the (u,v) shear vector (du~shear_u,
+  // dv~shear_v). The mcsp_use_full_shear option only controls the scalar shear
+  // used for the activation threshold and diagnostic: the full shear magnitude,
+  // or the legacy signed zonal shear (which reproduces E3SMv3, since the same
+  // shear also gates the T/q tendencies). The gate below uses abs(mcsp_shear),
+  // which equals the magnitude either way.
+  mcsp_shear = runtime_opt.calc_shear_metric(shear_u, shear_v);
+
+  // With use_shear_scaling_mcsp the hard shear gate is replaced by a trapezoid
+  // function of the shear that scales the T/q coefficients (MCSP is inactive
+  // wherever the scaling is zero). Otherwise the legacy hard gate between
+  // mcsp_shear_min and mcsp_shear_max is used and the coefficients are not modified.
+  Real shear_scaling = 1;
+  bool shear_active  = false;
+  if (runtime_opt.use_shear_scaling_mcsp) {
+    shear_scaling = runtime_opt.calc_mcsp_shear_scaling(mcsp_shear);
+    shear_active  = (shear_scaling > 0);
+  } else {
+    shear_active  = (std::abs(mcsp_shear) >= runtime_opt.mcsp_shear_min &&
+                     std::abs(mcsp_shear) <  runtime_opt.mcsp_shear_max);
+  }
+  const Real mcsp_t_coeff = shear_scaling * runtime_opt.mcsp_t_coeff;
+  const Real mcsp_q_coeff = shear_scaling * runtime_opt.mcsp_q_coeff;
 
   //----------------------------------------------------------------------------
   // calculate mass weighted column average tendencies from ZM
 
   zm_depth = 0;
-  if (jctop != pver - 1) {
+  if (cldtop_klev >= 0) {
     // integrate pressure and ZM tendencies over column using parallel reduction
-    Kokkos::parallel_reduce(Kokkos::TeamVectorRange(team, jctop, pver),
+    Kokkos::parallel_reduce(Kokkos::TeamVectorRange(team, cldtop_klev, pver),
       [&] (const Int& k, Real& tend_s_sum, Real& tend_q_sum, Real& pdel_tot) {
         tend_s_sum += ptend_zm_s(k) * state_pdel(k);
         tend_q_sum += ptend_zm_q(k) * state_pdel(k);
@@ -109,7 +138,7 @@ void Functions<S,D>::zm_conv_mcsp_tend(
     zm_avg_tend_s /= pdel_sum;
     zm_avg_tend_q /= pdel_sum;
     // calculate diagnostic zm_depth
-    zm_depth = state_pint(pver) - state_pmid(jctop);
+    zm_depth = state_pint(pver) - state_pmid(cldtop_klev);
   }
   team.team_barrier();
 
@@ -130,21 +159,33 @@ void Functions<S,D>::zm_conv_mcsp_tend(
     // check that ZM provided a non-zero column total heating
     if (zm_avg_tend_s > 0) {
       // check that there is sufficient wind shear to justify coherent organization
-      if (std::abs(mcsp_shear) >= ZMC::MCSP_shear_min &&
-          std::abs(mcsp_shear) < ZMC::MCSP_shear_max) {
+      if (shear_active) {
         // Calculate tendencies and integrate them using parallel reduce
-        Kokkos::parallel_reduce(Kokkos::TeamVectorRange(team, jctop, pver),
+        Kokkos::parallel_reduce(Kokkos::TeamVectorRange(team, cldtop_klev, pver),
           [&] (const Int& k, Real& avg_s, Real& avg_q, Real& avg_k) {
 
             // See eq 7-8 of Moncrieff et al. (2017) - also eq (5) of Moncrieff & Liu (2006)
             const Real pdepth_mid_k = state_pint(pver) - state_pmid(k);
-            const Real pdepth_total = state_pint(pver) - state_pmid(jctop);
+            const Real pdepth_total = state_pint(pver) - state_pmid(cldtop_klev);
 
             // specify the assumed vertical structure
-            if (do_mcsp_t) mcsp_tend_s(k) = -1 * runtime_opt.mcsp_t_coeff * std::sin(2 * PC::Pi * (pdepth_mid_k / pdepth_total));
-            if (do_mcsp_q) mcsp_tend_q(k) = -1 * runtime_opt.mcsp_q_coeff * std::sin(2 * PC::Pi * (pdepth_mid_k / pdepth_total));
-            if (do_mcsp_u) mcsp_tend_u(k) = runtime_opt.mcsp_u_coeff * (std::cos(PC::Pi * (pdepth_mid_k / pdepth_total)));
-            if (do_mcsp_v) mcsp_tend_v(k) = runtime_opt.mcsp_v_coeff * (std::cos(PC::Pi * (pdepth_mid_k / pdepth_total)));
+            if (do_mcsp_t) mcsp_tend_s(k) = -1 * mcsp_t_coeff * std::sin(2 * PC::Pi * (pdepth_mid_k / pdepth_total));
+            if (do_mcsp_q) mcsp_tend_q(k) = -1 * mcsp_q_coeff * std::sin(2 * PC::Pi * (pdepth_mid_k / pdepth_total));
+            // Momentum tendencies are scaled by the storm-relative shear vector so
+            // mcsp_mom_coeff is a dimensionless O(0.01-0.1) fraction rather than a
+            // raw acceleration. The resulting wind tendency is
+            //   du/dt = -mcsp_mom_coeff * shear_u * cos(...) / MCSP_mom_tau
+            // where MCSP_mom_tau is a fixed timescale (rather than the physics time
+            // step) so the forcing does not depend on the model time step.
+            // The leading minus sign makes the forcing up-gradient (amplifying the
+            // shear), consistent with organized-convection momentum transport
+            // (Moncrieff). Using the shear components keeps the tendency aligned
+            // with the shear vector and bounds the KE correction.
+            if (do_mcsp_mom) {
+              const Real cos_struct = std::cos(PC::Pi * (pdepth_mid_k / pdepth_total));
+              mcsp_tend_u(k) = -1 * runtime_opt.mcsp_mom_coeff * shear_u * cos_struct / ZMC::MCSP_mom_tau;
+              mcsp_tend_v(k) = -1 * runtime_opt.mcsp_mom_coeff * shear_v * cos_struct / ZMC::MCSP_mom_tau;
+            }
 
             // scale the vertical structure by the ZM heating/drying tendencies
             if (do_mcsp_t) mcsp_tend_s(k) = zm_avg_tend_s * mcsp_tend_s(k);
@@ -155,9 +196,9 @@ void Functions<S,D>::zm_conv_mcsp_tend(
             if (do_mcsp_q) avg_q += mcsp_tend_q(k) * state_pdel(k) / pdel_sum;
 
             // integrate the change in kinetic energy (KE) for energy fixer
-            if (do_mcsp_u || do_mcsp_v) {
+            if (do_mcsp_mom) {
               const Real tend_k = (2 * mcsp_tend_u(k) * ztodt * state_u(k) + mcsp_tend_u(k) * mcsp_tend_u(k) * ztodt * ztodt
-                                  + 2 * mcsp_tend_v(k) * ztodt * state_v(k) + mcsp_tend_v(k) * mcsp_tend_v(k) * ztodt * ztodt) / 2 / ztodt;
+                                  +2 * mcsp_tend_v(k) * ztodt * state_v(k) + mcsp_tend_v(k) * mcsp_tend_v(k) * ztodt * ztodt) / 2 / ztodt;
               avg_k += tend_k * state_pdel(k) / pdel_sum;
             }
           },
@@ -173,8 +214,10 @@ void Functions<S,D>::zm_conv_mcsp_tend(
   mcsp_freq = 0;
   bool any_tend = false;
 
-  // Calculate final tendencies and check frequency in a single parallel_reduce
-  Kokkos::parallel_reduce(Kokkos::TeamVectorRange(team, jctop, pver),
+  // Calculate final tendencies and check frequency in a single parallel_reduce.
+  // Clamp the loop start so inactive columns (cldtop_klev == -1 sentinel) do not form a
+  // negative range; all MCSP tendencies are zero there, so this is a no-op.
+  Kokkos::parallel_reduce(Kokkos::TeamVectorRange(team, Kokkos::max(cldtop_klev, 0), pver),
     [&] (const Int& k, bool& local_freq) {
       // subtract mass weighted average tendencies for energy/mass conservation
       mcsp_ds_out(k) = mcsp_tend_s(k) - mcsp_avg_tend_s;
@@ -184,15 +227,15 @@ void Functions<S,D>::zm_conv_mcsp_tend(
 
       // make sure kinetic energy correction is added to DSE tendency
       // to conserve total energy whenever momentum tendencies are calculated
-      if (do_mcsp_u || do_mcsp_v) {
+      if (do_mcsp_mom) {
         mcsp_ds_out(k) = mcsp_ds_out(k) - mcsp_avg_tend_k;
       }
 
       // update output tendencies
-      if (do_mcsp_t) ptend_s(k) = ptend_s(k) + mcsp_ds_out(k);
-      if (do_mcsp_q) ptend_q(k) = ptend_q(k) + mcsp_dq_out(k);
-      if (do_mcsp_u) ptend_u(k) = ptend_u(k) + mcsp_du_out(k);
-      if (do_mcsp_v) ptend_v(k) = ptend_v(k) + mcsp_dv_out(k);
+      if (do_mcsp_t)   ptend_s(k) = ptend_s(k) + mcsp_ds_out(k);
+      if (do_mcsp_q)   ptend_q(k) = ptend_q(k) + mcsp_dq_out(k);
+      if (do_mcsp_mom) ptend_u(k) = ptend_u(k) + mcsp_du_out(k);
+      if (do_mcsp_mom) ptend_v(k) = ptend_v(k) + mcsp_dv_out(k);
 
       // adjust units for diagnostic outputs
       if (do_mcsp_t) mcsp_ds_out(k) = mcsp_ds_out(k) / PC::Cpair.value;

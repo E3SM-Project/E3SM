@@ -34,6 +34,7 @@ public:
   int get_hours   () const { return m_time[0]; }
   int get_minutes () const { return m_time[1]; }
   int get_seconds () const { return m_time[2]; }
+  double get_sec_fraction () const { return m_sec_fraction; }
   int get_num_steps () const { return m_num_steps; }
 
   bool is_valid    () const;

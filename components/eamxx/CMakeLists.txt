@@ -42,7 +42,6 @@ endif()
 set (EKAT_CMAKE_PATH ${CMAKE_CURRENT_SOURCE_DIR}/../../externals/ekat/cmake)
 list(APPEND CMAKE_MODULE_PATH
      ${CMAKE_CURRENT_SOURCE_DIR}/cmake
-     ${CMAKE_CURRENT_SOURCE_DIR}/../cmake/modules
      ${EKAT_CMAKE_PATH}
      ${EKAT_CMAKE_PATH}/tpls
 )
@@ -501,6 +500,12 @@ if (NOT SCREAM_CIME_BUILD)
   add_subdirectory(${EKAT_SOURCE_DIR} ${CMAKE_BINARY_DIR}/externals/ekat)
 endif()
 
+# E3SM does not support Kokkos being compiled as a cmake language (CUDA/HIP sources are compiled as CXX)
+if (Kokkos_ENABLE_COMPILE_AS_CMAKE_LANGUAGE OR Kokkos_ENABLE_MULTIPLE_CMAKE_LANGUAGES)
+  message (FATAL_ERROR "Kokkos_ENABLE_COMPILE_AS_CMAKE_LANGUAGE and Kokkos_ENABLE_MULTIPLE_CMAKE_LANGUAGES "
+                       "must be OFF: E3SM only supports Kokkos' default compile mode.")
+endif()
+
 include(EkatMpiUtils)
 # We should avoid cxx bindings in mpi; they are already deprecated,
 # and can cause headaches at link time, cause they require -lmpi_cxx
@@ -546,7 +551,6 @@ if (NOT DEFINED ENV{SCREAM_FAKE_ONLY})
     set_target_properties(dexpr PROPERTIES POSITION_INDEPENDENT_CODE ON)
   endif()
 
-  add_subdirectory(tpls)
   add_subdirectory(src)
 
   if (NOT SCREAM_LIB_ONLY)

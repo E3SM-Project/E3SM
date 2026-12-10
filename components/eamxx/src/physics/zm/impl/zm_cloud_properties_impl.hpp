@@ -34,7 +34,7 @@ void Functions<S,D>::zm_cloud_properties(
   const Int& jb, // updraft base level
   const Int& lel, // updraft parcel launch level
   // Outputs
-  Int& jt, // updraft plume top
+  Int& cldtop_klev, // updraft plume top
   Int& jlcl, // updraft lifting cond level
   Int& j0, // level where detrainment begins (starting at h_env_min)
   Int& jd, // level of downdraft
@@ -68,13 +68,14 @@ void Functions<S,D>::zm_cloud_properties(
   // =========================================================================
   // Allocate temporary workspace arrays (all pver-sized; pflxs used as pverp)
   // =========================================================================
+  // detr_turb holds the turbulent part of detr_up (see step 6b)
   uview_1d<Real> gamma, dz, h_env, h_env_sat, h_upd, h_dnd, qsthat, hsthat,
-                 gamhat, q_dnd_sat, lambda, fice, tug, tmp_frz, pflxs;
-  workspace.template take_many_contiguous_unsafe<15>(
+                 gamhat, q_dnd_sat, lambda, fice, tug, tmp_frz, pflxs, detr_turb;
+  workspace.template take_many_contiguous_unsafe<16>(
     {"gamma", "dz", "h_env", "h_env_sat", "h_upd", "h_dnd", "qsthat", "hsthat",
-     "gamhat", "q_dnd_sat", "lambda", "fice", "tug", "tmp_frz", "pflxs"},
+     "gamhat", "q_dnd_sat", "lambda", "fice", "tug", "tmp_frz", "pflxs", "detr_turb"},
     {&gamma, &dz, &h_env, &h_env_sat, &h_upd, &h_dnd, &qsthat, &hsthat,
-     &gamhat, &q_dnd_sat, &lambda, &fice, &tug, &tmp_frz, &pflxs});
+     &gamhat, &q_dnd_sat, &lambda, &fice, &tug, &tmp_frz, &pflxs, &detr_turb});
 
   // Scalar locals (captured by reference in Kokkos lambdas)
   Real c0mask = 0, totpcp = 0, totevp = 0, h_env_min = 1.e6, lambda_max = 0, tot_frz = 0;
@@ -123,7 +124,7 @@ void Functions<S,D>::zm_cloud_properties(
     // Zero microphysics and workspace arrays
     lambda(k)  = 0;  fice(k)    = 0;
     tug(k)     = 0;  tmp_frz(k) = 0;
-    pflxs(k)   = 0;
+    pflxs(k)   = 0;  detr_turb(k) = 0;
   });
   team.team_barrier();
 
@@ -158,21 +159,21 @@ void Functions<S,D>::zm_cloud_properties(
   team.team_barrier();
 
   // =========================================================================
-  // 3. Initialize jt, jd, jlcl; find j0 (level of min saturated MSE)
+  // 3. Initialize cldtop_klev, jd, jlcl; find j0 (level of min saturated MSE)
   // =========================================================================
   // Initial cloud top estimate: at least one level below the convection limit
   Kokkos::single(Kokkos::PerTeam(team), [&] () {
-    jt   = Kokkos::max(lel, limcnv + 1);
-    jt   = Kokkos::min(jt,  pver - 1);
+    cldtop_klev   = Kokkos::max(lel, limcnv + 1);
+    cldtop_klev   = Kokkos::min(cldtop_klev,  pver - 1);
     jd   = pver - 1;
     jlcl = lel;
   });
   team.team_barrier();
 
-  // Find level of minimum h_env_sat between jt and jb (detrainment onset level)
+  // Find level of minimum h_env_sat between cldtop_klev and jb (detrainment onset level)
   using ValLocType = Kokkos::ValLocScalar<Real, Int>;
   ValLocType j0_result;
-  const Int range_start = Kokkos::max(msg, jt);
+  const Int range_start = Kokkos::max(msg, cldtop_klev);
   Kokkos::parallel_reduce(Kokkos::TeamVectorRange(team, range_start, jb + 1),
     [&] (const Int& k, ValLocType& local) {
       if (h_env_sat(k) < local.val) {
@@ -189,7 +190,7 @@ void Functions<S,D>::zm_cloud_properties(
     }
     // Constrain j0 to a physically valid detrainment range
     j0 = Kokkos::min(j0, jb - 2);
-    j0 = Kokkos::max(j0, jt + 2);
+    j0 = Kokkos::max(j0, cldtop_klev + 2);
     j0 = Kokkos::min(j0, pver - 1);
   });
 
@@ -202,7 +203,7 @@ void Functions<S,D>::zm_cloud_properties(
   // 4. Initialize updraft MSE with PBL temperature perturbation (each k independent)
   // =========================================================================
   Kokkos::parallel_for(Kokkos::TeamVectorRange(team, msg, pver), [&] (const Int& k) {
-    if (k >= jt && k <= jb) {
+    if (k >= cldtop_klev && k <= jb) {
       if (runtime_opt.tpert_fix) {
         // No PBL perturbation applied (tpert_fix disables it)
         h_upd(k) = h_env(jb) + cpair * runtime_opt.tiedke_add;
@@ -218,7 +219,7 @@ void Functions<S,D>::zm_cloud_properties(
   // =========================================================================
   // 5. Compute fractional entrainment rate profile
   // =========================================================================
-  zm_calc_fractional_entrainment(team, workspace, pver, pverp, msg, jb, jt, j0,
+  zm_calc_fractional_entrainment(team, workspace, pver, pverp, msg, jb, cldtop_klev, j0,
                                   z_mid, z_int, dz, h_env, h_env_sat,
                                   h_env_min, lambda, lambda_max);
   team.team_barrier();
@@ -244,17 +245,59 @@ void Functions<S,D>::zm_cloud_properties(
       mflx_up(jb) = 1;
       entr_up(jb) = mflx_up(jb) / dz(jb);
 
+      // Turbulent entrainment/detrainment (frac_turb_entr/frac_turb_detr) is
+      // added on top of the dynamic (lambda) profile. When the two differ the
+      // net turbulent exchange changes the mass flux, which is tracked as a
+      // running factor turb_fac = mflx_up/mflx_dyn applied from cloud base up.
+      // With both rates zero, turb_fac stays exactly 1 and the added rates are
+      // exactly 0, so every expression below reduces to the original one (BFB).
+      Real turb_fac  = 1;            // turb_fac at the interface below level k
+      Real mflx_dyn_below = mflx_up(jb); // dynamic mass flux at the interface below level k
+
       // Integrate upward using the fractional entrainment lambda profile
       for (Int k = pver - 1; k >= msg; --k) {
-        if (k >= jt && k < jb) {
+        if (k >= cldtop_klev && k < jb) {
           // Height above cloud base interface
           const Real zuef = z_int(k) - z_int(jb);
           // Mass flux at top of layer (interface between k and k+1)
           const Real rmue  = (1/lambda_max) * (std::exp(lambda(k+1)*zuef) - 1) / zuef;
-          // Mass flux at bottom of layer
-          mflx_up(k) = (1/lambda_max) * (std::exp(lambda(k)*zuef) - 1) / zuef;
-          entr_up(k) = (rmue - mflx_up(k+1)) / dz(k);
-          detr_up(k) = (rmue - mflx_up(k))   / dz(k);
+          // Dynamic mass flux at bottom of layer
+          const Real mflx_dyn = (1/lambda_max) * (std::exp(lambda(k)*zuef) - 1) / zuef;
+          // Separate the mixing into a dynamic part tied to the mass flux
+          // gradient (the lambda profile above) and an always-present
+          // turbulent part, similar to:
+          // De Rooy, W. C., & Siebesma, A. P. (2010). Analytic expressions for entrainment
+          //   and detrainment in cumulus convection. Quart. J. Roy. Meteor. Soc., 136 , 1216-1227.
+          // The dynamic rates are scaled by turb_fac so they act on the
+          // actual (turbulence-modified) mass flux.
+          const Real entr_dyn = turb_fac * (rmue - mflx_dyn_below) / dz(k);
+          const Real detr_dyn = turb_fac * (rmue - mflx_dyn)       / dz(k);
+          const Real mflx_ref = turb_fac * mflx_dyn;
+          const Real entr_add = Kokkos::max(Real(0), runtime_opt.frac_turb_entr * mflx_ref);
+          // Cap the turbulent detrainment so the total detrainment over the
+          // layer cannot exceed the mass flux entering from below
+          // (mflx_up(k+1)). Without this bound the explicit liquid-water
+          // detrainment term in the condensate budget (step 6j:
+          // dz*detr_up*ql) could remove more liquid than the layer receives
+          // and drive condensate and rain production negative. It also keeps
+          // the mass flux nonnegative.
+          const Real detr_add = Kokkos::min(
+            Kokkos::max(Real(0), runtime_opt.frac_turb_detr * mflx_ref),
+            Kokkos::max(Real(0), mflx_up(k+1)/dz(k) - detr_dyn));
+          entr_up(k) = entr_dyn + entr_add;
+          detr_up(k) = detr_dyn + detr_add;
+          // Mass flux at bottom of layer, consistent with
+          // (entr_up-detr_up)*dz = mflx_up(k)-mflx_up(k+1)
+          mflx_up(k) = mflx_ref + dz(k)*(entr_add - detr_add);
+          // Keep the turbulent detrainment separately. Unlike the dynamic
+          // detrainment (plumes ending at neutral buoyancy, which leave with
+          // saturated environmental properties), turbulent exchange removes
+          // bulk updraft air, so the updraft budgets below export updraft
+          // properties for it.
+          detr_turb(k) = detr_add;
+          // Update running factors for the next level up
+          if (mflx_dyn > 0) turb_fac = mflx_up(k) / mflx_dyn;
+          mflx_dyn_below = mflx_dyn;
         }
       }
     }
@@ -276,6 +319,17 @@ void Functions<S,D>::zm_cloud_properties(
           mflx_up(k) = 0;
           entr_up(k) = 0;
           detr_up(k) = mflx_up(k+1) / dz(k);
+          detr_turb(k) = 0;
+        } else if (detr_turb(k) > 0) {
+          // MSE budget with turbulent exchange: the dynamic detrainment leaves
+          // with saturated environmental MSE, while the turbulent detrainment
+          // exports the updraft's own MSE. That term is treated implicitly
+          // (moved to the left-hand side), which makes the turbulent part a
+          // relaxation of h_upd toward h_env that stays bounded for any dz*detr_turb.
+          const Real detr_dyn = detr_up(k) - detr_turb(k);
+          h_upd(k) = (mflx_up(k+1)*h_upd(k+1)
+                      + dz(k)*(entr_up(k)*h_env(k) - detr_dyn*h_env_sat(k)))
+                   / (mflx_up(k) + dz(k)*detr_turb(k));
         } else {
           // MSE budget: updraft MSE is flux-weighted mix of below and environment
           h_upd(k) = mflx_up(k+1)/mflx_up(k) * h_upd(k+1)
@@ -308,15 +362,15 @@ void Functions<S,D>::zm_cloud_properties(
             && mflx_up(k) >= ZMC::mu_min) {
           // Updraft MSE crosses saturation MSE from above: this is the cloud top
           if (h_upd(k) - hsthat(k) < ZMC::hu_diff_min) {
-            jt = k + 1;  // Large undershoot: cloud top is one level higher
+            cldtop_klev = k + 1;  // Large undershoot: cloud top is one level higher
           } else {
-            jt = k;
+            cldtop_klev = k;
           }
           doit = false;
         } else if ((h_upd(k) > h_upd(jb) && tot_frz <= 0)
                    || mflx_up(k) < ZMC::mu_min) {
           // Neutral or negative buoyancy, or sub-threshold mass flux
-          jt   = k + 1;
+          cldtop_klev   = k + 1;
           doit = false;
         }
       }
@@ -330,14 +384,15 @@ void Functions<S,D>::zm_cloud_properties(
   Kokkos::parallel_for(Kokkos::TeamVectorRange(team, msg, pver), [&] (const Int& k) {
     if (lambda_max > 0) {
       // Zero all updraft quantities at and above cloud top
-      if (k >= lel && k <= jt) {
+      if (k >= lel && k <= cldtop_klev) {
         mflx_up(k) = 0;
         entr_up(k) = 0;
         detr_up(k) = 0;
+        detr_turb(k) = 0;
         h_upd(k)   = h_env(k);
       }
       // At the cloud top level: non-zero detrainment to conserve mass
-      if (k == jt) {
+      if (k == cldtop_klev) {
         detr_up(k) = mflx_up(k+1) / dz(k);
         entr_up(k) = 0;
         mflx_up(k) = 0;
@@ -360,11 +415,23 @@ void Functions<S,D>::zm_cloud_properties(
         s_upd(k) = (h_upd(k) - latvap * q_upd(k)) / cpair;
       }
       // Compute updraft thermodynamics above cloud base up to cloud top
-      if (!done && k > jt && k < jb && lambda_max > 0) {
-        s_upd(k) = mflx_up(k+1)/mflx_up(k) * s_upd(k+1)
-                 + dz(k)/mflx_up(k) * (entr_up(k) - detr_up(k)) * s_mid(k);
-        q_upd(k) = mflx_up(k+1)/mflx_up(k) * q_upd(k+1)
-                 + dz(k)/mflx_up(k) * (entr_up(k)*q_mid(k) - detr_up(k)*qst(k));
+      if (!done && k > cldtop_klev && k < jb && lambda_max > 0) {
+        if (detr_turb(k) > 0) {
+          // Same split as the MSE budget in 6c: dynamic detrainment leaves
+          // with s_mid and qst, turbulent detrainment exports the updraft's
+          // own s_upd and q_upd (implicit, consistent with h_upd).
+          const Real detr_dyn = detr_up(k) - detr_turb(k);
+          const Real denom    = mflx_up(k) + dz(k)*detr_turb(k);
+          s_upd(k) = (mflx_up(k+1)*s_upd(k+1)
+                      + dz(k)*(entr_up(k) - detr_dyn)*s_mid(k)) / denom;
+          q_upd(k) = (mflx_up(k+1)*q_upd(k+1)
+                      + dz(k)*(entr_up(k)*q_mid(k) - detr_dyn*qst(k))) / denom;
+        } else {
+          s_upd(k) = mflx_up(k+1)/mflx_up(k) * s_upd(k+1)
+                   + dz(k)/mflx_up(k) * (entr_up(k) - detr_up(k)) * s_mid(k);
+          q_upd(k) = mflx_up(k+1)/mflx_up(k) * q_upd(k+1)
+                   + dz(k)/mflx_up(k) * (entr_up(k)*q_mid(k) - detr_up(k)*qst(k));
+        }
 
         // Updraft temperature at the layer interface
         const Real tu    = s_upd(k) - grav/cpair * z_int(k);
@@ -385,10 +452,10 @@ void Functions<S,D>::zm_cloud_properties(
 
   // =========================================================================
   // 6h. Above LCL: compute s_upd/q_upd from MSE and interface saturation
-  //     (each k independent given jt and jlcl are known)
+  //     (each k independent given cldtop_klev and jlcl are known)
   // =========================================================================
   Kokkos::parallel_for(Kokkos::TeamVectorRange(team, msg + 1, pver), [&] (const Int& k) {
-    if (k > jt && k <= jlcl && lambda_max > 0) {
+    if (k > cldtop_klev && k <= jlcl && lambda_max > 0) {
       // Saturated updraft: s and q follow from MSE and saturation constraint
       s_upd(k) = s_int(k)  + (h_upd(k) - hsthat(k)) / (cpair  * (1 + gamhat(k)));
       q_upd(k) = qsthat(k) + gamhat(k) * (h_upd(k) - hsthat(k)) / (latvap * (1 + gamhat(k)));
@@ -400,12 +467,21 @@ void Functions<S,D>::zm_cloud_properties(
   // 6i. Condensation rate from DSE budget (each k independent given mflx_up)
   // =========================================================================
   Kokkos::parallel_for(Kokkos::TeamVectorRange(team, msg + 1, pver), [&] (const Int& k) {
-    if (lambda_max > 0 && k >= jt && k < jb) {
+    if (lambda_max > 0 && k >= cldtop_klev && k < jb) {
       // Condensation = latent heat release implied by DSE flux divergence
       cu(k) = ((mflx_up(k)*s_upd(k) - mflx_up(k+1)*s_upd(k+1))/dz(k)
                - (entr_up(k) - detr_up(k))*s_mid(k))
               / (latvap/cpair);
-      if (k == jt) cu(k) = 0;                           // No condensation at cloud top
+      // The dynamic detrainment leaves with s_mid (folded into the (E-D)*s_mid
+      // term), while turbulent detrainment exports s_upd, so the difference
+      // detr_turb*(s_upd-s_mid) must also be supplied by condensation. This is
+      // kept as a separate guarded update (rather than folded into the
+      // expression above) so that zero turbulent mixing stays BFB with compilers
+      // that contract the original expression into FMAs.
+      if (detr_turb(k) > 0) {
+        cu(k) += detr_turb(k)*(s_upd(k) - s_mid(k)) / (latvap/cpair);
+      }
+      if (k == cldtop_klev) cu(k) = 0;                           // No condensation at cloud top
       cu(k) = Kokkos::max(Real(0), cu(k));           // Condensation must be non-negative
     }
   });
@@ -419,7 +495,7 @@ void Functions<S,D>::zm_cloud_properties(
     Real return_val = 0;
     for (Int k = pver - 1; k >= msg + 1; --k) {
       rprd(k) = 0;
-      if (k >= jt && k < jb && lambda_max > 0 && mflx_up(k) >= 0) {
+      if (k >= cldtop_klev && k < jb && lambda_max > 0 && mflx_up(k) >= 0) {
         if (mflx_up(k) > 0) {
           // Liquid water mass budget (without autoconversion sink)
           const Real ql1 = (mflx_up(k+1)*ql(k+1)
@@ -443,7 +519,7 @@ void Functions<S,D>::zm_cloud_properties(
   // =========================================================================
   // 7. Downdraft properties
   // =========================================================================
-  zm_downdraft_properties(team, runtime_opt, pver, pverp, msg, jb, jt, j0, jd,
+  zm_downdraft_properties(team, runtime_opt, pver, pverp, msg, jb, cldtop_klev, j0, jd,
                            z_int, dz, s_mid, q_mid, h_env,
                            lambda, lambda_max,
                            qsthat, hsthat, gamhat,
@@ -495,9 +571,9 @@ void Functions<S,D>::zm_cloud_properties(
   team.team_barrier();
 
   // Release workspace
-  workspace.template release_many_contiguous<15>(
+  workspace.template release_many_contiguous<16>(
     {&gamma, &dz, &h_env, &h_env_sat, &h_upd, &h_dnd, &qsthat, &hsthat,
-     &gamhat, &q_dnd_sat, &lambda, &fice, &tug, &tmp_frz, &pflxs});
+     &gamhat, &q_dnd_sat, &lambda, &fice, &tug, &tmp_frz, &pflxs, &detr_turb});
 }
 
 } // namespace zm

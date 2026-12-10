@@ -4,6 +4,7 @@
 #include "share/physics/physics_constants.hpp"
 #include "share/physics/eamxx_common_physics_functions.hpp"
 #include "share/core/eamxx_types.hpp"
+#include "share/util/eamxx_universal_constants.hpp"
 #include "share/grid/abstract_grid.hpp"
 
 #include <ekat_pack_kokkos.hpp>
@@ -117,15 +118,23 @@ struct Functions {
     // MCSP parameters
     static inline constexpr Real MCSP_storm_speed_pref     = 600e2;    // pressure level for winds in MCSP calculation Pa]
     static inline constexpr Real MCSP_conv_depth_min       = 700e2;    // pressure thickness of convective heating [Pa]
-    static inline constexpr Real MCSP_shear_min            = 3.0;      // min shear value for MCSP to be active
-    static inline constexpr Real MCSP_shear_max            = 200.0;    // max shear value for MCSP to be active
     static inline constexpr Real MCSP_t_coeff_default      = 0.3;      // default MCSP temperature coefficient
     static inline constexpr Real MCSP_q_coeff_default      = 0.0;      // default MCSP sp. humidity coefficient
-    static inline constexpr Real MCSP_u_coeff_default      = 0.0;      // default MCSP U-wind coefficient
-    static inline constexpr Real MCSP_v_coeff_default      = 0.0;      // default MCSP V-wind coefficient
+    static inline constexpr Real MCSP_mom_coeff_default    = 0.0;      // default MCSP momentum coefficient (fraction of shear)
+    static inline constexpr Real MCSP_mom_tau              = 3600.0;   // MCSP momentum tendency timescale [s]
+    static inline constexpr Real MCSP_shear_undefined      = -999;     // shear component sentinel when the surface is above MCSP_storm_speed_pref
+    // shear scaling parameters (trapezoid function of low-level shear magnitude [m/s])
+    static inline constexpr Real MCSP_shear_min_default         = 3.0;   // below this MCSP is inactive / the MCSP shear scaling is zero
+    static inline constexpr Real MCSP_shear_optimal_min_default = 20.0;  // ramp-up ends, full strength begins
+    static inline constexpr Real MCSP_shear_optimal_max_default = 60.0;  // full strength ends, ramp-down begins
+    static inline constexpr Real MCSP_shear_max_default         = 200.0; // above this MCSP is inactive / the MCSP shear scaling is zero
+    // evaporation shear scaling parameters (linear ramp of low-level shear magnitude [m/s])
+    static inline constexpr Real evap_shear_min_default         = 5.0;   // at or below this evap_efficiency_min is used
+    static inline constexpr Real evap_shear_max_default         = 20.0;  // at or above this evap_efficiency_max is used
     // Default values for ZmRuntimeOpt fields
     static inline constexpr Real alfa                      = 0.14;     // default downdraft proportionality factor
-    static inline constexpr Real ke                        = 2.5E-6;   // default evaporation efficiency
+    static inline constexpr Real evap_efficiency_min       = 2.5E-6;   // default evaporation efficiency for zero shear scaling
+    static inline constexpr Real evap_efficiency_max       = 2.5E-6;   // default evaporation efficiency for full shear scaling
     static inline constexpr Real dmpdz                     = -0.7e-3;  // default convective entrainment parameter [1/m]
     static inline constexpr Real tiedke_add                = 0.8;      // default Tiedke temperature perturbation addition [K]
     static inline constexpr Real c0                        = 0.0020;   // default autoconversion coefficient
@@ -153,8 +162,14 @@ struct Functions {
       upper_limit_pref    = params.get<Real>("upper_limit_pref",    40e2);
       tau                 = params.get<Real>("tau",                 3600);
       alfa                = params.get<Real>("alfa",                ZMC::alfa);
-      ke                  = params.get<Real>("ke",                  ZMC::ke);
+      EKAT_REQUIRE_MSG(not params.isParameter("ke"),
+        "Error! ZmRuntimeOpt: the ZM parameter 'ke' has been replaced by 'evap_efficiency_max' "
+        "(and 'evap_efficiency_min' for use_shear_scaling_evap). Please rename it.\n");
+      evap_efficiency_min = params.get<Real>("evap_efficiency_min", ZMC::evap_efficiency_min);
+      evap_efficiency_max = params.get<Real>("evap_efficiency_max", ZMC::evap_efficiency_max);
       dmpdz               = params.get<Real>("dmpdz",               ZMC::dmpdz);
+      frac_turb_entr      = params.get<Real>("frac_turb_entr",      0);
+      frac_turb_detr      = params.get<Real>("frac_turb_detr",      0);
       tpert_fix           = params.get<bool>("tpert_fix",           true);
       tpert_fac           = params.get<Real>("tpert_fac",           2);
       tiedke_add          = params.get<Real>("tiedke_add",          ZMC::tiedke_add);
@@ -175,8 +190,37 @@ struct Functions {
       mcsp_enabled        = params.get<bool>("mcsp_enabled",        true);
       mcsp_t_coeff        = params.get<Real>("mcsp_t_coeff",        ZMC::MCSP_t_coeff_default);
       mcsp_q_coeff        = params.get<Real>("mcsp_q_coeff",        ZMC::MCSP_q_coeff_default);
-      mcsp_u_coeff        = params.get<Real>("mcsp_u_coeff",        ZMC::MCSP_u_coeff_default);
-      mcsp_v_coeff        = params.get<Real>("mcsp_v_coeff",        ZMC::MCSP_v_coeff_default);
+      mcsp_mom_coeff      = params.get<Real>("mcsp_mom_coeff",      ZMC::MCSP_mom_coeff_default);
+      mcsp_use_full_shear = params.get<bool>("mcsp_use_full_shear", false);
+      // shear scaling parameters
+      use_shear_scaling_mcsp = params.get<bool>("use_shear_scaling_mcsp", false);
+      use_shear_scaling_evap = params.get<bool>("use_shear_scaling_evap", false);
+      mcsp_shear_min         = params.get<Real>("mcsp_shear_min",         ZMC::MCSP_shear_min_default);
+      mcsp_shear_optimal_min = params.get<Real>("mcsp_shear_optimal_min", ZMC::MCSP_shear_optimal_min_default);
+      mcsp_shear_optimal_max = params.get<Real>("mcsp_shear_optimal_max", ZMC::MCSP_shear_optimal_max_default);
+      mcsp_shear_max         = params.get<Real>("mcsp_shear_max",         ZMC::MCSP_shear_max_default);
+      evap_shear_min         = params.get<Real>("evap_shear_min",         ZMC::evap_shear_min_default);
+      evap_shear_max         = params.get<Real>("evap_shear_max",         ZMC::evap_shear_max_default);
+      if (use_shear_scaling_evap) {
+        EKAT_REQUIRE_MSG(0 <= evap_shear_min && evap_shear_min < evap_shear_max,
+          "Error! ZmRuntimeOpt: evap shear scaling parameters must satisfy "
+          "0 <= evap_shear_min < evap_shear_max, but got ("
+          << evap_shear_min << ", " << evap_shear_max << ")\n");
+      }
+      // mcsp_shear_min/max are always used, either as the legacy gate or the trapezoid end points
+      EKAT_REQUIRE_MSG(0 <= mcsp_shear_min && mcsp_shear_min < mcsp_shear_max,
+        "Error! ZmRuntimeOpt: MCSP shear parameters must satisfy "
+        "0 <= mcsp_shear_min < mcsp_shear_max, but got ("
+        << mcsp_shear_min << ", " << mcsp_shear_max << ")\n");
+      if (use_shear_scaling_mcsp) {
+        EKAT_REQUIRE_MSG(0 <= mcsp_shear_min && mcsp_shear_min < mcsp_shear_optimal_min &&
+                         mcsp_shear_optimal_min <= mcsp_shear_optimal_max &&
+                         mcsp_shear_optimal_max < mcsp_shear_max,
+          "Error! ZmRuntimeOpt: MCSP shear scaling parameters must satisfy "
+          "0 <= mcsp_shear_min < mcsp_shear_optimal_min <= mcsp_shear_optimal_max < mcsp_shear_max, but got ("
+          << mcsp_shear_min << ", " << mcsp_shear_optimal_min << ", "
+          << mcsp_shear_optimal_max << ", " << mcsp_shear_max << ")\n");
+      }
 
       // determine SVP table size (add two to make the table slightly too big, just in case)
       plenest = static_cast<Int>(ZMC::tmax-ZMC::tmin) + 3;
@@ -230,8 +274,11 @@ struct Functions {
       os << "ZM deep convection parameter values:\n";
       os << indent << "tau             : " << tau            << "\n";
       os << indent << "alfa            : " << alfa           << "\n";
-      os << indent << "ke              : " << ke             << "\n";
+      os << indent << "evap_efficiency_min : " << evap_efficiency_min << "\n";
+      os << indent << "evap_efficiency_max : " << evap_efficiency_max << "\n";
       os << indent << "dmpdz           : " << dmpdz          << "\n";
+      os << indent << "frac_turb_entr  : " << frac_turb_entr << "\n";
+      os << indent << "frac_turb_detr  : " << frac_turb_detr << "\n";
       os << indent << "tpert_fix       : " << tpert_fix      << "\n";
       os << indent << "tpert_fac       : " << tpert_fac      << "\n";
       os << indent << "tiedke_add      : " << tiedke_add     << "\n";
@@ -253,16 +300,75 @@ struct Functions {
       os << indent << "mcsp_enabled    : " << mcsp_enabled   << "\n";
       os << indent << "mcsp_t_coeff    : " << mcsp_t_coeff   << "\n";
       os << indent << "mcsp_q_coeff    : " << mcsp_q_coeff   << "\n";
-      os << indent << "mcsp_u_coeff    : " << mcsp_u_coeff   << "\n";
-      os << indent << "mcsp_v_coeff    : " << mcsp_v_coeff   << "\n";
+      os << indent << "mcsp_mom_coeff  : " << mcsp_mom_coeff << "\n";
+      os << indent << "mcsp_use_full_shear : " << mcsp_use_full_shear << "\n";
+      // shear scaling parameters
+      os << indent << "use_shear_scaling_mcsp : " << use_shear_scaling_mcsp << "\n";
+      os << indent << "use_shear_scaling_evap : " << use_shear_scaling_evap << "\n";
+      os << indent << "mcsp_shear_min  : " << mcsp_shear_min << "\n";
+      os << indent << "mcsp_shear_optimal_min : " << mcsp_shear_optimal_min << "\n";
+      os << indent << "mcsp_shear_optimal_max : " << mcsp_shear_optimal_max << "\n";
+      os << indent << "mcsp_shear_max  : " << mcsp_shear_max << "\n";
+      os << indent << "evap_shear_min  : " << evap_shear_min << "\n";
+      os << indent << "evap_shear_max  : " << evap_shear_max << "\n";
       os << std::endl;
       os.flags(saved_flags);
     }
 
+    // -------------------------------------------------------------------------
+    // scalar shear metric used for MCSP gating/scaling and evaporation scaling:
+    // full shear magnitude, or the legacy signed zonal shear. Where the shear is
+    // undefined the fill value is returned, which exceeds any shear threshold,
+    // so MCSP is inactive and the evap scaling uses evap_efficiency_min there
+    KOKKOS_INLINE_FUNCTION
+    Real calc_shear_metric(const Real& shear_u, const Real& shear_v) const {
+      if (shear_u == ZMC::MCSP_shear_undefined) return constants::fill_value<Real>;
+      return mcsp_use_full_shear ? Kokkos::sqrt(shear_u * shear_u + shear_v * shear_v) : shear_u;
+    }
+
+    // -------------------------------------------------------------------------
+    // trapezoid MCSP shear scaling function in [0,1] - zero below mcsp_shear_min
+    // and above mcsp_shear_max, one between mcsp_shear_optimal_min and
+    // mcsp_shear_optimal_max, with linear ramps in between
+    KOKKOS_INLINE_FUNCTION
+    Real calc_mcsp_shear_scaling(const Real& shear) const {
+      const Real shear_mag = Kokkos::abs(shear);
+      if (shear_mag <= mcsp_shear_min || shear_mag >= mcsp_shear_max) return 0;
+      if (shear_mag < mcsp_shear_optimal_min) return (shear_mag - mcsp_shear_min) / (mcsp_shear_optimal_min - mcsp_shear_min);
+      if (shear_mag > mcsp_shear_optimal_max) return (mcsp_shear_max - shear_mag) / (mcsp_shear_max - mcsp_shear_optimal_max);
+      return 1;
+    }
+
+    // -------------------------------------------------------------------------
+    // monotonic evaporation shear scaling function in [0,1] - zero at or below
+    // evap_shear_min, one at or above evap_shear_max, linear in between
+    KOKKOS_INLINE_FUNCTION
+    Real calc_evap_shear_scaling(const Real& shear) const {
+      const Real shear_mag = Kokkos::abs(shear);
+      if (shear_mag <= evap_shear_min) return 0;
+      if (shear_mag >= evap_shear_max) return 1;
+      return (shear_mag - evap_shear_min) / (evap_shear_max - evap_shear_min);
+    }
+
+    // -------------------------------------------------------------------------
+    // evaporation efficiency, optionally interpolated between evap_efficiency_min
+    // and evap_efficiency_max by the evaporation shear scaling function. Where the
+    // shear is undefined (fill value) there is no evidence of organization, so
+    // evap_efficiency_min is used
+    KOKKOS_INLINE_FUNCTION
+    Real calc_evap_efficiency(const Real& shear) const {
+      if (!use_shear_scaling_evap) return evap_efficiency_max;
+      if (shear == constants::fill_value<Real>) return evap_efficiency_min;
+      return evap_efficiency_min + calc_evap_shear_scaling(shear) * (evap_efficiency_max - evap_efficiency_min);
+    }
+
     Real tau;               // convective adjustment time scale
     Real alfa;              // max downdraft mass flux fraction
-    Real ke;                // evaporation efficiency
+    Real evap_efficiency_min; // evaporation efficiency for zero shear scaling (unused if use_shear_scaling_evap=false)
+    Real evap_efficiency_max; // evaporation efficiency for full shear scaling (always used if use_shear_scaling_evap=false)
     Real dmpdz;             // fractional mass entrainment rate [1/m]
+    Real frac_turb_entr;    // turbulent fractional entrainment rate added to the updraft [1/m]; positive increases mixing (0 disables)
+    Real frac_turb_detr;    // turbulent fractional detrainment rate added to the updraft [1/m]; positive increases mixing (0 disables)
     bool tpert_fix;         // flag to disable using applying tpert to PBL-rooted convection
     Real tpert_fac;         // tunable temperature perturbation factor
     Real tiedke_add;        // tunable temperature perturbation
@@ -286,8 +392,17 @@ struct Functions {
     bool mcsp_enabled;      // flag for mesoscale coherent structure parameterization (MSCP)
     Real mcsp_t_coeff;      // MCSP coefficient for temperature tendencies
     Real mcsp_q_coeff;      // MCSP coefficient for specific humidity tendencies
-    Real mcsp_u_coeff;      // MCSP coefficient for zonal momentum tendencies
-    Real mcsp_v_coeff;      // MCSP coefficient for meridional momentum tendencies
+    Real mcsp_mom_coeff;    // MCSP momentum coefficient (dimensionless fraction of the shear)
+    bool mcsp_use_full_shear; // use full (u,v) shear vector instead of zonal-only shear
+    // shear scaling parameters
+    bool use_shear_scaling_mcsp; // scale MCSP T/q coefficients by the shear scaling function
+    bool use_shear_scaling_evap; // scale evaporation efficiency by the shear scaling function
+    Real mcsp_shear_min;         // shear below which MCSP is inactive / the scaling is zero [m/s]
+    Real mcsp_shear_optimal_min; // shear at which the scaling reaches full strength [m/s]
+    Real mcsp_shear_optimal_max; // shear above which the scaling begins to decrease [m/s]
+    Real mcsp_shear_max;         // shear above which MCSP is inactive / the scaling is zero [m/s]
+    Real evap_shear_min;         // shear at or below which evap_efficiency_min is used [m/s]
+    Real evap_shear_max;         // shear at or above which evap_efficiency_max is used [m/s]
     // saturation vapor pressure (svp) table
     Int plenest;            // saturation vapor pressure table size
     view_1d<Real> estbl;    // saturation vapor pressure table values
@@ -412,8 +527,8 @@ struct Functions {
     ZmOutputTend() = default;
 
     // variable counters for device-side only
-    static constexpr int num_1d_intgr =  5; // number of 1D integer views
-    static constexpr int num_1d_scalr =  6; // number of 1D scalar views
+    static constexpr int num_1d_intgr =  3; // number of 1D integer views
+    static constexpr int num_1d_scalr =  8; // number of 1D scalar views
     static constexpr int num_2d_midlv = 22; // number of 2D mid-point views
     static constexpr int num_2d_intfc =  5; // number of 2D interface views
     static constexpr int num_3d_midlv =  1; // number of 3D mid-point views (ncol,nwind,nlev)
@@ -445,9 +560,7 @@ struct Functions {
     uview_2d<Real>   mass_flux;      // output convective mass flux             [mb/s]
     // variables only needed for calling the C++ version of ZM
     uview_1d<Int>    msemax_klev;    // level indices of max MSE
-    uview_1d<Int>    jctop;          // top-of-deep-convection indices
-    uview_1d<Int>    jcbot;          // base of cloud indices
-    uview_1d<Int>    jt;             // top level index of convection
+    uview_1d<Int>    cldtop_klev;    // top level index of convection
     Int              ktm = 0;        // highest cloud-top level index over active columns
     Int              kbm = 0;        // highest cloud-base level index over active columns
     uview_1d<Scalar> dcape;          // CAPE generated by dycor (dCAPE)         [J/kg/s]
@@ -461,6 +574,8 @@ struct Functions {
     uview_1d<Scalar> dsubcld;        // thickness between lcl and msemax_klev   [mb]
     uview_2d<Real>   ql;             // cloud liquid water for chem/wetdep      [?]
     uview_1d<Scalar> rliq;           // reserved liquid (not yet in cldliq) for energy integrals
+    uview_1d<Scalar> shear_u;        // zonal component of storm-relative shear      [m/s]
+    uview_1d<Scalar> shear_v;        // meridional component of storm-relative shear [m/s]
     uview_2d<Real>   dlf;            // detrainment rate of cloud liquid water  [kg/kg/s]
     // MCSP diagnostic outputs
     view_2d<Real>    mcsp_ds_out;    // MCSP tendency for DSE
@@ -561,6 +676,7 @@ struct Functions {
     // -------------------------------------------------------------------------
     void init_all(int ncol, int nlev_mid); // initialize all variables in struct
     void init_tmp(int ncol, int nlev_mid); // initialize temporary tendencies variables only
+    void init_out(int ncol, int nlev_mid); // initialize output variables that zm_conv_evap writes only for active columns
   };
 
   // -----------------------------------------------------------------------------------------------
@@ -614,7 +730,7 @@ struct Functions {
     const uview_1d<const Real>& eu,         // mass entraining from updraft
     const uview_1d<const Real>& ed,         // mass entraining from downdraft
     const uview_1d<const Real>& dp,         // delta pressure between interfaces
-    const Int& jt,                          // index of cloud top for this column
+    const Int& cldtop_klev,                          // index of cloud top for this column
     const Int& mx,                          // index of cloud bottom for this column
     const Int& ktm,                         // Highest top level for any column
     const Int& kbm,                         // Highest bottom level for any column
@@ -640,7 +756,7 @@ struct Functions {
     const uview_1d<const Real>& eu, // mass entraining from updraft
     const uview_1d<const Real>& ed, // mass entraining from downdraft
     const uview_1d<const Real>& dp, // gathered pressure delta between interfaces
-    const Int& jt, // index of cloud top for each column
+    const Int& cldtop_klev, // index of cloud top for each column
     const Int& mx, // index of cloud top for each column
     const Int& ktm, // Highest top level for any column
     const Int& kbm, // Highest bottom level for any column
@@ -754,8 +870,10 @@ struct Functions {
     const Int& pver, // number of mid-point vertical levels
     const uview_1d<const Real>& state_pmid, // physics state mid-point pressure
     const uview_1d<const Real>& state_u, // physics state u momentum
+    const uview_1d<const Real>& state_v, // physics state v momentum
     // Outputs
-    Real& mcsp_shear);
+    Real& shear_u,  // zonal component of storm-relative shear
+    Real& shear_v); // meridional component of storm-relative shear
 
   KOKKOS_FUNCTION
   static void zm_conv_mcsp_tend(
@@ -766,7 +884,7 @@ struct Functions {
     const Int& pver, // number of mid-point vertical levels
     const Int& pverp, // number of interface vertical levels
     const Real& ztodt, // 2x physics time step
-    const Int& jctop, // cloud top level indices
+    const Int& cldtop_klev, // cloud top level index (sentinel -1 when inactive)
     const uview_1d<const Real>& state_pmid, // physics state mid-point pressure
     const uview_1d<const Real>& state_pint, // physics state interface pressure
     const uview_1d<const Real>& state_pdel, // physics state pressure thickness
@@ -774,6 +892,8 @@ struct Functions {
     const uview_1d<const Real>& state_q, // physics state specific humidity
     const uview_1d<const Real>& state_u, // physics state u momentum
     const uview_1d<const Real>& state_v, // physics state v momentum
+    const Real& shear_u, // zonal component of storm-relative shear
+    const Real& shear_v, // meridional component of storm-relative shear
     const uview_1d<const Real>& ptend_zm_s, // input ZM tendency for dry static energy (DSE)
     const uview_1d<const Real>& ptend_zm_q, // input ZM tendency for specific humidity (qv)
     // Inputs/Outputs
@@ -814,9 +934,7 @@ struct Functions {
     const uview_2d<const Real>& q_star, // for DCAPE - prev sp. humidity           [kg/kg]  [ncol,pver]
     // Outputs
     const uview_1d<Int>& msemax_klev, // level index of max MSE                  [ncol]
-    const uview_1d<Int>& jctop, // top-of-deep-convection index            [ncol]
-    const uview_1d<Int>& jcbot, // base of cloud index                     [ncol]
-    const uview_1d<Int>& jt, // top level index of convection           [ncol]
+    const uview_1d<Int>& cldtop_klev, // top level index of convection           [ncol]
     const uview_1d<Int>& active, // deep convection activity flag (1/0)     [ncol]
     const uview_1d<Real>& prec, // output precipitation                    [m/s]    [ncol]
     const uview_2d<Real>& heat, // dry static energy tendency              [W/kg]   [ncol,pver]
@@ -848,6 +966,7 @@ struct Functions {
     const Int& pver, // number of mid-point vertical levels
     const Int& pverp, // number of interface vertical levels
     const Real& time_step, // model time step                         [s]
+    const Real& evap_efficiency, // rain evaporation efficiency
     const uview_1d<const Real>& p_mid, // midpoint pressure                       [Pa]
     const uview_1d<const Real>& p_del, // layer thickness                         [Pa]
     const uview_1d<const Real>& t_mid, // temperature                             [K]
@@ -878,7 +997,7 @@ struct Functions {
     const Int& pverp, // number of interface vertical levels
     const Int& msg, // number of levels to ignore at model top
     const Int& jb, // updraft base level
-    const Int& jt, // updraft top level
+    const Int& cldtop_klev, // updraft top level
     // Inputs/Outputs
     Int& j0, // level where updraft begins detraining
     // Inputs
@@ -903,7 +1022,7 @@ struct Functions {
     const Int& msg, // number of levels to ignore at model top
     const Int& jb, // updraft base level
     // Inputs/Outputs
-    Int& jt, // updraft top level
+    Int& cldtop_klev, // updraft top level
     // Inputs
     const Int& j0, // level where updraft begins detraining
     // Inputs/Outputs
@@ -953,7 +1072,7 @@ struct Functions {
     const Int& jb, // updraft base level
     const Int& lel, // updraft parcel launch level
     // Outputs
-    Int& jt, // updraft plume top
+    Int& cldtop_klev, // updraft plume top
     Int& jlcl, // updraft lifting cond level
     Int& j0, // level where detrainment begins (starting at h_env_min)
     Int& jd, // level of downdraft
@@ -986,7 +1105,7 @@ struct Functions {
     const Real& cape_threshold_in, // CAPE threshold for "cloud work function" (i.e. A)
     const Int& lcl, // index of lcl
     const Int& lel, // index of launch leve
-    const Int& jt, // top of updraft
+    const Int& cldtop_klev, // top of updraft
     const Int& mx, // base of updraft
     const Real& dsubcld, // thickness of subcloud layer
     const uview_1d<const Real>& z_mid, // altitude (m)
@@ -1022,9 +1141,9 @@ struct Functions {
     const Int& pver, // number of mid-point vertical levels
     const Int& pverp, // number of interface vertical levels
     const Int& msg, // number of levels to ignore at model top
-    const Int& jt, // level index of updraft top
+    const Int& cldtop_klev, // level index of updraft top
     const Int& mx, // level index of updraft base
-    const Int& ktm, // min jt over all columns
+    const Int& ktm, // min cldtop_klev over all columns
     const Int& kbm, // min mx over all columns
     const Real& dsubcld, // sub-cloud layer thickness
     const uview_1d<const Real>& p_del, // pressure thickness

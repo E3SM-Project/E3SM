@@ -114,6 +114,16 @@ macro (CreateDynamicsLib HOMME_TARGET NP PLEV QSIZE)
     createExecLib (${hommeLibName} ${HOMME_TARGET} "${THETAL_DEPS}" "${EXEC_LIB_INCLUDE_DIRS}"
                    ${PREQX_NP} ${PREQX_PLEV} ${PREQX_USE_ENERGY} ${QSIZE_D})
     target_compile_definitions(${hommeLibName} PUBLIC HOMMEXX_CONFIG_IS_CMAKE SCREAM)
+
+    # Homme's Fortran code triggers a large number of benign warnings that would
+    # bury the useful ones in the build log:
+    #  - conversion: implicit narrowing, e.g. quad precision GLL points to real(8)
+    #  - unused-dummy-argument: interfaces are shared among different dycores
+    # Silence them (for the Fortran sources of this lib only, and without
+    # propagating the flags to the targets that link against it).
+    target_compile_options(${hommeLibName} PRIVATE
+      $<$<COMPILE_LANG_AND_ID:Fortran,GNU>:-Wno-conversion>
+      $<$<COMPILE_LANG_AND_ID:Fortran,GNU>:-Wno-unused-dummy-argument>)
     # Link to cime's csm_share lib
     target_link_libraries (${hommeLibName} PUBLIC csm_share)
     if (HOMME_ENABLE_COMPOSE)
@@ -147,8 +157,8 @@ macro (CreateDynamicsLib HOMME_TARGET NP PLEV QSIZE)
     set (SCREAM_DYNAMICS_SOURCES
       ${SCREAM_DYNAMICS_SRC_DIR}/eamxx_homme_process_interface.cpp
       ${SCREAM_DYNAMICS_SRC_DIR}/eamxx_homme_fv_phys.cpp
-      ${SCREAM_DYNAMICS_SRC_DIR}/eamxx_homme_rayleigh_friction.cpp
-      ${SCREAM_DYNAMICS_SRC_DIR}/physics_dynamics_remapper.cpp
+      ${SCREAM_DYNAMICS_SRC_DIR}/homme_instance.cpp
+      ${SCREAM_DYNAMICS_SRC_DIR}/homme_model_init.cpp
       ${SCREAM_DYNAMICS_SRC_DIR}/homme_grids_manager.cpp
       ${SCREAM_DYNAMICS_SRC_DIR}/eamxx_homme_3d_turbulence_strain.cpp
       ${SCREAM_DYNAMICS_SRC_DIR}/interface/homme_context_mod.F90

@@ -3,6 +3,7 @@
 
 #include "zm_functions.hpp" // for ETI only but harmless for GPU
 #include <ekat_subview_utils.hpp>
+#include "share/util/eamxx_timing.hpp"
 
 namespace scream {
 namespace zm {
@@ -43,9 +44,7 @@ void Functions<S,D>::zm_conv_main(
   const uview_2d<const Real>& q_star,
   // Outputs
   const uview_1d<Int>& msemax_klev,
-  const uview_1d<Int>& jctop,
-  const uview_1d<Int>& jcbot,
-  const uview_1d<Int>& jt,
+  const uview_1d<Int>& cldtop_klev,
   const uview_1d<Int>& active,
   const uview_1d<Real>& prec,
   const uview_2d<Real>& heat,
@@ -83,6 +82,7 @@ void Functions<S,D>::zm_conv_main(
   //----------------------------------------------------------------------------
   // Allocate temporary 2D device views  [ncol, pver] or [ncol, pverp]
   //----------------------------------------------------------------------------
+  start_timer("EAMxx::zm::main::allocation");
   view_2d<Real>
     s_mid    ("s_mid",     ncol, pver),
     q_mid    ("q_mid",     ncol, pver),
@@ -131,9 +131,10 @@ void Functions<S,D>::zm_conv_main(
     j0             ("j0",              ncol),
     jd             ("jd",              ncol);
 
-  // Workspace for sub-functions (max 20 arrays for zm_cloud_properties + entrainment)
+  // Workspace for sub-functions (max 21 arrays for zm_cloud_properties + entrainment)
   const auto policy = ekat::TeamPolicyFactory<ExeSpace>::get_default_team_policy(ncol, pver);
-  WorkspaceManager wsm(pverp, 20, policy);
+  WorkspaceManager wsm(pverp, 21, policy);
+  stop_timer("EAMxx::zm::main::allocation");
 
   //============================================================================
   // Kernel 1: Initialize outputs/scalars, convert pressures, find PBL top,
@@ -158,8 +159,7 @@ void Functions<S,D>::zm_conv_main(
       prec(i)                = 0;
       rliq(i)                = 0;
       dsubcld(i)             = 0;
-      jctop(i)               = pver - 1;
-      jcbot(i)               = 0;
+      cldtop_klev(i)         = -1;  // Initialize for inactive columns (no convection)
       cape(i)                = 0;
       dcape(i)               = 0;
       msemax_klev(i)         = 0;
@@ -227,6 +227,7 @@ void Functions<S,D>::zm_conv_main(
   //============================================================================
   // Kernel 2: Compute CAPE (standard parcel using current-step state)
   //============================================================================
+  start_timer("EAMxx::zm::main::cape");
   Kokkos::parallel_for("zm_conv_main_cape", policy, KOKKOS_LAMBDA(const MemberType& team) {
     const Int i = team.league_rank();
     auto ws = wsm.get_workspace(team);
@@ -246,13 +247,20 @@ void Functions<S,D>::zm_conv_main(
                         ekat::subview(t_pcl, i), t_pcl_lcl(i));
   });
   Kokkos::fence();
+  stop_timer("EAMxx::zm::main::cape");
 
   //============================================================================
-  // Kernel 3: Compute DCAPE (using previous-step state) — only when needed
+  // Kernel 3: Compute DCAPE (using previous-step state) - only when needed
+  // Skip columns where cape <= cape_threshold_loc since they cannot trigger convection
   //============================================================================
-  if (!is_first_step && runtime_opt.trig_dcape) {
+  const Real cape_threshold_loc = runtime_opt.cape_threshold;
+  const bool use_dcape_trigger = runtime_opt.trig_dcape && !is_first_step;
+
+  if (use_dcape_trigger) {
+    start_timer("EAMxx::zm::main::dcape");
     Kokkos::parallel_for("zm_conv_main_dcape", policy, KOKKOS_LAMBDA(const MemberType& team) {
       const Int i = team.league_rank();
+      if (cape(i) <= cape_threshold_loc) return;
       const Int prev_msemax_klev_val = msemax_klev(i);
       auto ws = wsm.get_workspace(team);
       compute_dilute_cape(team, ws, runtime_opt,
@@ -274,16 +282,17 @@ void Functions<S,D>::zm_conv_main(
 
     Kokkos::parallel_for("zm_conv_main_dcape_calc", RangePolicy(0, ncol),
       KOKKOS_LAMBDA(const Int i) {
-        dcape(i) = (cape(i) - cape_m1(i)) / time_step;
+        if (cape(i) > cape_threshold_loc) {
+          dcape(i) = (cape(i) - cape_m1(i)) / time_step;
+        }
       });
     Kokkos::fence();
+    stop_timer("EAMxx::zm::main::dcape");
   }
 
   //============================================================================
   // Host: Determine active columns
   //============================================================================
-  const Real cape_threshold_loc = runtime_opt.cape_threshold;
-  const bool use_dcape_trigger = runtime_opt.trig_dcape && !is_first_step;
   int inactive_cnt = 0;
   Kokkos::parallel_reduce("zm_conv_main_active", RangePolicy(0, ncol),
                           KOKKOS_LAMBDA(const Int i, Int& local_inactive) {
@@ -301,7 +310,7 @@ void Functions<S,D>::zm_conv_main(
   Kokkos::fence();
 
   //============================================================================
-  // Kernel 4: Active columns — convert p_del, compute dsubcld, define s/q interfaces
+  // Kernel 4: Active columns - convert p_del, compute dsubcld, define s/q interfaces
   //============================================================================
   Kokkos::parallel_for("zm_conv_main_setup_active", policy, KOKKOS_LAMBDA(const MemberType& team) {
     const Int i = team.league_rank();
@@ -361,7 +370,7 @@ void Functions<S,D>::zm_conv_main(
                         ekat::subview(s_int, i), ekat::subview(q_mid, i),
                         landfrac(i), tpert(i),
                         msemax_klev(i), lel(i),
-                        jt(i), jlcl(i), j0(i), jd(i),
+                        cldtop_klev(i), jlcl(i), j0(i), jd(i),
                         ekat::subview(mflx_up, i), ekat::subview(entr_up, i),
                         ekat::subview(detr_up, i), ekat::subview(mflx_dn, i),
                         ekat::subview(entr_dn, i), ekat::subview(mflx_net, i),
@@ -392,7 +401,7 @@ void Functions<S,D>::zm_conv_main(
   Kokkos::fence();
 
   //============================================================================
-  // Kernel 7: Closure — cloud base mass flux
+  // Kernel 7: Closure - cloud base mass flux
   //============================================================================
   Kokkos::parallel_for("zm_conv_main_closure", policy, KOKKOS_LAMBDA(const MemberType& team) {
     const Int i = team.league_rank();
@@ -400,7 +409,7 @@ void Functions<S,D>::zm_conv_main(
     auto ws = wsm.get_workspace(team);
     zm_closure(team, ws, runtime_opt,
                pver, pverp, msg, cape_threshold_loc,
-               lcl(i), lel(i), jt(i), msemax_klev(i), dsubcld(i),
+               lcl(i), lel(i), cldtop_klev(i), msemax_klev(i), dsubcld(i),
                ekat::subview(z_mid, i), ekat::subview(z_int, i),
                ekat::subview(p_mid, i), ekat::subview(p_del, i),
                ekat::subview(t_mid, i),
@@ -449,7 +458,7 @@ void Functions<S,D>::zm_conv_main(
                                                    1 / (time_step * mflx_up_max_val));
         }
       }
-      if (runtime_opt.no_deep_pbl && z_mid_in(i, jt(i)) < pbl_hgt(i)) {
+      if (runtime_opt.no_deep_pbl && z_mid_in(i, cldtop_klev(i)) < pbl_hgt(i)) {
         cld_base_mass_flux(i) = 0;
       }
     });
@@ -472,14 +481,14 @@ void Functions<S,D>::zm_conv_main(
   Kokkos::fence();
 
   //============================================================================
-  // Host: Compute ktm = min(jt) and ktb = min(msemax_klev) across active columns.
+  // Host: Compute ktm = min(cldtop_klev) and ktb = min(msemax_klev) across active columns.
   // These are used in zm_calc_output_tend to set the loop bounds consistently.
   //============================================================================
   Int ktm_val = pver - 1, ktb_val = pver - 1;
   Kokkos::parallel_reduce("zm_conv_main_ktm",
     RangePolicy(0, ncol),
     KOKKOS_LAMBDA(const Int i, Int& mn) {
-      if (active(i)) mn = Kokkos::min(mn, jt(i));
+      if (active(i)) mn = Kokkos::min(mn, cldtop_klev(i));
     }, Kokkos::Min<Int>(ktm_val));
   Kokkos::parallel_reduce("zm_conv_main_ktb",
     RangePolicy(0, ncol),
@@ -500,7 +509,7 @@ void Functions<S,D>::zm_conv_main(
     if (!active(i)) return;
     zm_calc_output_tend(team,
                         pver, pverp, msg,
-                        jt(i), msemax_klev(i), ktm_val, ktb_val, dsubcld(i),
+                        cldtop_klev(i), msemax_klev(i), ktm_val, ktb_val, dsubcld(i),
                         ekat::subview(p_del, i),
                         ekat::subview(s_int, i), ekat::subview(q_int, i),
                         ekat::subview(s_upd, i), ekat::subview(q_upd, i),
@@ -529,12 +538,6 @@ void Functions<S,D>::zm_conv_main(
       mcon(i,k)  = mflx_net(i,k);
       heat(i,k)  = dsdt(i,k) * cpair;
       dlf(i,k)   = dl(i,k);
-    });
-    team.team_barrier();
-
-    Kokkos::single(Kokkos::PerTeam(team), [&]() {
-      jctop(i) = jt(i);
-      jcbot(i) = msemax_klev(i);
     });
     team.team_barrier();
 

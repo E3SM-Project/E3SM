@@ -26,20 +26,6 @@ set(CMAKE_CUDA_ARCHITECTURES "80")
 set(MPICC "cc")
 set(MPICXX "CC")
 set(MPIFC "ftn")
-set(SCC "icx")
-set(SCXX "icpx")
-set(SFC "ifx")
-
-# The Intel LLVM icpx on this system does not support -fp-model=source (set by intelgpu.cmake).
-# Reset CXX flags and replicate the correct set, same approach as alvarez-cpu_intel.cmake.
-set(CMAKE_CXX_FLAGS " ")
-if (compile_threaded)
-  string(APPEND CMAKE_CXX_FLAGS " -qopenmp")
-endif()
-string(APPEND CMAKE_CXX_FLAGS_DEBUG " -O0 -g")
-string(APPEND CMAKE_CXX_FLAGS_RELEASE " -O2")
-string(APPEND CMAKE_CXX_FLAGS " -fp-model=precise")
-string(APPEND CMAKE_CXX_FLAGS " -fp-model=consistent")
 
 # Check for Intel LLVM (ifx) version 2025 or newer
 if (CMAKE_Fortran_COMPILER_ID STREQUAL "IntelLLVM")
@@ -48,6 +34,5 @@ if (CMAKE_Fortran_COMPILER_ID STREQUAL "IntelLLVM")
     endif()
 endif()
 
-string(APPEND CMAKE_Fortran_FLAGS " -fp-model=consistent -fimf-use-svml")
 string(APPEND CMAKE_Fortran_FLAGS " -DHAVE_ERF_INTRINSICS")
 string(APPEND CMAKE_Fortran_FLAGS_RELEASE " -g -traceback")

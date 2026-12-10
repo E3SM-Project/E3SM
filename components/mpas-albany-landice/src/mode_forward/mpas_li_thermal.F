@@ -123,7 +123,7 @@ module li_thermal
            config_thermal_solver,                 & ! solver option ('temperature' or 'enthalpy')
            config_temperature_init,               & ! temperature initialization option ('linear' or 'file')
            config_surface_air_temperature_source, & ! surface air temperature initialization option
-                                                    ! ('constant' or 'file' or 'lapse')
+                                   ! ('constant' or 'file')
            config_basal_heat_flux_source            ! basal heat flux initialization option ('constant' or 'file')
 
       real (kind=RKIND), pointer ::  &
@@ -132,8 +132,8 @@ module li_thermal
 
       real (kind=RKIND), pointer ::  &
            config_surface_air_temperature_value, & ! constant value of surface air temperature
-           config_surface_air_temperature_lapse_rate, & ! optional lapse rate to apply to constant value of surface air temperature
-           config_basal_heat_flux_value            ! constant value of basal heat flux
+           config_basal_heat_flux_value,         & ! constant value of basal heat flux
+           config_invalid_value_ocn_intr_temp      ! marks where the ocean provides no interface temperature
 
       integer, pointer :: &
            config_stats_cell_ID             ! cell ID for diagnostic output
@@ -160,9 +160,10 @@ module li_thermal
            enthalpy                    ! interior ice enthalpy (J m^{-3})
 
       real (kind=RKIND), dimension(:), pointer :: &
-           surfaceAirTemperature,    & ! surface air temperature (K)
+           surfaceAirTemperature,    & ! raw/input surface air temperature (K)
            surfaceTemperature,       & ! surface ice temperature (K)
-           basalTemperature            ! basal ice temperature (K)
+           basalTemperature,         & ! basal ice temperature (K)
+           iceOceanInterfaceTemperature ! ice-ocean interface temperature from the ocean (K)
 
       real (kind=RKIND), dimension(:), pointer :: &
            basalHeatFlux               ! basal heat flux into the ice (W m^{-2}, positive upward)
@@ -204,9 +205,9 @@ module li_thermal
       call mpas_pool_get_config(liConfigs, 'config_temperature_init', config_temperature_init)
       call mpas_pool_get_config(liConfigs, 'config_surface_air_temperature_source', config_surface_air_temperature_source)
       call mpas_pool_get_config(liConfigs, 'config_surface_air_temperature_value', config_surface_air_temperature_value)
-      call mpas_pool_get_config(liConfigs, 'config_surface_air_temperature_lapse_rate', config_surface_air_temperature_lapse_rate)
       call mpas_pool_get_config(liConfigs, 'config_basal_heat_flux_source', config_basal_heat_flux_source)
       call mpas_pool_get_config(liConfigs, 'config_basal_heat_flux_value', config_basal_heat_flux_value)
+      call mpas_pool_get_config(liConfigs, 'config_invalid_value_ocn_intr_temp', config_invalid_value_ocn_intr_temp)
       call mpas_pool_get_config(liConfigs, 'config_print_thermal_info', config_print_thermal_info)
       call mpas_pool_get_config(liConfigs, 'config_do_restart', config_do_restart)
       call mpas_pool_get_config(liConfigs, 'config_stats_cell_ID', config_stats_cell_ID)
@@ -249,6 +250,10 @@ module li_thermal
          call mpas_pool_get_array(thermalPool, 'surfaceTemperature', surfaceTemperature)
          call mpas_pool_get_array(thermalPool, 'basalTemperature',   basalTemperature)
          call mpas_pool_get_array(thermalPool, 'basalHeatFlux', basalHeatFlux)
+         call mpas_pool_get_array(thermalPool, 'iceOceanInterfaceTemperature', iceOceanInterfaceTemperature)
+
+         ! the ocean has not provided an ice-ocean interface temperature yet
+         iceOceanInterfaceTemperature(:) = config_invalid_value_ocn_intr_temp
 
          if (config_print_thermal_info) then
             call mpas_log_write('Initialize thermal solver, config_temperature_init = ' // trim(config_temperature_init))
@@ -260,12 +265,6 @@ module li_thermal
             surfaceAirTemperature(:) = config_surface_air_temperature_value
             if (config_print_thermal_info) &
                call mpas_log_write('Initialize sfc air temp: $r', realArgs=(/config_surface_air_temperature_value/))
-         elseif (trim(config_surface_air_temperature_source) == 'lapse') then
-            surfaceAirTemperature(:) = config_surface_air_temperature_value - config_surface_air_temperature_lapse_rate &
-               * upperSurface(:)
-            if (config_print_thermal_info) &
-               call mpas_log_write('Initialize sfc air temp to $r with lapse rate of $r', &
-                  realArgs=(/config_surface_air_temperature_value, config_surface_air_temperature_lapse_rate/))
          endif
 
          ! init for basalHeatFlux
@@ -673,16 +672,10 @@ module li_thermal
 
       character (len=StrKIND), pointer :: config_velocity_solver
 
-      character(len=StrKIND), pointer :: &
-           config_surface_air_temperature_source ! surface air temperature initialization option
-
       real(kind=RKIND), pointer :: &
            config_thermal_thickness, & ! minimum thickness (m) for temperature calculations
-           config_sea_level            ! sea level (m) relative to z = 0
-
-      real (kind=RKIND), pointer ::  &
-           config_surface_air_temperature_value, & ! constant value of surface air temperature
-           config_surface_air_temperature_lapse_rate ! optional lapse rate to apply to constant value of surface air temperature
+           config_sea_level,         & ! sea level (m) relative to z = 0
+           config_invalid_value_ocn_intr_temp ! marks where the ocean provides no interface temperature
 
       integer, pointer :: &
            config_stats_cell_ID        ! global ID for diagnostic cell
@@ -709,7 +702,7 @@ module li_thermal
       real (kind=RKIND), dimension(:), pointer :: &
            surfaceTemperature,       & ! surface ice temperature (K)
            basalTemperature,         & ! basal ice temperature (K)
-           surfaceAirTemperature,    & ! surface air temperature (K)
+           surfaceAirTemperatureApplied,    & ! surface air temperature used by physics (K)
            basalHeatFlux,            & ! basal heat flux into the ice (W m^{-2}, positive upward)
            basalFrictionFlux,        & ! basal frictional flux into the ice (W m^{-2})
            surfaceConductiveFlux,    & ! conductive heat flux at the upper surface (W m^{-2}, positive down)
@@ -718,7 +711,8 @@ module li_thermal
            floatingBasalMassBal,     & ! basal mass balance for floating ice
            basalWaterThickness,      & ! basal water thickness (m)
            thickness,                & ! ice thickness (m)
-           upperSurface                ! ice upper surface (m)
+           upperSurface,             & ! ice upper surface (m)
+           iceOceanInterfaceTemperature ! ice-ocean interface temperature from the ocean (K)
 
       real (kind=RKIND), dimension(:,:), pointer :: &
            temperature,              & ! interior ice temperature (K)
@@ -772,9 +766,6 @@ module li_thermal
       call mpas_pool_get_config(liConfigs, 'config_sea_level', config_sea_level)
       call mpas_pool_get_config(liConfigs, 'config_stats_cell_ID', config_stats_cell_ID)
       call mpas_pool_get_config(liConfigs, 'config_velocity_solver', config_velocity_solver)
-      call mpas_pool_get_config(liConfigs, 'config_surface_air_temperature_value', config_surface_air_temperature_value)
-      call mpas_pool_get_config(liConfigs, 'config_surface_air_temperature_lapse_rate', config_surface_air_temperature_lapse_rate)
-      call mpas_pool_get_config(liConfigs, 'config_surface_air_temperature_source', config_surface_air_temperature_source)
 
 
       if (config_print_thermal_info) then
@@ -834,7 +825,8 @@ module li_thermal
          call mpas_pool_get_array(thermalPool, 'drainedInternalMeltRate', drainedInternalMeltRate)
          call mpas_pool_get_array(thermalPool, 'surfaceTemperature', surfaceTemperature)
          call mpas_pool_get_array(thermalPool, 'basalTemperature',   basalTemperature)
-         call mpas_pool_get_array(thermalPool, 'surfaceAirTemperature', surfaceAirTemperature)
+         call mpas_pool_get_array(thermalPool, 'iceOceanInterfaceTemperature', iceOceanInterfaceTemperature)
+         call mpas_pool_get_array(thermalPool, 'surfaceAirTemperatureApplied', surfaceAirTemperatureApplied)
          call mpas_pool_get_array(thermalPool, 'surfaceConductiveFlux', surfaceConductiveFlux)
          call mpas_pool_get_array(thermalPool, 'basalConductiveFlux', basalConductiveFlux)
          call mpas_pool_get_array(thermalPool, 'basalHeatFlux', basalHeatFlux)
@@ -851,6 +843,7 @@ module li_thermal
          call mpas_pool_get_config(liConfigs, 'config_thermal_solver', config_thermal_solver)
          call mpas_pool_get_config(liConfigs, 'config_thermal_thickness', config_thermal_thickness)
          call mpas_pool_get_config(liConfigs, 'config_sea_level', config_sea_level)
+         call mpas_pool_get_config(liConfigs, 'config_invalid_value_ocn_intr_temp', config_invalid_value_ocn_intr_temp)
          call mpas_pool_get_config(liConfigs, 'config_stats_cell_ID', config_stats_cell_ID)
 
          if (config_print_thermal_info) then
@@ -874,14 +867,6 @@ module li_thermal
          ! === mechanical heating terms now calculated in li_velocity_solve ===
          ! (this makes restarts easier because just heatDissipation and basalFrictionFlux
          !  need to be restart variables, rather than all of their inputs.)
-
-
-         ! === Update surfaceTemperature if using a lapse rate ===
-         if (trim(config_surface_air_temperature_source) == 'lapse') then
-            surfaceAirTemperature(:) = config_surface_air_temperature_value - config_surface_air_temperature_lapse_rate &
-               * upperSurface(:)
-         endif
-
          ! ================================
          select case(config_thermal_solver)
          ! ================================
@@ -899,7 +884,7 @@ module li_thermal
             ! Convert temperature from Kelvin to Celsius to avoid repeated use of kelvin_to_celsius below
             ! (Convert back at the end.)
             temperature(:,:) = temperature(:,:) - kelvin_to_celsius
-            surfaceAirTemperature(:) = surfaceAirTemperature(:) - kelvin_to_celsius
+            surfaceAirTemperatureApplied(:) = surfaceAirTemperatureApplied(:) - kelvin_to_celsius
             surfaceTemperature(:) = surfaceTemperature(:) - kelvin_to_celsius
             basalTemperature(:) = basalTemperature(:) - kelvin_to_celsius
 
@@ -916,7 +901,7 @@ module li_thermal
                do iCell = 1, nCellsSolve
                   if (indexToCellID(iCell) == config_stats_cell_ID) then
                      call mpas_log_write('thickness = $r', realArgs=(/thickness(iCell)/))
-                     call mpas_log_write('surfaceAirTemperature = $r', realArgs=(/surfaceAirTemperature(iCell)/))
+                     call mpas_log_write('surfaceAirTemperatureApplied = $r', realArgs=(/surfaceAirTemperatureApplied(iCell)/))
                      call mpas_log_write(' ')
                      call mpas_log_write('Initial column temperatures, indexToCellID = $i', intArgs=(/indexToCellID(iCell)/))
                      call mpas_log_write("0 $r", realArgs=(/surfaceTemperature(iCell)/))
@@ -942,13 +927,18 @@ module li_thermal
 
                   ! Set surface temperature (Celsius)
 
-                  surfaceTemperature(iCell) = min(0.0_RKIND, surfaceAirTemperature(iCell))
+                  surfaceTemperature(iCell) = min(0.0_RKIND, surfaceAirTemperatureApplied(iCell))
 
-                  ! For floating ice, set the basal temperature to the freezing temperature of seawater.
-                  ! Values based on Ocean Water Freezing Point Calculator with S = 35 PSU
+                  ! For floating ice, set the basal temperature to the ice-ocean interface temperature
+                  ! from the ocean where it is available.  Otherwise, use the freezing temperature of
+                  ! seawater, with values based on Ocean Water Freezing Point Calculator with S = 35 PSU
                   if (li_mask_is_floating_ice(cellMask(iCell))) then
-                     depth = thickness(iCell) * rhoi/rhoo
-                     basalTemperature(iCell) = oceanFreezingTempSurface + oceanFreezingTempDepthDependence * depth  ! Celsius
+                     if (iceOceanInterfaceTemperature(iCell) /= config_invalid_value_ocn_intr_temp) then
+                        basalTemperature(iCell) = iceOceanInterfaceTemperature(iCell) - kelvin_to_celsius  ! Celsius
+                     else
+                        depth = thickness(iCell) * rhoi/rhoo
+                        basalTemperature(iCell) = oceanFreezingTempSurface + oceanFreezingTempDepthDependence * depth  ! Celsius
+                     endif
                   endif
 
                   if (trim(config_thermal_solver) == 'enthalpy') then
@@ -1293,7 +1283,7 @@ module li_thermal
 
             ! Convert temperatures from Celsius back to Kelvin
             temperature(:,:) = temperature(:,:) + kelvin_to_celsius
-            surfaceAirTemperature(:) = surfaceAirTemperature(:) + kelvin_to_celsius
+            surfaceAirTemperatureApplied(:) = surfaceAirTemperatureApplied(:) + kelvin_to_celsius
             surfaceTemperature(:) = surfaceTemperature(:) + kelvin_to_celsius
             basalTemperature(:) = basalTemperature(:) + kelvin_to_celsius
 
@@ -1682,11 +1672,15 @@ module li_thermal
      integer, dimension(:), pointer :: &
           indexToCellID              ! list of global cell IDs
 
+     integer, pointer :: lastVelocitySolveFailed
+
      integer, pointer :: &
           nCellsSolve                ! number of cells
 
      integer, pointer :: &
           nCells                     ! number of cells
+
+     integer :: nStaleProc
 
      real(kind=RKIND), dimension(:), pointer :: &
           basalSpeed,              & ! basal ice speed, reconstructed at cell centers (m s^{-1})
@@ -1715,6 +1709,7 @@ module li_thermal
      !----------------------------------------------------------------
 
      err = 0
+     nStaleProc = 0
 
      ! block loop
      block => domain % blocklist
@@ -1740,6 +1735,7 @@ module li_thermal
         call mpas_pool_get_array(velocityPool, 'basalSpeed', basalSpeed)
 
         call mpas_pool_get_array(velocityPool, 'betaSolve', betaSolve)
+        call mpas_pool_get_array(velocityPool, 'lastVelocitySolveFailed', lastVelocitySolveFailed)
 
         ! get fields from the thermal pool
         call mpas_pool_get_array(thermalPool, 'basalFrictionFlux', basalFrictionFlux)
@@ -1750,15 +1746,27 @@ module li_thermal
 
         if (config_print_thermal_info) call mpas_log_write('Compute basal friction flux')
 
-        ! Compute basal frictional heating for each cell
-        do iCell = 1, nCells
-           if (li_mask_is_grounded_ice(cellMask(iCell))) then
-              basalFrictionFlux(iCell) = betaSolve(iCell) * basalSpeed(iCell)**2 * scyr
-           else
-              basalFrictionFlux(iCell) = 0.0_RKIND ! Ensure no friction flux under floating ice
-           endif
-        enddo
-        ! < TODO: If beta units are changed to be SI, remove scyr factor
+        ! If the most recent velocity solve did not converge, its velocity and beta are unreliable and can
+        ! be inconsistent with each other (e.g., floating-like speed with grounded-like beta), which gives
+        ! unphysically large heating.  In that case keep the previous heating where still grounded.
+        if (lastVelocitySolveFailed /= 0) then
+           do iCell = 1, nCells
+              if (.not. li_mask_is_grounded_ice(cellMask(iCell))) then
+                 basalFrictionFlux(iCell) = 0.0_RKIND
+              endif
+           enddo
+           nStaleProc = nCellsSolve
+        else
+           ! Compute basal frictional heating for each cell
+           do iCell = 1, nCells
+              if (li_mask_is_grounded_ice(cellMask(iCell))) then
+                 basalFrictionFlux(iCell) = betaSolve(iCell) * basalSpeed(iCell)**2 * scyr
+              else
+                 basalFrictionFlux(iCell) = 0.0_RKIND ! Ensure no friction flux under floating ice
+              endif
+           enddo
+           ! < TODO: If beta units are changed to be SI, remove scyr factor
+        endif
 
         ! Optional debugging output
         if (config_print_thermal_info) then
@@ -1772,6 +1780,10 @@ module li_thermal
 
         block => block % next
      enddo  ! associated(block)
+
+     if (nStaleProc > 0) then
+        call mpas_log_write('Velocity solve did not converge: basal friction heating not updated from its solution')
+     endif
 
   end subroutine li_basal_friction
 

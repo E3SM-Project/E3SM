@@ -8,6 +8,7 @@ namespace scream
 
 namespace
 {
+
 void update_checks (const std::string& caller,
                     const Field& y, const Field& x,
                     const ScalarWrapper& alpha,
@@ -108,6 +109,7 @@ void update_checks (const std::string& caller,
       " - mask layout: " + m_l.to_string() + "\n");
   }
 }
+
 } // anonymous namespace
 
 
@@ -187,8 +189,9 @@ Field::clone(const std::string& name, const std::string& grid_name, const int fl
   }
 
   if (flags & CloneFlags::CopyData) {
-    // Deep copy
-    f.deep_copy(*this);
+    // Deep copy the data. Notice that the clone has no valid mask, so we don't
+    // use deep_copy, which would also try to copy the valid mask
+    f.update_nomask<CombineMode::Replace>("Field::clone",*this,1,0,0);
     f.sync_to_host();
   }
 
@@ -203,11 +206,7 @@ Field::alias (const std::string& name) const {
 
 Field
 Field::alias (const std::string& name,const std::string& grid_name) const {
-  Field f;
-  f.m_header = get_header().alias(name,grid_name);
-  f.m_data = m_data;
-  f.m_is_read_only = m_is_read_only;
-  return f;
+  return Field(get_header().alias(name,grid_name), m_data, m_is_read_only);
 }
 
 Field
@@ -217,11 +216,7 @@ Field::alias (const std::string& name, const std::map<FieldTag,std::string>& tag
 
 Field
 Field::alias (const std::string& name, const std::string& grid_name, const std::map<FieldTag,std::string>& tag_names) const {
-  Field f;
-  f.m_header = get_header().alias(name, grid_name, tag_names);
-  f.m_data = m_data;
-  f.m_is_read_only = m_is_read_only;
-  return f;
+  return Field(get_header().alias(name, grid_name, tag_names), m_data, m_is_read_only);
 }
 
 Field
@@ -231,11 +226,7 @@ Field::alias (const std::string& name, const std::map<std::string,std::string>& 
 
 Field
 Field::alias (const std::string& name, const std::string& grid_name, const std::map<std::string,std::string>& tag_names) const {
-  Field f;
-  f.m_header = get_header().alias(name, grid_name, tag_names);
-  f.m_data = m_data;
-  f.m_is_read_only = m_is_read_only;
-  return f;
+  return Field(get_header().alias(name, grid_name, tag_names), m_data, m_is_read_only);
 }
 
 Field Field::
@@ -254,12 +245,8 @@ subfield (const std::string& sf_name, const ekat::units::Units& sf_units,
   // Create identifier for subfield
   FieldIdentifier sf_id(sf_name,lt.clone().strip_dim(idim),sf_units,id.get_grid_name(),id.data_type());
 
-  // Create empty subfield, then set header and views
-  // Note: we can access protected members, since it's the same type
-  Field sf;
-  sf.m_header = create_subfield_header(sf_id,m_header,idim,index,dynamic);
-  sf.m_data = m_data;
-  sf.m_is_read_only = m_is_read_only;
+  // Create subfield with header and views
+  Field sf(create_subfield_header(sf_id,m_header,idim,index,dynamic), m_data, m_is_read_only);
 
   if (not sf.m_header->get_alloc_properties().contiguous() and
       not sf.host_and_device_share_memory_space()) {
@@ -320,12 +307,9 @@ Field Field::subfield(const std::string& sf_name,
   // Create identifier for subfield
   FieldIdentifier sf_id(sf_name, sf_layout, sf_units, id.get_grid_name(), id.data_type());
 
-  // Create empty subfield, then set header and views
-  // Note: we can access protected members, since it's the same type
-  Field sf;
-  sf.m_header = create_subfield_header(sf_id, m_header, idim, index_beg,
-                                       index_end);
-  sf.m_data = m_data;
+  // Create subfield with header and views
+  Field sf(create_subfield_header(sf_id, m_header, idim, index_beg, index_end),
+           m_data, m_is_read_only);
 
   if (not sf.m_header->get_alloc_properties().contiguous() and
       not sf.host_and_device_share_memory_space()) {
@@ -536,8 +520,25 @@ void Field::deep_copy (const Field& x) const
   if (is_aliasing(x))
     return;
 
+  EKAT_REQUIRE_MSG (not x.has_valid_mask() or has_valid_mask(),
+      "[Field::deep_copy] Error! Cannot copy a masked field into an unmasked one.\n"
+      " - lhs name: " + name() + "\n"
+      " - rhs name: " + x.name() + "\n");
+
+  // NOTE: we copy ALL the data, regardless of the validity of this field. The mask is copied below.
   constexpr auto CM = CombineMode::Replace;
-  update_cm<CM>("Field::deep_copy",x,1,0,0);
+  update_nomask<CM>("Field::deep_copy",x,1,0,0);
+
+  if (has_valid_mask()) {
+    // A copy of a field is valid where the original is. If the original has no mask, it is valid everywhere.
+    // NOTE: if the two fields share the same mask, the mask deep_copy is a no-op
+    auto& y_mask = get_valid_mask();
+    if (x.has_valid_mask()) {
+      y_mask.deep_copy(x.get_valid_mask());
+    } else {
+      y_mask.deep_copy(1);
+    }
+  }
 }
 
 void Field::deep_copy (const Field& x, const Field& mask) const
@@ -548,6 +549,36 @@ void Field::deep_copy (const Field& x, const Field& mask) const
 
   constexpr auto CM = CombineMode::Replace;
   update_cm<CM>("Field::deep_copy (masked)",x,1,0,0,mask);
+}
+
+Field Field::broadcast_to (const FieldLayout& tgt) const
+{
+  EKAT_REQUIRE_MSG (is_allocated(),
+      "Error! Cannot broadcast a field before allocation happens.\n"
+      " - field name: " + name() + "\n");
+
+  const auto& my_layout = m_header->get_identifier().get_layout();
+
+  if (my_layout.congruent(tgt))
+    return get_const();
+
+  Field f;
+  f.m_header = m_header->broadcast(tgt);
+  f.m_data = m_data;
+  f.m_is_read_only = true; // Writing to a broadcast field would make no sense
+  f.get_header().set_extra_data("bcast_src",*this);
+
+  // If this field has a valid mask, the broadcasted field must have the broadcasted mask
+  if (has_valid_mask()) {
+    f.set_valid_mask(get_valid_mask().broadcast_to(tgt));
+  }
+
+  return f;
+}
+
+Field Field::broadcast_like (const Field& tgt) const
+{
+  return broadcast_to(tgt.get_header().get_identifier().get_layout());
 }
 
 void Field::scale (const ScalarWrapper beta) const
@@ -652,32 +683,56 @@ template<CombineMode CM>
 void Field::
 update_cm (const std::string& caller, const Field& x, const ScalarWrapper alpha, const ScalarWrapper beta, const ScalarWrapper gamma) const
 {
+  // If this field is masked, we only update where it is valid.
+  // If x is masked, this field must be masked too (or we would silently lose validity info),
+  // and it can only be valid where x is valid too. Hence, we intersect the valid masks first.
+  const bool x_masked = x.has_valid_mask();
+  EKAT_REQUIRE_MSG (not x_masked or has_valid_mask(),
+      "[" + caller + "] Error! Rhs has a valid mask, but lhs does not.\n"
+      " - lhs name: " + name() + "\n"
+      " - rhs name: " + x.name() + "\n");
+
+  if (has_valid_mask()) {
+    if (x_masked) {
+      EKAT_REQUIRE_MSG (not is_read_only(),
+          "[" + caller + "] Error! Cannot modify field, as it is read-only.\n"
+          " - field name: " + name() + "\n");
+
+      // Masks are 0/1 int fields, so multiplying them is a logical and.
+      // NOTE: if the two fields share the same mask, there is nothing to do
+      const auto& y_mask = get_valid_mask();
+      const auto& x_mask = x.get_valid_mask();
+      if (not y_mask.is_aliasing(x_mask)) {
+        y_mask.scale(x_mask);
+      }
+    }
+    return update_cm<CM>(caller,x,alpha,beta,gamma,get_valid_mask());
+  }
+
+  update_nomask<CM>(caller,x,alpha,beta,gamma);
+}
+
+template<CombineMode CM>
+void Field::
+update_nomask (const std::string& caller, const Field& x, const ScalarWrapper alpha, const ScalarWrapper beta, const ScalarWrapper gamma) const
+{
   // Check consistency of inputs
   update_checks(caller,*this,x,alpha,beta,gamma);
 
-  // Determine if the RHS can contain fill_value entries
-  bool fill_aware = x.get_header().may_be_filled();
-
   if (data_type()==DataType::IntType) {
-    return fill_aware ? update_fill_aware<CM,int,int>(x,alpha.as<int>(),beta.as<int>(),gamma.as<int>())
-                      : update_impl<CM,int,int>(x,alpha.as<int>(),beta.as<int>(),gamma.as<int>());
+    return update_impl<int,int>(CM,x,alpha.as<int>(),beta.as<int>(),gamma.as<int>());
   } else if (data_type()==DataType::FloatType) {
     if (x.data_type()==DataType::FloatType)
-      return fill_aware ? update_fill_aware<CM,float,float>(x,alpha.as<float>(),beta.as<float>(),gamma.as<float>())
-                        : update_impl<CM,float,float>(x,alpha.as<float>(),beta.as<float>(),gamma.as<float>());
+      return update_impl<float,float>(CM,x,alpha.as<float>(),beta.as<float>(),gamma.as<float>());
     else
-      return fill_aware ? update_fill_aware<CM,float,int>(x,alpha.as<float>(),beta.as<float>(),gamma.as<float>())
-                        : update_impl<CM,float,int>(x,alpha.as<float>(),beta.as<float>(),gamma.as<float>());
+      return update_impl<float,int>(CM,x,alpha.as<float>(),beta.as<float>(),gamma.as<float>());
   } else if (data_type()==DataType::DoubleType) {
     if (x.data_type()==DataType::DoubleType)
-      return fill_aware ? update_fill_aware<CM,double,double>(x,alpha.as<double>(),beta.as<double>(),gamma.as<double>())
-                        : update_impl<CM,double,double>(x,alpha.as<double>(),beta.as<double>(),gamma.as<double>());
+      return update_impl<double,double>(CM,x,alpha.as<double>(),beta.as<double>(),gamma.as<double>());
     else if (x.data_type()==DataType::FloatType)
-      return fill_aware ? update_fill_aware<CM,double,float>(x,alpha.as<double>(),beta.as<double>(),gamma.as<double>())
-                        : update_impl<CM,double,float>(x,alpha.as<double>(),beta.as<double>(),gamma.as<double>());
+      return update_impl<double,float>(CM,x,alpha.as<double>(),beta.as<double>(),gamma.as<double>());
     else
-      return fill_aware ? update_fill_aware<CM,double,int>(x,alpha.as<double>(),beta.as<double>(),gamma.as<double>())
-                        : update_impl<CM,double,int>(x,alpha.as<double>(),beta.as<double>(),gamma.as<double>());
+      return update_impl<double,int>(CM,x,alpha.as<double>(),beta.as<double>(),gamma.as<double>());
   }
 }
 
@@ -689,19 +744,19 @@ update_cm (const std::string& caller, const Field& x, const ScalarWrapper alpha,
   update_checks(caller,*this,x,alpha,beta,gamma,&mask);
 
   if (data_type()==DataType::IntType) {
-    return update_masked<CM,int,int>(x,alpha.as<int>(),beta.as<int>(),gamma.as<int>(),mask);
+    return update_masked<int,int>(CM,x,alpha.as<int>(),beta.as<int>(),gamma.as<int>(),mask);
   } else if (data_type()==DataType::FloatType) {
     if (x.data_type()==DataType::FloatType)
-      return update_masked<CM,float,float>(x,alpha.as<float>(),beta.as<float>(),gamma.as<float>(),mask);
+      return update_masked<float,float>(CM,x,alpha.as<float>(),beta.as<float>(),gamma.as<float>(),mask);
     else
-      return update_masked<CM,float,int>(x,alpha.as<float>(),beta.as<float>(),gamma.as<float>(),mask);
+      return update_masked<float,int>(CM,x,alpha.as<float>(),beta.as<float>(),gamma.as<float>(),mask);
   } else if (data_type()==DataType::DoubleType) {
     if (x.data_type()==DataType::DoubleType)
-      return update_masked<CM,double,double>(x,alpha.as<double>(),beta.as<double>(),gamma.as<double>(),mask);
+      return update_masked<double,double>(CM,x,alpha.as<double>(),beta.as<double>(),gamma.as<double>(),mask);
     else if (x.data_type()==DataType::FloatType)
-      return update_masked<CM,double,float>(x,alpha.as<double>(),beta.as<double>(),gamma.as<double>(),mask);
+      return update_masked<double,float>(CM,x,alpha.as<double>(),beta.as<double>(),gamma.as<double>(),mask);
     else
-      return update_masked<CM,double,int>(x,alpha.as<double>(),beta.as<double>(),gamma.as<double>(),mask);
+      return update_masked<double,int>(CM,x,alpha.as<double>(),beta.as<double>(),gamma.as<double>(),mask);
   }
 }
 

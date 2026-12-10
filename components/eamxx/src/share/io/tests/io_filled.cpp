@@ -97,9 +97,21 @@ get_fm (const std::shared_ptr<const AbstractGrid>& grid,
     FID fid("f_"+std::to_string(fl.size()),fl,ekat::units::none,grid->name());
     Field f(fid);
     f.allocate_view();
-    f.deep_copy(0.0); // For the "filled" field we start with a filled value.
+    f.deep_copy(0.0);
+    f.create_valid_mask(Field::MaskInit::Valid);
     f.get_header().get_tracking().update_time_stamp(t0);
-    f.get_header().set_may_be_filled(true);
+    fm->add_field(f);
+  }
+
+  // A field whose mask is a broadcast of the (ncol) mask of another field: IO must
+  // use the count of the original mask, and not create a new one
+  {
+    FL fl ({COL,LEV}, {nlcols,nlevs});
+    Field f(FID("f_bcast",fl,ekat::units::none,grid->name()));
+    f.allocate_view();
+    f.deep_copy(0.0);
+    f.set_valid_mask(fm->get_field("f_"+std::to_string(nlcols)).get_valid_mask().broadcast_to(fl));
+    f.get_header().get_tracking().update_time_stamp(t0);
     fm->add_field(f);
   }
 
@@ -131,7 +143,6 @@ void write (const std::string& avg_type, const std::string& freq_units,
   om_pl.set("field_names",fnames);
   om_pl.set("averaging_type", avg_type);
   om_pl.set<Real>("fill_threshold",fill_threshold);
-  om_pl.set("track_avg_cnt",true);
   auto& ctrl_pl = om_pl.sublist("output_control");
   ctrl_pl.set("frequency_units",freq_units);
   ctrl_pl.set("frequency",freq);
@@ -150,13 +161,23 @@ void write (const std::string& avg_type, const std::string& freq_units,
     // Update time
     t += dt;
 
-    // Set fields to n+1 or the fill_value, depending on step:
-    //  - n+1 if n+1 is odd
-    //  - fill_value if n+1 is even
-    Real setval = ((n+1) % 2 == 0) ? 1.0*(n+1) : fill_value;
-    for (const auto& n : fnames) {
-      auto f = fm->get_field(n);
-      set(f,setval);
+    // Set fields to n+1 (and mark them valid) or mark them invalid, depending on step:
+    //  - valid, with value n+1, if n+1 is even
+    //  - invalid otherwise. Invalid entries are filled with random garbage,
+    //    to check that IO never lets it reach the file (not even by accident,
+    //    e.g., via min/max/avg accumulation)
+    const bool valid = (n+1) % 2 == 0;
+    for (const auto& fn : fnames) {
+      auto f = fm->get_field(fn);
+      if (valid) {
+        set(f,1.0*(n+1));
+      } else {
+        randomize_uniform(f,seed+n,-1e6,1e6);
+      }
+      // The mask of f_bcast is a (read-only) broadcast: it follows the mask of the (ncol) field
+      if (fn!="f_bcast") {
+        f.get_valid_mask().deep_copy(valid ? 1 : 0);
+      }
     }
 
     // Run output manager
@@ -204,7 +225,7 @@ void read (const std::string& avg_type, const std::string& freq_units,
   reader.set_dim_decomp(gids,comm);
   reader.set_fields(fields);
 
-  // We set the value n to each input field for each odd valued timestep and fill_value for each even valued timestep
+  // We set the value n to each input field for each odd valued timestep and mark it invalid (with garbage data) for each even valued timestep
   // Hence, at output step N = snap*freq, we should get
   //  avg=INSTANT: output = N if (N%2=0), else Fillvalue
   //  avg=MAX:     output = N if (N%2=0), else N-1
@@ -219,7 +240,7 @@ void read (const std::string& avg_type, const std::string& freq_units,
   for (int n=0; n<num_writes; ++n) {
     reader.read(n);
     for (const auto& f : fields) {
-      auto f0 = fm0->get_field(f.name()).clone(CloneFlags::CopyData);
+      auto f0 = f.clone();
       if (avg_type=="MIN") {
         Real test_val = ((n+1)*freq%2==0) ? n*freq+1 : n*freq+2;
         set(f0,test_val);
@@ -245,6 +266,14 @@ void read (const std::string& avg_type, const std::string& freq_units,
         REQUIRE (views_are_equal(f,f0));
       }
     }
+  }
+
+  // The count is that of the original mask: f_bcast shares it, instead of having one of its own
+  if (avg_type!="INSTANT") {
+    REQUIRE (scorpio::has_var(filename,"nvalid_f_3"));
+    REQUIRE_FALSE (scorpio::has_var(filename,"nvalid_f_bcast"));
+    REQUIRE (scorpio::get_attribute<std::string>(filename,"f_bcast","averaging_count_tracker")=="nvalid_f_3");
+    REQUIRE (scorpio::get_var(filename,"nvalid_f_3").dim_names().size()==1); // (ncol), not (ncol,lev)
   }
 
   // Check that the fill value gets appropriately set for each variable

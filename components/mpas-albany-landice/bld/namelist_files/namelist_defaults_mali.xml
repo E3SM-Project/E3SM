@@ -6,6 +6,15 @@
 <!-- velocity_solver -->
 <config_velocity_solver mali_use_albany="FALSE">'sia'</config_velocity_solver>
 <config_velocity_solver mali_use_albany="TRUE">'FO'</config_velocity_solver>
+<config_fem_prune_unanchored_ice>.true.</config_fem_prune_unanchored_ice>
+<config_fem_extension_method>'ismip6-era'</config_fem_extension_method>
+<config_fem_flat_cliff_slope_limit>0.05</config_fem_flat_cliff_slope_limit>
+<config_fem_flat_cliff_mixed_ramp>.false.</config_fem_flat_cliff_mixed_ramp>
+<config_fem_flat_cliff_freeboard_ramp_start>0.0</config_fem_flat_cliff_freeboard_ramp_start>
+<config_fem_flat_cliff_freeboard_ramp_end>0.0</config_fem_flat_cliff_freeboard_ramp_end>
+<config_fem_land_wall_velocity>'free'</config_fem_land_wall_velocity>
+<config_fem_land_wall_slope>0.1</config_fem_land_wall_slope>
+<config_fem_land_downhill_slope_max>0.0</config_fem_land_downhill_slope_max>
 <config_sia_tangent_slope_calculation>'from_vertex_barycentric'</config_sia_tangent_slope_calculation>
 <config_flowParamA_calculation>'PB1982'</config_flowParamA_calculation>
 <config_do_velocity_reconstruction_for_external_dycore>.false.</config_do_velocity_reconstruction_for_external_dycore>
@@ -30,10 +39,19 @@
 <config_slm_coupling_interval>2</config_slm_coupling_interval>
 <config_MALI_to_SLM_weights_file>'mpas_to_grid.nc'</config_MALI_to_SLM_weights_file>
 <config_SLM_to_MALI_weights_file>'grid_to_mpas.nc'</config_SLM_to_MALI_weights_file>
+<config_fastisostasy_coupling_interval>2</config_fastisostasy_coupling_interval>
+<config_MALI_to_FASTISOSTASY_weights_file>'mpas_to_fastisostasy.nc'</config_MALI_to_FASTISOSTASY_weights_file>
+<config_FASTISOSTASY_to_MALI_weights_file>'fastisostasy_to_mpas.nc'</config_FASTISOSTASY_to_MALI_weights_file>
+<config_fastisostasy_grid_resolution>0.0</config_fastisostasy_grid_resolution>
+<config_fastisostasy_parameter_file>'fastisostasy.nml'</config_fastisostasy_parameter_file>
+<config_fastisostasy_restart_file>'fastisostasy_restart'</config_fastisostasy_restart_file>
+<config_fastisostasy_bsl_restart_file>'fastisostasy_bsl_restart'</config_fastisostasy_bsl_restart_file>
 
 <!-- calving -->
 <config_calving>'none'</config_calving>
 <config_apply_calving_mask>.false.</config_apply_calving_mask>
+<config_require_extensional_stresses_for_mask_calving>.false.</config_require_extensional_stresses_for_mask_calving>
+<config_calving_fracture_toughness>2.0e5</config_calving_fracture_toughness>
 <config_use_Albany_flowA_eqn_for_vM>.false.</config_use_Albany_flowA_eqn_for_vM>
 <config_calving_topography>-500.0</config_calving_topography>
 <config_calving_thickness>300.0</config_calving_thickness>
@@ -47,6 +65,7 @@
 <config_restore_calving_front_prevent_retreat>.false.</config_restore_calving_front_prevent_retreat>
 <config_remove_icebergs>.true.</config_remove_icebergs>
 <config_remove_small_islands>.true.</config_remove_small_islands>
+<config_remove_stranded_nondynamic_marine_ice>.true.</config_remove_stranded_nondynamic_marine_ice>
 <config_calving_speed_limit>100.0</config_calving_speed_limit>
 <config_apply_facemelt_strainrate_enhancement>.false.</config_apply_facemelt_strainrate_enhancement>
 <config_calving_strainrate_scaling>0.0</config_calving_strainrate_scaling>
@@ -80,7 +99,6 @@
 <config_thermal_thickness>0.0</config_thermal_thickness>
 <config_surface_air_temperature_source>'file'</config_surface_air_temperature_source>
 <config_surface_air_temperature_value>273.15</config_surface_air_temperature_value>
-<config_surface_air_temperature_lapse_rate>0.01</config_surface_air_temperature_lapse_rate>
 <config_basal_heat_flux_source>'file'</config_basal_heat_flux_source>
 <config_basal_heat_flux_value>0.0</config_basal_heat_flux_value>
 <config_temp_diffusive_factor>1.0e-5</config_temp_diffusive_factor>
@@ -122,6 +140,8 @@
 <config_ocean_data_extrap_ncells_extra>3</config_ocean_data_extrap_ncells_extra>
 <config_invalid_value_TF>1.0e36</config_invalid_value_TF>
 <config_weight_value_cell>0.9</config_weight_value_cell>
+<config_invalid_value_ocn_intr_temp>1.0e36</config_invalid_value_ocn_intr_temp>
+<config_min_floating_frac>0.01</config_min_floating_frac>
 
 <!-- physical_parameters -->
 <config_ice_density>910.0</config_ice_density>
@@ -146,6 +166,7 @@
 <config_adaptive_timestep_include_calving>.true.</config_adaptive_timestep_include_calving>
 <config_adaptive_timestep_include_face_melting>.true.</config_adaptive_timestep_include_face_melting>
 <config_adaptive_timestep_force_interval>'0000-00-01_00:00:00'</config_adaptive_timestep_force_interval>
+<config_timeaveraging_interval>'0000-00-00_00:00:00'</config_timeaveraging_interval>
 
 <!-- time_management -->
 <config_do_restart>.false.</config_do_restart>
@@ -180,7 +201,7 @@
 <config_print_thickness_advection_info>.false.</config_print_thickness_advection_info>
 <config_print_calving_info>.false.</config_print_calving_info>
 <config_print_thermal_info>.false.</config_print_thermal_info>
-<config_always_compute_fem_grid>.true.</config_always_compute_fem_grid>
+<config_always_compute_fem_grid>.false.</config_always_compute_fem_grid>
 <config_print_velocity_cleanup_details>.false.</config_print_velocity_cleanup_details>
 <config_check_tracer_monotonicity>.false.</config_check_tracer_monotonicity>
 

@@ -275,12 +275,6 @@ module elm_varctl
 
   
   !----------------------------------------------------------
-  !  BeTR switches
-  !----------------------------------------------------------
-  logical, public :: use_betr = .false.          ! true=> use BeTR
-  !$acc declare create(use_betr)
-
-  !----------------------------------------------------------
   ! lai streams switch for Sat. Phenology
   !----------------------------------------------------------
 
@@ -401,6 +395,7 @@ module elm_varctl
   logical, public :: use_atm_downscaling_to_topunit  = .false.
   character(len = SHR_KIND_CS), public :: precip_downscaling_method  = 'ERMM' ! Precip downscaling method values can be ERMM or FNM
   logical, public :: use_lake_wat_storage = .false.
+  character(len = SHR_KIND_CS), public :: lake_evap_cap_method = 'none' ! Lake evap cap method values can be none, rain_snow, or rain_snow_h2osno
   logical, public :: use_top_solar_rad   = .false.  ! TOP : sub-grid topographic effect on surface solar radiation
   logical, public :: use_finetop_rad     = .false.  ! fineTOP : fine(grid)-scale topographic effect on surface radiation balance (longwave + shortwave)
   
@@ -506,6 +501,20 @@ module elm_varctl
   !$acc declare copyin(initth_pf2clm)
   !$acc declare copyin(pf_clmnstep0 )
 
+  !-----------------------------------------------------------------------
+  ! N fixation parameters are assigned for individual pft
+  logical, public :: nfix_npp_patch = .false.
+  !$acc declare create(nfix_npp_patch)
+
+  !-----------------------------------------------------------------------
+  ! onset_gdd summation ending switch in phenology
+  ! by default, onset_gdd will reset to zero passing summer-solstice
+  ! This may cause non-growing if heavy winter snowing which results in
+  ! snow-melting passing summer-solstice in arctic.
+  ! When this switches, it will end by offset critical daylength (i.e. vegetation senescence starts normally in Fall)
+  logical, public :: onset_gdd_extension = .false.
+  !$acc declare create(onset_gdd_extension)
+
   ! cpl_bypass
    character(len=fname_len), public :: metdata_type   = ' '    ! metdata type for CPL_BYPASS mode
    character(len=fname_len), public :: metdata_bypass = ' '    ! met data directory for CPL_BYPASS mode (site, qian, cru_ncep)
@@ -546,6 +555,17 @@ module elm_varctl
    integer, public :: budget_ann   = 1
    integer, public :: budget_ltann = 1
    integer, public :: budget_ltend = 0
+
+   !----------------------------------------------------------
+   ! Statistics of fields imported from / exported to the coupler
+   !----------------------------------------------------------
+   logical, public :: do_import_export_stats     = .false.
+   integer, public :: import_export_stats_inst   = 0
+   integer, public :: import_export_stats_daily  = 0
+   integer, public :: import_export_stats_month  = 1
+   integer, public :: import_export_stats_ann    = 1
+   integer, public :: import_export_stats_ltann  = 1
+   integer, public :: import_export_stats_ltend  = 1
 
    !----------------------------------------------------------
    ! land river two way coupling

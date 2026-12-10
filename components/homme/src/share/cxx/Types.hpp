@@ -87,23 +87,10 @@ template <typename DataType, typename... Properties>
 using HostView = ViewType<DataType, HostMemSpace, Properties...>;
 template <typename DataType, typename... Properties>
 using ExecView = ViewType<DataType, ExecMemSpace, Properties...>;
-// Work around Cuda 9.1.85 parse bugs.
-#if CUDA_PARSE_BUG_FIXED
 template <typename DataType, typename... Properties>
 using MPIView = typename std::conditional<std::is_same<MPIMemSpace,ExecMemSpace>::value,
                                           ExecView<DataType,Properties...>,
                                           typename ExecView<DataType,Properties...>::host_mirror_type>::type;
-#else
-# if HOMMEXX_MPI_ON_DEVICE
-template <typename DataType, typename... Properties>
-using MPIView = ExecView<DataType,Properties...>;
-# else
-/// A Cuda 9.1.85 (and probably other 9.1.* versions) parse bug requires us to
-/// spell out this type rather than rely on our layers of abstraction.
-template <typename DataType, typename... Properties>
-using MPIView = typename Kokkos::View<DataType, Kokkos::LayoutRight, ExecMemSpace, Properties...>::host_mirror_type;
-# endif
-#endif
 
 // Further specializations for execution space and managed/unmanaged memory
 template <typename DataType>

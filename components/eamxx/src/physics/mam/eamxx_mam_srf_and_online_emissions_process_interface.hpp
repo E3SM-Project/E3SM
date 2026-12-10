@@ -95,9 +95,7 @@ class MAMSrfOnlineEmiss final : public MAMGenericInterface {
 
       compute_dry_mixing_ratios(team, wet_atm_pre_, dry_atm_pre_, icol);
       team.team_barrier();
-      // vertical heights has to be computed after computing dry mixing ratios
-      // for atmosphere
-      compute_vertical_layer_heights(team, dry_atm_pre_, icol);
+      compute_vertical_layer_heights(team, wet_atm_pre_, dry_atm_pre_, icol);
       compute_updraft_velocities(team, wet_atm_pre_, dry_atm_pre_, icol);
     }  // Preprocess operator()
 
@@ -149,6 +147,9 @@ class MAMSrfOnlineEmiss final : public MAMGenericInterface {
   // For reading marine organics file
   std::shared_ptr<DataInterpolation> morg_data_interp_;
   std::vector<Field> morg_fields_;
+
+  // Temporary field for accumulating sector emissions during run_impl
+  Field sector_field_sum_;
 
   // offset for converting pcnst index to gas_pcnst index
   static constexpr int offset_ =
