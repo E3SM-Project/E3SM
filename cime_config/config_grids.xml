@@ -2425,6 +2425,16 @@
       <mask>u04-oi6to18</mask>
     </model_grid>
 
+    <model_grid alias="ne120pg2_u04-oi6to18-lr12p5_gis1to10kmR3" compset="_MALI">
+      <grid name="atm">ne120np4.pg2</grid>
+      <grid name="lnd">u04-lr12p5</grid>
+      <grid name="ocnice">u04-oi6to18</grid>
+      <grid name="rof">u04-lr12p5</grid>
+      <grid name="glc">mpas.gis1to10kmR3</grid>
+      <grid name="wav">null</grid>
+      <mask>u04-oi6to18</mask>
+    </model_grid>
+
     <model_grid alias="ne128pg2_u04-oi6to18-lr12p5_gis1to10kmR3" compset="_MALI">
       <grid name="atm">ne128np4.pg2</grid>
       <grid name="lnd">u04-lr12p5</grid>

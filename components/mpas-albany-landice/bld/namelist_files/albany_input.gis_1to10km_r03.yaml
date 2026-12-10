@@ -3,19 +3,19 @@
 ANONYMOUS:
   Problem:
     Depth Integrated Model: true
+    Basal Cubature Degree: 8
     LandIce Field Norm:
       sliding_velocity_basalside:
         Regularization Type: Given Value
         Regularization Value: 1.0e-4
     LandIce BCs:
       BC 0:
-        Cubature Degree: 8
         Basal Friction Coefficient:
           Type: Power Law
           Power Exponent: 0.33333333333333
           Mu Type: Field
           Effective Pressure Type: Hydrostatic
-          Zero Beta On Floating Ice: true
+          #Zero Beta On Floating Ice: true
           Use Pressurized Bed Above Sea Level: false
 
 # Discretization Description
