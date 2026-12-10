@@ -88,6 +88,10 @@ in `water_loading_condensates` when water loading is on, and no tracers
 (so $q_{dry} = 1 - q_v$, exactly) when it is off. The conversions above
 then reproduce the older $1 - q_v$ forms bit-for-bit, except
 wet-from-dry, which is why MAM keeps a `BFB-only` branch for it.
+With water loading on, `compute_q_dry` subtracts the condensates one at a
+time, while HOMME's `ElementOps::compute_q_dry` computes
+$(1 - q_v) - (q_c + q_r + q_i)$, so the two can differ at roundoff. This is
+expected, not a bug.
 
 !!! note "Stale `pseudo_density`"
     Physics changes $q_v$ and the condensates, but `pseudo_density` is not
@@ -130,8 +134,7 @@ at the start of physics and drift apart as earlier processes change the water.
 !!! warning "Pass the wet $q_v$"
     $q_{dry}$ and $q_v$ must be per unit total mass. Passing a dry vapor mixing
     ratio, or a dry mass as `pseudo_density`, gives the wrong $R^*$ and layer
-    thickness. See
-    [E3SM-Project/E3SM#8939](https://github.com/E3SM-Project/E3SM/issues/8939).
+    thickness.
 
 The two-argument `calculate_virtual_temperature(T, qv)` and the four-argument
 `calculate_dz(pseudo_density, p_mid, T_mid, qv)` compute
@@ -174,8 +177,10 @@ When water loading is on:
 - When HOMME applies the physics tendencies, the dry-air mass stays fixed, so
   changes in vapor and condensates (such as precipitation) change $\delta p$
   and the surface pressure.
-- Physics processes get $q_{dry}$ from `compute_q_dry` and request the
-  condensate tracers they need for it. Only `eamxx_water_loading.hpp` and the
-  atmosphere driver know the condensate list.
+- Physics processes get $q_{dry}$ from `compute_q_dry`. The atmosphere driver
+  reads the condensate list and passes it to every process (in its parameters)
+  and to the diagnostics (through `set_water_loading_condensates`, empty when
+  water loading is off). Processes request the listed tracers and pass the
+  list to `compute_q_dry`; none hardcodes it.
 
 When water loading is off, results are bit-for-bit with earlier versions.
