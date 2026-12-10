@@ -251,17 +251,17 @@ private:
 
   static constexpr int NUM_DIAG_TIMES = 6;
 
-  HostViewUnmanaged<Real*[NUM_DIAG_TIMES][NP][NP]> h_IEner;
-  HostViewUnmanaged<Real*[NUM_DIAG_TIMES][NP][NP]> h_KEner;
-  HostViewUnmanaged<Real*[NUM_DIAG_TIMES][NP][NP]> h_PEner;
+  HostViewUnmanaged<F90Real*[NUM_DIAG_TIMES][NP][NP]> h_IEner_f90;
+  HostViewUnmanaged<F90Real*[NUM_DIAG_TIMES][NP][NP]> h_KEner_f90;
+  HostViewUnmanaged<F90Real*[NUM_DIAG_TIMES][NP][NP]> h_PEner_f90;
+
+  HostViewUnmanaged<F90Real*[NUM_DIAG_TIMES][QSIZE_D][NP][NP]> h_Qvar_f90;
+  HostViewUnmanaged<F90Real*[NUM_DIAG_TIMES][QSIZE_D][NP][NP]> h_Qmass_f90;
+  HostViewUnmanaged<F90Real*                [QSIZE_D][NP][NP]> h_Q1mass_f90;
 
   ExecViewManaged<Real*[NUM_DIAG_TIMES][NP][NP]> d_IEner;
   ExecViewManaged<Real*[NUM_DIAG_TIMES][NP][NP]> d_KEner;
   ExecViewManaged<Real*[NUM_DIAG_TIMES][NP][NP]> d_PEner;
-
-  HostViewUnmanaged<Real*[NUM_DIAG_TIMES][QSIZE_D][NP][NP]> h_Qvar;
-  HostViewUnmanaged<Real*[NUM_DIAG_TIMES][QSIZE_D][NP][NP]> h_Qmass;
-  HostViewUnmanaged<Real*                [QSIZE_D][NP][NP]> h_Q1mass;
 
   ExecViewManaged<Real*[NUM_DIAG_TIMES][QSIZE_D][NP][NP]> d_Qvar;
   ExecViewManaged<Real*[NUM_DIAG_TIMES][QSIZE_D][NP][NP]> d_Qmass;
