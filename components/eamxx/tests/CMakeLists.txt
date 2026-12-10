@@ -1,4 +1,5 @@
 include (ScreamUtils)
+include (CompareNCFiles)
 
 set (EAMXX_AD_TEST_CPP ${CMAKE_CURRENT_LIST_DIR}/eamxx_ad_test.cpp)
 
@@ -61,15 +62,12 @@ function (CreateBaselineTest TEST_BASE_NAME GEN_TEST_NRANKS OUT_FILE FIXTURES_BA
       LABELS "baseline_gen"
       FIXTURES_REQUIRED ${FIXTURES_BASE_NAME}_np${TEST_RANK_END}_omp1)
   else()
-    add_test (
-      NAME ${TEST_BASE_NAME}_baseline_cmp
-      COMMAND ${CMAKE_COMMAND} -P ${CMAKE_BINARY_DIR}/bin/CprncTest.cmake ${SRC_FILE} ${TGT_FILE}
-      WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
-      set_tests_properties(
-        ${TEST_BASE_NAME}_baseline_cmp
-        PROPERTIES
-        LABELS "baseline_cmp;baseline_gen"
-        FIXTURES_REQUIRED ${FIXTURES_BASE_NAME}_np${TEST_RANK_END}_omp1)
+    CompareNCFiles (
+      TEST_NAME ${TEST_BASE_NAME}_baseline_cmp
+      SRC_FILE ${SRC_FILE}
+      TGT_FILE ${TGT_FILE}
+      LABELS "baseline_cmp;baseline_gen"
+      FIXTURES_REQUIRED ${FIXTURES_BASE_NAME}_np${TEST_RANK_END}_omp1)
   endif()
 endfunction()
 

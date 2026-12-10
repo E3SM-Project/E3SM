@@ -7,6 +7,13 @@
 # small structs, holding handlers to PIO data and extra metadata, which
 # allows to perform sanity checks and print more helpful messages
 
+# Make sure the scorpio targets (pioc/piof/gptl) and csm_share exist. This is the
+# first eamxx lib to need them; the targets are global, so other libs can use them.
+# NOTE: in a CIME build, csm_share is used by this lib, while in a standalone build
+#       it is only needed by downstream libs (e.g., eamxx_utils).
+include (EnsureScorpioTargets)
+include (EnsureCsmShareTarget)
+
 add_library(eamxx_scorpio_interface
   eamxx_scorpio_types.cpp
   eamxx_scorpio_interface.cpp
@@ -16,14 +23,6 @@ target_link_libraries(eamxx_scorpio_interface PRIVATE pioc)
 
 if (DEFINED ENV{ADIOS2_ROOT})
   target_include_directories(eamxx_scorpio_interface PRIVATE $ENV{ADIOS2_ROOT}/include)
-endif ()
-
-if (SCORPIO_Fortran_INCLUDE_DIRS)
-  target_include_directories(eamxx_scorpio_interface PUBLIC ${SCORPIO_Fortran_INCLUDE_DIRS})
-endif ()
-
-if (SCORPIO_C_INCLUDE_DIRS)
-  target_include_directories(eamxx_scorpio_interface PUBLIC ${SCORPIO_C_INCLUDE_DIRS})
 endif ()
 
 if (SCREAM_CIME_BUILD)

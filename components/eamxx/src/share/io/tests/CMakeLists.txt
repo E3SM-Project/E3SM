@@ -2,10 +2,6 @@
 if (NOT SCREAM_ONLY_GENERATE_BASELINES)
   include(ScreamUtils)
 
-  # The restart test requires cprnc
-  include (BuildCprnc)
-  BuildCprnc()
-
   ## Test io utils
   CreateUnitTest(io_utils
     SOURCES io_utils.cpp

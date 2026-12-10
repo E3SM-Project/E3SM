@@ -551,7 +551,6 @@ if (NOT DEFINED ENV{SCREAM_FAKE_ONLY})
     set_target_properties(dexpr PROPERTIES POSITION_INDEPENDENT_CODE ON)
   endif()
 
-  add_subdirectory(tpls)
   add_subdirectory(src)
 
   if (NOT SCREAM_LIB_ONLY)
