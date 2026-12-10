@@ -1929,9 +1929,10 @@ contains
                ocn_surface_flux_scheme, &
                duu10n, u10res, ustar, re  , ssq, &
                wsresp=wsresp, tau_est=tau_est, ugust=ugust_atm, &
-               z0wav=z0wav, ustarwav=ustarwav)
-          ! Waves modify only the default scheme; COARE keeps its bulk Charnock,
-          ! and the diurnal and UA schemes ignore waves, as in the MCT driver.
+               z0wav=z0wav, ustarwav=ustarwav, charnockSeaState=charnsea)
+          ! As in the MCT driver: the default scheme uses z0wav and ustarwav,
+          ! COARE uses the wave Charnock coefficient, and the diurnal and UA
+          ! schemes ignore waves.
        else
           call shr_flux_atmocn (nloc , zbot , ubot, vbot, thbot, &
                shum , shum_16O , shum_HDO, shum_18O, dens , tbot, uocn, vocn , &
