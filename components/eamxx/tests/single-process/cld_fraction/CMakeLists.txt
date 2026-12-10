@@ -30,8 +30,7 @@ if (EAMXX_ENABLE_PYTHON)
   #        CldFraction (PY)           #
   #####################################
 
-  include (BuildCprnc)
-  BuildCprnc()
+  include (CompareNCFiles)
 
   # Configure yaml files to run directory
   set (POSTFIX py)
@@ -53,12 +52,12 @@ if (EAMXX_ENABLE_PYTHON)
   set (SRC_FILE "cldfrac_standalone_output_cpp.INSTANT.nsteps_x1.np1.${RUN_T0}.nc")
   set (TGT_FILE "cldfrac_standalone_output_py.INSTANT.nsteps_x1.np1.${RUN_T0}.nc")
   set (TEST_NAME cldfrac_standalone_cpp_vs_py)
-  add_test (NAME ${TEST_NAME}
-            COMMAND cmake -P ${CMAKE_BINARY_DIR}/bin/CprncTest.cmake ${SRC_FILE} ${TGT_FILE}
-            WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
-  set_tests_properties(${TEST_NAME} PROPERTIES
-        LABELS "cldfrac;infrastructure"
-        FIXTURES_REQUIRED "cldfrac_py;cldfrac_cpp")
+  CompareNCFiles (
+    TEST_NAME ${TEST_NAME}
+    SRC_FILE ${SRC_FILE}
+    TGT_FILE ${TGT_FILE}
+    LABELS "cldfrac;infrastructure"
+    FIXTURES_REQUIRED "cldfrac_py;cldfrac_cpp")
 
   if (Kokkos_ENABLE_CUDA)
     # Also run with cupy instead of numpy
@@ -80,12 +79,12 @@ if (EAMXX_ENABLE_PYTHON)
     set (SRC_FILE "cldfrac_standalone_output_cpp.INSTANT.nsteps_x1.np1.${RUN_T0}.nc")
     set (TGT_FILE "cldfrac_standalone_output_cupy.INSTANT.nsteps_x1.np1.${RUN_T0}.nc")
     set (TEST_NAME cldfrac_standalone_cpp_vs_cupy)
-    add_test (NAME ${TEST_NAME}
-              COMMAND cmake -P ${CMAKE_BINARY_DIR}/bin/CprncTest.cmake ${SRC_FILE} ${TGT_FILE}
-              WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
-    set_tests_properties(${TEST_NAME} PROPERTIES
-          LABELS "cldfrac;infrastructure"
-          FIXTURES_REQUIRED "cldfrac_cupy;cldfrac_cpp")
+    CompareNCFiles (
+      TEST_NAME ${TEST_NAME}
+      SRC_FILE ${SRC_FILE}
+      TGT_FILE ${TGT_FILE}
+      LABELS "cldfrac;infrastructure"
+      FIXTURES_REQUIRED "cldfrac_cupy;cldfrac_cpp")
   endif()
 
   if (NOT EAMXX_ENABLE_GPU)
