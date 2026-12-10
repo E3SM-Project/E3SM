@@ -269,7 +269,8 @@ Build types tested: sp (single precision), dbg (debug), fpe (floating point exce
 
 ## Modifying EAMxx (for AI Agents)
 
-When modifying files under `components/eamxx/**`, read `components/eamxx/AGENTS.md`:
+When modifying, reviewing or auditing files under `components/eamxx/**`, read
+`components/eamxx/AGENTS.md`:
 standalone testing and EAMxx coding conventions (dry-air fraction / water loading,
 pressure and mass).
 
