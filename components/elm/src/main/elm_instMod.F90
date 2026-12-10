@@ -13,7 +13,7 @@ module elm_instMod
   !-----------------------------------------
   use AerosolType                , only : aerosol_type
   use CanopyStateType            , only : canopystate_type
-  use CH4Mod                     , only : ch4_type
+  use CH4Type                    , only : ch4_type
   use CNCarbonFluxType           , only : carbonflux_type
   use CNCarbonStateType          , only : carbonstate_type
   use CNStateType                , only : cnstate_type
@@ -80,7 +80,6 @@ module elm_instMod
 
   ! instances declared in their own modules
   use UrbanParamsType            , only : urbanparams_vars
-  use controlMod                 , only : nlfilename
 
 
   !
@@ -267,8 +266,8 @@ contains
     use elm_varcon                        , only : h2osno_max, bdsno, bdfirn
     use domainMod                         , only : ldomain
     use elm_varpar                        , only : nlevsno, numpft
-    use elm_varctl                        , only : single_column, fsurdat, scmlat, scmlon, use_extrasnowlayers, iac_present
-    use controlMod                        , only : nlfilename
+    use elm_varctl                        , only : single_column, fsurdat, scmlat, scmlon, use_extrasnowlayers, iac_present, &
+                                                   NLFilename_in
     use SoilWaterRetentionCurveFactoryMod , only : create_soil_water_retention_curve
     use fileutils                         , only : getfil
     use VegetationPropertiesType          , only : veg_vp
@@ -461,7 +460,7 @@ contains
 
     call photosyns_vars%Init(bounds_proc)
 
-    call soilhydrology_vars%Init(bounds_proc, nlfilename)
+    call soilhydrology_vars%Init(bounds_proc, NLFilename_in)
 
     call solarabs_vars%Init(bounds_proc)
 

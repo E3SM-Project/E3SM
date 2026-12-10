@@ -16,9 +16,8 @@ module SatellitePhenologyMod
   use decompMod       , only : bounds_type
   use abortutils      , only : endrun
   use elm_varctl      , only : scmlat,scmlon,single_column
-  use elm_varctl      , only : iulog, use_lai_streams
+  use elm_varctl      , only : iulog, use_lai_streams, NLFilename_in
   use elm_varcon      , only : grlnd
-  use controlMod      , only : NLFilename
   use decompMod       , only : gsmap_lnd_gdc2glo
   use domainMod       , only : ldomain
   use fileutils       , only : getavu, relavu
@@ -124,7 +123,7 @@ contains
     ! Read lai_streams namelist
     if (masterproc) then
        nu_nml = getavu()
-       open( nu_nml, file=trim(NLFilename), status='old', iostat=nml_error )
+       open( nu_nml, file=trim(NLFilename_in), status='old', iostat=nml_error )
        call find_nlgroup_name(nu_nml, 'lai_streams', status=nml_error)
        if (nml_error == 0) then
           read(nu_nml, nml=lai_streams,iostat=nml_error)

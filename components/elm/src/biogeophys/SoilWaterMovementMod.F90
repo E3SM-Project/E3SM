@@ -10,11 +10,8 @@ module SoilWaterMovementMod
   use ColumnDataType    , only : col_es, col_ws, col_wf
   use VegetationDataType, only : veg_wf
   use shr_log_mod         , only : errMsg => shr_log_errMsg
+  use elm_varctl          , only : zengdecker_2009_with_var_soil_thick
 
-  use ExternalModelConstants     , only : EM_VSFM_SOIL_HYDRO_STAGE
-  use ExternalModelConstants     , only : EM_ID_VSFM
-  use ExternalModelInterfaceMod  , only : EMI_Driver
-  use elm_instMod , only : waterflux_vars, waterstate_vars, temperature_vars
   use abortutils           , only : endrun
 
   !
@@ -29,8 +26,7 @@ module SoilWaterMovementMod
 !  public :: Compute_EffecRootFrac_And_VertTranSink_HydStress
   !
   ! !PUBLIC DATA MEMBERS:
-  logical, public :: zengdecker_2009_with_var_soil_thick
-  !$acc declare create(zengdecker_2009_with_var_soil_thick)
+  public :: zengdecker_2009_with_var_soil_thick
   !
   ! !PRIVATE DATA MEMBERS:
   integer, parameter, public :: zengdecker_2009 = 0
@@ -1189,7 +1185,6 @@ contains
         use VegetationType   , only : veg_pp
         use ColumnType       , only : col_pp
         use elm_varctl       , only : iulog
-        use PhotosynthesisMod, only : plc, params_inst
         use column_varcon    , only : icol_road_perv
         use shr_infnan_mod   , only : isnan => shr_infnan_isnan
         use EnergyFluxType   , only : energyflux_type
