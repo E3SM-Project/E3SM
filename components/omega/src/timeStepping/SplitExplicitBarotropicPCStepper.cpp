@@ -239,9 +239,7 @@ void SplitExplicitBarotropicPCStepper::doBarotropicVelocityUpdate(
       const I4 VelCorrEdgeRange =
           BarotropicDecomp->NEdgesHaloH(CurHalo - VelCorrShrink);
       const I4 PressCorrCellRange =
-          (CurHalo - PressCorrShrink) >= 0
-              ? BarotropicDecomp->NCellsHaloH(CurHalo - PressCorrShrink)
-              : BarotropicDecomp->NCellsOwned;
+          BarotropicDecomp->NCellsHaloH(CurHalo - PressCorrShrink);
 
       // Barotropic velocity predictor
       parallelFor(
