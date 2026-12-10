@@ -16,6 +16,30 @@
 
 namespace OMEGA {
 
+// Checks if two decompositions match up to given numbers of elements
+static bool decompsMatch(const Decomp *Decomp1, const Decomp *Decomp2,
+                         int NCells, int NEdges, int NVertices) {
+   for (int ICell = 0; ICell < NCells; ++ICell) {
+      if (Decomp1->CellIDH(ICell) != Decomp2->CellIDH(ICell)) {
+         return false;
+      }
+   }
+
+   for (int IEdge = 0; IEdge < NEdges; ++IEdge) {
+      if (Decomp1->EdgeIDH(IEdge) != Decomp2->EdgeIDH(IEdge)) {
+         return false;
+      }
+   }
+
+   for (int IVertex = 0; IVertex < NVertices; ++IVertex) {
+      if (Decomp1->VertexIDH(IVertex) != Decomp2->VertexIDH(IVertex)) {
+         return false;
+      }
+   }
+
+   return true;
+}
+
 //------------------------------------------------------------------------------
 SplitExplicitRK2Stepper::SplitExplicitRK2Stepper(
     const std::string &InName,              // [in] name of time stepper
@@ -73,6 +97,19 @@ void SplitExplicitRK2Stepper::finalizeInit() {
           Name + DecompName, DefMachEnv, DefMachEnv->getNumTasks(),
           DefDecomp->getPartMethod(), DefDecomp->getReorderMethod(),
           BarotropicHaloWidth, DefDecomp->getMeshFileName());
+
+      // We assume that barotropic and default decompositions match for all
+      // default decompostion indices. That's because BarotropicPressureAnomaly
+      // and BarotropicPressureAnomaly are created on the barotropic
+      // decomposition, but indexed with the default decomposition indices in
+      // various places in the code. This happens, for example, in
+      // computeVelocitySplit or in the barotropic pressure gradient in
+      // tendencies.
+      OMEGA_REQUIRE(decompsMatch(DefDecomp, BarotropicDecomp,
+                                 DefDecomp->NCellsAll, DefDecomp->NEdgesAll,
+                                 DefDecomp->NVerticesAll),
+                    "Barotropic and default decompositions need to match for "
+                    "all default decomposition indices");
 
       std::string HaloName = "BarotropicHalo";
       BarotropicHalo =
