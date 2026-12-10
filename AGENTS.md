@@ -270,7 +270,8 @@ Build types tested: sp (single precision), dbg (debug), fpe (floating point exce
 ## Modifying EAMxx (for AI Agents)
 
 When modifying files under `components/eamxx/**`, read `components/eamxx/AGENTS.md`:
-standalone testing and EAMxx coding conventions (dry-air fraction / water loading).
+standalone testing and EAMxx coding conventions (dry-air fraction / water loading,
+pressure and mass).
 
 ## Rules for pull request (PR) description
 1. PR description should have two parts.  The fist should be a brief description in plain
