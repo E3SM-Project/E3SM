@@ -6,6 +6,7 @@ import logging
 import getpass
 import signal
 import shutil
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 
 from CIME import utils
@@ -37,13 +38,6 @@ def _record_git_provenance(srcroot, exeroot, lid):
 
     Records git status, diff and logs for main repo and all submodules.
     """
-    # Save git describe
-    describe_prov = os.path.join(exeroot, "GIT_DESCRIBE.{}".format(lid))
-    desc = utils.get_current_commit(tag=True, repo=srcroot)
-    desc = "unknown" if desc is None else desc
-    with open(describe_prov, "w") as fd:
-        fd.write(desc)
-
     gitroot = _find_git_root(srcroot)
 
     # Save HEAD
@@ -54,35 +48,59 @@ def _record_git_provenance(srcroot, exeroot, lid):
     if os.path.exists(headfile):
         utils.safe_copy(headfile, headfile_prov, preserve_meta=False)
 
-    # Save git submodule status
-    submodule_prov = os.path.join(exeroot, "GIT_SUBMODULE_STATUS.{}".format(lid))
-    subm_status = utils.get_current_submodule_status(recursive=True, repo=srcroot)
-    subm_status = "unknown" if subm_status is None else subm_status
-    with open(submodule_prov, "w") as fd:
-        fd.write(subm_status)
-
-    # Git Status
-    status_prov = os.path.join(exeroot, "GIT_STATUS.{}".format(lid))
-    _run_git_cmd_recursively("status", srcroot, status_prov)
-
-    # Git Diff
-    diff_prov = os.path.join(exeroot, "GIT_DIFF.{}".format(lid))
-    _run_git_cmd_recursively("diff", srcroot, diff_prov)
-
-    # Git Log
-    log_prov = os.path.join(exeroot, "GIT_LOG.{}".format(lid))
-    cmd = "log --first-parent --pretty=oneline -n 5"
-    _run_git_cmd_recursively(cmd, srcroot, log_prov)
-
-    # Git remote
-    remote_prov = os.path.join(exeroot, "GIT_REMOTE.{}".format(lid))
-    _run_git_cmd_recursively("remote -v", srcroot, remote_prov)
-
     # Git config
     config_src = os.path.join(gitroot, "config")
     if os.path.exists(config_src):
         config_prov = os.path.join(exeroot, "GIT_CONFIG.{}".format(lid))
         utils.safe_copy(config_src, config_prov, preserve_meta=False)
+
+    def _save_describe():
+        describe_prov = os.path.join(exeroot, "GIT_DESCRIBE.{}".format(lid))
+        desc = utils.get_current_commit(tag=True, repo=srcroot)
+        desc = "unknown" if desc is None else desc
+        with open(describe_prov, "w") as fd:
+            fd.write(desc)
+
+    def _save_submodule_status():
+        submodule_prov = os.path.join(exeroot, "GIT_SUBMODULE_STATUS.{}".format(lid))
+        subm_status = utils.get_current_submodule_status(recursive=True, repo=srcroot)
+        subm_status = "unknown" if subm_status is None else subm_status
+        with open(submodule_prov, "w") as fd:
+            fd.write(subm_status)
+
+    def _save_status():
+        status_prov = os.path.join(exeroot, "GIT_STATUS.{}".format(lid))
+        _run_git_cmd_recursively(
+            "status", srcroot, status_prov, root_args="--ignore-submodules=all"
+        )
+
+    def _save_diff():
+        diff_prov = os.path.join(exeroot, "GIT_DIFF.{}".format(lid))
+        _run_git_cmd_recursively("diff", srcroot, diff_prov)
+
+    def _save_log():
+        log_prov = os.path.join(exeroot, "GIT_LOG.{}".format(lid))
+        cmd = "log --first-parent --pretty=oneline -n 5"
+        _run_git_cmd_recursively(cmd, srcroot, log_prov)
+
+    def _save_remote():
+        remote_prov = os.path.join(exeroot, "GIT_REMOTE.{}".format(lid))
+        _run_git_cmd_recursively("remote -v", srcroot, remote_prov)
+
+    tasks = [
+        _save_describe,
+        _save_submodule_status,
+        _save_status,
+        _save_diff,
+        _save_log,
+        _save_remote,
+    ]
+
+    max_workers = min(len(tasks), (os.cpu_count() or 4))
+    with ThreadPoolExecutor(max_workers=max_workers) as executor:
+        futures = [executor.submit(task) for task in tasks]
+        for future in futures:
+            future.result()
 
 
 def _find_git_root(srcroot):
@@ -148,13 +166,14 @@ def _swap_cwd(new_cwd):
         os.chdir(old_cwd)
 
 
-def _run_git_cmd_recursively(cmd, srcroot, output):
+def _run_git_cmd_recursively(cmd, srcroot, output, root_args=None):
     """Runs a git command recursively
 
     Runs the git command in srcroot then runs it on each submodule.
     Then output from both commands is written to the output file.
     """
-    rc1, output1, err1 = utils.run_cmd("git {}".format(cmd), from_dir=srcroot)
+    root_cmd = "git {} {}".format(cmd, root_args) if root_args else "git {}".format(cmd)
+    rc1, output1, err1 = utils.run_cmd(root_cmd, from_dir=srcroot)
 
     rc2, output2, err2 = utils.run_cmd(
         'git submodule foreach --recursive "git {}; echo"'.format(cmd), from_dir=srcroot
@@ -519,9 +538,7 @@ def _copy_caseroot_files(mach, compiler, caseroot, case_docs, lid):
         "*env_mach_specific*",
         "Macros*",
         "README.case",
-        "Depends.{}".format(mach),
-        "Depends.{}".format(compiler),
-        "Depends.{}.{}".format(mach, compiler),
+        "Depends*",
         "software_environment.txt",
     ]
 
