@@ -663,7 +663,8 @@ def run_stats_comparison(
     Args:
         run_dir: Directory containing run ensemble output
         base_dir: Directory containing baseline ensemble output
-        analysis_type: 'spatiotemporal' (area-weighted, time means) or
+        analysis_type: 'allmean' (area-weighted, time means),
+                      'spatiotemporal' (area-weighted means), or
                       'temporal' (per-column means)
         test_type: Statistical test identifier:
             - 'ks': Kolmogorov-Smirnov (recommended, moderate sensitivity)
@@ -719,7 +720,8 @@ def run_stats_comparison(
 
     # Map analysis type to full description
     analysis_names = {
-        "spatiotemporal": "Spatiotemporal (area-weighted global, time means)",
+        "allmean": "All-mean (area-weighted global, time means)",
+        "spatiotemporal": "Spatiotemporal (area-weighted global)",
         "temporal": "Temporal (per-column means)",
     }
     analysis_full_name = analysis_names.get(
@@ -1058,15 +1060,18 @@ def _extract_data_for_var(var, ensemble_1, ensemble_2, analysis_type, area_weigh
                 continue
             v = _prepare_variable_data(ds[var])
 
-            if analysis_type == "spatiotemporal":
+            if analysis_type in ["spatiotemporal", "allmean"]:
                 if area_weights is not None and "ncol" in v.dims:
                     arr = (v * area_weights).sum(dim="ncol", skipna=True)
-                    if "time" in v.dims:
-                        arr = arr.mean(dim="time").values
-                    else:
-                        arr = arr.values
                 else:
-                    arr = v.mean(skipna=True).values
+                    spatial_dims = [d for d in v.dims if d != "time"]
+                    arr = v.mean(dim=spatial_dims, skipna=True)
+
+                if analysis_type == "allmean" and "time" in v.dims:
+                    arr = arr.mean(dim="time").values
+                else:
+                    arr = arr.values
+
             else:  # temporal
                 # Compute temporal mean along time axis (axis=0)
                 with warnings.catch_warnings():
@@ -1215,10 +1220,10 @@ OR
     parser.add_argument(
         "--analysis_type",
         type=str,
-        default="spatiotemporal",
-        choices=["spatiotemporal", "temporal"],
-        help="Analysis type: spatiotemporal (area-weighted "
-        "global, time means) or temporal (per-column means)",
+        default="allmean",
+        choices=["allmean", "spatiotemporal", "temporal"],
+        help="Analysis type: allmean (area-weighted global, time means), "
+        "spatiotemporal (area-weighted global means) or temporal (per-column means)",
     )
     parser.add_argument(
         "--test_type",
