@@ -167,6 +167,9 @@ module ocn_time_series_stats
   character (len=StrKIND), parameter :: CURRENT_CORE_NAME = 'MPAS-Ocean'
   character (len=4), parameter :: NONE_TOKEN = 'none'
 
+  ! the clock time when set_alarms last ran (the start of the job)
+  type (mpas_time_type) :: alarms_set_time
+
 !***********************************************************************
 contains
 
@@ -1608,6 +1611,7 @@ subroutine set_alarms(domain, instance, series, alarms, err)
   ! get current time
   current_time = mpas_get_clock_time(domain % clock, MPAS_NOW, err)
   call mpas_set_timeInterval(zero_intv, S=0)
+  alarms_set_time = current_time
 
   ! configure alarms
   do b = 1, series % number_of_buffers
@@ -1960,10 +1964,7 @@ subroutine timer_checking(series, clock, err)!{{{
 
     ! check various other alarms
     ! see if we need to reset
-    if(mpas_is_alarm_ringing(clock, &
-      series % buffers(b) % reset_alarm_ID, ierr=err)) then
-      call mpas_reset_clock_alarm(clock, &
-        series % buffers(b) % reset_alarm_ID, ierr=err)
+    if (new_ring(clock, series % buffers(b) % reset_alarm_ID, err)) then
       series % buffers(b) % reset_flag = 1
     end if
 
@@ -1971,25 +1972,53 @@ subroutine timer_checking(series, clock, err)!{{{
     !
     ! duration needs to be >= 2 * compute_interval
     ! (a series can only be 2 or more)
-    if (mpas_is_alarm_ringing(clock, &
-        series % buffers(b) % duration_alarm_ID, ierr=err)) then
-      call mpas_reset_clock_alarm(clock, &
-        series % buffers(b) % duration_alarm_ID, ierr=err)
+    if (new_ring(clock, series % buffers(b) % duration_alarm_ID, err)) then
       series % buffers(b) % accumulate_flag = 0
     end if
 
     ! turn on accumulation
     ! (this is second, in case the duration and repeat
     ! overlaps on the same timer)
-    if (mpas_is_alarm_ringing(clock, &
-        series % buffers(b) % repeat_alarm_ID, ierr=err)) then
-      call mpas_reset_clock_alarm(clock, &
-        series % buffers(b) % repeat_alarm_ID, ierr=err)
+    if (new_ring(clock, series % buffers(b) % repeat_alarm_ID, err)) then
       series % buffers(b) % accumulate_flag = 1
     end if
 
   end do
 end subroutine timer_checking!}}}
+
+
+
+!***********************************************************************
+! function new_ring
+!
+!> \brief Reset a ringing alarm and say whether to act on it
+!> \details
+!>  Returns .true. only if the alarm is ringing for a time strictly
+!>  later than alarms_set_time.  set_alarms applies every event at that
+!>  time through the flags and gives each alarm a next ring time after
+!>  it.  A ring at or before that time comes only from the clock
+!>  recalibrating its alarms when a driver sets the current time after
+!>  set_alarms; it is reset without being acted on.
+!-----------------------------------------------------------------------
+logical function new_ring(clock, alarmID, err)!{{{
+  ! input/output variables
+  type (mpas_clock_type), intent(inout) :: clock
+  character (len=*), intent(in) :: alarmID
+
+  ! output variables
+  integer, intent(out) :: err
+
+  ! local variables
+  type (mpas_time_type) :: ring_time
+
+  new_ring = .false.
+  err = 0
+  if (mpas_is_alarm_ringing(clock, alarmID, ierr=err)) then
+    ring_time = mpas_alarm_get_next_ring_time(clock, alarmID)
+    call mpas_reset_clock_alarm(clock, alarmID, ierr=err)
+    new_ring = (ring_time > alarms_set_time)
+  end if
+end function new_ring!}}}
 
 
 
