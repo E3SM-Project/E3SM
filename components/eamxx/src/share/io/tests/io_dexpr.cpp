@@ -503,7 +503,7 @@ TEST_CASE ("io_with_math_functions")
 
   // Rd/cp, written with enough digits to round trip
   using C = physics::Constants<Real>;
-  const double kappa = static_cast<double>(C::RD.value*C::INV_CP.value);
+  const double kappa = static_cast<double>(C::RD.value/C::CP.value);
   char kappa_str[64];
   std::snprintf(kappa_str,sizeof(kappa_str),"%.17g",kappa);
 
@@ -538,7 +538,7 @@ TEST_CASE ("io_with_math_functions")
         // Exner, four ways: as a power (with the exponent as a number, or as a constant), as
         // exp(kappa*log(..)), and as the diag itself
         std::string("ex := pow(p_mid/P0,") + kappa_str + ")",
-        "ex_const := pow(p_mid/P0,RD*INV_CP)",
+        "ex_const := pow(p_mid/P0,RD/CP)",
         std::string("ex_hand := exp(") + kappa_str + "*log(p_mid/P0))",
         "ex_ref := Exner",
         // The wind speed diag, and the same by hand: units (m/s)^2 and back
