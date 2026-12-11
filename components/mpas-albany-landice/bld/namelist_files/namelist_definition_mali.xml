@@ -1104,7 +1104,7 @@ Default: Defined in namelist_defaults.xml
 	category="physical_parameters" group="physical_parameters">
 ice density to use (assumed constant and uniform)
 
-Valid values: Any positive real value
+Valid values: Any positive real value, or zero or a negative value to use the ice density from E3SM's Physical Constants Dictionary (PCD), sea_ice_density_reference
 Default: Defined in namelist_defaults.xml
 </entry>
 
@@ -1112,7 +1112,7 @@ Default: Defined in namelist_defaults.xml
 	category="physical_parameters" group="physical_parameters">
 ocean density to use for calculating floatation (assumed constant and uniform)
 
-Valid values: Any positive real value
+Valid values: Any positive real value, or zero or a negative value to use the ice-shelf seawater density from E3SM's Physical Constants Dictionary (PCD), ice_shelf_seawater_density_reference
 Default: Defined in namelist_defaults.xml
 </entry>
 
