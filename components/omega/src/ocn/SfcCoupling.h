@@ -159,9 +159,8 @@ class SfcCoupling {
    Kokkos::View<Real **, Kokkos::LayoutStride, MemSpace> OcnToCplDevice;
 
    /// Running averages of fields exported to the coupler; on the device.
-   Array1DReal AvgSfcTemperature;    ///< [C] conservative temperature
+   Array1DReal AvgSfcPotTemp;        ///< [C] potential temperature
    Array1DReal AvgSfcSalinity;       ///< [g kg^-1] absolute salinity
-   Array1DReal MeltPotentialFlux;    ///< [W m^-2] melt and freeze potential
    Array1DReal AvgFrazilMassFlux;    ///< [kg m^-2 s^-1] frazil mass production
    Array1DReal AvgFrazilSaltFlux;    ///< [kg m^-2 s^-1] frazil salt production
    Array1DReal AvgFrazilEnergyFlux;  ///< [W m^-2] frazil heat production
@@ -222,11 +221,12 @@ class SfcCoupling {
    /// Called by ocnRun at the start of every coupling interval.
    void importFromCoupler(Forcing *ForcingState, VertCoord *VCoord);
 
-   /// Packs the running averages and the current VCoord->SshCell into the
-   /// coupler's o2x buffer, converted to coupler units, then resets the
-   /// averages. Called by ocnRun at the end of every coupling interval, and
+   /// Packs the running averages, current VCoord->SshCell, and melt potential
+   /// into the coupler's o2x buffer, converted to coupler units, then resets
+   /// the averages. Called by ocnRun at the end of every coupling interval, and
    /// once by ocnInit2 to send the initial state.
-   void exportToCoupler(const VertCoord *VCoord);
+   void exportToCoupler(const OceanState *State, const Frazil *FrazilPtr,
+                        const VertCoord *VCoord);
 
    /// Adds the current timestep's surface fields to the running averages.
    /// Called by ocnRun after every ocean timestep, and once by ocnInit2.

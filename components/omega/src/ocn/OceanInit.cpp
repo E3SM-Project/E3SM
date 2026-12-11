@@ -384,7 +384,7 @@ void ocnInit2(const Real *CplToOcnData, Real *OcnToCplData) {
    DefSfcCoupling->updateExportFields(DefOceanState, Tracers::getAll(0),
                                       DefForcing, DefFrazil, DefVertCoord);
 
-   DefSfcCoupling->exportToCoupler(DefVertCoord);
+   DefSfcCoupling->exportToCoupler(DefOceanState, DefFrazil, DefVertCoord);
 
    // No DefSfcCoupling->importFromCoupler(...) call here. The coupler has not
    // filled the x2o buffer yet, so importing would overwrite the initial state

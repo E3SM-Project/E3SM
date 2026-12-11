@@ -330,7 +330,7 @@ int testUpdateExportFields(const I4 NSteps) {
                                       DefFrazil, DefVertCoord);
    }
 
-   DefCoupling->exportToCoupler(DefVertCoord);
+   DefCoupling->exportToCoupler(DefState, DefFrazil, DefVertCoord);
 
    // Only accumulated round-off error (no discretization/truncation error),
    // so use a tighter tolerance than tests comparing against analytic
@@ -453,7 +453,7 @@ int testExportToCoupler(const CouplingLayout Layout) {
        Kokkos::subview(DefVertCoord->SshCell, std::pair(0, NCells));
    deepCopy(SshCellOwned, ExpectedSsh);
 
-   DefCoupling->exportToCoupler(DefVertCoord);
+   DefCoupling->exportToCoupler(DefState, DefFrazil, DefVertCoord);
 
    // Check 1: values are packed into the right slots and converted to coupler
    // units (ConstantEos makes CT->PT the identity).
@@ -491,7 +491,7 @@ int testExportToCoupler(const CouplingLayout Layout) {
 
    DefCoupling->updateExportFields(DefState, Tracers::getAll(0), DefForcing,
                                    DefFrazil, DefVertCoord);
-   DefCoupling->exportToCoupler(DefVertCoord);
+   DefCoupling->exportToCoupler(DefState, DefFrazil, DefVertCoord);
 
    // Check 2: nothing from interval 1 leaks into interval 2
    int ResetErr = 0;
@@ -513,7 +513,7 @@ int testExportToCoupler(const CouplingLayout Layout) {
    // which is zero outside the Baltic Sea and negative inside it. This check
    // therefore also covers clamping exported Practical Salinity at zero in the
    // Baltic Sea cells of the test mesh.
-   DefCoupling->exportToCoupler(DefVertCoord);
+   DefCoupling->exportToCoupler(DefState, DefFrazil, DefVertCoord);
    for (int Cell = 0; Cell < NCells; Cell++) {
       if (exported(Cell, TempIdx) != TkFrz)
          ResetErr++;
@@ -537,6 +537,157 @@ int testExportToCoupler(const CouplingLayout Layout) {
 
    deepCopy(NormVel, SavedNormVel);
 
+   SfcCoupling::clear();
+
+   return Err;
+}
+
+// TEOS-10 export: vary CT and SA across steps so mean(PtFromCt(SA, CT))
+// differs from PtFromCt(mean(SA), mean(CT)), and check both So_t and Fioo_q
+int testTeos10Export(const I4 NSteps) {
+
+   int Err = 0;
+
+   TestSetup Setup;
+   auto *DefStepper            = TimeStepper::getDefault();
+   const CouplingLayout Layout = CouplingLayout::MCT;
+   const TimeInterval CplDt    = DefStepper->getTimeStep() * NSteps;
+
+   R8 CplTimeStepSeconds = 0.0;
+   CplDt.get(CplTimeStepSeconds, TimeUnits::Seconds);
+
+   auto CouplingParams = mockCouplingInitParams(Layout, CplDt);
+   SfcCoupling::init(CouplingParams);
+
+   SfcCoupling *DefCoupling = SfcCoupling::getDefault();
+   OceanState *DefState     = OceanState::getDefault();
+   Forcing *DefForcing      = Forcing::getDefault();
+   VertCoord *DefVertCoord  = VertCoord::getDefault();
+   Eos *DefEos              = Eos::getInstance();
+
+   const EosType OrigEosChoice = DefEos->EosChoice;
+   DefEos->EosChoice           = EosType::Teos10Eos;
+
+   Frazil *TestFrazil = Frazil::create("TestFrazil");
+
+   const int NCells   = HorzMesh::getDefault()->NCellsOwned;
+   const int NImports = Setup.NImports;
+   const int NExports = Setup.NExports;
+
+   // Save shared state modified by this test
+   Array2DReal PseudoThick = DefState->getPseudoThickness(0);
+   Array2DReal SavedPseudoThick("SavedPseudoThick", PseudoThick.extent(0),
+                                PseudoThick.extent(1));
+   deepCopy(SavedPseudoThick, PseudoThick);
+
+   Array1DReal SavedSfcPress("SavedSfcPress",
+                             DefVertCoord->SurfacePressure.extent(0));
+   deepCopy(SavedSfcPress, DefVertCoord->SurfacePressure);
+
+   const Real ThickVal = 10.0_Real;
+   deepCopy(PseudoThick, ThickVal);
+   deepCopy(DefVertCoord->SurfacePressure, 0.0_Real);
+
+   // Odd cells have frazil formation (negative FrazilMassFlux in Omega), so
+   // melt potential must be zero there; even cells have zero frazil.
+   auto FrazilMassH = createHostMirrorCopy(TestFrazil->FrazilMassFlux);
+   for (int Cell = 0; Cell < NCells; Cell++) {
+      FrazilMassH(Cell) = (Cell % 2 == 1) ? -1.0e-5_Real : 0.0_Real;
+   }
+   deepCopy(TestFrazil->FrazilMassFlux, FrazilMassH);
+
+   std::vector<Real> CplToOcnData(NCells * NImports, 0.0);
+   std::vector<Real> OcnToCplData(NCells * NExports, 0.0);
+   DefCoupling->attachData(CplToOcnData.data(), OcnToCplData.data());
+
+   I4 TempIdx, SalinIdx;
+   Tracers::getIndex(TempIdx, "Temperature");
+   Tracers::getIndex(SalinIdx, "Salinity");
+   HostArray2DReal TempH  = Tracers::getHostByIndex(0, TempIdx);
+   HostArray2DReal SalinH = Tracers::getHostByIndex(0, SalinIdx);
+
+   std::vector<Real> SumPt(NCells, 0.0_Real);
+   std::vector<Real> SumSa(NCells, 0.0_Real);
+
+   for (I4 Step = 0; Step < NSteps; ++Step) {
+      const Real Frac =
+          NSteps > 1 ? static_cast<Real>(Step) / (NSteps - 1) : 0.0_Real;
+
+      for (int Cell = 0; Cell < NCells; Cell++) {
+         const int KSfc        = DefVertCoord->MinLayerCellH(Cell);
+         const Real CellOffset = static_cast<Real>(Cell % 10) * 0.2_Real;
+         // Opposite CT/SA ramps stay within valid TEOS-10 ranges while
+         // separating mean(PtFromCt(SA, CT)) from PtFromCt(mean(SA), mean(CT))
+         const Real Ct      = 25.0_Real * (1.0_Real - Frac) + CellOffset;
+         const Real Sa      = 5.0_Real + 30.0_Real * Frac + CellOffset;
+         TempH(Cell, KSfc)  = Ct;
+         SalinH(Cell, KSfc) = Sa;
+
+         SumPt[Cell] += DefEos->calcPtFromCt(Sa, Ct);
+         SumSa[Cell] += Sa;
+      }
+      Tracers::copyToDevice(0);
+
+      DefCoupling->updateExportFields(DefState, Tracers::getAll(0), DefForcing,
+                                      TestFrazil, DefVertCoord);
+   }
+
+   DefCoupling->exportToCoupler(DefState, TestFrazil, DefVertCoord);
+
+   const int ExpTempIdx = Setup.ExportIdxMap.at("So_t");
+   const int ExpQIdx    = Setup.ExportIdxMap.at("Fioo_q");
+   const Real RTol      = sizeof(Real) == 4 ? 1e-5 : 1e-10;
+
+   I4 TempErr = 0;
+   I4 QErr    = 0;
+
+   for (int Cell = 0; Cell < NCells; Cell++) {
+      const Real AvgPt = SumPt[Cell] / NSteps;
+      const Real AvgSa = SumSa[Cell] / NSteps;
+
+      const Real ExportedTemp =
+          OcnToCplData[flatIdx(Layout, Cell, ExpTempIdx, NCells, NExports)];
+      if (!Math::isApprox(ExportedTemp, AvgPt + TkFrz, RTol))
+         TempErr++;
+
+      const Real ExportedQ =
+          OcnToCplData[flatIdx(Layout, Cell, ExpQIdx, NCells, NExports)];
+      if (Cell % 2 == 1) {
+         if (ExportedQ != 0.0_Real)
+            QErr++;
+      } else {
+         const Real AvgCt = DefEos->calcCtFromPt(AvgSa, AvgPt);
+         const Real CtFrz =
+             Eos::calcCtFreezing(EosType::Teos10Eos, AvgSa, 0.0_Real, 0.0_Real);
+         const Real MeltEnergy = RhoSw * Cp0Sw * ThickVal * (CtFrz - AvgCt);
+         const Real ExpectedQ =
+             Math::min(0.0_Real, MeltEnergy) / CplTimeStepSeconds;
+         if (!Math::isApprox(ExportedQ, ExpectedQ, RTol))
+            QErr++;
+      }
+   }
+
+   if (TempErr == 0) {
+      LOG_INFO("SfcCouplingTest: TEOS-10 {}-step So_t PASS", NSteps);
+   } else {
+      Err += TempErr;
+      LOG_ERROR("SfcCouplingTest: TEOS-10 {}-step So_t FAIL - outside "
+                "relative tolerance of {} for {} cells",
+                NSteps, RTol, TempErr);
+   }
+
+   if (QErr == 0) {
+      LOG_INFO("SfcCouplingTest: TEOS-10 {}-step Fioo_q PASS", NSteps);
+   } else {
+      Err += QErr;
+      LOG_ERROR("SfcCouplingTest: TEOS-10 {}-step Fioo_q FAIL - {} errors",
+                NSteps, QErr);
+   }
+
+   deepCopy(PseudoThick, SavedPseudoThick);
+   deepCopy(DefVertCoord->SurfacePressure, SavedSfcPress);
+   DefEos->EosChoice = OrigEosChoice;
+   Frazil::erase("TestFrazil");
    SfcCoupling::clear();
 
    return Err;
@@ -610,6 +761,8 @@ int sfcCouplingTest(const std::string &MeshFile = "OmegaMesh.nc") {
 
    Err += testExportToCoupler(CouplingLayout::MCT);
    Err += testExportToCoupler(CouplingLayout::MOAB);
+
+   Err += testTeos10Export(5);
 
    Err += testEraseAndGet();
 

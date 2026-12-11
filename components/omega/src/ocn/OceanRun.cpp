@@ -150,7 +150,7 @@ int ocnRun(TimeInstant &CurrTime, ///< [inout] current sim time
    const I8 CoupledIntervalCount = DefSfcCoupling->getNIntervals();
 
    // export o2x fields to coupler at endof coupling interval
-   DefSfcCoupling->exportToCoupler(DefVertCoord);
+   DefSfcCoupling->exportToCoupler(DefOceanState, DefFrazil, DefVertCoord);
 
    // force write a restart at end of coupling interval if cpl tell us to
    if (WriteRestart) {

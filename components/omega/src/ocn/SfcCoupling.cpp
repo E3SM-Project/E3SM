@@ -93,9 +93,8 @@ SfcCoupling::SfcCoupling(const std::string &Name_,
       NCouplerImports(Params.NCouplerImports),
       NCouplerExports(Params.NCouplerExports), Layout(Params.Layout),
       StepperClock(Stepper->getClock()),
-      AvgSfcTemperature("AvgSfcTemperature", NCellsOwned),
+      AvgSfcPotTemp("AvgSfcPotTemp", NCellsOwned),
       AvgSfcSalinity("AvgSfcSalinity", NCellsOwned),
-      MeltPotentialFlux("MeltPotentialFlux", NCellsOwned),
       AvgFrazilMassFlux("AvgFrazilMassFlux", NCellsOwned),
       AvgFrazilSaltFlux("AvgFrazilSaltFlux", NCellsOwned),
       AvgFrazilEnergyFlux("AvgFrazilEnergyFlux", NCellsOwned),
@@ -315,7 +314,9 @@ void SfcCoupling::importFromCoupler(Forcing *ForcingState, VertCoord *VCoord) {
    ForcingState->computeAll(); // halo exchange + interpolate stresses to edges
 }
 
-void SfcCoupling::exportToCoupler(const VertCoord *VCoord) {
+void SfcCoupling::exportToCoupler(const OceanState *State,
+                                  const Frazil *FrazilPtr,
+                                  const VertCoord *VCoord) {
 
    if (OcnToCplHost.data() == nullptr) {
       ABORT_ERROR(
@@ -323,54 +324,53 @@ void SfcCoupling::exportToCoupler(const VertCoord *VCoord) {
           "method must be called before exporting data to the coupler.");
    }
 
-   // Local copy so the lambda does not capture this
-   const auto Idx = ExportIdx;
+   // Local copies so the lambda does not capture this
+   const auto Idx                 = ExportIdx;
+   const R8 LocCplTimeStepSeconds = CouplingTimeStepSeconds;
+   const bool HasFrazil           = (FrazilPtr != nullptr);
+
+   // current time level is index 0
+   auto PseudoThick = State->getPseudoThickness(0);
 
    OMEGA_SCOPE(LocOcnToCpl, OcnToCplDevice);
-   OMEGA_SCOPE(LocAvgSfcTemperature, AvgSfcTemperature);
+   OMEGA_SCOPE(LocAvgSfcPotTemp, AvgSfcPotTemp);
    OMEGA_SCOPE(LocAvgSfcSalinity, AvgSfcSalinity);
    OMEGA_SCOPE(LocAvgExtraEnergy, AvgExtraEnergy);
-   OMEGA_SCOPE(LocMeltPotentialFlux, MeltPotentialFlux);
    OMEGA_SCOPE(LocAvgFrazilMassFlux, AvgFrazilMassFlux);
    OMEGA_SCOPE(LocAvgFrazilSaltFlux, AvgFrazilSaltFlux);
    OMEGA_SCOPE(LocAvgFrazilEnergyFlux, AvgFrazilEnergyFlux);
    OMEGA_SCOPE(LocAvgSfcNormVel, AvgSfcNormalVelocity);
    OMEGA_SCOPE(LocAvgSfcSshGrad, AvgSfcSshGrad);
    OMEGA_SCOPE(LocInstSshCell, VCoord->SshCell);
+   OMEGA_SCOPE(LocMinLayerCell, VCoord->MinLayerCell);
+   OMEGA_SCOPE(LocSurfacePressure, VCoord->SurfacePressure);
    OMEGA_SCOPE(LocReconZonal, ReconZonalScratch);
    OMEGA_SCOPE(LocReconMerid, ReconMeridScratch);
 
    // A local Teos10Eos is constructed here rather than reusing Eos's
-   // instance: calcPtFromCt() needs no config-derived state (fixed
+   // instance: calcCtFromPt() needs no config-derived state (fixed
    // polynomial coefficients only), so this avoids exposing Eos internals.
-   Eos *DefEos       = Eos::getInstance();
-   EosType EosChoice = DefEos->EosChoice;
+   Eos *DefEos             = Eos::getInstance();
+   const EosType EosChoice = DefEos->EosChoice;
+   const bool IsTeos10     = (EosChoice == EosType::Teos10Eos);
    Teos10Eos LocTeos10(VCoord);
-   bool IsTeos10 = (EosChoice == EosType::Teos10Eos);
    OMEGA_SCOPE(LocSalinityConv, DefEos->SalinityConv);
 
    VectorReconOnCell ReconCell(Mesh);
 
-   // TEOS-10 conversion is applied once per coupling interval to the averaged
-   // conservative temperature and absolute salinity. Therefore this computes
-   // PtFromCt(mean(Sa), mean(Ct)), not mean(PtFromCt(Sa, Ct)); these are not
-   // generally equivalent because the conversion is nonlinear. A true time
-   // average of the converted quantity would require converting each timestep
-   // before accumulating it. The absolute-to-practical salinity conversion is
-   // affine in each cell, so converting the mean is exact for salinity.
    parallelFor(
        {NCellsOwned}, KOKKOS_LAMBDA(int ICell) {
-          const Real Ct = LocAvgSfcTemperature(ICell);
-          const Real Sa = LocAvgSfcSalinity(ICell);
-          const Real Pt = IsTeos10 ? LocTeos10.calcPtFromCt(Sa, Ct) : Ct;
+          const Real AvgPt = LocAvgSfcPotTemp(ICell);
+          const Real AvgSa = LocAvgSfcSalinity(ICell);
 
-          LocOcnToCpl(Idx[T], ICell) =
-              Pt + TkFrz; // C to K temperature conversion
-          // The Baltic Sea offset is negative, so very fresh water there
-          // would convert to negative Practical Salinity, which sea ice
-          // cannot handle
+          // C to K conversion for potential temperature
+          LocOcnToCpl(Idx[T], ICell) = AvgPt + TkFrz;
+          // Absolute-to-practical salinity conversion is affine in each cell,
+          // so converting the mean is exact. The Baltic Sea offset is negative,
+          // so very fresh water there would convert to negative Practical
+          // Salinity, which sea ice cannot handle.
           LocOcnToCpl(Idx[S], ICell) =
-              Math::max(LocSalinityConv.calcSpFromSa(ICell, Sa), 0.0_Real);
+              Math::max(LocSalinityConv.calcSpFromSa(ICell, AvgSa), 0.0_Real);
 
           ReconCell(LocReconZonal, LocReconMerid, ICell, LocAvgSfcNormVel);
           LocOcnToCpl(Idx[U], ICell) = LocReconZonal(ICell);
@@ -382,10 +382,24 @@ void SfcCoupling::exportToCoupler(const VertCoord *VCoord) {
 
           LocOcnToCpl(Idx[Ssh], ICell)     = LocInstSshCell(ICell);
           LocOcnToCpl(Idx[H2otemp], ICell) = LocAvgExtraEnergy(ICell);
-          LocOcnToCpl(Idx[Q], ICell)       = LocMeltPotentialFlux(ICell);
           LocOcnToCpl(Idx[Frazilm], ICell) = LocAvgFrazilMassFlux(ICell);
           LocOcnToCpl(Idx[Frazils], ICell) = LocAvgFrazilSaltFlux(ICell);
           LocOcnToCpl(Idx[Frazilh], ICell) = LocAvgFrazilEnergyFlux(ICell);
+
+          Real MeltPot = 0.0_Real;
+
+          // Cells with frazil formation can not drive sea ice melting
+          if (HasFrazil && LocAvgFrazilMassFlux(ICell) <= 0.0_Real) {
+             const int KSfc = LocMinLayerCell(ICell);
+             const Real AvgCt =
+                 IsTeos10 ? LocTeos10.calcCtFromPt(AvgSa, AvgPt) : AvgPt;
+             const Real CtFrz = Eos::calcCtFreezing(
+                 EosChoice, AvgSa, LocSurfacePressure(ICell), 0.0_Real);
+             const Real MeltEnergy =
+                 RhoSw * Cp0Sw * PseudoThick(ICell, KSfc) * (CtFrz - AvgCt);
+             MeltPot = Math::min(0.0_Real, MeltEnergy) / LocCplTimeStepSeconds;
+          }
+          LocOcnToCpl(Idx[Q], ICell) = MeltPot;
        });
 
    deepCopy(OcnToCplHost, OcnToCplDevice);
@@ -409,8 +423,7 @@ void SfcCoupling::updateExportFields(const OceanState *State,
        Kokkos::subview(TracerArray, SalinityIdx, Kokkos::ALL, Kokkos::ALL);
 
    // current time level is index 0
-   auto NormalVel   = State->getNormalVelocity(0);
-   auto PseudoThick = State->getPseudoThickness(0);
+   auto NormalVel = State->getNormalVelocity(0);
 
    const bool HasFrazil    = (FrazilPtr != nullptr);
    const auto &ExtraEnergy = ForcingState->TracerForcing.ExtraEnergyCell;
@@ -418,39 +431,40 @@ void SfcCoupling::updateExportFields(const OceanState *State,
    auto FrazilSaltFlux = HasFrazil ? FrazilPtr->FrazilSaltFlux : Array1DReal();
    auto FrazilEnergyFlux =
        HasFrazil ? FrazilPtr->FrazilEnergyFlux : Array1DReal();
-   const EosType EosChoice = Eos::getInstance()->EosChoice;
 
-   // Local copies so the lambdas do not capture this
-   const I4 LocNAccumSteps        = NAccumSteps;
-   const R8 LocCplTimeStepSeconds = CouplingTimeStepSeconds;
+   // A local Teos10Eos is constructed here rather than reusing Eos's
+   // instance: calcPtFromCt() needs no config-derived state (fixed
+   // polynomial coefficients only), so this avoids exposing Eos internals.
+   const bool IsTeos10 = (Eos::getInstance()->EosChoice == EosType::Teos10Eos);
+   Teos10Eos LocTeos10(VCoord);
+
+   // Local copy so the lambdas do not capture this
+   const I4 LocNAccumSteps = NAccumSteps;
 
    OMEGA_SCOPE(LocMinLayerCell, VCoord->MinLayerCell);
-   OMEGA_SCOPE(LocSurfacePressure, VCoord->SurfacePressure);
    OMEGA_SCOPE(LocAvgSfcSalinity, AvgSfcSalinity);
-   OMEGA_SCOPE(LocAvgSfcTemp, AvgSfcTemperature);
+   OMEGA_SCOPE(LocAvgSfcPotTemp, AvgSfcPotTemp);
    OMEGA_SCOPE(LocAvgExtraEnergy, AvgExtraEnergy);
    OMEGA_SCOPE(LocAvgFrazilMassFlux, AvgFrazilMassFlux);
    OMEGA_SCOPE(LocAvgFrazilSaltFlux, AvgFrazilSaltFlux);
    OMEGA_SCOPE(LocAvgFrazilEnergyFlux, AvgFrazilEnergyFlux);
-   OMEGA_SCOPE(LocMeltPotentialFlux, MeltPotentialFlux);
 
    parallelFor(
        {NCellsOwned}, KOKKOS_LAMBDA(int ICell) {
           const int KSfc = LocMinLayerCell(ICell);
 
-          // 1. SST (CT ~ [C]) and SSS (SA [g/kg]) running averages
-          const Real NewAvgSfcTemp = updateAverage(
-              LocAvgSfcTemp(ICell), Temperature(ICell, KSfc), LocNAccumSteps);
-          LocAvgSfcTemp(ICell) = NewAvgSfcTemp;
+          const Real Ct = Temperature(ICell, KSfc);
+          const Real Sa = Salinity(ICell, KSfc);
+          const Real Pt = IsTeos10 ? LocTeos10.calcPtFromCt(Sa, Ct) : Ct;
 
-          const Real NewAvgSfcSal = updateAverage(
-              LocAvgSfcSalinity(ICell), Salinity(ICell, KSfc), LocNAccumSteps);
-          LocAvgSfcSalinity(ICell) = NewAvgSfcSal;
+          LocAvgSfcPotTemp(ICell) =
+              updateAverage(LocAvgSfcPotTemp(ICell), Pt, LocNAccumSteps);
+          LocAvgSfcSalinity(ICell) =
+              updateAverage(LocAvgSfcSalinity(ICell), Sa, LocNAccumSteps);
 
           LocAvgExtraEnergy(ICell) = updateAverage(
               LocAvgExtraEnergy(ICell), ExtraEnergy(ICell), LocNAccumSteps);
 
-          // 2. Frazil fluxes and melt potential
           if (HasFrazil) {
              // Invert FrazilMassFlux and FrazilSaltFlux to match the existing
              // MPAS-O / E3SM export convention (positive out of the ocean).
@@ -459,35 +473,22 @@ void SfcCoupling::updateExportFields(const OceanState *State,
              // inversion because frazil ice has negative enthalpy, so frazil
              // formation adds heat energy to the ocean (positive into ocean).
              // TODO: Drop mass/salt negation after E3SM#8928 is merged
-             const Real NewAvgFrazilMassFlux =
+             LocAvgFrazilMassFlux(ICell) =
                  updateAverage(LocAvgFrazilMassFlux(ICell),
                                -FrazilMassFlux(ICell), LocNAccumSteps);
-             LocAvgFrazilMassFlux(ICell) = NewAvgFrazilMassFlux;
              LocAvgFrazilSaltFlux(ICell) =
                  updateAverage(LocAvgFrazilSaltFlux(ICell),
                                -FrazilSaltFlux(ICell), LocNAccumSteps);
              LocAvgFrazilEnergyFlux(ICell) =
                  updateAverage(LocAvgFrazilEnergyFlux(ICell),
                                FrazilEnergyFlux(ICell), LocNAccumSteps);
-
-             // Cells with frazil formation can not drive sea ice melting
-             if (NewAvgFrazilMassFlux > Real(0.0)) {
-                LocMeltPotentialFlux(ICell) = Real(0.0);
-             } else {
-                const Real CtFreezing = Eos::calcCtFreezing(
-                    EosChoice, NewAvgSfcSal, LocSurfacePressure(ICell), 0.0);
-                const Real MeltEnergy = RhoSw * Cp0Sw *
-                                        PseudoThick(ICell, KSfc) *
-                                        (CtFreezing - NewAvgSfcTemp);
-                LocMeltPotentialFlux(ICell) =
-                    Math::min(Real(0.0), MeltEnergy) / LocCplTimeStepSeconds;
-             }
           }
        });
 
    OMEGA_SCOPE(LocCellsOnEdge, Mesh->CellsOnEdge);
    OMEGA_SCOPE(LocDcEdge, Mesh->DcEdge);
    OMEGA_SCOPE(LocSshCell, VCoord->SshCell);
+   OMEGA_SCOPE(LocSurfacePressure, VCoord->SurfacePressure);
    OMEGA_SCOPE(LocMinLayerEdgeBot, VCoord->MinLayerEdgeBot);
    OMEGA_SCOPE(LocMaxLayerEdgeTop, VCoord->MaxLayerEdgeTop);
    OMEGA_SCOPE(LocAvgSfcSshGrad, AvgSfcSshGrad);
@@ -524,9 +525,8 @@ void SfcCoupling::updateExportFields(const OceanState *State,
 
 void SfcCoupling::resetAccumulators() {
    // Reset fields to 0 for the next coupling interval
-   deepCopy(AvgSfcTemperature, 0.0_Real);
+   deepCopy(AvgSfcPotTemp, 0.0_Real);
    deepCopy(AvgSfcSalinity, 0.0_Real);
-   deepCopy(MeltPotentialFlux, 0.0_Real);
    deepCopy(AvgFrazilMassFlux, 0.0_Real);
    deepCopy(AvgFrazilSaltFlux, 0.0_Real);
    deepCopy(AvgFrazilEnergyFlux, 0.0_Real);
