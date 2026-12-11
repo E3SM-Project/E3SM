@@ -503,6 +503,16 @@ TEST_CASE ("constant_field") {
     REQUIRE_THROWS (g.set_constant());
   }
 
+  // Same if the subfield was made through an alias of the field
+  {
+    Field g(fid);
+    g.allocate_view();
+    auto ga = g.alias("ga");
+    auto gs = ga.subfield(0,1);
+    REQUIRE_THROWS (g.set_constant());
+    REQUIRE_THROWS (ga.set_constant());
+  }
+
   Field f(fid);
   f.allocate_view();
   f.deep_copy(1.5);
