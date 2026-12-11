@@ -27,12 +27,8 @@ struct ProcessRunOpts {
   int coupling_interval = 1;
   /// Model time at the start of the interval the process integrates, as the
   /// driver reports it (zeroed when the model has no clock).
-  struct {
-    /// Integer encoded as YYYYMMDD
-    int ymd = 0;
-    /// Seconds elapsed during current day
-    int tod = 0;
-  } model_time;
+  int ymd = 0; /// Integer encoded as YYYYMMDD
+  int tod = 0; /// Seconds elapsed during current day
 };
 
 template <typename T>

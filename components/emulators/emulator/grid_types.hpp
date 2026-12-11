@@ -22,7 +22,7 @@ std::string to_string(const DimensionDesc& desc);
 
 /**
  * @brief Struct for holding the grid info for this process
- *  and it's possible dimentions;
+ *  and it's possible dimensions;
    @fields:
    - int grid_type;
    - int nx;

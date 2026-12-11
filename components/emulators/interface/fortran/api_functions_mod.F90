@@ -1,19 +1,102 @@
+! This API allows an external process implemented in Fortran to create a harness to attach
+! to a CouplerDriver. See api_functions.hpp for the C interface.
 module api_functions_mod
-   use iso_c_binding, only: c_ptr, c_char, c_double
+   use iso_c_binding, only: c_ptr, c_int, c_bool, c_char, c_float, c_double, c_null_char
    implicit none
    public
 
-   type :: CPL7Emulator
-     type(c_ptr) :: handle = c_null_ptr
-   end type
+   type :: harness
+     type(c_ptr) :: handle
+   end type harness
 
+   type :: grid_descriptor
+     ! FIXME:
+   end type grid_descriptor
+
+   type :: process_run_options
+     ! FIXME:
+   end type process_run_options
+
+   type, bind(C) :: dimension_desc_c
+      type(c_ptr)    :: name
+      integer(c_int) :: local_extent
+      integer(c_int) :: global_extent
+   end type dimension_desc_c
+
+   type, bind(C) :: grid_desc_c 
+      integer(c_int)  :: grid_type
+      logical(c_bool) :: use_moab
+      integer(c_int)  :: nx
+      integer(c_int)  :: ny
+      integer(c_int)  :: num_global_columns
+      integer(c_int)  :: num_local_columns
+      integer(c_int)  :: mpi_comm
+      integer(c_int)  :: id
+
+      integer(c_int)  :: num_dimensions
+      type(c_ptr)     :: dimensions
+      type(c_ptr)     :: col_gids
+      type(c_ptr)     :: lat
+      type(c_ptr)     :: lon
+      type(c_ptr)     :: area
+   end type grid_desc_c
+
+   type, bind(C) :: process_run_opts_c
+      real(c_float)  :: dt
+      integer(c_int) :: coupling_interval
+      integer(c_int) :: ymd
+      integer(c_int) :: tod
+   end type process_run_opts_c
+
+   type, bind(C) :: process_descriptor_c
+      type(process_run_opts_c) :: run_opts
+      type(grid_desc_c)        :: grid
+      type(c_ptr)              :: emulator_config_path
+   end type process_descriptor_c
+
+   interface
+      function c_harness_create() result(handle) bind(C, name="harness_create")
+         import      :: c_ptr
+         type(c_ptr) :: handle
+      end function
+
+      subroutine c_harness_destroy(handle) bind(C, name="harness_destroy")
+         import :: c_ptr
+         type(c_ptr), value :: handle
+      end subroutine
+
+      subroutine c_harness_run_process(handle, name, ymd, tod) bind(C, name="harness_run_process")
+         import :: c_ptr, c_char, c_int
+         type(c_ptr), value :: handle
+         character(kind=c_char), intent(in) :: name(*)
+         integer(c_int), value :: ymd, tod
+      end subroutine
+
+      subroutine c_harness_add_process(handle, desc) bind(C, name="harness_add_process")
+         import :: c_ptr, process_descriptor_c
+         type(c_ptr), value :: handle
+         type(process_descriptor_c), value :: desc
+      end subroutine
+
+      subroutine c_harness_import_to_external(handle) bind(C, name="harness_import_to_external")
+         import :: c_ptr
+         type(c_ptr), value :: handle
+      end subroutine
+
+      subroutine c_harness_export_from_external(handle) bind(C, name="harness_export_from_external")
+         import :: c_ptr
+         type(c_ptr), value :: handle
+      end subroutine
+
+      subroutine c_harness_register_field(handle, name, extent, dtype, ptr) &
+         bind(C, name="harness_register_field")
+         import :: c_ptr, c_char, c_int
+         type(c_ptr), value :: handle, ptr
+         character(kind=c_char), intent(in) :: name(*)
+         integer(c_int), value :: extent, dtype
+      end subroutine
+   end interface
 contains
-   type :: CPL7HarnessDescriptor
-     integer            :: f_comm
-     character(len=255) :: config_path, plan_path
-     character(len=512) :: x2c_fields, c2x_fields
-     real(c_double)     :: coupling_dt
-   end type
 
    subroutine to_c_string(str, cstr)
       character(len=*), intent(in) :: str
@@ -30,88 +113,51 @@ contains
       cstr(n + 1) = c_null_char
    end subroutine to_c_string
 
-   subroutine cpl7_emulator_init(emu, comm, config_path, plan_path, gids, gsize, coupling_dt, &
-                                 x2c_fields, x2c, c2x_fields, c2x, summary, error_msg, rc)
-      type(CPL7Emulator),     intent(inout) :: emu
-      integer,                intent(in)    :: comm, gsize, coupling_dt
-      character(len=*),       intent(in)    :: config_path, plan_path, x2c_fields, c2x_fields
-      integer,                intent(in)    :: gids(:)
-      real(c_double), target, intent(inout) :: x2c(:,:), c2x(:,:)
-      character(len=*),       intent(out)   :: summary, errmsg
-      integer,                intent(out)   :: rc
+   function harness_create() result(h)
+      type(harness) :: h
+      h%handle = c_harness_create()
+   end function harness_create
 
-      ! FIXME: extract stuff from emulator_cpl7_init in emulator_cpl7_mod.F90 here!
+   subroutine harness_destroy(h)
+      type(harness), intent(inout) :: h
+      call c_harness_destroy(h%handle)
+   end subroutine harness_destroy
 
-   end subroutine cpl7_emulator_init
+   subroutine harness_run_process(h, name, ymd, tod)
+      type(harness), intent(inout) :: h
+      character, intent(in)        :: name(*)
+      integer, intent(in)          :: ymd, tod
+      call c_harness_run_process(h%handle, name, ymd, tod)
+   end subroutine harness_run_process
 
-   !> One coupling interval that starts at (ymd, tod).
-   subroutine cpl7_emulator_step(emu, ymd, tod, errmsg, rc)
-      type(emulator_cpl7_type), intent(inout) :: emu
-      integer, intent(in) :: ymd, tod
-      character(len=*), intent(out) :: errmsg
-      integer, intent(out) :: rc
-      character(kind=c_char) :: cerr(errlen)
-      rc = c_run(emu%handle, int(ymd, c_int), int(tod, c_int), cerr, int(errlen, c_int))
-      errmsg = ''
-      if (rc /= 0) errmsg = fstr(cerr)
-   end subroutine cpl7_emulator_step
+   subroutine harness_add_process(h, run_opts, grid, emulator_config_path)
+      type(harness), intent(inout)          :: h
+      type(process_run_options), intent(in) :: run_opts
+      type(grid_descriptor), intent(in)     :: grid
+      character, intent(in)                 :: emulator_config_path(*)
 
-   !> Saves the emulator's state, for an exact restart.
-   subroutine cpl7_emulator_write_restart(emu, path, errmsg, rc)
-      type(emulator_cpl7_type), intent(inout) :: emu
-      character(len=*), intent(in) :: path
-      character(len=*), intent(out) :: errmsg
-      integer, intent(out) :: rc
-      character(kind=c_char) :: cerr(errlen)
-      rc = c_restart(emu%handle, cstr(path), cerr, int(errlen, c_int))
-      errmsg = ''
-      if (rc /= 0) errmsg = fstr(cerr)
-   end subroutine emulator_cpl7_write_restart
+      type(process_descriptor_c) :: desc_c
+      ! FIXME: 
 
-   !> Restores what emulator_cpl7_write_restart saved.
-   subroutine emulator_cpl7_read_restart(emu, path, errmsg, rc)
-      type(emulator_cpl7_type), intent(inout) :: emu
-      character(len=*), intent(in) :: path
-      character(len=*), intent(out) :: errmsg
-      integer, intent(out) :: rc
-      character(kind=c_char) :: cerr(errlen)
-      rc = c_read_restart(emu%handle, cstr(path), cerr, int(errlen, c_int))
-      errmsg = ''
-      if (rc /= 0) errmsg = fstr(cerr)
-   end subroutine emulator_cpl7_read_restart
+      call c_harness_add_process(h%handle, desc_c)
+   end subroutine harness_add_process
 
-   subroutine emulator_cpl7_final(emu)
-      type(emulator_cpl7_type), intent(inout) :: emu
-      if (c_associated(emu%handle)) call c_finalize(emu%handle)
-      emu%handle = c_null_ptr
-   end subroutine emulator_cpl7_final
+   subroutine harness_import_to_external(h)
+      type(harness), intent(inout) :: h
+      call c_harness_import_to_external(h%handle)
+   end subroutine harness_import_to_external
 
-   interface
-      function c_harness_create(descriptor) result(handle) bind(C, name="harness_create")
-         import                      :: c_ptr
-         type(CPL7HarnessDescriptor) :: descriptor
-         type(c_ptr)                 :: handle
-      end function
+   subroutine harness_export_from_external(h)
+      type(harness), intent(inout) :: h
+      call c_harness_import_to_external(h%handle)
+   end subroutine harness_export_from_external
 
-      subroutine c_harness_destroy(handle) bind(C, name="harness_destroy")
-         import :: c_ptr
-         type(c_ptr), value :: handle
-      end subroutine
-
-      subroutine c_harness_register_field(handle, name, extent, dtype, ptr) &
-         bind(C, name="harness_register_field")
-         import :: c_ptr, c_char, c_int
-         type(c_ptr), value :: handle, ptr
-         character(kind=c_char), intent(in) :: name(*)
-         integer(c_int), value :: extent, dtype
-      end subroutine
-
-      subroutine c_harness_run_process(handle, name, ymd, tod) bind(C, name="harness_run_process")
-         import :: c_ptr, c_char, c_int
-         type(c_ptr), value :: handle
-         character(kind=c_char), intent(in) :: name(*)
-         integer(c_int), value :: ymd, tod
-      end subroutine
-   end interface
+   subroutine harness_register_field(h, name, extent, dtype, data)
+      type(harness), intent(inout) :: h
+      character, intent(in)        :: name(*)
+      integer, intent(in)          :: extent
+      integer, intent(in)          :: dtype
+      type(c_ptr), value           :: data
+   end subroutine harness_register_field
 
 end module api_functions_mod

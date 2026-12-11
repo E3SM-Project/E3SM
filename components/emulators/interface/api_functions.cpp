@@ -43,20 +43,67 @@ void* harness_create() {
 
 void harness_destroy(void* handle) { delete static_cast<Harness*>(handle); }
 
+bool harness_run_process(void* handle, const char *name, int ymd, int tod) {
+  Harness* harness = static_cast<Harness*>(handle);
+  if (!harness->run_process(name, ymd, tod)) {
+    return false;
+  }
+  return true;
+}
+
+void harness_add_process(void* handle, ProcessDescriptor_Ctype desc) {
+  Harness* harness = static_cast<Harness*>(handle);
+  ProcessRunOpts run_opts = {
+    desc.run_opts.dt,
+    desc.run_opts.coupling_interval,
+    desc.run_opts.ymd,
+    desc.run_opts.tod,
+  };
+  MPI_Comm comm = MPI_Comm_f2c(desc.grid.mpi_comm);
+  std::vector<DimensionDesc> dims(desc.grid.num_dimensions);
+  for (size_t d = 0; d < dims.size(); ++d) {
+    dims[d] = DimensionDesc{
+      std::string(desc.grid.dimensions[d].name),
+      size_t(desc.grid.dimensions[d].local_extent),
+      size_t(desc.grid.dimensions[d].global_extent),
+    };
+  }
+  GridDesc grid = {
+      desc.grid.grid_type,
+      desc.grid.use_moab,
+      desc.grid.nx,
+      desc.grid.ny,
+      desc.grid.num_global_columns,
+      desc.grid.num_local_columns,
+      comm,
+      desc.grid.id,
+      dims,
+      std::vector<int>(desc.grid.col_gids, desc.grid.col_gids + desc.grid.num_local_columns),
+  };
+  ProcessDescriptor descxx = {
+    run_opts,
+    grid,
+    read_emulator_config(desc.emulator_config_path),
+  };
+  harness->add_process(descxx);
+}
+
+void harness_import_to_external(void *handle) {
+  Harness* harness = static_cast<Harness*>(handle);
+  harness->import_to_external();
+}
+
+void harness_export_from_external(void *handle) {
+  Harness* harness = static_cast<Harness*>(handle);
+  harness->export_from_external();
+}
+
 void harness_register_field(void* handle, const char* name, int extent,
                             int dtype, void* data) {
   Harness* harness = static_cast<Harness*>(handle);
   FieldView view =
       FieldView{make_field_view(dtype_from_fortran(dtype), extent, data)};
   harness->register_field(std::string{name}, view);
-}
-
-HarnessResult harness_run_process(void* handle, const char *name, int ymd, int tod) {
-  Harness* harness = static_cast<Harness*>(handle);
-  if (!harness->run_process(name, ymd, tod)) {
-    return HarnessResult{false, "the given process did not run"};
-  }
-  return HarnessResult{true};
 }
 
 } // extern "c"

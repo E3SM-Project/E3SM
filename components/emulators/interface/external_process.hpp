@@ -44,7 +44,7 @@ public:
   }
 
   void run(const ProcessRunOpts opts) {
-    throw std::runtime_error("ExternalComponent::run: External only exchanges "
+    throw std::runtime_error("ExternalProcess::run: External only exchanges "
                              "external buffers and cannot be run");
   }
   std::span<const int> get_local_gids() { return coupling_.get_local_gids(); }

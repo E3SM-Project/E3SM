@@ -3,21 +3,24 @@
 
 extern "C" {
 
-// Allows the creation of a harness given data from a CPL7 Fortran "shim".
-struct CPL7HarnessDescriptor {
-  int    f_comm; // Fortran MPI communicator -- recover C comm with MPI_Comm_f2c
-  char*  config_path;
-  char*  plan_path;
-  char*  x2c_fields;
-  char*  c2x_fields;
-  double coupling_dt;
+struct DimensionDesc_Ctype {
+  const char *name;
+  int local_extent;
+  int global_extent;
 };
 
 struct GridDesc_Ctype {
   int grid_type;
+  bool use_moab;
   int nx;
   int ny;
+  int num_global_columns;
+  int num_local_columns;
   int mpi_comm;
+  int id;
+
+  int num_dimensions;
+  DimensionDesc_Ctype *dimensions;
   int* col_gids;
   double* lat;
   double* lon;
@@ -29,16 +32,28 @@ struct ExternalField_Ctype {
   int extent;
 };
 
-struct HarnessResult {
-  bool  ok;
-  char *error_message;
+struct ProcessRunOpts_Ctype {
+  float dt;
+  int coupling_interval;
+  int ymd;
+  int tod;
 };
 
-void*         harness_create_from_cpl7(CPL7HarnessDescriptor descriptor);
-void          harness_destroy(void* handle);
-HarnessResult harness_run_process(void* handle, const char *name, int ymd, int tod);
-void          harness_register_field(void* handle, const char* name, int extent,
-                                     int dtype, void* data);
+struct ProcessDescriptor_Ctype {
+  ProcessRunOpts_Ctype run_opts;
+  GridDesc_Ctype grid;
+  const char *emulator_config_path;
+};
+
+void* harness_create();
+void  harness_destroy(void* handle);
+bool  harness_run_process(void* handle, const char *name, int ymd, int tod);
+void  harness_add_process(void* handle, ProcessDescriptor_Ctype desc);
+void  harness_import_to_external(void *handle);
+void  harness_export_from_external(void *handle);
+void  harness_register_field(void* handle, const char* name, int extent,
+                             int dtype, void* data);
+// NOTE: no hook support at the Fortran level!
 
 }
 #endif

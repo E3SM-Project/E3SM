@@ -5,7 +5,6 @@
 #ifndef E3SM_EMULATOR_HOOK_HPP
 #define E3SM_EMULATOR_HOOK_HPP
 
-#include "external_process.hpp"
 #include <field_registry.hpp>
 
 #include <emulator_config.hpp>
@@ -14,11 +13,8 @@
 #include <process.hpp>
 
 #include <cstdint>
-#include <filesystem>
 #include <functional>
-#include <span>
 #include <string>
-#include <variant>
 #include <vector>
 
 namespace e3sm::emulator {

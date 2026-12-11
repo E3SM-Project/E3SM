@@ -170,7 +170,7 @@ target_include_directories(emulator_field_types INTERFACE
   "$<INSTALL_INTERFACE:include>")
 
 # Add subdirectories
-add_subdirectory(common)
+add_subdirectory(emulator)
 add_subdirectory(interface)
 add_subdirectory(inference)
 add_subdirectory(coupler_api)

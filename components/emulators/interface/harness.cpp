@@ -166,8 +166,8 @@ bool Harness::run_process(std::string_view name, int ymd, int tod) {
   state.calls_since_run = 0;
 
   ProcessRunOpts opts = state.run_opts;
-  opts.model_time.ymd = ymd;
-  opts.model_time.tod = tod;
+  opts.ymd = ymd;
+  opts.tod = tod;
   driver_.run_component(name, opts);
   return true;
 }
