@@ -6,24 +6,7 @@ if (NOT TARGET pioc)
   set (E3SM_EXTERNALS_DIR ${SCREAM_BASE_DIR}/../../externals)
 
   if (SCREAM_CIME_BUILD)
-    find_package(PIO REQUIRED)
-
-    add_library (pioc INTERFACE)
-    target_link_libraries (pioc INTERFACE spio)
-
-    add_library (piof INTERFACE)
-    target_link_libraries (piof INTERFACE spio)
-
-    # HACK: CIME only copies headers from the bld dir to the CSM_SHR_INCLUDE dir
-    #       This means all the pioc headers in the src folder are not copied.
-    #       It would be nice if CIME used the cmake-generated makefile, and
-    #       ran 'make install' rather than copy files. Alas, we don't control
-    #       that, so we need another way. Including the src tree folder works.
-    target_include_directories(pioc INTERFACE ${E3SM_EXTERNALS_DIR}/scorpio/src/clib)
-
-    add_library (gptl INTERFACE)
-    target_link_libraries(gptl INTERFACE spio)
-    target_include_directories(gptl INTERFACE ${INSTALL_SHAREDPATH}/include)
+    find_package(SCORPIO REQUIRED)
   else ()
     # We don't need (yet) SCORPIO tools
     option (PIO_ENABLE_TOOLS "Enable SCORPIO tools" OFF)
