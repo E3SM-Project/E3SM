@@ -99,8 +99,8 @@ void SplitExplicitRK2Stepper::finalizeInit() {
           BarotropicHaloWidth, DefDecomp->getMeshFileName());
 
       // We assume that barotropic and default decompositions match for all
-      // default decompostion indices. That's because BarotropicPressureAnomaly
-      // and BarotropicPressureAnomaly are created on the barotropic
+      // default decomposition indices. That's because BarotropicPressureAnomaly
+      // and NormalBarotropicVelocity are created on the barotropic
       // decomposition, but indexed with the default decomposition indices in
       // various places in the code. This happens, for example, in
       // computeVelocitySplit or in the barotropic pressure gradient in

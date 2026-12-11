@@ -69,9 +69,10 @@ SplitExplicitInit::readConfigOptions(const TimeInterval &TimeStep,
                      BarotropicHaloWidthStr);
       }
    }
-   OMEGA_REQUIRE(BarotropicHaloWidth >= 3,
-                 "BarotropicHaloWidth must be at least 3, got {}",
-                 BarotropicHaloWidth);
+   OMEGA_REQUIRE(
+       BarotropicHaloWidth >= HaloWidth,
+       "BarotropicHaloWidth must be greater or equal to HaloWidth, got {}",
+       BarotropicHaloWidth);
 
    // For the unsplit schemes, SplitFactor is 0.
    if (IsUnsplit) {
