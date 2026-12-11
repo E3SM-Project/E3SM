@@ -47,6 +47,15 @@ module seq_map_type_mod
      character*16            :: mbname
      integer                 :: tag_entity_type
      integer                 :: nentities ! this should be used only if copy_only is true
+     ! MOAB copy/rearrange: identical-layout check (analogue of mct_gsmap_Identical)
+     logical                 :: mb_layout_checked ! true once the layout check has been done
+     logical                 :: mb_local_copy     ! true if source and target have identical
+                                                  ! local GLOBAL_ID arrays on every task
+     integer                 :: mb_copy_mode      ! 0 send/receive, 1 identical, 2 gather
+                                                  ! (target subset of source), 3 scatter
+                                                  ! (source subset of target)
+     integer, allocatable    :: mb_copy_idx(:)    ! gather: source index of each target entity
+                                                  ! scatter: target index of each source entity
      !
      ! MOAB-specific coordinate arrays for vector mapping
      real(R8), pointer       :: slon_s_moab(:)
@@ -164,6 +173,9 @@ contains
 
     mapper%copy_only      = .false.
     mapper%rearrange_only = .false.
+    mapper%mb_layout_checked = .false.
+    mapper%mb_local_copy     = .false.
+    mapper%mb_copy_mode      = 0
     mapper%mpicom         = mpicom
     mapper%strategy       = "undefined"
     mapper%mapfile        = "undefined"

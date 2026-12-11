@@ -41,6 +41,8 @@ module seq_map_mod
   public :: seq_map_map             ! cpl pes
   public :: seq_map_mapvect         ! cpl pes
   public :: seq_map_clean_moab      ! cpl pes
+  ! work buffers for local copies, kept between calls (see seq_map_grow_buffer)
+  real(R8), allocatable, save, private :: mb_cpbuf1(:), mb_cpbuf2(:)
 
 
 
@@ -577,32 +579,67 @@ contains
     ! MOAB: Copy/Rearrange Operations
     ! For COPY and REARRANGE strategies, MOAB uses point-to-point
     ! communication between MOAB app instances instead of MCT rearranger.
-    ! NOTE: COPY still uses MPI send/recv, which could be optimized for
-    ! monogrid cases.
+    ! As in MCT (mct_gsmap_Identical), if the source and target meshes have
+    ! the same GLOBAL_ID array on every task, the data are copied locally
+    ! and no messages are exchanged.  The check is done once per mapper.
     !=========================================================================
     if (mapper%copy_only .or. mapper%rearrange_only) then
+
+       if (.not. mapper%mb_layout_checked) then
+          call seq_map_moab_check_layout(mapper, valid_moab_context)
+       endif
 
        !*** MOAB: Send/Receive for Copy or Rearrange
        !*** For identical or same-grid mappings, MOAB transfers data directly
        !*** between source and target MOAB apps using iMOAB_SendElementTag
        !*** and iMOAB_ReceiveElementTag. This is analogous to MCT's copy or
        !*** rearrange but operates on MOAB mesh data structures.
-       if (valid_moab_context .and. scm_direct_copy) then
+       if (valid_moab_context .and. .not. scm_direct_copy .and. mapper%mb_copy_mode >= 2) then
+          ! one side is a local subset of the other (e.g. land cells of the atm grid)
+          lsize_src = mbGetnCells(mapper%src_mbid)
+          lsize_tgt = mbGetnCells(mapper%tgt_mbid)
+          src_ent_type = mbGetEntityType(mapper%src_mbid)
+          tgt_ent_type = mbGetEntityType(mapper%tgt_mbid)
+          if (nfields > 0 .and. lsize_src > 0 .and. lsize_tgt > 0) then
+             call seq_map_grow_buffer(mb_cpbuf1, lsize_src*nfields)
+             call seq_map_grow_buffer(mb_cpbuf2, lsize_tgt*nfields)
+             ierr = iMOAB_GetDoubleTagStorage(mapper%src_mbid, &
+                  trim(fldlist_data)//C_NULL_CHAR, lsize_src*nfields, src_ent_type, mb_cpbuf1)
+             if (ierr /= 0) call shr_sys_abort(subname//' local copy: cannot read source tags')
+             if (mapper%mb_copy_mode == 2) then
+                do j = 0, nfields-1  ! one field (contiguous block) at a time
+                   mb_cpbuf2(j*lsize_tgt+1:j*lsize_tgt+lsize_tgt) = mb_cpbuf1(j*lsize_src + mapper%mb_copy_idx(:))
+                enddo
+             else
+                ! target entities without a source keep their values, as with send/receive
+                ierr = iMOAB_GetDoubleTagStorage(mapper%tgt_mbid, &
+                     trim(fldlist_data)//C_NULL_CHAR, lsize_tgt*nfields, tgt_ent_type, mb_cpbuf2)
+                if (ierr /= 0) call shr_sys_abort(subname//' local copy: cannot read target tags')
+                do j = 0, nfields-1
+                   mb_cpbuf2(j*lsize_tgt + mapper%mb_copy_idx(:)) = mb_cpbuf1(j*lsize_src+1:j*lsize_src+lsize_src)
+                enddo
+             endif
+             ierr = iMOAB_SetDoubleTagStorage(mapper%tgt_mbid, &
+                  trim(fldlist_data)//C_NULL_CHAR, lsize_tgt*nfields, tgt_ent_type, mb_cpbuf2)
+             if (ierr /= 0) call shr_sys_abort(subname//' local copy: cannot write target tags')
+          endif
+       else if (valid_moab_context .and. (scm_direct_copy .or. mapper%mb_local_copy)) then
           lsize_src = mbGetnCells(mapper%src_mbid)
           lsize_tgt = mbGetnCells(mapper%tgt_mbid)
           if (lsize_src /= lsize_tgt) then
-             call shr_sys_abort(subname//' SCM point-cloud local sizes do not match')
+             call shr_sys_abort(subname//' local copy: source and target local sizes do not match')
           endif
-          src_ent_type = mbGetEntityType(mapper%src_mbid)
-          tgt_ent_type = mbGetEntityType(mapper%tgt_mbid)
-          allocate(targtags(lsize_src,nfields))
-          ierr = iMOAB_GetDoubleTagStorage(mapper%src_mbid, &
-               trim(fldlist_data)//C_NULL_CHAR, lsize_src*nfields, src_ent_type, targtags)
-          if (ierr /= 0) call shr_sys_abort(subname//' cannot read SCM source tags')
-          ierr = iMOAB_SetDoubleTagStorage(mapper%tgt_mbid, &
-               trim(fldlist_data)//C_NULL_CHAR, lsize_tgt*nfields, tgt_ent_type, targtags)
-          if (ierr /= 0) call shr_sys_abort(subname//' cannot write SCM target tags')
-          deallocate(targtags)
+          if (lsize_src > 0 .and. nfields > 0 .and. mapper%src_mbid /= mapper%tgt_mbid) then
+             src_ent_type = mbGetEntityType(mapper%src_mbid)
+             tgt_ent_type = mbGetEntityType(mapper%tgt_mbid)
+             call seq_map_grow_buffer(mb_cpbuf1, lsize_src*nfields)
+             ierr = iMOAB_GetDoubleTagStorage(mapper%src_mbid, &
+                  trim(fldlist_data)//C_NULL_CHAR, lsize_src*nfields, src_ent_type, mb_cpbuf1)
+             if (ierr /= 0) call shr_sys_abort(subname//' local copy: cannot read source tags')
+             ierr = iMOAB_SetDoubleTagStorage(mapper%tgt_mbid, &
+                  trim(fldlist_data)//C_NULL_CHAR, lsize_tgt*nfields, tgt_ent_type, mb_cpbuf1)
+             if (ierr /= 0) call shr_sys_abort(subname//' local copy: cannot write target tags')
+          endif
        else if ( valid_moab_context ) then
 #ifdef MOABDEBUG
           if (seq_comm_iamroot(CPLID)) then
@@ -949,6 +986,172 @@ contains
     endif ! end of mapping type if else
 
   end subroutine seq_map_map
+
+  !=======================================================================
+  ! MOAB analogue of mct_gsmap_Identical for copy/rearrange mappers:
+  ! the source and target meshes have identical layouts if, on every task
+  ! of mapper%mpicom, they hold the same number of entities with the same
+  ! GLOBAL_ID values in the same local order.  Then the copy or rearrange
+  ! is a local copy of the tag values.  Collective on mapper%mpicom.
+  ! Setting the environment variable E3SM_MOAB_LOCAL_COPY=0 disables it.
+  !=======================================================================
+  subroutine seq_map_moab_check_layout(mapper, valid_moab_context)
+
+    use iMOAB, only: iMOAB_GetIntTagStorage
+    use iso_c_binding, only: C_NULL_CHAR
+
+    type(seq_map), intent(inout) :: mapper
+    logical,       intent(in)    :: valid_moab_context
+
+    integer :: ierr, nsrc, ntgt, etsrc, ettgt, envlen, envstat, k, iuse
+    integer :: ok_l(3), ok_g(3)     ! 1 identical, 2 gather, 3 scatter
+    integer, allocatable :: gsrc(:), gtgt(:), idx2(:), idx3(:)
+    logical :: ok
+    character(len=32) :: envval
+    character(len=*), parameter :: subname = '(seq_map_moab_check_layout) '
+
+    mapper%mb_layout_checked = .true.
+    mapper%mb_local_copy     = .false.
+    mapper%mb_copy_mode      = 0
+
+    iuse = 1
+    envval = ' '
+    call get_environment_variable('E3SM_MOAB_LOCAL_COPY', envval, envlen, envstat)
+    if (envstat == 0 .and. trim(envval) == '0') iuse = 0
+
+    ok_l = iuse
+    if (iuse == 1 .and. valid_moab_context) then
+       nsrc  = mbGetnCells(mapper%src_mbid)
+       ntgt  = mbGetnCells(mapper%tgt_mbid)
+       etsrc = mbGetEntityType(mapper%src_mbid)
+       ettgt = mbGetEntityType(mapper%tgt_mbid)
+       allocate(gsrc(max(nsrc,1)), gtgt(max(ntgt,1)))
+       if (etsrc /= ettgt) ok_l = 0
+       if (ok_l(1) == 1 .and. nsrc > 0) then
+          ierr = iMOAB_GetIntTagStorage(mapper%src_mbid, 'GLOBAL_ID'//C_NULL_CHAR, nsrc, etsrc, gsrc)
+          if (ierr /= 0) ok_l = 0
+       endif
+       if (ok_l(1) == 1 .and. ntgt > 0) then
+          ierr = iMOAB_GetIntTagStorage(mapper%tgt_mbid, 'GLOBAL_ID'//C_NULL_CHAR, ntgt, ettgt, gtgt)
+          if (ierr /= 0) ok_l = 0
+       endif
+       if (ok_l(1) == 1) then
+          if (nsrc /= ntgt) then
+             ok_l(1) = 0
+          else if (nsrc > 0 .and. mapper%src_mbid /= mapper%tgt_mbid) then
+             if (any(gsrc(1:nsrc) /= gtgt(1:ntgt))) ok_l(1) = 0
+          endif
+       endif
+       if (ok_l(2) == 1) then  ! every target entity is a local source entity
+          call seq_map_moab_subset_index(gsrc, nsrc, gtgt, ntgt, idx2, ok)
+          if (.not. ok) ok_l(2) = 0
+       endif
+       if (ok_l(3) == 1) then  ! every source entity is a local target entity
+          call seq_map_moab_subset_index(gtgt, ntgt, gsrc, nsrc, idx3, ok)
+          if (.not. ok) ok_l(3) = 0
+       endif
+       deallocate(gsrc, gtgt)
+    endif
+
+    do k = 1, 3
+       call shr_mpi_min(ok_l(k), ok_g(k), mapper%mpicom, subname, all=.true.)
+    enddo
+    if (ok_g(1) == 1) then
+       mapper%mb_copy_mode = 1
+    else if (ok_g(2) == 1) then
+       mapper%mb_copy_mode = 2
+       if (allocated(idx2)) then
+          call move_alloc(idx2, mapper%mb_copy_idx)
+       else
+          allocate(mapper%mb_copy_idx(0))
+       endif
+    else if (ok_g(3) == 1) then
+       mapper%mb_copy_mode = 3
+       if (allocated(idx3)) then
+          call move_alloc(idx3, mapper%mb_copy_idx)
+       else
+          allocate(mapper%mb_copy_idx(0))
+       endif
+    endif
+    if (allocated(idx2)) deallocate(idx2)
+    if (allocated(idx3)) deallocate(idx3)
+    mapper%mb_local_copy = (mapper%mb_copy_mode == 1)
+
+    if (seq_comm_iamroot(CPLID)) then
+       select case (mapper%mb_copy_mode)
+       case (1)
+          write(logunit,'(A)') subname//' mapper '//trim(mapper%mbname)//': identical layouts, local copy'
+       case (2)
+          write(logunit,'(A)') subname//' mapper '//trim(mapper%mbname)//': target is a local subset, local gather'
+       case (3)
+          write(logunit,'(A)') subname//' mapper '//trim(mapper%mbname)//': source is a local subset, local scatter'
+       case default
+          write(logunit,'(A)') subname//' mapper '//trim(mapper%mbname)//': different layouts, iMOAB send/receive'
+       end select
+    endif
+
+  end subroutine seq_map_moab_check_layout
+
+  !-----------------------------------------------------------------------
+  ! For each of the nfind values gfind(:), find its position in gkey(:)
+  ! (both local GLOBAL_ID lists without repeated values).  ok is false if
+  ! some value is missing or gkey has repeated values.
+  !-----------------------------------------------------------------------
+
+  !-----------------------------------------------------------------------
+  ! Make sure buf holds at least n values; it is only ever enlarged, so
+  ! the per-step local copies do not allocate (and fault in) new memory.
+  !-----------------------------------------------------------------------
+  subroutine seq_map_grow_buffer(buf, n)
+    real(R8), allocatable, intent(inout) :: buf(:)
+    integer, intent(in) :: n
+    if (allocated(buf)) then
+       if (size(buf) >= n) return
+       deallocate(buf)
+    endif
+    allocate(buf(max(n,1)))
+  end subroutine seq_map_grow_buffer
+
+  subroutine seq_map_moab_subset_index(gkey, nkey, gfind, nfind, idx, ok)
+    integer, intent(in)  :: nkey, nfind
+    integer, intent(in)  :: gkey(:), gfind(:)
+    integer, allocatable, intent(out) :: idx(:)
+    logical, intent(out) :: ok
+
+    integer, allocatable :: ik(:), jf(:), sk(:), sf(:)
+    integer :: a, b
+
+    ok = .true.
+    allocate(idx(nfind))
+    if (nfind == 0) return
+    if (nkey == 0) then
+       ok = .false.
+       return
+    endif
+    allocate(ik(nkey), jf(nfind), sk(nkey), sf(nfind))
+    sk = gkey(1:nkey)
+    sf = gfind(1:nfind)
+    call mct_indexset(nkey, ik)
+    call mct_indexsort(nkey, ik, sk, descend=.false.)
+    call mct_indexset(nfind, jf)
+    call mct_indexsort(nfind, jf, sf, descend=.false.)
+    do a = 2, nkey
+       if (sk(ik(a)) == sk(ik(a-1))) ok = .false.
+    enddo
+    a = 1
+    do b = 1, nfind
+       if (.not. ok) exit
+       do while (a < nkey .and. sk(ik(a)) < sf(jf(b)))
+          a = a + 1
+       enddo
+       if (sk(ik(a)) /= sf(jf(b))) then
+          ok = .false.
+       else
+          idx(jf(b)) = ik(a)
+       endif
+    enddo
+    deallocate(ik, jf, sk, sf)
+  end subroutine seq_map_moab_subset_index
 
   !=======================================================================
 

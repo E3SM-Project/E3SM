@@ -34,7 +34,7 @@ module cplcomp_exchange_mod
   use seq_comm_mct, only : MPSIID, mbixid  !  sea-ice on comp pes and on coupler pes
   use seq_comm_mct, only : mrofid, mbrxid  ! iMOAB id of moab rof app on comp pes and on coupler too
   use seq_comm_mct, only : mbglid, mbgxid  ! iMOAB id of moab glc app on comp pes and on coupler too
-  use shr_mpi_mod,  only: shr_mpi_max
+  use shr_mpi_mod,  only: shr_mpi_max, shr_mpi_min
   ! use dimensions_mod, only : np     ! for atmosphere
   use iso_c_binding
 
@@ -68,8 +68,36 @@ module cplcomp_exchange_mod
     private :: cplcomp_moab_resolve_comm_types
     private :: cplcomp_moab_compute_comm_graph
     private :: cplcomp_moab_clone_point_cloud
+    private :: cplcomp_moab_samegrid_clone
+    private :: cplcomp_moab_clone_fv_mesh
+    private :: cplcomp_moab_check_clone_coords
+    private :: cplcomp_moab_atm_comp_layout
+    private :: cplcomp_moab_exch_lookup
+    private :: cplcomp_moab_app_size
+    private :: cplcomp_moab_mark_land_cells
+    private :: cplcomp_moab_grow_buffer
     private :: cplcomp_moab_create_scm_point_cloud
     private :: cplcomp_moab_atm_phys_cid
+  !--------------------------------------------------------------------------
+  ! Component-coupler exchanges done as local copies (component_exch_moab).
+  ! One entry per (coupler-component id, direction); the identical-layout
+  ! check is done on the first exchange.  perm(i) is the local index on the
+  ! sending app of the i-th entity of the receiving app.
+  !--------------------------------------------------------------------------
+  integer, parameter :: lc_maxpairs = 64
+  integer, save      :: lc_npairs = 0
+  integer, save      :: lc_join(lc_maxpairs), lc_dir(lc_maxpairs)
+  integer, save      :: lc_app1(lc_maxpairs), lc_app2(lc_maxpairs)
+  logical, save      :: lc_local(lc_maxpairs)
+  logical, save      :: lc_ident(lc_maxpairs)   ! permutation is the identity on this task
+  type lc_perm_type
+     integer, allocatable :: perm(:)
+  end type lc_perm_type
+  type(lc_perm_type), save :: lc_perm(lc_maxpairs)
+  ! work buffers for the local copies, kept between calls: allocating
+  ! them on every exchange costs page faults comparable to the copy itself
+  real(r8), allocatable, save :: lc_buf1(:), lc_buf2(:)
+
   !--------------------------------------------------------------------------
   ! Public data
   !--------------------------------------------------------------------------
@@ -265,6 +293,507 @@ subroutine  copy_aream_from_area(mbappid)
 
   end subroutine cplcomp_moab_compute_comm_graph
 
+
+  !-----------------------------------------------------------------------
+  ! Same-grid coupler meshes.  When a data or prescribed component (ocn or
+  ! ice, read from a domain file) is on the same grid as the atmosphere
+  ! physics grid, its coupler mesh is built as a copy of the atmosphere
+  ! coupler mesh (mbaxid): same cells, same GLOBAL_ID values and the same
+  ! local order on each coupler task.  The atm-ocn, atm-ice and ocn-ice
+  ! copy and rearrange maps then reduce to local copies (seq_map_map),
+  ! as in MCT, where the coupler keeps identical gsmaps for same grids.
+  ! Disabled by setting the environment variable E3SM_MOAB_SAMEGRID_CLONE=0.
+  !-----------------------------------------------------------------------
+  logical function cplcomp_moab_samegrid_clone(infodata, comp_gnam, dead_comps)
+
+      use seq_infodata_mod, only: seq_infodata_type, seq_infodata_GetData
+
+      type(seq_infodata_type), intent(in) :: infodata
+      character(len=*),        intent(in) :: comp_gnam
+      logical,                 intent(in) :: dead_comps
+
+      character(CL) :: atm_gnam, rof_gnam, glc_gnam, wav_gnam
+      character(len=32) :: envval
+      integer :: envlen, envstat
+      logical :: ok
+
+      call seq_infodata_GetData(infodata, atm_gnam=atm_gnam, rof_gnam=rof_gnam, &
+           glc_gnam=glc_gnam, wav_gnam=wav_gnam)
+      envval = ' '
+      call get_environment_variable('E3SM_MOAB_SAMEGRID_CLONE', envval, envlen, envstat)
+
+      ok = atm_pg_active .and. (.not. mb_scm_atm) .and. &
+           (.not. dead_comps) .and. (trim(atm_gnam) == trim(comp_gnam)) .and. &
+           .not. (envstat == 0 .and. trim(envval) == '0')
+      ! A different coupler partition changes online intersection maps with
+      ! rof, glc or wav on other grids; keep the domain-file mesh then.
+      ok = ok .and. (trim(rof_gnam) == 'null' .or. trim(rof_gnam) == trim(comp_gnam))
+      ok = ok .and. (trim(glc_gnam) == 'null' .or. trim(glc_gnam) == trim(comp_gnam))
+      ok = ok .and. (trim(wav_gnam) == 'null' .or. trim(wav_gnam) == trim(comp_gnam))
+      cplcomp_moab_samegrid_clone = ok
+
+  end function cplcomp_moab_samegrid_clone
+
+  !-----------------------------------------------------------------------
+  ! Copy the local part of the cell mesh src_appid into the empty app
+  ! dst_appid, on the same tasks (collective on mpicom).  Vertices, vertex
+  ! and cell GLOBAL_ID values are copied in local order; shared vertices
+  ! are then resolved.  cloned is returned .false. on all tasks, with
+  ! dst_appid untouched, if the source mesh is not suitable (ghost cells,
+  ! mixed cell types, or missing GLOBAL_ID values on some task).
+  !-----------------------------------------------------------------------
+  subroutine cplcomp_moab_clone_fv_mesh(src_appid, dst_appid, mpicom, subname, cloned, keep)
+      use iMOAB, only: iMOAB_GetMeshInfo, iMOAB_GetIntTagStorage, iMOAB_GetVisibleVerticesCoordinates, &
+           iMOAB_GetElementConnectivity, iMOAB_CreateVertices, iMOAB_CreateElements, &
+           iMOAB_SetIntTagStorage, iMOAB_ResolveSharedEntities, iMOAB_UpdateMeshInfo
+
+      integer,          intent(in)  :: src_appid, dst_appid, mpicom
+      character(len=*), intent(in)  :: subname
+      logical,          intent(out) :: cloned
+      logical, optional, intent(in) :: keep(:)  ! copy only the cells with keep true
+
+      integer, parameter :: maxnv = 16
+      integer :: ierr, nverts, ncells, nvpe, n, k, clen, mbtype, block_id, nvcr
+      integer :: ok_l, ok_g, nvpe_l, nvpe_maxg, nvpe_ming
+      integer :: nvert(3), nvise(3), nbl(3), nsurf(3), nvisBC(3), econn(maxnv)
+      integer, allocatable :: vgids(:), egids(:), conn(:), vmap(:)
+      real(r8), allocatable :: coords(:)
+      integer :: nsrcc, nkeep, nvkeep, iv
+
+      cloned = .false.
+      ok_l   = 1
+      nvpe   = 0
+      ierr = iMOAB_GetMeshInfo(src_appid, nvert, nvise, nbl, nsurf, nvisBC)
+      if (ierr /= 0) ok_l = 0
+      nverts = nvert(3)  ! all visible vertices
+      ncells = nvise(3)  ! all primary elements
+      if (nvise(2) /= 0 .or. nvert(2) /= 0) ok_l = 0  ! no ghost entities
+
+      allocate(vgids(max(nverts,1)), egids(max(ncells,1)), coords(max(3*nverts,1)))
+      allocate(conn(max(maxnv*ncells,1)))
+      if (ok_l == 1 .and. ncells > 0) then
+         ierr = iMOAB_GetIntTagStorage(src_appid, 'GLOBAL_ID'//C_NULL_CHAR, nverts, 0, vgids)
+         if (ierr /= 0) ok_l = 0
+         ierr = iMOAB_GetIntTagStorage(src_appid, 'GLOBAL_ID'//C_NULL_CHAR, ncells, 1, egids)
+         if (ierr /= 0) ok_l = 0
+         if (ok_l == 1) then
+            if (any(vgids(1:nverts) <= 0) .or. any(egids(1:ncells) <= 0)) ok_l = 0
+         endif
+         ierr = iMOAB_GetVisibleVerticesCoordinates(src_appid, 3*nverts, coords)
+         if (ierr /= 0) ok_l = 0
+         do n = 1, ncells
+            if (ok_l == 0) exit
+            clen = maxnv
+            ierr = iMOAB_GetElementConnectivity(src_appid, n-1, clen, econn)
+            if (ierr /= 0) then
+               ok_l = 0
+               exit
+            endif
+            if (n == 1) nvpe = clen
+            if (clen /= nvpe) then
+               ok_l = 0
+               exit
+            endif
+            do k = 1, nvpe
+               conn((n-1)*nvpe+k) = econn(k) + 1  ! 1-based, relative to first vertex
+            enddo
+         enddo
+      endif
+
+      ! keep only the selected cells and the vertices they use
+      if (present(keep) .and. ok_l == 1 .and. ncells > 0) then
+         if (size(keep) /= ncells) then
+            ok_l = 0
+         else
+            nsrcc = ncells
+            allocate(vmap(nverts))
+            vmap = 0
+            nkeep = 0
+            do n = 1, nsrcc
+               if (.not. keep(n)) cycle
+               nkeep = nkeep + 1
+               egids(nkeep) = egids(n)
+               do k = 1, nvpe
+                  conn((nkeep-1)*nvpe+k) = conn((n-1)*nvpe+k)
+               enddo
+            enddo
+            ! renumber the used vertices in their original order
+            do k = 1, nkeep*nvpe
+               vmap(conn(k)) = 1
+            enddo
+            nvkeep = 0
+            do iv = 1, nverts
+               if (vmap(iv) == 0) cycle
+               nvkeep = nvkeep + 1
+               vmap(iv) = nvkeep
+               vgids(nvkeep) = vgids(iv)
+               coords(3*nvkeep-2:3*nvkeep) = coords(3*iv-2:3*iv)
+            enddo
+            do k = 1, nkeep*nvpe
+               conn(k) = vmap(conn(k))
+            enddo
+            deallocate(vmap)
+            ncells = nkeep
+            nverts = nvkeep
+            if (ncells == 0) nvpe = 0
+         endif
+      else if (present(keep) .and. ncells == 0) then
+         if (size(keep) /= 0) ok_l = 0
+      endif
+
+      ! all tasks with cells must have the same number of vertices per cell
+      nvpe_l = nvpe
+      call shr_mpi_max(nvpe_l, nvpe_maxg, mpicom, subname, all=.true.)
+      if (ncells == 0) nvpe_l = huge(nvpe_l)
+      call shr_mpi_min(nvpe_l, nvpe_ming, mpicom, subname, all=.true.)
+      call shr_mpi_min(ok_l, ok_g, mpicom, subname, all=.true.)
+      if (ok_g /= 1 .or. nvpe_maxg /= nvpe_ming .or. nvpe_maxg < 3) then
+         deallocate(vgids, egids, coords, conn)
+         return
+      endif
+      nvpe = nvpe_maxg
+      if (nvpe == 4) then
+         mbtype = 3 ! MBQUAD
+      else if (nvpe == 3) then
+         mbtype = 2 ! MBTRI
+      else
+         mbtype = 4 ! MBPOLYGON
+      endif
+
+      ! vertices are created only on tasks that have cells
+      nvcr = 0
+      if (ncells > 0) nvcr = nverts
+      if (nvcr > 0) then
+         ierr = iMOAB_CreateVertices(dst_appid, 3*nvcr, 3, coords)
+         if (ierr /= 0) call shr_sys_abort(subname//' ERROR creating vertices of same-grid coupler mesh')
+      endif
+      call moab_define_global_id_tag(dst_appid, subname)
+      if (ncells > 0) then
+         ierr = iMOAB_SetIntTagStorage(dst_appid, 'GLOBAL_ID'//C_NULL_CHAR, nverts, 0, vgids)
+         if (ierr /= 0) call shr_sys_abort(subname//' ERROR setting vertex GLOBAL_ID of same-grid coupler mesh')
+         block_id = 1
+         ierr = iMOAB_CreateElements(dst_appid, ncells, mbtype, nvpe, conn, block_id)
+         if (ierr /= 0) call shr_sys_abort(subname//' ERROR creating cells of same-grid coupler mesh')
+      endif
+      ierr = iMOAB_ResolveSharedEntities(dst_appid, nvcr, vgids)
+      if (ierr /= 0) call shr_sys_abort(subname//' ERROR resolving shared vertices of same-grid coupler mesh')
+      ierr = iMOAB_UpdateMeshInfo(dst_appid)
+      if (ierr /= 0) call shr_sys_abort(subname//' ERROR updating same-grid coupler mesh')
+      if (ncells > 0) then
+         ierr = iMOAB_SetIntTagStorage(dst_appid, 'GLOBAL_ID'//C_NULL_CHAR, ncells, 1, egids)
+         if (ierr /= 0) call shr_sys_abort(subname//' ERROR setting cell GLOBAL_ID of same-grid coupler mesh')
+      endif
+
+      ierr = iMOAB_GetMeshInfo(dst_appid, nvert, nvise, nbl, nsurf, nvisBC)
+      if (ierr /= 0 .or. nvise(3) /= ncells .or. nvert(3) /= nvcr) &
+         call shr_sys_abort(subname//' ERROR validating same-grid coupler mesh')
+      deallocate(vgids, egids, coords, conn)
+      cloned = .true.
+  end subroutine cplcomp_moab_clone_fv_mesh
+
+  !-----------------------------------------------------------------------
+  ! After the domain tags have been filled from the component, check that
+  ! the cell centers of the copied mesh agree with those of the atmosphere
+  ! coupler mesh (same local order).  Abort if they do not.
+  !-----------------------------------------------------------------------
+  subroutine cplcomp_moab_check_clone_coords(atm_appid, cpl_appid, compname, subname)
+      use iMOAB, only: iMOAB_GetDoubleTagStorage
+      use shr_moab_mod, only: mbGetnCells
+
+      integer,          intent(in) :: atm_appid, cpl_appid
+      character(len=*), intent(in) :: compname, subname
+
+      real(r8), parameter :: tol = 1.0e-3_r8  ! degrees
+      integer :: ierr, n, nloc, nbad
+      real(r8), allocatable :: lat_a(:), lon_a(:), lat_c(:), lon_c(:)
+      real(r8) :: dlon
+
+      nloc = mbGetnCells(cpl_appid)
+      if (nloc /= mbGetnCells(atm_appid)) &
+         call shr_sys_abort(subname//' ERROR '//trim(compname)//' same-grid mesh size differs from atm')
+      if (nloc == 0) return
+      allocate(lat_a(nloc), lon_a(nloc), lat_c(nloc), lon_c(nloc))
+      ierr = iMOAB_GetDoubleTagStorage(atm_appid, 'lat'//C_NULL_CHAR, nloc, 1, lat_a)
+      ierr = ierr + iMOAB_GetDoubleTagStorage(atm_appid, 'lon'//C_NULL_CHAR, nloc, 1, lon_a)
+      ierr = ierr + iMOAB_GetDoubleTagStorage(cpl_appid, 'lat'//C_NULL_CHAR, nloc, 1, lat_c)
+      ierr = ierr + iMOAB_GetDoubleTagStorage(cpl_appid, 'lon'//C_NULL_CHAR, nloc, 1, lon_c)
+      if (ierr /= 0) call shr_sys_abort(subname//' ERROR reading lat/lon for same-grid check')
+      nbad = 0
+      do n = 1, nloc
+         dlon = abs(modulo(lon_c(n) - lon_a(n) + 540.0_r8, 360.0_r8) - 180.0_r8)
+         if (abs(lat_c(n) - lat_a(n)) > tol) then
+            nbad = nbad + 1
+         else if (abs(lat_a(n)) < 89.9_r8 .and. dlon > tol) then
+            nbad = nbad + 1
+         endif
+      enddo
+      if (nbad > 0) then
+         write(logunit,*) subname, ' ', trim(compname), ' same-grid mesh: cell centers differ from atm at ', &
+              nbad, ' of ', nloc, ' local cells; set E3SM_MOAB_SAMEGRID_CLONE=0'
+         call shr_sys_abort(subname//' ERROR '//trim(compname)//' domain does not match atm grid')
+      endif
+      deallocate(lat_a, lon_a, lat_c, lon_c)
+  end subroutine cplcomp_moab_check_clone_coords
+
+
+  !-----------------------------------------------------------------------
+  ! Opt-in (E3SM_MOAB_ATM_COMP_LAYOUT=1).
+  ! The atm coupler mesh keeps the layout of the atm component (pg mesh,
+  ! mhpgid) when every task of the joint communicator is both an atm and a
+  ! coupler task, and every map with the atm as source or target is a
+  ! rearrange (all of ocn, ice, lnd, wav are on the atm grid or absent).
+  ! This is the MOAB analogue of the MCT driver keeping the component gsmap
+  ! on the coupler when the PEs coincide.  Collective on mpicom_join.
+  !-----------------------------------------------------------------------
+  logical function cplcomp_moab_atm_comp_layout(infodata, dead_comps, atm_mesh, mpicom_old, &
+       mpicom_new, mpicom_join, subname)
+
+      use seq_infodata_mod, only: seq_infodata_type, seq_infodata_GetData
+
+      type(seq_infodata_type), intent(in) :: infodata
+      logical,                 intent(in) :: dead_comps
+      character(len=*),        intent(in) :: atm_mesh
+      integer,                 intent(in) :: mpicom_old, mpicom_new, mpicom_join
+      character(len=*),        intent(in) :: subname
+
+      character(CL) :: atm_gnam, ocn_gnam, ice_gnam, lnd_gnam, wav_gnam
+      character(len=32) :: envval
+      integer :: envlen, envstat, ilocal, iglobal
+      logical :: ok
+
+      call seq_infodata_GetData(infodata, atm_gnam=atm_gnam, ocn_gnam=ocn_gnam, &
+           ice_gnam=ice_gnam, lnd_gnam=lnd_gnam, wav_gnam=wav_gnam)
+      envval = ' '
+      call get_environment_variable('E3SM_MOAB_SAMEGRID_CLONE', envval, envlen, envstat)
+
+      ok = atm_pg_active .and. (.not. mb_scm_atm) .and. (.not. dead_comps) .and. &
+           (trim(atm_mesh) == 'none') .and. .not. (envstat == 0 .and. trim(envval) == '0')
+      ! Opt-in: on pm-gpu ne256 the local atm exchange was not faster than
+      ! iMOAB send/receive (2026-11-27 measurements); set
+      ! E3SM_MOAB_ATM_COMP_LAYOUT=1 to use it.
+      envval = ' '
+      call get_environment_variable('E3SM_MOAB_ATM_COMP_LAYOUT', envval, envlen, envstat)
+      ok = ok .and. (envstat == 0 .and. trim(envval) == '1')
+      ok = ok .and. (trim(ocn_gnam) == trim(atm_gnam) .or. trim(ocn_gnam) == 'null')
+      ok = ok .and. (trim(ice_gnam) == trim(atm_gnam) .or. trim(ice_gnam) == 'null')
+      ok = ok .and. (trim(lnd_gnam) == trim(atm_gnam) .or. trim(lnd_gnam) == 'null')
+      ok = ok .and. (trim(wav_gnam) == trim(atm_gnam) .or. trim(wav_gnam) == 'null')
+
+      ilocal = 0
+      if (ok .and. mpicom_old /= MPI_COMM_NULL .and. mpicom_new /= MPI_COMM_NULL .and. mhpgid >= 0) ilocal = 1
+      call shr_mpi_min(ilocal, iglobal, mpicom_join, subname, all=.true.)
+      cplcomp_moab_atm_comp_layout = (iglobal == 1)
+
+  end function cplcomp_moab_atm_comp_layout
+
+  !-----------------------------------------------------------------------
+  ! Number of entities of the given type (0 vertices, 1 cells) in an app,
+  ! as used by the iMOAB tag storage routines; -1 if there are ghosts.
+  !-----------------------------------------------------------------------
+  integer function cplcomp_moab_app_size(appid, ent_type)
+      use iMOAB, only: iMOAB_GetMeshInfo
+      integer, intent(in) :: appid, ent_type
+      integer :: ierr, nvert(3), nvise(3), nbl(3), nsurf(3), nvisBC(3)
+
+      cplcomp_moab_app_size = -1
+      if (appid < 0) return
+      ierr = iMOAB_GetMeshInfo(appid, nvert, nvise, nbl, nsurf, nvisBC)
+      if (ierr /= 0) return
+      if (ent_type == 0) then
+         if (nvert(2) == 0) cplcomp_moab_app_size = nvert(3)
+      else
+         if (nvise(2) == 0) cplcomp_moab_app_size = nvise(3)
+      endif
+  end function cplcomp_moab_app_size
+
+  !-----------------------------------------------------------------------
+  ! Find (or create, on the first exchange) the entry for this component
+  ! exchange.  On creation, check on every task of mpicom_join that the
+  ! sending and receiving apps hold the same set of GLOBAL_ID values; if
+  ! so, store the local permutation so the exchange is a local copy.
+  ! Collective on mpicom_join on the first call for a given entry.
+  ! E3SM_MOAB_LOCAL_COPY=0 disables the local copy.
+  !-----------------------------------------------------------------------
+  integer function cplcomp_moab_exch_lookup(comp, appid1, appid2, ent1, ent2, idir, id_join, mpicom_join)
+      use iMOAB, only: iMOAB_GetIntTagStorage
+      type(component_type), intent(in) :: comp
+      integer, intent(in) :: appid1, appid2, ent1, ent2, idir, id_join, mpicom_join
+
+      integer :: k, n1, n2, ierr, ilocal, iglobal, envlen, envstat
+      integer, allocatable :: g1(:), g2(:), i1(:), i2(:)
+      character(len=32) :: envval
+      character(len=*), parameter :: subname = '(cplcomp_moab_exch_lookup) '
+
+      do k = 1, lc_npairs
+         if (lc_join(k) == id_join .and. lc_dir(k) == idir) then
+            if (lc_local(k) .and. (lc_app1(k) /= appid1 .or. lc_app2(k) /= appid2)) &
+               call shr_sys_abort(subname//' local copy used with different apps for '//comp%ntype)
+            cplcomp_moab_exch_lookup = k
+            return
+         endif
+      enddo
+      if (lc_npairs >= lc_maxpairs) call shr_sys_abort(subname//' too many component exchanges')
+      lc_npairs = lc_npairs + 1
+      k = lc_npairs
+      lc_join(k)  = id_join
+      lc_dir(k)   = idir
+      lc_app1(k)  = appid1
+      lc_app2(k)  = appid2
+      lc_local(k) = .false.
+      lc_ident(k) = .false.
+      cplcomp_moab_exch_lookup = k
+
+      ilocal = 1
+      envval = ' '
+      call get_environment_variable('E3SM_MOAB_LOCAL_COPY', envval, envlen, envstat)
+      if (envstat == 0 .and. trim(envval) == '0') ilocal = 0
+      if (appid1 < 0 .or. appid2 < 0) ilocal = 0
+      n1 = -1
+      n2 = -2
+      if (ilocal == 1) then
+         n1 = cplcomp_moab_app_size(appid1, ent1)
+         n2 = cplcomp_moab_app_size(appid2, ent2)
+         if (n1 < 0 .or. n1 /= n2) ilocal = 0
+      endif
+      if (ilocal == 1 .and. n1 > 0) then
+         allocate(g1(n1), g2(n2), i1(n1), i2(n2))
+         ierr = iMOAB_GetIntTagStorage(appid1, 'GLOBAL_ID'//C_NULL_CHAR, n1, ent1, g1)
+         if (ierr /= 0) ilocal = 0
+         ierr = iMOAB_GetIntTagStorage(appid2, 'GLOBAL_ID'//C_NULL_CHAR, n2, ent2, g2)
+         if (ierr /= 0) ilocal = 0
+         if (ilocal == 1) then
+            call mct_indexset(n1, i1)
+            call mct_indexsort(n1, i1, g1, descend=.false.)
+            call mct_indexset(n2, i2)
+            call mct_indexsort(n2, i2, g2, descend=.false.)
+            if (any(g1(i1) /= g2(i2))) ilocal = 0
+            if (ilocal == 1 .and. n1 > 1) then
+               if (any(g1(i1(2:n1)) == g1(i1(1:n1-1)))) ilocal = 0  ! repeated GLOBAL_ID
+            endif
+         endif
+         if (ilocal == 1) then
+            allocate(lc_perm(k)%perm(n2))
+            lc_perm(k)%perm(i2(:)) = i1(:)
+         endif
+         deallocate(g1, g2, i1, i2)
+      else if (ilocal == 1) then
+         allocate(lc_perm(k)%perm(0))
+      endif
+
+      call shr_mpi_min(ilocal, iglobal, mpicom_join, subname, all=.true.)
+      lc_local(k) = (iglobal == 1)
+      if (.not. lc_local(k) .and. allocated(lc_perm(k)%perm)) deallocate(lc_perm(k)%perm)
+      if (lc_local(k)) then
+         lc_ident(k) = .true.
+         do n1 = 1, size(lc_perm(k)%perm)
+            if (lc_perm(k)%perm(n1) /= n1) then
+               lc_ident(k) = .false.
+               exit
+            endif
+         enddo
+      endif
+
+      if (seq_comm_iamroot(CPLID)) then
+         if (lc_local(k)) then
+            write(logunit,'(A,I0)') subname//comp%ntype//' exchange: same entities on every task, local copy, direction ', idir
+         else
+            write(logunit,'(A,I0)') subname//comp%ntype//' exchange: iMOAB send/receive, direction ', idir
+         endif
+      endif
+  end function cplcomp_moab_exch_lookup
+
+
+  !-----------------------------------------------------------------------
+  ! Mark the cells of the atm coupler mesh (mbaxid) that the land component
+  ! holds, by GLOBAL_ID: a communication graph from the land component app
+  ! (point cloud) to mbaxid carries a marker value 1.  On coupler tasks,
+  ! is_land(n) is true for the n-th local cell of mbaxid.  Collective on
+  ! mpicom_join.  Used once at initialization.
+  !-----------------------------------------------------------------------
+  subroutine cplcomp_moab_mark_land_cells(lnd_appid, atm_appid, mpicom_join, mpigrp_lnd, mpigrp_cpl, &
+       lnd_compid, subname, is_land)
+      use iMOAB, only: iMOAB_GetMeshInfo, iMOAB_SetDoubleTagStorage, iMOAB_GetDoubleTagStorage, &
+           iMOAB_SendElementTag, iMOAB_ReceiveElementTag, iMOAB_FreeSenderBuffers
+      integer, intent(in) :: lnd_appid, atm_appid, mpicom_join, mpigrp_lnd, mpigrp_cpl, lnd_compid
+      character(len=*), intent(in) :: subname
+      logical, allocatable, intent(out) :: is_land(:)
+
+      integer :: ierr, nvert(3), nvise(3), nbl(3), nsurf(3), nvisBC(3), ctx_lnd, ctx_atm, n
+      real(r8), allocatable :: mark(:)
+      character(CXX) :: tagname
+
+      ctx_lnd = 600 + lnd_compid  ! graph key stored on the atm coupler app
+      ctx_atm = 700 + lnd_compid  ! graph key stored on the land component app
+      tagname = 'lnd_cell_mark'
+
+      if (lnd_appid >= 0) then
+         call moab_define_double_tag(lnd_appid, trim(tagname), subname)
+         ierr = iMOAB_GetMeshInfo(lnd_appid, nvert, nvise, nbl, nsurf, nvisBC)
+         allocate(mark(max(nvert(1),1)))
+         mark = 1.0_r8
+         if (nvert(1) > 0) then
+            ierr = iMOAB_SetDoubleTagStorage(lnd_appid, trim(tagname)//C_NULL_CHAR, nvert(1), 0, mark)
+            if (ierr /= 0) call shr_sys_abort(subname//' ERROR setting land cell marker')
+         endif
+         deallocate(mark)
+      endif
+      if (atm_appid >= 0) then
+         call moab_define_double_tag(atm_appid, trim(tagname), subname)
+         ierr = iMOAB_GetMeshInfo(atm_appid, nvert, nvise, nbl, nsurf, nvisBC)
+         allocate(mark(max(nvise(3),1)))
+         mark = 0.0_r8
+         if (nvise(3) > 0) then
+            ierr = iMOAB_SetDoubleTagStorage(atm_appid, trim(tagname)//C_NULL_CHAR, nvise(3), 1, mark)
+            if (ierr /= 0) call shr_sys_abort(subname//' ERROR initializing land cell marker on atm mesh')
+         endif
+         deallocate(mark)
+      endif
+
+      call cplcomp_moab_compute_comm_graph(lnd_appid, atm_appid, mpicom_join, mpigrp_lnd, mpigrp_cpl, &
+           .false., .true., ctx_lnd, ctx_atm, subname, 'land cells on atm coupler mesh')
+
+      if (lnd_appid >= 0) then
+         ierr = iMOAB_SendElementTag(lnd_appid, trim(tagname)//C_NULL_CHAR, mpicom_join, ctx_atm)
+         if (ierr /= 0) call shr_sys_abort(subname//' ERROR sending land cell marker')
+      endif
+      if (atm_appid >= 0) then
+         ierr = iMOAB_ReceiveElementTag(atm_appid, trim(tagname)//C_NULL_CHAR, mpicom_join, ctx_lnd)
+         if (ierr /= 0) call shr_sys_abort(subname//' ERROR receiving land cell marker')
+      endif
+      if (lnd_appid >= 0) then
+         ierr = iMOAB_FreeSenderBuffers(lnd_appid, ctx_atm)
+      endif
+
+      if (atm_appid >= 0) then
+         ierr = iMOAB_GetMeshInfo(atm_appid, nvert, nvise, nbl, nsurf, nvisBC)
+         allocate(mark(max(nvise(3),1)), is_land(nvise(3)))
+         if (nvise(3) > 0) then
+            ierr = iMOAB_GetDoubleTagStorage(atm_appid, trim(tagname)//C_NULL_CHAR, nvise(3), 1, mark)
+            if (ierr /= 0) call shr_sys_abort(subname//' ERROR reading land cell marker')
+         endif
+         do n = 1, nvise(3)
+            is_land(n) = (mark(n) > 0.5_r8)
+         enddo
+         deallocate(mark)
+      else
+         allocate(is_land(0))
+      endif
+  end subroutine cplcomp_moab_mark_land_cells
+
+
+  !-----------------------------------------------------------------------
+  ! Make sure buf holds at least n values; it is only ever enlarged.
+  !-----------------------------------------------------------------------
+  subroutine cplcomp_moab_grow_buffer(buf, n)
+      real(r8), allocatable, intent(inout) :: buf(:)
+      integer, intent(in) :: n
+      if (allocated(buf)) then
+         if (size(buf) >= n) return
+         deallocate(buf)
+      endif
+      allocate(buf(max(n,1)))
+  end subroutine cplcomp_moab_grow_buffer
+
   subroutine cplcomp_moab_clone_point_cloud(src_appid, dst_appid, subname)
       use iMOAB, only: iMOAB_GetMeshInfo, iMOAB_GetDoubleTagStorage, iMOAB_GetIntTagStorage, &
            iMOAB_CreateVertices, iMOAB_SetIntTagStorage, iMOAB_ResolveSharedEntities, iMOAB_UpdateMeshInfo
@@ -377,6 +906,7 @@ subroutine  copy_aream_from_area(mbappid)
       integer :: nvert(3), nvise(3), nbl(3), nsurf(3), nvisBC(3)
       integer :: local_pg, global_pg
       logical :: single_column, scm_multcols
+      logical :: atm_comp_layout ! atm coupler mesh is a copy of the atm pg mesh
       integer :: scm_nx, scm_ny
       real(r8) :: scmlat, scmlon
 
@@ -413,8 +943,24 @@ subroutine  copy_aream_from_area(mbappid)
          endif
       endif
 
+      ! Same PEs for atm and coupler, and only rearranges with the atm grid:
+      ! the atm coupler mesh is a copy of the atm pg mesh (no repartition).
+      atm_comp_layout = cplcomp_moab_atm_comp_layout(infodata, dead_comps, atm_mesh, mpicom_old, &
+           mpicom_new, mpicom_join, subname)
+      if (atm_comp_layout) then
+         appname = "COUPLE_ATM"
+         call moab_register_app(appname, mpicom_new, id_join, mbaxid, subname)
+         call cplcomp_moab_clone_fv_mesh(mhpgid, mbaxid, mpicom_new, subname, atm_comp_layout)
+         if (seq_comm_iamroot(CPLID)) then
+            if (atm_comp_layout) then
+               write(logunit,'(A)') subname//' atm coupler mesh copied from atm pg mesh (component layout)'
+            else
+               write(logunit,'(A)') subname//' atm pg mesh cannot be copied; migrating it'
+            endif
+         endif
+      endif
 !!!!!!!! ON ATM COMPONENT
-      if (MPI_COMM_NULL /= mpicom_old ) then ! it means we are on the component pes (atmosphere)
+      if (MPI_COMM_NULL /= mpicom_old .and. .not. atm_comp_layout) then ! component pes (atmosphere)
       !  send mesh to coupler
       !!!!  FULL ATM
          if (trim(atm_mesh) == 'none' .and. .not. mb_scm_atm) then ! full non-SCM model
@@ -431,7 +977,7 @@ subroutine  copy_aream_from_area(mbappid)
       if (MPI_COMM_NULL /= mpicom_new ) then !  we are on the coupler pes
          appname = "COUPLE_ATM"
          ! migrated mesh gets another app id, moab atm to coupler (mbax)
-         call moab_register_app(appname, mpicom_new, id_join, mbaxid, subname)
+         if (mbaxid < 0) call moab_register_app(appname, mpicom_new, id_join, mbaxid, subname)
          !!!!  FULL ATM
          if (mb_scm_atm) then
 if (single_column .and. .not. scm_multcols) then
@@ -445,7 +991,9 @@ if (single_column .and. .not. scm_multcols) then
             ! will receive either pg2 mesh, or point cloud mesh corresponding to GLL points
             ! (mphaid app) for spectral case
             ! this cannot be used for maps (either computed online or read)
-            call moab_receive_mesh(mbaxid, mpicom_join, mpigrp_old, id_old, subname)
+            if (.not. atm_comp_layout) then
+               call moab_receive_mesh(mbaxid, mpicom_join, mpigrp_old, id_old, subname)
+            endif
          !!!!  DATA ATM
          else
            ! we need to read the atm mesh on coupler, from domain file
@@ -467,7 +1015,7 @@ if (single_column .and. .not. scm_multcols) then
 !!!!!!!!  ATM COMPONENT
       if (mphaid .ge. 0) then  ! we are on component atm pes
 !!!!! FULL ATM
-         if (trim(atm_mesh) == 'none' .and. .not. mb_scm_atm) then  ! full non-SCM atmosphere
+         if (trim(atm_mesh) == 'none' .and. .not. mb_scm_atm .and. .not. atm_comp_layout) then  ! full non-SCM atmosphere
             if (atm_pg_active) then! we send mesh from mhpgid app
                call moab_free_sender_buffers(mhpgid, id_join, subname)
             else
@@ -538,9 +1086,10 @@ if (single_column .and. .not. scm_multcols) then
       integer :: mpigrp_cplid, mpigrp_old
       integer :: ierr
       character*200 :: appname, outfile, wopts, ropts, infile
-      character(CL) :: ocn_domain
+      character(CL) :: ocn_domain, ocn_gnam
       integer :: nvert(3), nvise(3), nbl(3), nsurf(3), nvisBC(3)
       logical :: single_column, scm_multcols, migrate_ocn_component_mesh, use_atm_coupler_mesh
+      logical :: samegrid_clone, cloned_from_atm
 
       call seq_comm_getinfo(cplid ,mpigrp=mpigrp_cplid)  ! receiver group
       call seq_comm_getinfo(id_old,mpigrp=mpigrp_old)   !  component group pes
@@ -555,6 +1104,9 @@ if (single_column .and. .not. scm_multcols) then
       migrate_ocn_component_mesh = trim(ocn_domain) == 'none'
       use_atm_coupler_mesh = trim(ocn_domain) /= 'none' .and. (single_column .or. scm_multcols)
       mb_scm_ocn = use_atm_coupler_mesh
+      call seq_infodata_GetData(infodata, ocn_gnam=ocn_gnam)
+      samegrid_clone = cplcomp_moab_samegrid_clone(infodata, ocn_gnam, dead_comps)
+      cloned_from_atm = .false.
 
 !!!!!!  OCEAN COMPONENT
       if (MPI_COMM_NULL /= mpicom_old ) then ! it means we are on the component pes (ocean)
@@ -608,6 +1160,16 @@ if (single_column .and. .not. scm_multcols) then
             endif
  !!!!! DATA OCN
          else
+            ! same grid as atm: copy the atm coupler mesh, keeping its layout
+            if (samegrid_clone) then
+               call cplcomp_moab_clone_fv_mesh(mbaxid, mboxid, mpicom_new, subname, cloned_from_atm)
+            endif
+            if (cloned_from_atm) then
+               if (seq_comm_iamroot(CPLID)) then
+                  write(logunit,'(A)') subname//' ocn coupler mesh copied from atm coupler mesh (same grid '// &
+                       trim(ocn_gnam)//')'
+               endif
+            else
            ! we need to read the ocean mesh on coupler, from domain file
             infile = trim(ocn_domain)
             ropts = 'PARALLEL=READ_PART;PARTITION_METHOD=SQIJ;VARIABLE=;NO_CULLING;REPARTITION'
@@ -617,6 +1179,7 @@ if (single_column .and. .not. scm_multcols) then
             endif
             call moab_load_mesh(mboxid, infile, ropts, 0, subname)
             call moab_define_global_id_tag(mboxid, subname)
+            endif
          endif  ! end of defining couplers copy of ocean mesh
  !!!! Still on OCN ON CPL
          call moab_define_double_tag(mboxid, trim(seq_flds_o2x_fields), subname)
@@ -662,6 +1225,9 @@ if (single_column .and. .not. scm_multcols) then
       ! The communication graph does not populate the coupler-side domain
       ! tags. Transfer them explicitly, just as the land SCM path does.
       call moab_exchange_domain_tags(comp, mpoid, mboxid, 'lat:lon:area:frac:mask', 'domo')
+      if (cloned_from_atm .and. mboxid >= 0) then
+         call cplcomp_moab_check_clone_coords(mbaxid, mboxid, 'ocn', subname)
+      endif
 
 !!!!!!!!! OCEAN 2nd COPY (mbofxid) -- ALIAS of mboxid (robust fix)
       ! mbofxid shares mboxid's MOAB app / mesh / local ordering instead of being an
@@ -718,6 +1284,9 @@ if (single_column .and. .not. scm_multcols) then
       real(r8), allocatable :: tagValues(:)
       integer :: arrsize, nfields
       type(mct_list) :: temp_list
+      character(CL) :: lnd_gnam
+      logical :: samegrid_clone, cloned_from_atm
+      logical, allocatable :: is_land(:)
 
       call seq_comm_getinfo(cplid ,mpigrp=mpigrp_cplid)  ! receiver group
       call seq_comm_getinfo(id_old,mpigrp=mpigrp_old)   !  component group pes
@@ -750,8 +1319,25 @@ if (single_column .and. .not. scm_multcols) then
             call moab_free_sender_buffers(mlnid, id_join, subname)
         endif
       else
+         ! same grid as atm: the land coupler mesh is the subset of the atm
+         ! coupler mesh held by the land component, with the atm distribution
+         call seq_infodata_GetData(infodata, lnd_gnam=lnd_gnam)
+         samegrid_clone = cplcomp_moab_samegrid_clone(infodata, lnd_gnam, dead_comps)
+         cloned_from_atm = .false.
+         if (samegrid_clone) then
+            call cplcomp_moab_mark_land_cells(mlnid, mbaxid, mpicom_join, mpigrp_old, mpigrp_cplid, &
+                 id_old, subname, is_land)
+            if (MPI_COMM_NULL /= mpicom_new) then
+               call cplcomp_moab_clone_fv_mesh(mbaxid, mblxid, mpicom_new, subname, cloned_from_atm, keep=is_land)
+               if (seq_comm_iamroot(CPLID) .and. cloned_from_atm) then
+                  write(logunit,'(A)') subname//' lnd coupler mesh is the land subset of the atm coupler mesh'// &
+                       ' (same grid '//trim(lnd_gnam)//')'
+               endif
+            endif
+            deallocate(is_land)
+         endif
          ! Coupler side only: read land mesh from domain file
-         if (MPI_COMM_NULL /= mpicom_new ) then !  we are on the coupler pes
+         if (MPI_COMM_NULL /= mpicom_new .and. .not. cloned_from_atm) then !  we are on the coupler pes
                ! do not cull in case of data land, like all other data models
                ! for regular land model, cull, because the lnd component culls too
                if (lnd_prognostic) then
@@ -855,9 +1441,10 @@ if (single_column .and. .not. scm_multcols) then
       integer :: mpigrp_cplid, mpigrp_old
       integer :: ierr
       character*200 :: appname, outfile, wopts, ropts, infile
-      character(CL) :: ice_domain
+      character(CL) :: ice_domain, ice_gnam
       integer :: nvert(3), nvise(3), nbl(3), nsurf(3), nvisBC(3)
       logical :: single_column, scm_multcols, migrate_ice_component_mesh, use_atm_coupler_mesh
+      logical :: samegrid_clone, cloned_from_atm
 
       call seq_comm_getinfo(cplid ,mpigrp=mpigrp_cplid)  ! receiver group
       call seq_comm_getinfo(id_old,mpigrp=mpigrp_old)   !  component group pes
@@ -869,6 +1456,9 @@ if (single_column .and. .not. scm_multcols) then
       migrate_ice_component_mesh = trim(ice_domain) == 'none'
       use_atm_coupler_mesh = trim(ice_domain) /= 'none' .and. (single_column .or. scm_multcols)
       mb_scm_ice = use_atm_coupler_mesh
+      call seq_infodata_GetData(infodata, ice_gnam=ice_gnam)
+      samegrid_clone = cplcomp_moab_samegrid_clone(infodata, ice_gnam, dead_comps)
+      cloned_from_atm = .false.
       if (MPI_COMM_NULL /= mpicom_old ) then ! it means we are on the component p
 #ifdef MOABDEBUG
          outfile = 'wholeSeaIce.h5m'//C_NULL_CHAR
@@ -912,6 +1502,16 @@ if (single_column .and. .not. scm_multcols) then
                write(logunit,*) subname, 'SCM CICE uses atmospheric coupler mesh'
             endif
          else
+            ! same grid as atm: copy the atm coupler mesh, keeping its layout
+            if (samegrid_clone) then
+               call cplcomp_moab_clone_fv_mesh(mbaxid, mbixid, mpicom_new, subname, cloned_from_atm)
+            endif
+            if (cloned_from_atm) then
+               if (seq_comm_iamroot(CPLID)) then
+                  write(logunit,'(A)') subname//' ice coupler mesh copied from atm coupler mesh (same grid '// &
+                       trim(ice_gnam)//')'
+               endif
+            else
             ! we need to read the mesh ice (domain file)
             ! we could be using cice model or data sea ice; in both cases ice_domain should be non-empty
             ropts = 'PARALLEL=READ_PART;PARTITION_METHOD=SQIJ;VARIABLE=;NO_CULLING;REPARTITION'
@@ -922,6 +1522,7 @@ if (single_column .and. .not. scm_multcols) then
             endif
             call moab_load_mesh(mbixid, infile, ropts, 0, subname)
             call moab_define_global_id_tag(mbixid, subname)
+            endif
          endif ! end data ice
 
          call moab_define_double_tag(mbixid, trim(seq_flds_i2x_fields), subname)
@@ -947,6 +1548,9 @@ if (single_column .and. .not. scm_multcols) then
       endif
       ! Mesh migration does not copy the initialized domain-tag values.
       call moab_exchange_domain_tags(comp, MPSIID, mbixid, 'lat:lon:area:frac:mask', 'domi')
+      if (cloned_from_atm .and. mbixid >= 0) then
+         call cplcomp_moab_check_clone_coords(mbaxid, mbixid, 'ice', subname)
+      endif
 #ifdef MOABDEBUG
       if (mbixid >= 0) then ! coupler pes only
 !      debug test
@@ -1377,7 +1981,9 @@ if (single_column .and. .not. scm_multcols) then
        infodata, infodata_string, mpicom_barrier, run_barriers, &
        timer_barrier, timer_comp_exch, timer_map_exch, timer_infodata_exch)
 
-   use iMOAB ,  only: iMOAB_SendElementTag, iMOAB_ReceiveElementTag, iMOAB_WriteMesh, iMOAB_FreeSenderBuffers
+   use iMOAB ,  only: iMOAB_SendElementTag, iMOAB_ReceiveElementTag, iMOAB_WriteMesh, iMOAB_FreeSenderBuffers, &
+        iMOAB_GetDoubleTagStorage, iMOAB_SetDoubleTagStorage
+   use shr_moab_mod, only: mbGetEntityType
    use seq_comm_mct, only :  num_moab_exports ! for debugging
    use ISO_C_BINDING, only : C_NULL_CHAR
    use shr_kind_mod      , only :  CXX => shr_kind_CXX
@@ -1403,6 +2009,7 @@ if (single_column .and. .not. scm_multcols) then
     character(*), parameter :: subname = '(component_exch_moab)'
     integer :: id_join, source_id, target_id, ierr
     integer :: mpicom_join
+    integer :: ent1, ent2, idir, ipair, n1, n2, nf, k
     character(CXX)              :: tagname
     character*100 outfile, wopts, lnum
 
@@ -1474,6 +2081,44 @@ if (single_column .and. .not. scm_multcols) then
        ! Send field tags from source mesh application
        ! Only PEs with valid mbAPPid1 participate in sending
        !---------------------------------------------------------------------------
+       ! entity types of the sending (1) and receiving (2) apps
+       if (direction .eq. 'c2x') then
+          idir = 1
+          ent1 = comp%mbGridType
+          ent2 = mbGetEntityType(mbAppid2)
+       else
+          idir = 2
+          ent1 = mbGetEntityType(mbAPPid1)
+          ent2 = comp%mbGridType
+       endif
+       if (mbAPPid1 < 0) ent1 = 1
+       if (mbAppid2 < 0) ent2 = 1
+       ipair = cplcomp_moab_exch_lookup(comp, mbAPPid1, mbAppid2, ent1, ent2, idir, id_join, mpicom_join)
+
+       if (lc_local(ipair)) then
+          ! same entities on each task: local copy (no messages)
+          n2 = size(lc_perm(ipair)%perm)
+          nf = 1
+          do k = 1, len_trim(tagName)
+             if (tagName(k:k) == ':') nf = nf + 1
+          enddo
+          if (n2 > 0 .and. mbAPPid1 /= mbAppid2) then
+             n1 = n2
+             call cplcomp_moab_grow_buffer(lc_buf1, n1*nf)
+             ierr = iMOAB_GetDoubleTagStorage(mbAPPid1, trim(tagName)//C_NULL_CHAR, n1*nf, ent1, lc_buf1)
+             if (ierr .ne. 0) call shr_sys_abort(subname//' local copy: cannot get tags: '//trim(tagName))
+             if (lc_ident(ipair)) then
+                ierr = iMOAB_SetDoubleTagStorage(mbAppid2, trim(tagName)//C_NULL_CHAR, n2*nf, ent2, lc_buf1)
+             else
+                call cplcomp_moab_grow_buffer(lc_buf2, n2*nf)
+                do k = 0, nf-1  ! gather one field (contiguous block) at a time
+                   lc_buf2(k*n2+1:k*n2+n2) = lc_buf1(k*n1 + lc_perm(ipair)%perm(:))
+                enddo
+                ierr = iMOAB_SetDoubleTagStorage(mbAppid2, trim(tagName)//C_NULL_CHAR, n2*nf, ent2, lc_buf2)
+             endif
+             if (ierr .ne. 0) call shr_sys_abort(subname//' local copy: cannot set tags: '//trim(tagName))
+          endif
+       else
        if (mbAPPid1 .ge. 0) then !  we are on the sending pes
            ierr = iMOAB_SendElementTag(mbAPPid1, trim(tagName)//C_NULL_CHAR, mpicom_join, target_id)
           if (ierr .ne. 0) then
@@ -1502,6 +2147,7 @@ if (single_column .and. .not. scm_multcols) then
              call shr_sys_abort(subname//' cannot free sender buffers')
           endif
        endif
+       endif ! local copy or send/receive
 
        !---------------------------------------------------------------------------
        ! Stop map exchange timer
