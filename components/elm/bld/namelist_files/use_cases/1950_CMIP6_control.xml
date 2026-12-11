@@ -8,6 +8,8 @@
 
 <sim_year_range>constant</sim_year_range>
 
+<check_finidat_pct_consistency hgrid="r05" mask="SOwISC12to30E3r3">.false.</check_finidat_pct_consistency>
+
 <stream_year_first_ndep phys="elm" use_cn=".true." ndepsrc="stream" >1950</stream_year_first_ndep>
 <stream_year_last_ndep  phys="elm" use_cn=".true." ndepsrc="stream" >1950</stream_year_last_ndep>
 
