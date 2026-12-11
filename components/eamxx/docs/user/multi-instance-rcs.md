@@ -215,7 +215,7 @@ corrections, and failure thresholds.
 - Lower values make tests stricter (fewer false positives)
 - Higher values increase power (fewer false negatives)
 - Example: `--alpha 0.001` for very strict testing
- 
+
 ##### `--test_type` (default: `ks`)
 
 - Statistical test identifier
@@ -270,7 +270,7 @@ Example: `--correction_method bonferroni`
 - Variable fails if more than this fraction of columns reject null hypothesis
 - Range: 0.0 to 1.0
 - Example: `--critical_fraction 0.01` allows 1% of columns to fail
- 
+
 ##### `--max_failed_vars` (default: 0)
 
 - Maximum number of variables allowed to fail before overall test fails
