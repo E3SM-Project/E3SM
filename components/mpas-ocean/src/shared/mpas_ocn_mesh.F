@@ -185,7 +185,7 @@ module ocn_mesh
    !----------------------------------------------------------------------------
 
    ! relative tolerance for comparing the mesh sphere_radius with
-   ! SHR_CONST_REARTH
+   ! SHR_CONST_REARTH, and the mesh coordinates with sphere_radius
    real (kind=RKIND), parameter :: &
       sphereRadiusRelTol = 1.0e-10_RKIND
 
@@ -446,6 +446,14 @@ contains
                                yVertex)
       call mpas_pool_get_array(meshPool, 'zVertex', &
                                zVertex)
+
+      ! The coordinates may come from a different file than the mesh
+      ! (e.g. a hybrid or branch run's input stream), so check that they
+      ! lie on the sphere of the checked radius
+      if (on_a_sphere) then
+         call ocn_meshCheckCoordinateRadius(domain)
+      endif
+
       call mpas_pool_get_array(meshPool, 'fEdge', &
                                fEdge)
       call mpas_pool_get_array(meshPool, 'fVertex', &
@@ -1904,6 +1912,80 @@ contains
    !--------------------------------------------------------------------
 
    end subroutine ocn_meshCheckSphereRadius !}}}
+
+!***********************************************************************
+!
+!  ocn_meshCheckCoordinateRadius
+!
+!> \brief Check that spherical mesh coordinates lie at sphereRadius
+!> \author Xylar Asay-Davis
+!> \date   10 Dec 2026
+!> \details
+!> ocn_meshCheckSphereRadius checks the sphere_radius attribute of the
+!> file the mesh was read from. The mesh coordinates can be read from a
+!> different file, such as a restart from a reference case in a hybrid
+!> or branch run. This routine checks that the coordinates of all owned
+!> cells, edges and vertices lie at a distance sphereRadius from the
+!> center of the sphere. A critical error is raised if they do not.
+!
+!-----------------------------------------------------------------------
+
+   subroutine ocn_meshCheckCoordinateRadius(domain) !{{{
+
+      type(domain_type), intent(in) :: &
+         domain               !< [in] MPAS type to describe domain
+
+      integer :: i
+
+      real (kind=RKIND) :: &
+         radius,              &! distance of a point from the center
+         radiusMinLocal,      &! min distance on this task
+         radiusMaxLocal,      &! max distance on this task
+         radiusMin,           &! min distance on all tasks
+         radiusMax             ! max distance on all tasks
+
+      radiusMinLocal = huge(1.0_RKIND)
+      radiusMaxLocal = 0.0_RKIND
+
+      do i = 1, nCellsOwned
+         radius = sqrt(xCell(i)**2 + yCell(i)**2 + zCell(i)**2)
+         radiusMinLocal = min(radiusMinLocal, radius)
+         radiusMaxLocal = max(radiusMaxLocal, radius)
+      end do
+      do i = 1, nEdgesOwned
+         radius = sqrt(xEdge(i)**2 + yEdge(i)**2 + zEdge(i)**2)
+         radiusMinLocal = min(radiusMinLocal, radius)
+         radiusMaxLocal = max(radiusMaxLocal, radius)
+      end do
+      do i = 1, nVerticesOwned
+         radius = sqrt(xVertex(i)**2 + yVertex(i)**2 + zVertex(i)**2)
+         radiusMinLocal = min(radiusMinLocal, radius)
+         radiusMaxLocal = max(radiusMaxLocal, radius)
+      end do
+
+      call mpas_dmpar_min_real(domain%dminfo, radiusMinLocal, radiusMin)
+      call mpas_dmpar_max_real(domain%dminfo, radiusMaxLocal, radiusMax)
+
+      if (max(abs(radiusMin - sphereRadius), &
+              abs(radiusMax - sphereRadius)) > &
+          sphereRadiusRelTol*sphereRadius) then
+         call mpas_log_write( &
+            'The mesh coordinates lie between $r m and $r m from the ' // &
+            'center of the sphere, but the mesh sphere_radius is $r m.', &
+            MPAS_LOG_ERR, realArgs=(/ radiusMin, radiusMax, sphereRadius /))
+         call mpas_log_write( &
+            'The coordinates were probably read from a file that was ' // &
+            'not converted to the E3SM Earth radius, such as the ' // &
+            'restart file of a reference case in a hybrid or branch run.', &
+            MPAS_LOG_ERR)
+         call mpas_log_write( &
+            'ocn_meshCheckCoordinateRadius: mesh coordinates do not ' // &
+            'match sphere_radius', MPAS_LOG_CRIT)
+      endif
+
+   !--------------------------------------------------------------------
+
+   end subroutine ocn_meshCheckCoordinateRadius !}}}
 
 !***********************************************************************
 !
