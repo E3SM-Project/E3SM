@@ -51,15 +51,15 @@ void HommeDynamics::compute_horizontal_derivs_of_car_velocity ()
 
   const int nelem       = m_dyn_grid->get_num_local_dofs() / (NGP*NGP);
   const int n0          = tl.n0;
-  const auto& grad_Ux_field = m_helper_fields.at("grad_Ux_dyn");
+  const auto& grad_Ux_field = m_instance->get_dyn_field("grad_Ux_dyn");
   const auto& grad_Ux_layout = grad_Ux_field.get_header().get_identifier().get_layout();
   const int nlev_scalar = grad_Ux_layout.dims().back();
 
   const auto w_int_dyn = state.m_w_i;
 
-  auto grad_Ux_dyn = m_helper_fields.at("grad_Ux_dyn").template get_view<Real*****>();
-  auto grad_Uy_dyn = m_helper_fields.at("grad_Uy_dyn").template get_view<Real*****>();
-  auto grad_Uz_dyn = m_helper_fields.at("grad_Uz_dyn").template get_view<Real*****>();
+  auto grad_Ux_dyn = m_instance->get_dyn_field("grad_Ux_dyn").template get_view<Real*****>();
+  auto grad_Uy_dyn = m_instance->get_dyn_field("grad_Uy_dyn").template get_view<Real*****>();
+  auto grad_Uz_dyn = m_instance->get_dyn_field("grad_Uz_dyn").template get_view<Real*****>();
 
   const auto dvv              = ref_fe.get_deriv();
   const auto dinv             = geom.m_dinv;
@@ -192,11 +192,11 @@ void HommeDynamics::compute_local_strain_components3d ()
 
   const int nelem = m_dyn_grid->get_num_local_dofs() / (NGP*NGP);
 
-  auto grad_Ux_dyn = m_helper_fields.at("grad_Ux_dyn").template get_view<Real*****>();
-  auto grad_Uy_dyn = m_helper_fields.at("grad_Uy_dyn").template get_view<Real*****>();
-  auto grad_Uz_dyn = m_helper_fields.at("grad_Uz_dyn").template get_view<Real*****>();
+  auto grad_Ux_dyn = m_instance->get_dyn_field("grad_Ux_dyn").template get_view<Real*****>();
+  auto grad_Uy_dyn = m_instance->get_dyn_field("grad_Uy_dyn").template get_view<Real*****>();
+  auto grad_Uz_dyn = m_instance->get_dyn_field("grad_Uz_dyn").template get_view<Real*****>();
 
-  auto& shear_components_field = m_helper_fields.at("shear_strain3d_components_dyn");
+  auto shear_components_field = m_instance->get_dyn_field("shear_strain3d_components_dyn");
   const auto& shear_components_layout = shear_components_field.get_header().get_identifier().get_layout();
   auto shear_components_dyn = shear_components_field.template get_view<Real*****>();
 

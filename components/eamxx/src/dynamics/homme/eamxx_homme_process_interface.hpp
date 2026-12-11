@@ -81,24 +81,6 @@ protected:
   void compute_horizontal_derivs_of_car_velocity ();
   void compute_local_strain_components3d ();
 
-  // fv_phys refers to the horizontal finite volume (FV) grid for column
-  // parameterizations nested inside the horizontal element grid. The grid names
-  // are "physics_pgn", where N in practice is 2. The name of each routine is
-  // fv_phys_X, where X is the name of an existing HommeDynamics routine. If
-  // fv_phys is not being used, each of these routines does an immediate exit,
-  // so it's OK to always call the routine.
-  //   For the finite volume (FV) physics grid, sometimes referred to as
-  // "physgrid", we use the remapper that Homme provides. Store N in pgN; if the
-  // grid is not FV, then this variable is set to -1.
-  void fv_phys_requested_buffer_size_in_bytes() const;
-  void fv_phys_dyn_to_fv_phys(const util::TimeStamp& t);
-  void fv_phys_pre_process();
-  void fv_phys_post_process();
-
-public:
-  void remap_dyn_to_fv_phys() const;
-  void remap_fv_phys_to_dyn() const;
-
 protected:
   void run_impl        (const double dt);
   void finalize_impl   ();
@@ -116,21 +98,9 @@ protected:
   // the ATMBufferManager
   void init_buffers(const ATMBufferManager &buffer_manager);
 
-  // Creates an helper field, not to be shared with the AD's FieldManager
-  void create_helper_field (const std::string& name,
-                            const std::vector<FieldTag>& tags,
-                            const std::vector<int>& dims,
-                            const std::string& grid);
-
-  // Some helper fields.
-  std::map<std::string,Field>  m_helper_fields;
-
-  // The handle to Homme's data. The dynamics-grid helper fields that Homme's
-  // structures alias are shared with it (see share_dyn_fields_with_instance).
+  // The handle to Homme's data. It owns the fields that Homme's structures alias (the dyn state,
+  // forcing, and tracers, and the previous-step T and uv on the physics grid).
   std::shared_ptr<HommeInstance> m_instance;
-
-  // Share (some of) the dynamics-grid helper fields with the HommeInstance
-  void share_dyn_fields_with_instance (const std::vector<std::string>& names);
 
   // Remappers for forcing (phys->dyn), states (dyn->phys), and initial conditions. Used if the physics
   // grid is GLL. They are UniqueGridRemappers on the dyn grid, so dyn->phys is fwd, and phys->dyn is bwd.

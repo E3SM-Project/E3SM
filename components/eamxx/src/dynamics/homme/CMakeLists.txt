@@ -156,7 +156,6 @@ macro (CreateDynamicsLib HOMME_TARGET NP PLEV QSIZE)
 
     set (SCREAM_DYNAMICS_SOURCES
       ${SCREAM_DYNAMICS_SRC_DIR}/eamxx_homme_process_interface.cpp
-      ${SCREAM_DYNAMICS_SRC_DIR}/eamxx_homme_fv_phys.cpp
       ${SCREAM_DYNAMICS_SRC_DIR}/homme_instance.cpp
       ${SCREAM_DYNAMICS_SRC_DIR}/homme_model_init.cpp
       ${SCREAM_DYNAMICS_SRC_DIR}/homme_grids_manager.cpp
