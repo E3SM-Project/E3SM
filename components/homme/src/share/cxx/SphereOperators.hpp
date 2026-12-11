@@ -41,7 +41,7 @@ class SphereOperators
 
   template<int NL>
   using vector_buf = ExecViewUnmanaged<Scalar[2][NP][NP][NL]>;
-  
+
   // std::min is constexpr only from c++14 on.
   template<int M, int N>
   struct Min {
@@ -238,7 +238,7 @@ public:
         dudx += dvv(jgp, kgp) * gv_buf(0, igp, kgp);
         dvdy += dvv(igp, kgp) * gv_buf(1, kgp, jgp);
       }
-      div_v(igp,jgp) = (dudx + dvdy) * ((1.0 / metdet(igp,jgp)) *
+      div_v(igp,jgp) = (dudx + dvdy) * ((Real(1.0) / metdet(igp,jgp)) *
                                          m_scale_factor_inv);
     });
     kv.team_barrier();
@@ -335,7 +335,7 @@ public:
         dudy += dvv(igp, kgp) * vcov_buf(0, kgp, jgp);
       }
 
-      vort(igp, jgp) = (dvdx - dudy) * ((1.0 / metdet(igp, jgp)) *
+      vort(igp, jgp) = (dvdx - dudy) * ((Real(1.0) / metdet(igp, jgp)) *
                                         m_scale_factor_inv);
     });
     kv.team_barrier();
@@ -646,7 +646,7 @@ public:
           dvdx += dvv(jgp, kgp) * vcov_buf(1, igp, kgp, ilev);
           dudy += dvv(igp, kgp) * vcov_buf(0, kgp, jgp, ilev);
         }
-        vort(igp, jgp, ilev) = (dvdx - dudy) * (1.0 / metdet(igp, jgp) *
+        vort(igp, jgp, ilev) = (dvdx - dudy) * (Real(1.0) / metdet(igp, jgp) *
                                                 m_scale_factor_inv);
       });
     });
@@ -695,7 +695,7 @@ public:
           dvdx += dvv(jgp, kgp) * sphere_buf(1, igp, kgp, ilev);
           dudy += dvv(igp, kgp) * sphere_buf(0, kgp, jgp, ilev);
         }
-        vort(igp, jgp, ilev) = (dvdx - dudy) * (1.0 / metdet(igp, jgp) *
+        vort(igp, jgp, ilev) = (dvdx - dudy) * (Real(1.0) / metdet(igp, jgp) *
                                                 m_scale_factor_inv);
       });
     });
