@@ -35,7 +35,7 @@ From Python code:
     from new_test import run_stats_comparison
     comments, status = run_stats_comparison(
         run_dir, base_dir,
-        analysis_type='spatiotemporal',
+        analysis_type='allmean',
         test_type='ks'
     )
 
@@ -647,7 +647,7 @@ def apply_multiple_testing_correction(results, alpha, method="bonferroni"):
 def run_stats_comparison(
     run_dir,
     base_dir,
-    analysis_type="spatiotemporal",
+    analysis_type="allmean",
     test_type="ks",
     alpha=None,
     critical_fraction=0.001,
@@ -831,7 +831,7 @@ def run_stats_comparison(
 
     area_weights = (
         _get_area_weights(
-            sample_ds) if analysis_type == "spatiotemporal" else None
+            sample_ds) if analysis_type in ["spatiotemporal", "allmean"] else None
     )
     test_obj = get_test(test_type, alpha=ALPHA,
                         magnitude_threshold=MAGNITUDE_THRESHOLD)

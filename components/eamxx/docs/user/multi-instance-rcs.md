@@ -130,7 +130,7 @@ These tests focus on differences in variability:
 
 ### Statistical Test Methodology
 
-RCS supports two complementary analysis modes for comprehensive climate validation:
+RCS supports three complementary analysis modes for comprehensive climate validation:
 
 
 #### All-mean analysis (Default, Recommended)
@@ -225,10 +225,11 @@ corrections, and failure thresholds.
 - Scale tests: `levene`, `ansari`, `mood`
 - Example: `--test_type ad` for high sensitivity
 
-##### `--analysis_type` (default: `spatiotemporal`)
+##### `--analysis_type` (default: `allmean`)
 
 - Analysis mode for data aggregation
-- `spatiotemporal`: Area-weighted global means (recommended)
+- `allmean`: Area-weighted global time means (recommended)
+- `spatiotemporal`: Area-weighted global means, all time steps, pooled
 - `temporal`: Per-column temporal means
 - Example: `--analysis_type temporal` for localized detection
 
@@ -404,7 +405,7 @@ for custom analysis or debugging. This is useful for:
 **Basic Usage:**
 
 ```text
-# Default: Kolmogorov-Smirnov test with spatiotemporal analysis
+# Default: Kolmogorov-Smirnov test with "allmean" analysis
 rcs_stats.py /run/dir /base/dir
 ```
 
@@ -415,7 +416,7 @@ rcs_stats.py /run/dir /base/dir \
 ```
 
 ```text
-# Use temporal analysis instead of spatiotemporal
+# Use temporal analysis instead of allmean
 rcs_stats.py /run/dir /base/dir \
     --analysis_type temporal
 ```
@@ -445,9 +446,10 @@ rcs_stats.py /run/dir /base/dir \
 - Location tests: `mw`, `ttest`, `brunner`
 - Scale tests: `levene`, `ansari`, `mood`
 
-`--analysis_type`: Analysis mode (default: `spatiotemporal`)
+`--analysis_type`: Analysis mode (default: `allmean`)
 
-- `spatiotemporal`: Area-weighted global means
+- `allmean`: Area-weighted global, time means
+- `spatiotemporal`: Area-weighted global means, all time steps pooled
 - `temporal`: Per-column temporal means
 
 `--alpha`: Significance level (default: 0.01, or 0.001 for AD)
