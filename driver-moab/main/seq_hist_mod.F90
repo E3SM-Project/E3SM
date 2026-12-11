@@ -43,11 +43,13 @@ module seq_hist_mod
   use prep_aoflux_mod,   only: prep_aoflux_get_xao_ax
 
   use seq_comm_mct,     only: mbaxid, mbixid, mboxid, mblxid, mbrxid, mbofxid, mbgxid
+  use seq_comm_mct,     only: mbwxid
   use seq_flds_mod, only: seq_flds_a2x_fields, seq_flds_xao_fields, seq_flds_o2x_fields, seq_flds_x2o_fields
   use seq_flds_mod, only: seq_flds_i2x_fields, seq_flds_r2x_fields,seq_flds_dom_fields
   use seq_flds_mod, only: seq_flds_l2x_fields, seq_flds_x2a_fields, seq_flds_x2i_fields
   use seq_flds_mod, only: seq_flds_x2l_fields, seq_flds_x2r_fields
   use seq_flds_mod, only: seq_flds_g2x_fields, seq_flds_x2g_fields
+  use seq_flds_mod, only: seq_flds_w2x_fields, seq_flds_x2w_fields
   use shr_moab_mod,      only: mbGetnCells,mbGetCellTagVals,mbSetCellTagVals
 
   use component_type_mod
@@ -402,19 +404,17 @@ contains
                   trim(seq_flds_x2g_fields), whead=whead, wdata=wdata, nx=glc_nx, ny=glc_ny, nt=1, dims2din=latlonid)
           endif
 
-          !MOAB TODO:  convert this
-!         if (wav_present) then
-!             gsmap => component_get_gsmap_cx(wav(1))
-!             dom   => component_get_dom_cx(wav(1))
-!             call seq_io_write(hist_file, gsmap, dom%data, 'dom_wx',  &
-!                  nx=wav_nx, ny=wav_ny, nt=1, whead=whead, wdata=wdata, dims2do=latlonid, pre='domw')
-!             call seq_io_write(hist_file, gsmap, fractions_wx, 'fractions_wx',  &
-!                  nx=wav_nx, ny=wav_ny, nt=1, whead=whead, wdata=wdata, dims2din=latlonid, pre='fracw')
-!             call seq_io_write(hist_file, wav, 'c2x', 'w2x_wx', &
-!                  nx=wav_nx, ny=wav_ny, nt=1, whead=whead, wdata=wdata, dims2din=latlonid, pre='w2x')
-!             call seq_io_write(hist_file, wav, 'x2c', 'x2w_wx', &
-!                  nx=wav_nx, ny=wav_ny, nt=1, whead=whead, wdata=wdata, dims2din=latlonid, pre='x2w')
-!          endif
+          ! WW3's coupler mesh is a point cloud of sea points whose GLOBAL_ID is
+          ! ix + (iy-1)*nx, so size the output by the full grid, as the restart
+          ! does. Domain and fraction tags are not filled on this mesh yet.
+          if (wav_present .and. mbwxid >= 0) then
+             if (len_trim(seq_flds_w2x_fields) > 0) &
+                call seq_io_write(hist_file, mbwxid, 'w2x', trim(seq_flds_w2x_fields), &
+                     whead=whead, wdata=wdata, nx=wav_nx*wav_ny, ny=1, nt=1)
+             if (len_trim(seq_flds_x2w_fields) > 0) &
+                call seq_io_write(hist_file, mbwxid, 'x2w', trim(seq_flds_x2w_fields), &
+                     whead=whead, wdata=wdata, nx=wav_nx*wav_ny, ny=1, nt=1)
+          endif
 
           ! MOAB TODO: convert this
 !          if (iac_present) then
