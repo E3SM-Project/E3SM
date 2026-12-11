@@ -14,6 +14,22 @@
 
 namespace OMEGA {
 
+namespace {
+
+// Welford's online algorithm for computing a running average
+KOKKOS_INLINE_FUNCTION Real updateAverage(const Real OldAvg,
+                                          const Real NewValue,
+                                          const I4 NAccumSteps) {
+   return OldAvg + (NewValue - OldAvg) / (NAccumSteps + 1);
+}
+
+KOKKOS_INLINE_FUNCTION Real pressureAdjustedSsh(const Real Ssh,
+                                                const Real SurfacePressure) {
+   return Ssh + SurfacePressure / (Gravity * RhoSw);
+}
+
+} // anonymous namespace
+
 // create the static class member
 SfcCoupling *SfcCoupling::DefaultSfcCoupling = nullptr;
 std::map<std::string, std::unique_ptr<SfcCoupling>> SfcCoupling::AllSfcCoupling;
@@ -114,7 +130,7 @@ SfcCoupling::SfcCoupling(const std::string &Name_,
       ExportIdx[F] =
           findIdx(Params.ExportIdxMap, ExportNames[F], NCouplerExports);
 
-   // Kokkok views created with a label are zero-initialized by default.
+   // Kokkos views created with a label are zero-initialized by default.
    // We reset the fields here anyway to be explicit about the fact that the
    // accumulators need to begin a coupling interval with all zeros.
    resetAccumulators();

@@ -1,11 +1,11 @@
 #ifndef OMEGA_SURFACECOUPLING_H
 #define OMEGA_SURFACECOUPLING_H
-//===-- ocn/SfcCouling.h - surface coupling ----------------*- C++ -*-===//
+//===-- ocn/SfcCoupling.h - surface coupling -------------------*- C++ -*-===//
 //
 /// \file
 /// \brief Contains the coupling variables exchanged with the coupler
 ///
-/// The SfcCouling class contains the variables exchanged with the coupler
+/// The SfcCoupling class contains the variables exchanged with the coupler
 /// for a sub-domain of the global horizontal mesh.
 //
 //===----------------------------------------------------------------------===//
@@ -14,31 +14,19 @@
 #include "Forcing.h"
 #include "Frazil.h"
 #include "GlobalConstants.h"
+#include "Halo.h"
 #include "HorzMesh.h"
 #include "OceanState.h"
 #include "TimeMgr.h"
 #include "TimeStepper.h"
+#include "VertCoord.h"
 
 #include <array>
+#include <map>
+#include <memory>
 #include <string>
 
 namespace OMEGA {
-
-// Welford's online algorithm for computing a running average
-KOKKOS_INLINE_FUNCTION Real updateAverage(const Real OldAvg,
-                                          const Real NewValue,
-                                          const I4 NAccumSteps) {
-   return OldAvg + (NewValue - OldAvg) / (NAccumSteps + 1);
-}
-
-KOKKOS_INLINE_FUNCTION Real pressureAdjustedSsh(const Real Ssh,
-                                                const Real SurfacePressure) {
-   return Ssh + SurfacePressure / (Gravity * RhoSw);
-}
-
-/// Sea ice basal pressure is limited to 5 m of seawater equivalent
-/// TODO: This should be a config option, but for now it is hard-coded.
-constexpr Real MaxSeaIcePressure = RhoSw * Gravity * 5.0_Real;
 
 enum class CouplingLayout { MCT, MOAB };
 
@@ -53,7 +41,8 @@ struct CouplingInitParams {
    CouplingLayout Layout;
 };
 
-/// .....
+/// Exchanges surface fluxes and state with the E3SM coupler and accumulates
+/// ocean surface fields over each coupling interval.
 class SfcCoupling {
 
  private:
@@ -134,11 +123,11 @@ class SfcCoupling {
    I4 NCouplerImports; ///< Num of fields in the x2o pointer array
    I4 NCouplerExports; ///< Num of fields in the o2x pointer array
 
-   // Number of ocn timesteps acccumulated over the coupling interval
+   // Number of ocn timesteps accumulated over the coupling interval
    I4 NAccumSteps;
    // Number of completed coupling intervals
    I8 NIntervals;
-   // Length of coupling timestep in second. Follows Omegas convention of
+   // Length of coupling timestep in seconds. Follows Omega's convention of
    // storing timestep length as a double (cf. Real) to maintain precision
    R8 CouplingTimeStepSeconds;
 
@@ -176,7 +165,7 @@ class SfcCoupling {
    Array1DReal AvgFrazilEnergyFlux;  ///< [W m^-2] frazil heat production
    Array1DReal AvgSfcNormalVelocity; ///< [m s^-1] velocity normal to edge
    Array1DReal AvgSfcSshGrad;        ///< [m m^-1] ssh gradient normal to edge
-   Array1DReal AvgExtraEnergy;       ///< [W m-2] energy for atm "energy fixer"
+   Array1DReal AvgExtraEnergy;       ///< [W m^-2] energy for atm "energy fixer"
 
    /// Scratch arrays for reconstructing edge normal fields at the cell centers
    Array1DReal ReconZonalScratch;
@@ -186,6 +175,10 @@ class SfcCoupling {
    static std::map<std::string, std::unique_ptr<SfcCoupling>> AllSfcCoupling;
 
  public:
+   /// Sea ice basal pressure is limited to 5 m of seawater equivalent.
+   /// TODO: This should be a config option, but for now it is hard-coded.
+   static constexpr Real MaxSeaIcePressure = RhoSw * Gravity * 5.0_Real;
+
    // Methods
 
    /// Create a new surface coupling by calling the constructor and put it
@@ -201,7 +194,7 @@ class SfcCoupling {
    /// Detaches CouplingAlarm so the clock isn't left with a dangling pointer
    ~SfcCoupling();
 
-   /// Dealllocates arrays
+   /// Deallocates arrays
    static void clear();
 
    /// Remove surface coupling object by name
@@ -213,7 +206,7 @@ class SfcCoupling {
    /// Get a surface coupling object by name
    static SfcCoupling *get(const std::string name);
 
-   // Return the number of completed coupling intervals
+   /// Return the number of completed coupling intervals
    I8 getNIntervals() const;
 
    /// Get a pointer to the coupling alarm
