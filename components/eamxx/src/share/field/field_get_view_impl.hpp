@@ -27,8 +27,8 @@ auto Field::get_view () const
   EKAT_REQUIRE_MSG(is_allocated(),
       "Error! Cannot extract a field's view before allocation happens.\n");
 
-  EKAT_REQUIRE_MSG (not m_is_read_only || std::is_const<DstValueType>::value,
-      "Error! Cannot get a view to non-const data if the field is read-only.\n");
+  EKAT_REQUIRE_MSG (not is_read_only() || std::is_const<DstValueType>::value,
+      "Error! Cannot get a view to non-const data if the field is read-only or constant.\n");
 
   // Get src details
   const auto& alloc_prop = m_header->get_alloc_properties();
@@ -91,9 +91,9 @@ get_strided_view_type<DT, HD> {
     EKAT_REQUIRE_MSG(
         is_allocated(),
         "Error! Cannot extract a field's view before allocation happens.\n");
-    EKAT_REQUIRE_MSG(not m_is_read_only || std::is_const<DstValueType>::value,
+    EKAT_REQUIRE_MSG(not is_read_only() || std::is_const<DstValueType>::value,
                     "Error! Cannot get a view to non-const data if the field is "
-                    "read-only.\n");
+                    "read-only or constant.\n");
     EKAT_REQUIRE_MSG(alloc_prop.template is_compatible<DstValueType>(),
                     "Error! Source field allocation is not compatible with the "
                     "requested value type.\n");
