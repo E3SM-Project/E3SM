@@ -144,6 +144,7 @@ class SfcCoupling {
 
    CouplingLayout Layout; ///< Coupling layout (MCT or MOAB)
 
+   Clock *StepperClock; ///< Clock CouplingAlarm is attached to
    Alarm CouplingAlarm; ///< Alarm for coupling interval
 
    // Coupler buffer index of each ImportField / ExportField
@@ -197,7 +198,7 @@ class SfcCoupling {
    /// Requires HorzMesh, Halo, and TimeStepper to be initialized first
    static void init(const CouplingInitParams &Params);
 
-   /// Destructor - deallocates all memory and deletes an SfcCoupling
+   /// Detaches CouplingAlarm so the clock isn't left with a dangling pointer
    ~SfcCoupling();
 
    /// Dealllocates arrays

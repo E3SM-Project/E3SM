@@ -306,8 +306,7 @@ int testUpdateExportFields(const I4 NSteps) {
    const Real SalinBase = static_cast<Real>(SalinIdx);
 
    // Clock and alarm behavior is covered by TimeMgrTest; keeping this test
-   // focused on field accumulation avoids advancing a shared clock with
-   // alarms from cleared test objects.
+   // focused on field accumulation.
    for (I4 Step = 0; Step < NSteps; ++Step) {
       setSfcTracers(NCells, TempBase + Step, SalinBase + Step);
       DefCoupling->updateExportFields(DefState, Tracers::getAll(0), DefForcing,
