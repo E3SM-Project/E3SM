@@ -77,31 +77,22 @@ def buildlib(bldroot, installpath, case):
 
     srcroot = os.path.abspath(case.get_value("SRCROOT"))
     ekat_dir = os.path.join(srcroot, "externals", "ekat")
-    ekat_cmake_files = os.path.join(ekat_dir, "cmake", "machine-files")
-    mach = case.get_value("MACH")
-    ekat_cmake_mach_file = os.path.join(ekat_cmake_files, f"{mach}.cmake")
     expect(os.path.isdir(ekat_dir), "Missing ekat submodule")
 
-    # We want to get the compiler and kokkos_options from Macros.make
-    # (generated from cmake_macros), but we want to otherwise
-    # let kokkos control flags
+    # We want to get the compiler, kokkos_options, and C++ flags from Macros.make
+    # (generated from cmake_macros), so that kokkos is built with the same flags
+    # as the rest of E3SM. Note: extract_from_macros already adds the _DEBUG/_RELEASE flags
+    # of the case build type to CMAKE_CXX_FLAGS.
     mpilib = case.get_value("MPILIB")
     macro_vals = extract_from_macros(case, "kokkos",
-                                     extra_vars=("KOKKOS_OPTIONS", "KOKKOS_USE_EKAT_MACH_FILE"))
-    cc, cxx, kokkos_options_raw, use_ekat_mach_file = \
-        macro_vals[4], macro_vals[5], macro_vals[-2], macro_vals[-1]
-    use_ekat_mach_file = True if use_ekat_mach_file.upper() == "TRUE" else False
+                                     extra_vars=("KOKKOS_OPTIONS",))
+    cc, cxx, cxx_flags = macro_vals[4], macro_vals[5], macro_vals[8]
+    kokkos_options_raw = macro_vals[-1]
     if mpilib == "mpi-serial":
         # Use serial compilers
         cc, cxx = macro_vals[1], macro_vals[2]
 
-    # Use the ekat mach file if requested
-    if use_ekat_mach_file:
-        expect(os.path.exists(ekat_cmake_mach_file),
-               f"No KOKKOS_OPTIONS provided and no ekat machine file exists for {mach}")
-        kokkos_options = f"-C {ekat_cmake_mach_file}"
-    else:
-        kokkos_options = kokkos_options_raw.split(":=")[-1].strip()
+    kokkos_options = kokkos_options_raw.split(":=")[-1].strip()
 
     # Turn off threading for non-threaded cases
     if not case.get_build_threaded():
@@ -129,13 +120,17 @@ def buildlib(bldroot, installpath, case):
     ekat_cmake_options = "-DEKAT_ENABLE_ALL_PACKAGES=On -DEKAT_ENABLE_TESTS=Off -DKokkos_ENABLE_SERIAL=On"
     if mpilib == "mpi-serial":
         ekat_cmake_options += " -DEKAT_ENABLE_MPI=Off"
+    # The build type flags are already part of cxx_flags, so empty the CMake ones, to avoid
+    # that CMake adds its own defaults (e.g., -O3 -DNDEBUG). These options come BEFORE
+    # kokkos_options in the cmake command, so that KOKKOS_OPTIONS can override them.
+    common_flags = f'-DCMAKE_CXX_FLAGS="{cxx_flags}" -DCMAKE_CXX_FLAGS_DEBUG="" -DCMAKE_CXX_FLAGS_RELEASE=""'
     if debug:
         ekat_cmake_options += " -DCMAKE_BUILD_TYPE=Debug"
         # Kokkos bounds checking is too expensive to always turn on
         if case.get_value("EXTRA_DEBUG"):
             ekat_cmake_options += " -DKokkos_ENABLE_DEBUG_BOUNDS_CHECK=On"
 
-    gen_makefile_cmd = f"cmake {kokkos_options} {cc} {cxx} {ekat_cmake_options} -DCMAKE_INSTALL_PREFIX={installpath} {ekat_dir}"
+    gen_makefile_cmd = f"cmake {common_flags} {kokkos_options} {cc} {cxx} {ekat_cmake_options} -DCMAKE_INSTALL_PREFIX={installpath} {ekat_dir}"
 
     # When later we use find_package to get kokkos in CMake, the folder
     # install_sharedpath/kokkos (which is bldroot here) gets picked over
@@ -180,13 +175,20 @@ def buildlib(bldroot, installpath, case):
                     "# Translates/strips Intel-specific CXX flags that g++ does not support.\n"
                     "# Created by buildlib.ekat: NVCC 12.9 + Intel oneAPI 2025.3+ workaround.\n"
                     "args=()\n"
+                    "skip_next=0\n"
                     "for arg in \"$@\"; do\n"
+                    "  if [ $skip_next = 1 ]; then skip_next=0; continue; fi\n"
                     "  case \"$arg\" in\n"
                     "    -qopenmp-simd)\n"
                     "      args+=(\"-fopenmp-simd\")  # translate Intel -> GNU OpenMP SIMD flag\n"
                     "      ;;\n"
                     "    -diag-disable=*)\n"
                     "      ;;                       # drop Intel diagnostic suppression flags\n"
+                    "    -fp-model=*|-fimf-use-svml=*)\n"
+                    "      ;;                       # drop Intel floating point flags (from CMAKE_CXX_FLAGS*)\n"
+                    "    -debug)\n"
+                    "      skip_next=1              # drop Intel '-debug <kind>' (from CMAKE_CXX_FLAGS_RELEASE)\n"
+                    "      ;;\n"
                     "    -Rno-*)\n"
                     "      ;;                       # drop Intel remark suppression flags (e.g. -Rno-debug-disables-optimization added by CMake for IntelLLVM Debug builds)\n"
                     "    *)\n"
