@@ -40,8 +40,23 @@ Real calculate_output(const Real pressure, const int col, const int cmp);
 ekat::ParameterList set_output_params(const std::string& name, const std::string& remap_filename, const int p_ref, const bool vert_remap, const bool horiz_remap, const Real hr_thresh=-1);
 std::string get_filename(const std::string& name, ekat::Comm& comm, const std::string& tstamp);
 
+// Linear interpolation in log(p) (the vertical remapper interpolates in log(p), not in p).
+// Given n increasing src pressures, p_src(k), and the src values, f(k), return the
+// interpolated value at p. This is used to compute the expected values of remapped fields.
+template<typename PF, typename FF>
+Real interp_logp (const Real p, const int n, const PF& p_src, const FF& f) {
+  int k = 0;
+  while (k<n-2 && p>p_src(k+1)) {
+    ++k;
+  }
+  const Real w = (std::log(p)-std::log(p_src(k)))/(std::log(p_src(k+1))-std::log(p_src(k)));
+  return (1-w)*f(k) + w*f(k+1);
+}
+
 bool approx(const Real a, const Real b) {
-  const Real tol = std::numeric_limits<Real>::epsilon()*100000;
+  // Absolute tolerance, plus a relative one (based on the smallest value, so that
+  // a fill value is never considered close to a "regular" value)
+  const Real tol = std::numeric_limits<Real>::epsilon()*std::max<Real>(100000,1000*std::min(std::abs(a),std::abs(b)));
   if (std::abs(a-b) >= tol) {
     printf("Error::approx - difference of |%e - %e| = %e is greater than the max tolerance of %e\n",a,b,std::abs(a-b),tol);
   }
@@ -73,7 +88,8 @@ TEST_CASE("io_remap_test","io_remap_test")
   util::TimeStamp t0 ({2000,1,1},{0,0,0});
   // Setup for target levels.
   const int nlevs_tgt = packsize + 1;
-  const Real p_top = 0.0;
+  // NOTE: pressure must be strictly positive, since the vertical remapper is linear in log(p)
+  const Real p_top = 1.0;
   const Real p_bot = (nlevs_tgt-1)*(nlevs_src-1);
 
   // Create the grid and field manager for test
@@ -229,6 +245,21 @@ TEST_CASE("io_remap_test","io_remap_test")
     }
   }
 
+  // Expected value of a vertically remapped field at pressure p (assuming p is within
+  // the src range). The src data is linear in p, but the remapper interpolates in log(p)
+  auto exp_Ym = [&](const Real p, const int col) {
+    return interp_logp(p,nlevs_src,  [&](int k){return pm_v(col,k);}, [&](int k){return Ym_v(col,k);});
+  };
+  auto exp_Yi = [&](const Real p, const int col) {
+    return interp_logp(p,nlevs_src+1,[&](int k){return pi_v(col,k);}, [&](int k){return Yi_v(col,k);});
+  };
+  auto exp_Vm = [&](const Real p, const int col, const int cmp) {
+    return interp_logp(p,nlevs_src,  [&](int k){return pm_v(col,k);}, [&](int k){return Vm_v(col,cmp,k);});
+  };
+  auto exp_Vi = [&](const Real p, const int col, const int cmp) {
+    return interp_logp(p,nlevs_src+1,[&](int k){return pi_v(col,k);}, [&](int k){return Vi_v(col,cmp,k);});
+  };
+
   Yf_f.sync_to_dev();
   Ym_f.sync_to_dev();
   Yi_f.sync_to_dev();
@@ -344,11 +375,11 @@ TEST_CASE("io_remap_test","io_remap_test")
         auto p_jj = p_tgt[jj];
         const bool mid_masked = (p_jj>pm_v(ii,nlevs_src-1) || p_jj<pm_v(ii,0));
         const bool int_masked = (p_jj>pi_v(ii,nlevs_src)   || p_jj<pi_v(ii,0));
-        REQUIRE(approx(Ym_v_vert(ii,jj),(mid_masked ? fill_val : calculate_output(p_jj,ii,0))));
-        REQUIRE(approx(Yi_v_vert(ii,jj),(int_masked ? fill_val : calculate_output(p_jj,ii,0))));
+        REQUIRE(approx(Ym_v_vert(ii,jj),(mid_masked ? fill_val : exp_Ym(p_jj,ii))));
+        REQUIRE(approx(Yi_v_vert(ii,jj),(int_masked ? fill_val : exp_Yi(p_jj,ii))));
         for (int cc=0; cc<2; cc++) {
-          REQUIRE(approx(Vm_v_vert(ii,cc,jj), (mid_masked ? fill_val : calculate_output(p_jj,ii,cc+1))));
-          REQUIRE(approx(Vi_v_vert(ii,cc,jj), (int_masked ? fill_val : calculate_output(p_jj,ii,cc+1))));
+          REQUIRE(approx(Vm_v_vert(ii,cc,jj), (mid_masked ? fill_val : exp_Vm(p_jj,ii,cc))));
+          REQUIRE(approx(Vi_v_vert(ii,cc,jj), (int_masked ? fill_val : exp_Vi(p_jj,ii,cc))));
         }
       }
     }
@@ -497,13 +528,13 @@ TEST_CASE("io_remap_test","io_remap_test")
         Real test_mid;
         Real test_int;
         if (mid_mask_r > hr_fill_threshold_def) {
-          test_mid = (mid_mask_1*calculate_output(p_jj,col1,0)*wgt + mid_mask_2*calculate_output(p_jj,col2,0)*(1-wgt))/mid_mask_r;
+          test_mid = (mid_mask_1*exp_Ym(p_jj,col1)*wgt + mid_mask_2*exp_Ym(p_jj,col2)*(1-wgt))/mid_mask_r;
         } else {
           // Not enough valid src data, assign masked value
           test_mid = fill_val;
         }
         if (int_mask_r > hr_fill_threshold_def) {
-          test_int = (int_mask_1*calculate_output(p_jj,col1,0)*wgt + int_mask_2*calculate_output(p_jj,col2,0)*(1-wgt))/int_mask_r;
+          test_int = (int_mask_1*exp_Yi(p_jj,col1)*wgt + int_mask_2*exp_Yi(p_jj,col2)*(1-wgt))/int_mask_r;
         } else {
           // Not enough valid src data, assign masked value
           test_int = fill_val;
@@ -512,13 +543,13 @@ TEST_CASE("io_remap_test","io_remap_test")
         REQUIRE(approx(Yi_v_vh(ii,jj), test_int));
         for (int cc=0; cc<2; cc++) {
           if (mid_mask_r > hr_fill_threshold_def) {
-            test_mid = (mid_mask_1*calculate_output(p_jj,col1,cc+1)*wgt + mid_mask_2*calculate_output(p_jj,col2,cc+1)*(1-wgt))/mid_mask_r;
+            test_mid = (mid_mask_1*exp_Vm(p_jj,col1,cc)*wgt + mid_mask_2*exp_Vm(p_jj,col2,cc)*(1-wgt))/mid_mask_r;
           } else {
             // Not enough valid src data, assign masked value
             test_mid = fill_val;
           }
           if (int_mask_r > hr_fill_threshold_def) {
-            test_int = (int_mask_1*calculate_output(p_jj,col1,cc+1)*wgt + int_mask_2*calculate_output(p_jj,col2,cc+1)*(1-wgt))/int_mask_r;
+            test_int = (int_mask_1*exp_Vi(p_jj,col1,cc)*wgt + int_mask_2*exp_Vi(p_jj,col2,cc)*(1-wgt))/int_mask_r;
           } else {
             // Not enough valid src data, assign masked value
             test_int = fill_val;

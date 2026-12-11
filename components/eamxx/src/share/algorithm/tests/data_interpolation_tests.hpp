@@ -33,7 +33,9 @@ constexpr double delta_data[num_data_months] = {
 
 // Give ourselves some room for roundoff errors, since our manual
 // evaluation may be different (in finite prec) from the one in the class.
-constexpr auto tol = std::numeric_limits<Real>::epsilon()*10;
+// NOTE: the vertical remapper interpolates in log(p), and the test pressures
+//       are exponentials of the data coordinate, so we lose a few extra digits.
+constexpr auto tol = std::numeric_limits<Real>::epsilon()*100;
 
 constexpr auto NOP = DataInterpolation::None;
 constexpr auto P1D = DataInterpolation::Static1D;
@@ -67,6 +69,39 @@ util::TimeStamp reset_year (const util::TimeStamp& t_in, int yy)
   auto time = t_in.get_time();
   date[0] = yy;
   return util::TimeStamp(date,time);
+}
+
+// The vertical remapper interpolates linearly in log(p), while the test data is linear in the
+// "coordinate" x stored in the 3d fields (s3d_m/s3d_i), with x(col,k) = h(col)*xm(k), where h
+// is the value of the 2d scalar field s2d (h>0). To keep the test data exactly linear in log(p),
+// the pressure must be such that log(p) is (col-wise) an affine function of x. Since h is the
+// horizontal weight, we also need p to be linear in h (so that horiz remap, which is linear
+// in the data, commutes with the pressure transformation). Both are satisfied by
+//    p(col,k) = h(col)*exp(x(col,k)/h(col))
+//  => log(p) = log(h) + xm(k)   =>   x = h*(log(p)-log(h))
+// For a 1d profile (h=1, being that of the 1st col), this reduces to p=exp(x). The same applies
+// to a 2d p where all cols have the profile of the 1st col; in this case, pass h_is_one=true.
+inline void x_to_pressure (const Field& p, const Field& s2d, const bool h_is_one = false)
+{
+  p.sync_to_host();
+  s2d.sync_to_host();
+  auto h = s2d.get_view<const Real*,Host>();
+  const auto& l = p.get_header().get_identifier().get_layout();
+  if (l.rank()==1) {
+    auto v = p.get_strided_view<Real*,Host>();
+    for (int k=0; k<l.dim(0); ++k) {
+      v(k) = std::exp(v(k));
+    }
+  } else {
+    auto v = p.get_view<Real**,Host>();
+    for (int i=0; i<l.dim(0); ++i) {
+      const Real hi = h_is_one ? 1.0 : h(i);
+      for (int k=0; k<l.dim(1); ++k) {
+        v(i,k) = hi*std::exp(v(i,k)/hi);
+      }
+    }
+  }
+  p.sync_to_dev();
 }
 
 std::vector<Field>
@@ -252,6 +287,18 @@ void run_tests (const std::shared_ptr<const AbstractGrid>& grid,
     }
   }
 
+  // The vert remapper interpolates in log(p): make the pressure consistent with the data
+  if (vr_type==P1D) {
+    // All cols have the profile of col 0, for which h=1
+    for (const Field& p : {model_pmid, model_pint}) {
+      x_to_pressure(p,base[0],true);
+    }
+  } else if (vr_type!=NOP) {
+    for (const Field& p : {model_pmid, model_pint}) {
+      x_to_pressure(p,base[0]);
+    }
+  }
+
   std::vector<Field> expected_vcoarse, base_vcoarse, ones_vcoarse;
   if (vr_type!=NOP) {
     // If we do remap, there is some P0 extrapolation,
@@ -413,6 +460,18 @@ void run_static_tests (const std::shared_ptr<const AbstractGrid>& grid,
       for (int icol=0; icol<ncols; ++icol) {
         p.subfield(0,icol).deep_copy(col_0);
       }
+    }
+  }
+
+  // The vert remapper interpolates in log(p): make the pressure consistent with the data
+  if (vr_type==P1D) {
+    // All cols have the profile of col 0, for which h=1
+    for (const Field& p : {model_pmid, model_pint}) {
+      x_to_pressure(p,base[0],true);
+    }
+  } else if (vr_type!=NOP) {
+    for (const Field& p : {model_pmid, model_pint}) {
+      x_to_pressure(p,base[0]);
     }
   }
 

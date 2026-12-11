@@ -2,6 +2,7 @@
 #define EAMXX_VERTICAL_REMAPPER_HPP
 
 #include "share/remap/abstract_remapper.hpp"
+#include "share/util/eamxx_time_stamp.hpp"
 
 #include <ekat_lin_interp.hpp>
 
@@ -10,6 +11,18 @@ namespace scream
 
 /*
  * A remapper to interpolate fields on a separate vertical grid
+ *
+ * The interpolation is linear in log(p), where p is the pressure profile of the
+ * source/target vertical grids. This is the ONLY interpolation type supported.
+ * Consequences:
+ *  - all pressure values MUST be strictly positive (we error out otherwise).
+ *  - the user provides p (not log(p)). The remapper computes log(p) internally,
+ *    and stores it in separate fields (the input pressure fields are never modified).
+ *  - to avoid recomputing log(p) at every call of remap_fwd, we track the time stamp
+ *    of the pressure fields. The log is recomputed only if the time stamp of p changed
+ *    since the last time log(p) was computed, or if the time stamp is invalid.
+ *    Hence, if p changes in time, the user MUST update its time stamp. Alternatively,
+ *    one can tell the remapper that p is static (see set_{source,target}_pressure).
  */
 
 class VerticalRemapper : public AbstractRemapper
@@ -36,8 +49,13 @@ public:
 
   void set_extrapolation_type (const ExtrapType etype, const TopBot where = TopAndBot);
 
-  void set_source_pressure (const Field& p);
-  void set_target_pressure (const Field& p);
+  // Set the pressure profile for the src/tgt grid.
+  // If is_static=true, we promise that the values of p will not change after the first
+  // call to remap_fwd, so that log(p) is computed only once (regardless of p's time stamp).
+  // Otherwise, log(p) is recomputed if p's time stamp changed since the last computation,
+  // or is invalid (see class docs above).
+  void set_source_pressure (const Field& p, const bool is_static = false);
+  void set_target_pressure (const Field& p, const bool is_static = false);
 
   // This method simply creates the tgt grid from a map file
   static std::shared_ptr<AbstractGrid>
@@ -49,7 +67,7 @@ public:
   bool is_valid_src_layout (const FieldLayout& layout) const override;
 protected:
 
-  void set_pressure (const Field& p, const std::string& src_or_tgt);
+  void set_pressure (const Field& p, const std::string& src_or_tgt, const bool is_static);
 
   FieldLayout create_layout (const FieldLayout& from_layout,
                              const std::shared_ptr<const AbstractGrid>& to_grid) const override;
@@ -74,10 +92,27 @@ public:
   void mask_fill_contaminated (const Field& f_src, const Field& f_tgt,
                                const Field& p_src, const Field& p_tgt) const;
 
+  // NOTE: despite the names of the input args of the methods above (p_src/p_tgt),
+  //       the fields passed to them are log(p), not p.
   template<int N>
   void setup_lin_interp (const ekat::LinInterp<Real,N>& lin_interp,
                          const Field& p_src, const Field& p_tgt) const;
 protected:
+
+  // Log of a pressure profile, plus the info needed to decide if it must be recomputed
+  struct LogP {
+    Field          logp;                // Allocated lazily (so derived classes not using it pay nothing)
+    util::TimeStamp ts;                 // Time stamp of p when logp was last computed
+    bool           computed  = false;   // Whether logp was ever computed
+    bool           is_static = false;   // If true, p never changes, so logp is computed only once
+    bool           needed    = false;   // Whether any registered field needs this profile
+  };
+
+  // (Re)compute logp, if needed. Errors out if any p entry is not positive.
+  void update_log_pressure (const Field& p, LogP& lp) const;
+
+  // Fills logp with log(p), and returns the number of non-positive entries in p
+  int compute_log_pressure (const Field& p, const Field& logp) const;
 
   void create_lin_interp ();
 
@@ -96,6 +131,11 @@ protected:
   // Vertical profile fields, both for source and target.
   std::map<FieldTag,Field> m_src_pressure;
   std::map<FieldTag,Field> m_tgt_pressure;
+
+  // log(p) counterparts of the pressure fields above (same keys). This is what
+  // the interpolation/extrapolation methods use.
+  std::map<FieldTag,LogP>  m_src_logp;
+  std::map<FieldTag,LogP>  m_tgt_logp;
 
   // If user provides pressure profiles that are NOT compatible with SCREAM_PACK_SIZE,
   // we will set these booleans to false, and use ONLY the "scalar" LinInterp structures
