@@ -4583,6 +4583,23 @@
     </span>
   </a>
   
+    <nav class="md-nav" aria-label="Icepack">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#physical-constants" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Physical constants
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
 </li>
       
         <li class="md-nav__item">
@@ -5078,6 +5095,23 @@
     </span>
   </a>
   
+    <nav class="md-nav" aria-label="Icepack">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#physical-constants" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Physical constants
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
 </li>
       
         <li class="md-nav__item">
@@ -5315,6 +5349,29 @@ For example, all coupled variables are named with the following convention:
 <h2 id="icepack">Icepack</h2>
 <p>For changes to Icepack, please consult the <a href="https://github.com/CICE-Consortium/About-Us/wiki/Contributing">CICE Consortium's recommendations for code contributions</a>.</p>
 <p>To access the column physics in Icepack, MPAS-seaice uses methods defined in <code>icepack_intfc.F90</code>. The 'init' and 'query' methods are used to set and retrieve Icepack values. A 'write' method is also available for documenting these values. MPAS-seaice follows the 'icepack_warnings' methodology where <code>icepack_warnings_aborted</code> is checked and <code>icepack_warnings_flush</code> is called after every call to an Icepack method. It does not directly “use” Icepack data, accessing Icepack data only through these interfaces.</p>
+<h3 id="physical-constants">Physical constants</h3>
+<p>MPAS-Seaice centralizes its constants in <code>src/shared/mpas_seaice_constants.F</code>. In coupled configurations, shared physical references are taken from <code>shr_const_mod</code>, which sources them from E3SM's PhysicalConstantsDictionary (PCD). Coupled SeaIce also uses <code>SHR_CONST_OMEGA</code>, <code>SHR_CONST_CONDICE</code>, and <code>SHR_CONST_MWC</code> for Earth rotation, ice conductivity, and carbon molar mass. Standalone SeaIce retains its existing local constants. SeaIce-specific parameters, such as snow density, remain defined locally.</p>
+<p>These mappings update MPAS-Seaice and the values it supplies to Icepack only;
+they do not update MPAS-Ocean, the coupler, or <code>shr_const_mod</code>. Coupled
+SeaIce retains <code>SHR_CONST_G</code> for gravity to preserve agreement with ocean
+and coupler gravity. Standalone SeaIce retains its existing gravity value.
+The CIME namelist default for <code>config_earth_radius</code> is -1, which coupled
+SeaIce replaces with <code>SHR_CONST_REARTH</code> at initialization. A positive
+namelist value overrides this default, and standalone SeaIce retains its
+existing default. Restart meshes must have the configured radius; adopting a
+shared Earth-radius convention across components requires coordinated
+input-data preparation.</p>
+<p>The coupled rotation rate and ice conductivity now use shared values rather
+than the previous SeaIce-specific literals. This change does not claim
+bit-for-bit equivalence; coupled heat and mass conservation still requires
+supported-machine testing.</p>
+<p>The SeaIce constants module passes the applicable values into Icepack through <code>icepack_init_parameters</code> in <code>mpas_seaice_icepack.F</code>. Icepack does not depend directly on PCD: it receives values through its public initialization interface, and callers that omit optional inputs continue to use Icepack's defaults. For example, coupled MPAS-Seaice passes the shared latent heat of fusion explicitly; otherwise Icepack derives it as the latent heat of sublimation minus the latent heat of vaporization. <code>shr_const_mod</code> converts carbon and iron molar masses from PCD's kg/mol to kg/kmol, numerically equivalent to g/mol for SeaIce.</p>
+<p>The iron molar-mass entry is based on NIST's standard atomic weight for naturally occurring iron, 55.845(2), and is recorded in PCD as 0.055845 kg/mol with an absolute uncertainty of 0.000002 kg/mol.</p>
+<p>PCD's <code>seconds_per_day</code> defines the fixed day unit as exactly 86400 SI seconds, following <a href="https://doi.org/10.6028/NIST.SP.330-2019">NIST SP 330 (2019), Section 4, Table 8</a>. Coupled SeaIce takes this from <code>SHR_CONST_CDAY</code> and passes it to Icepack through the existing optional <code>secday_in</code> argument. Icepack retains its 86400-second default for callers that omit this input. This conversion is not a sidereal day; historical UTC days containing leap seconds differ from this duration. <a href="https://doi.org/10.59161/CGPM2026RES5E">CGPM Resolution 5 (2026)</a> specifies that continuous UTC takes effect on 20 May 2027, ending future leap-second adjustments without changing the exact day-unit conversion or erasing historical leap seconds. The reciprocal remains derived from it, and <code>seaiceSecondsPerYear</code> retains its existing fixed 365-day convention; calendar handling is unchanged.</p>
+<p>Other sea-ice quantities remain at their existing model values rather than being added to PCD. Snow density and thermal properties are parameterized model choices, seawater freezing temperature depends on state (including salinity and pressure), and brine viscosity is state- and formulation-dependent. The von Kármán constant is empirical and can depend on the turbulence formulation. These quantities therefore do not have a single generally applicable reference value to standardize here; this work leaves their existing SeaIce and Icepack values unchanged.</p>
+<p>The CIME build compiles PCD through E3SM's shared <code>share/util</code> sources.
+The optional fusion-heat input requires
+<a href="https://github.com/E3SM-Project/Icepack/pull/53">Icepack PR #53</a>.</p>
 <p>Basic Icepack development can be done in standalone mode using Icepack's testing scripts, directly in the submodule branch in MPAS-seaice. <strong>We recommend that Icepack developments be thoroughly tested within E3SM's coupled framework throughout the development process, including fully coupled simulations.</strong></p>
 <h2 id="e3sm-polar-developer-script">E3SM-Polar-Developer Script</h2>
 <p>To accelerate early development stages, a script is available for configuring and testing MPAS-seaice (including the Icepack submodule) in D compsets, which have the sea ice component active and data models for the other components.</p>
