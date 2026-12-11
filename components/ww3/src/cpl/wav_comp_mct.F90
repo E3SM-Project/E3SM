@@ -1330,9 +1330,8 @@ CONTAINS
       use shr_kind_mod, only: CXX => shr_kind_CXX, r8 => shr_kind_r8
       use mct_mod
       use seq_flds_mod, only: seq_flds_x2w_fields, seq_flds_w2x_fields
-      use w3gdatmd, only: nx, nseal, mapsf, mapsta, xgrd, ygrd
+      use w3gdatmd, only: nx, nseal, mapsf, xgrd, ygrd
       use w3odatmd, only: naproc, iaproc
-      use wmscrpmd, only: grid_area
       use iMOAB, only: iMOAB_RegisterApplication, iMOAB_CreateVertices, &
           iMOAB_DefineTagStorage, iMOAB_SetIntTagStorage, iMOAB_SetDoubleTagStorage, &
           iMOAB_ResolveSharedEntities, iMOAB_UpdateMeshInfo
@@ -1368,7 +1367,6 @@ CONTAINS
         xyz(3*jsea-2) = cos(ygrd(iy,ix)*deg2rad)*cos(xgrd(iy,ix)*deg2rad)
         xyz(3*jsea-1) = cos(ygrd(iy,ix)*deg2rad)*sin(xgrd(iy,ix)*deg2rad)
         xyz(3*jsea  ) = sin(ygrd(iy,ix)*deg2rad)
-        vals(jsea) = grid_area(ix)*deg2rad**2
       enddo
       if (nseal > 0) then
         ierr = iMOAB_CreateVertices(mwwid, 3*nseal, 3, xyz)
