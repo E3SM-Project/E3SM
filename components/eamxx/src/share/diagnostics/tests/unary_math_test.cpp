@@ -123,6 +123,17 @@ TEST_CASE("unary_math") {
   }
 
   SECTION ("units") {
+    // A field made of numeric literals alone (see BinaryOp) has invalid units: it is a pure number
+    {
+      Field lit (FieldIdentifier("lit",scalar3d,Units::invalid(),gn), true);
+      lit.get_header().get_tracking().update_time_stamp(t0);
+      randomize_uniform(lit,seed++,1,2);
+      for (std::string op : {"log","exp","sqrt","abs"}) {
+        auto p = make_params(gn,"lit",op);
+        REQUIRE (make_diag(p,lit,grid)->get().get_header().get_identifier().get_units()==none);
+      }
+    }
+
     // log/exp need a dimensionless input, unless units='ignore'
     for (std::string op : {"log","exp"}) {
       auto p_q = make_params(gn,"q",op);

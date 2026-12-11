@@ -1,5 +1,6 @@
 #include <catch2/catch.hpp>
 
+#include "share/physics/physics_constants.hpp"
 #include "share/diagnostics/register_diagnostics.hpp"
 #include "share/field/field_utils.hpp"
 #include "share/grid/point_grid.hpp"
@@ -9,6 +10,7 @@
 #include <ekat_fpe.hpp>
 
 #include <cfenv>
+#include <limits>
 #include <vector>
 #include <cmath>
 #include <string>
@@ -95,7 +97,7 @@ TEST_CASE("field_pow") {
 
     // Numbers and fractions are fine...
     for (std::string good : {"2", "-1", "0.5", "-1.5", "1e-3", "1e20", "1/3", "-2/3", "7/2", "4/2", "2147483647/1", "-2147483647/2147483647"}) {
-      REQUIRE_NOTHROW (factory.create("FieldPow",comm,make_params(gn,"q",good),grid));
+      REQUIRE_NOTHROW (make_diag(make_params(gn,"q",good),q,grid));
     }
     // ...and anything else is not. Note that 0 is not a valid exponent: 0^0 is not defined.
     std::vector<std::string> bad_exps = {"", "two", "2x", "nan", "inf", "0", "0.0",
@@ -111,6 +113,15 @@ TEST_CASE("field_pow") {
       bad_exps.push_back("1e400");
     }
     for (const auto& bad : bad_exps) {
+      REQUIRE_THROWS (make_diag(make_params(gn,"q",bad),q,grid));
+    }
+    // What is made of numbers is known not to be a constant's name: it fails right away, rather
+    // than being taken for a field (which would be a missing input)
+    std::vector<std::string> numeric_exps = {"nan", "inf", "1/0", "1/-2", "0.5/2", "2147483648/1"};
+    if (not trap_range) {
+      numeric_exps.push_back("1e400");
+    }
+    for (const auto& bad : numeric_exps) {
       REQUIRE_THROWS (factory.create("FieldPow",comm,make_params(gn,"q",bad),grid));
     }
 
@@ -248,6 +259,89 @@ TEST_CASE("field_pow") {
         }
       }
     }
+  }
+
+  SECTION ("constant_exponent") {
+    // A rank-0 field of constants, as an expression like Rair/Cpair makes
+    auto make_constant = [&](const std::string& name, const double v, const Units& u) {
+      Field c(FieldIdentifier(name,FieldLayout::scalar(),u,gn),true);
+      c.deep_copy(static_cast<Real>(v));
+      c.set_constant();
+      c.get_header().get_tracking().update_time_stamp(t0);
+      return c;
+    };
+    auto make = [&](const Field& x, const Field& c, const std::string& invalid) {
+      ekat::ParameterList p;
+      p.set<std::string>("grid_name",gn);
+      p.set<std::string>("field_name",x.name());
+      p.set<std::string>("exponent",c.name());
+      p.set<std::string>("invalid",invalid);
+      auto d = factory.create("FieldPow",comm,p,grid);
+      d->set_input_field(x);
+      d->set_input_field(c);
+      d->initialize();
+      return d;
+    };
+    auto units_of = [](const std::shared_ptr<AbstractDiagnostic>& d) {
+      return d->get().get_header().get_identifier().get_units();
+    };
+
+    // A decimal constant, on a dimensionless field. Where q<=0, the result is out of domain
+    const auto half = make_constant("half",0.5,none);
+    auto diag = make(q,half,"mask");
+    diag->compute(t0);
+    auto d = diag->get();
+    d.sync_to_host();
+    d.get_valid_mask().sync_to_host();
+    const auto n   = q.get_header().get_identifier().get_layout().size();
+    const auto q_h = host_data(q);
+    const auto d_h = host_data(d);
+    const auto m_h = host_mask(d.get_valid_mask());
+    for (int i=0; i<n; ++i) {
+      if (q_h[i]>0) {
+        REQUIRE (m_h[i]==1);
+        REQUIRE (d_h[i]==Approx(std::sqrt(q_h[i])));
+      } else {
+        REQUIRE (m_h[i]==0);
+      }
+    }
+    REQUIRE (units_of(diag)==none);
+
+    // On a field with units, a decimal is not a fraction (as when it is written down), but an
+    // integer is
+    REQUIRE_THROWS (make(pm,half,"nan"));
+    REQUIRE (units_of(make(pm,make_constant("two",2,none),"nan"))==Pa*Pa);
+
+    // The constant must be dimensionless and unscaled, and not 0
+    REQUIRE_THROWS (make(q,make_constant("half_kg",0.5,kg),"nan"));
+    REQUIRE_THROWS (make(q,make_constant("zero",0,none),"nan"));
+    // ...and finite
+    REQUIRE_THROWS (make(q,make_constant("nan_exp",std::numeric_limits<double>::quiet_NaN(),none),"nan"));
+    REQUIRE_THROWS (make(q,make_constant("inf_exp",std::numeric_limits<double>::infinity(),none),"nan"));
+    // A base made of numeric literals alone has invalid units (see BinaryOp): it is a pure number
+    {
+      Field lit(FieldIdentifier("lit",q.get_header().get_identifier().get_layout(),Units::invalid(),gn),true);
+      randomize_uniform(lit,seed++,1,2);
+      lit.get_header().get_tracking().update_time_stamp(t0);
+      REQUIRE (units_of(make(lit,half,"nan"))==none);
+    }
+    // ...and a constant: another field is not, and neither is a constant of another rank
+    REQUIRE_THROWS (make(q,pm,"nan"));
+    auto pm_const = pm.clone("pm_const");
+    pm_const.get_header().get_tracking().update_time_stamp(t0);
+    pm_const.set_constant();
+    REQUIRE_THROWS (make(q,pm_const,"nan"));
+
+    // A named constant is read when the diag is initialized. These have units
+    ekat::ParameterList params;
+    params.set<std::string>("grid_name",gn);
+    params.set<std::string>("field_name","q");
+    ekat::ParameterList none_given = params;
+    params.set<std::string>("exponent","Rgas");
+    REQUIRE_THROWS (make_diag(params,q,grid));
+
+    // 'exponent' is required
+    REQUIRE_THROWS (factory.create("FieldPow",comm,none_given,grid));
   }
 
   SECTION ("masked_input") {

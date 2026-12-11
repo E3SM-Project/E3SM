@@ -149,7 +149,9 @@ void UnaryMath::initialize_impl()
       "Error! 'units' only applies to log and exp; sqrt and abs always have valid units.\n"
       " - op: " + m_op_str + "\n");
 
-  const auto& u = fid.get_units();
+  // A field made of numeric literals alone (e.g., 2+3) has invalid units (see BinaryOp): it is a
+  // pure number
+  const auto u = fid.get_units()==Units::invalid() ? none : fid.get_units();
   Units diag_units = none;
   if (m_op==Op::Log or m_op==Op::Exp) {
     // NOTE: is_dimensionless() ignores the scale: g/kg has no dimension, but its
