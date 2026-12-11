@@ -170,48 +170,50 @@ class TestProvenance(unittest.TestCase):
     def test_record_git_provenance(self, run_cmd, safe_copy):
         run_cmd.return_value = (0, "data", None)
 
-        with mock.patch("provenance.open", mock.mock_open()) as m:
-            with tempfile.TemporaryDirectory() as tempdir:
-                os.makedirs(os.path.join(tempdir, ".git"))
+        with tempfile.TemporaryDirectory() as tempdir:
+            os.makedirs(os.path.join(tempdir, ".git"))
+            with open(os.path.join(tempdir, ".git", "config"), "w") as f:
+                f.write("[core]\n")
 
+            with mock.patch("provenance.open", mock.mock_open()) as m:
                 provenance._record_git_provenance(
                     tempdir, "/output", "5"
                 )  # pylint: disable=protected-access
 
-        m.assert_any_call("/output/GIT_STATUS.5", "w")
-        m.assert_any_call("/output/GIT_DIFF.5", "w")
-        m.assert_any_call("/output/GIT_LOG.5", "w")
-        m.assert_any_call("/output/GIT_REMOTE.5", "w")
+            m.assert_any_call("/output/GIT_STATUS.5", "w")
+            m.assert_any_call("/output/GIT_DIFF.5", "w")
+            m.assert_any_call("/output/GIT_LOG.5", "w")
+            m.assert_any_call("/output/GIT_REMOTE.5", "w")
 
-        write = m.return_value.__enter__.return_value.write
+            write = m.return_value.__enter__.return_value.write
 
-        write.assert_any_call("data\n\n")
-        write.assert_any_call("data\n")
+            write.assert_any_call("data\n\n")
+            write.assert_any_call("data\n")
 
-        run_cmd.assert_any_call("git status", from_dir=tempdir)
-        run_cmd.assert_any_call(
-            'git submodule foreach --recursive "git status; echo"', from_dir=tempdir
-        )
-        run_cmd.assert_any_call("git diff", from_dir=tempdir)
-        run_cmd.assert_any_call(
-            'git submodule foreach --recursive "git diff; echo"', from_dir=tempdir
-        )
-        run_cmd.assert_any_call(
-            "git log --first-parent --pretty=oneline -n 5", from_dir=tempdir
-        )
-        run_cmd.assert_any_call(
-            'git submodule foreach --recursive "git log --first-parent'
-            ' --pretty=oneline -n 5; echo"',
-            from_dir=tempdir,
-        )
-        run_cmd.assert_any_call("git remote -v", from_dir=tempdir)
-        run_cmd.assert_any_call(
-            'git submodule foreach --recursive "git remote -v; echo"', from_dir=tempdir
-        )
+            run_cmd.assert_any_call("git status --ignore-submodules=all", from_dir=tempdir)
+            run_cmd.assert_any_call(
+                'git submodule foreach --recursive "git status; echo"', from_dir=tempdir
+            )
+            run_cmd.assert_any_call("git diff", from_dir=tempdir)
+            run_cmd.assert_any_call(
+                'git submodule foreach --recursive "git diff; echo"', from_dir=tempdir
+            )
+            run_cmd.assert_any_call(
+                "git log --first-parent --pretty=oneline -n 5", from_dir=tempdir
+            )
+            run_cmd.assert_any_call(
+                'git submodule foreach --recursive "git log --first-parent'
+                ' --pretty=oneline -n 5; echo"',
+                from_dir=tempdir,
+            )
+            run_cmd.assert_any_call("git remote -v", from_dir=tempdir)
+            run_cmd.assert_any_call(
+                'git submodule foreach --recursive "git remote -v; echo"', from_dir=tempdir
+            )
 
-        safe_copy.assert_any_call(
-            f"{tempdir}/.git/config", "/output/GIT_CONFIG.5", preserve_meta=False
-        )
+            safe_copy.assert_any_call(
+                f"{tempdir}/.git/config", "/output/GIT_CONFIG.5", preserve_meta=False
+            )
 
 
 if __name__ == "__main__":
