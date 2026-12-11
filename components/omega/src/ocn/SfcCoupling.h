@@ -65,13 +65,15 @@ class SfcCoupling {
       Rofi,   ///< Foxx_rofi  [kg m^-2 s^-1]
       Bpress, ///< Si_bpress  [Pa]
       Pslv,   ///< Sa_pslv    [Pa]
+      Ifrac,  ///< Si_ifrac   [0-1]
+      Duu10n, ///< So_duu10n  [m^2 s^-2]
       NImport ///< count, keep last
    };
    static constexpr std::array<const char *, NImport> ImportNames = {
        "Foxx_taux", "Foxx_tauy", "Foxx_swnet", "Foxx_sen",   "Foxx_lat",
        "Foxx_lwup", "Faxa_lwdn", "Fioi_salt",  "Fioi_melth", "Fioi_meltw",
        "Faxa_snow", "Faxa_rain", "Foxx_evap",  "Foxx_rofl",  "Foxx_rofi",
-       "Si_bpress", "Sa_pslv"};
+       "Si_bpress", "Sa_pslv",   "Si_ifrac",   "So_duu10n"};
    static_assert(ImportNames.size() == NImport);
 
    enum ExportField : int {

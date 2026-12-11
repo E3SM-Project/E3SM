@@ -28,7 +28,7 @@ using namespace OMEGA;
 struct TestSetup {
 
    // Coupler buffer widths (fields per cell)
-   int NImports = 17;
+   int NImports = 19;
    int NExports = 12;
 
    std::map<std::string, int> ImportIdxMap = {
@@ -37,7 +37,8 @@ struct TestSetup {
        {"Faxa_lwdn", 5},  {"Fioi_salt", 6},  {"Fioi_melth", 7},
        {"Fioi_meltw", 9}, {"Faxa_snow", 10}, {"Faxa_rain", 11},
        {"Foxx_evap", 12}, {"Foxx_rofl", 13}, {"Foxx_rofi", 14},
-       {"Si_bpress", 15}, {"Sa_pslv", 16}};
+       {"Si_bpress", 15}, {"Sa_pslv", 16},   {"Si_ifrac", 18},
+       {"So_duu10n", 17}};
    std::map<std::string, int> ExportIdxMap = {
        {"So_t", 2},         {"So_s", 4},          {"So_u", 6},
        {"So_v", 9},         {"So_dhdx", 5},       {"So_dhdy", 3},
@@ -234,11 +235,26 @@ int testImportFromCoupler(const CouplingLayout Layout) {
    if (!SfcPressPass)
       LOG_ERROR("SfcCouplingTest: import of SurfacePressure FAIL");
 
+   const int Duu10nIdx   = Setup.ImportIdxMap.at("So_duu10n");
+   const Real RTol       = sizeof(Real) == 4 ? 1e-5 : 1e-10;
+   const auto WindSpeedH = createHostMirrorCopy(
+       Kokkos::subview(DefForcing->WindSpeed10mCell, std::pair(0, NCells)));
+   bool WindSpeedPass = true;
+   for (int Cell = 0; Cell < NCells; Cell++) {
+      const Real Expected = Math::sqrt(Real(Duu10nIdx + Cell));
+      if (!Math::isApprox(WindSpeedH(Cell), Expected, RTol)) {
+         WindSpeedPass = false;
+         break;
+      }
+   }
+   if (!WindSpeedPass)
+      LOG_ERROR("SfcCouplingTest: import of So_duu10n FAIL");
+
    const auto &Stress = DefForcing->SfcStressForcing;
    const auto &Tracer = DefForcing->TracerForcing;
 
    // Not short-circuited, so every failing field is logged
-   bool ImportPass = SfcPressPass;
+   bool ImportPass = SfcPressPass && WindSpeedPass;
    ImportPass &= checkImportField(Stress.ZonalStressCell, "Foxx_taux");
    ImportPass &= checkImportField(Stress.MeridStressCell, "Foxx_tauy");
    ImportPass &= checkImportField(Tracer.ShortWaveHeatFluxCell, "Foxx_swnet");
@@ -255,6 +271,7 @@ int testImportFromCoupler(const CouplingLayout Layout) {
    ImportPass &= checkImportField(Tracer.EvaporationFluxCell, "Foxx_evap");
    ImportPass &= checkImportField(Tracer.RiverRunoffFluxCell, "Foxx_rofl");
    ImportPass &= checkImportField(Tracer.IceRunoffFluxCell, "Foxx_rofi");
+   ImportPass &= checkImportField(DefForcing->IceFractionCell, "Si_ifrac");
 
    if (ImportPass) {
       LOG_INFO("SfcCouplingTest: import with {} layout PASS", toString(Layout));
