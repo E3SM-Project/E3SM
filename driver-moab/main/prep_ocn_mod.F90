@@ -1081,7 +1081,7 @@ contains
              call moab_map_init_rcfile(mapper_Sw2o, type1, &
                   'seq_maps.rc', 'wav2ocn_smapname:', 'wav2ocn_smaptype:', samegrid_ow, &
                   arearead, wgtIdSw2o, 'mapper_Sw2o MOAB initialization', esmf_map_flag, &
-                  source_discretization_type=2, &
+                  source_discretization_type=moab_mesh_discretization(mbwxid), &
                   target_discretization_type=moab_mesh_discretization(mboxid))
           endif
 
@@ -1090,7 +1090,7 @@ contains
                call seq_comm_getinfo(CPLID, mpigrp=mpigrp_CPLID)
                 type1 = moab_mesh_discretization(mboxid)
                ierr = iMOAB_ComputeCommGraph(mbwxid, mboxid, mpicom_CPLID, &
-                  mpigrp_CPLID, mpigrp_CPLID, 2, type1, wav(1)%cplcompid, ocn(1)%cplcompid)
+                  mpigrp_CPLID, mpigrp_CPLID, moab_mesh_discretization(mbwxid), type1, wav(1)%cplcompid, ocn(1)%cplcompid)
                if (ierr /= 0) call shr_sys_abort(subname//' cannot create same-grid WAV-OCN graph')
           endif
 
@@ -1110,7 +1110,7 @@ contains
                 call moab_map_init_rcfile(mapper_Fw2o, type1, &
                      'seq_maps.rc', 'wav2ocn_fmapname:', 'wav2ocn_fmaptype:', samegrid_ow, &
                      arearead, wgtIdFw2o, 'mapper_Fw2o MOAB initialization', esmf_map_flag, &
-                     source_discretization_type=2, &
+                     source_discretization_type=moab_mesh_discretization(mbwxid), &
                      target_discretization_type=moab_mesh_discretization(mboxid))
              endif
           endif

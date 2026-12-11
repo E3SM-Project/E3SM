@@ -34,7 +34,6 @@ module seq_io_mod
   use seq_comm_mct, only: logunit, CPLID, seq_comm_setptrs
   use seq_comm_mct, only: seq_comm_namelen, seq_comm_name
   use seq_comm_mct, only: mbaxid, atm_pg_active,mblxid,mb_scm_land,mb_dead_comps
-   use seq_comm_mct, only: mbwxid
   use seq_flds_mod, only : seq_flds_lookup
   use mct_mod           ! mct wrappers
   use pio
@@ -1010,12 +1009,7 @@ contains
 
     ! get the local size ns
     ierr = iMOAB_GetMeshInfo ( mbxid, nvert, nvise, nbl, nsurf, nvisBC )
-    if (mbxid == mbwxid) then
-      ! WW3's dedicated mesh is always a point cloud.
-      ent_type = 0
-      ns = nvert(1)
-      lnx = ngv
-    else if (((.not. atm_pg_active .and. (mbaxid .eq. mbxid)) &
+    if (((.not. atm_pg_active .and. (mbaxid .eq. mbxid)) &
        .or. (mb_scm_land .and. (mblxid .eq. mbxid)) .or. nvise(1) .eq. 0) &
        .and. .not. dead_comps) then
       ent_type = 0
@@ -1570,12 +1564,7 @@ contains
     ierr = iMOAB_GetGlobalInfo( mbxid, ngv, ng)
     lny = 1 ! do we need 2 var, or just 1
     ierr = iMOAB_GetMeshInfo ( mbxid, nvert, nvise, nbl, nsurf, nvisBC )
-    if (mbxid == mbwxid) then
-      ! Do not infer the Wave entity type from another component's flags.
-      ent_type = 0
-      ns = nvert(1)
-      lnx = ngv
-    else if (((.not. atm_pg_active .and. (mbaxid .eq. mbxid)) .or. &
+    if (((.not. atm_pg_active .and. (mbaxid .eq. mbxid)) .or. &
        (mb_scm_land .and. (mblxid .eq. mbxid)) .or. nvise(1) .eq. 0) &
        .and. .not. mb_dead_comps) then
       ent_type = 0

@@ -394,7 +394,7 @@ contains
              call moab_map_init_rcfile(mapper_Sw2i, type1, &
                   'seq_maps.rc', 'wav2ice_smapname:', 'wav2ice_smaptype:', samegrid_iw, &
                   arearead, wgtIdSw2i, 'mapper_Sw2i MOAB initialization', esmf_map_flag, &
-                  source_discretization_type=2, &
+                  source_discretization_type=moab_mesh_discretization(mbwxid), &
                   target_discretization_type=moab_mesh_discretization(mbixid))
                     call seq_map_setup_coverage(mapper_Sw2i)
           endif
@@ -404,7 +404,7 @@ contains
                call seq_comm_getinfo(CPLID, mpigrp=mpigrp_CPLID)
                 type1 = moab_mesh_discretization(mbixid)
                ierr = iMOAB_ComputeCommGraph(mbwxid, mbixid, mpicom_CPLID, &
-                  mpigrp_CPLID, mpigrp_CPLID, 2, type1, wav(1)%cplcompid, ice(1)%cplcompid)
+                  mpigrp_CPLID, mpigrp_CPLID, moab_mesh_discretization(mbwxid), type1, wav(1)%cplcompid, ice(1)%cplcompid)
                if (ierr /= 0) call shr_sys_abort(subname//' cannot create same-grid WAV-ICE graph')
           endif
 

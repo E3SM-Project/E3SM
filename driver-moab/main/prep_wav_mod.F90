@@ -172,7 +172,7 @@ contains
                 mapper_Sa2w%intx_context = wav(1)%cplcompid
                 src_type = moab_mesh_discretization(mbaxid)
                 ierr = iMOAB_ComputeCommGraph(mbaxid, mbwxid, mpicom_CPLID, &
-                     mpigrp_CPLID, mpigrp_CPLID, src_type, 2, atm(1)%cplcompid, wav(1)%cplcompid)
+                     mpigrp_CPLID, mpigrp_CPLID, src_type, moab_mesh_discretization(mbwxid), atm(1)%cplcompid, wav(1)%cplcompid)
                 if (ierr /= 0) call shr_sys_abort(subname//' cannot create same-grid ATM-WAV graph')
              else
                 if (mbintxaw < 0) then
@@ -192,7 +192,7 @@ contains
                      'seq_maps.rc', 'atm2wav_smapname:', 'atm2wav_smaptype:', samegrid_aw, &
                    arearead, wgtIdSa2w, 'mapper_Sa2w MOAB initialization', esmf_map_flag, &
                    source_discretization_type=moab_mesh_discretization(mbaxid), &
-                   target_discretization_type=2)
+                   target_discretization_type=moab_mesh_discretization(mbwxid))
                    call seq_map_setup_coverage(mapper_Sa2w)
              endif
           endif
@@ -217,7 +217,7 @@ contains
                 mapper_So2w%intx_context = wav(1)%cplcompid
                 src_type = moab_mesh_discretization(mboxid)
                 ierr = iMOAB_ComputeCommGraph(mboxid, mbwxid, mpicom_CPLID, &
-                     mpigrp_CPLID, mpigrp_CPLID, src_type, 2, ocn(1)%cplcompid, wav(1)%cplcompid)
+                     mpigrp_CPLID, mpigrp_CPLID, src_type, moab_mesh_discretization(mbwxid), ocn(1)%cplcompid, wav(1)%cplcompid)
                 if (ierr /= 0) call shr_sys_abort(subname//' cannot create same-grid OCN-WAV graph')
              else
                 if (mbintxow < 0) then
@@ -237,7 +237,7 @@ contains
                      'seq_maps.rc', 'ocn2wav_smapname:', 'ocn2wav_smaptype:', samegrid_ow, &
                    arearead, wgtIdSo2w, 'mapper_So2w MOAB initialization', esmf_map_flag, &
                    source_discretization_type=moab_mesh_discretization(mboxid), &
-                   target_discretization_type=2)
+                   target_discretization_type=moab_mesh_discretization(mbwxid))
                    call seq_map_setup_coverage(mapper_So2w)
              endif
           endif
@@ -267,7 +267,7 @@ contains
                 mapper_Si2w%intx_context = wav(1)%cplcompid
                 src_type = moab_mesh_discretization(mbixid)
                 ierr = iMOAB_ComputeCommGraph(mbixid, mbwxid, mpicom_CPLID, &
-                     mpigrp_CPLID, mpigrp_CPLID, src_type, 2, ice(1)%cplcompid, wav(1)%cplcompid)
+                     mpigrp_CPLID, mpigrp_CPLID, src_type, moab_mesh_discretization(mbwxid), ice(1)%cplcompid, wav(1)%cplcompid)
                 if (ierr /= 0) call shr_sys_abort(subname//' cannot create same-grid ICE-WAV graph')
              else
                 if (mbintxiw < 0) then
@@ -287,7 +287,7 @@ contains
                      'seq_maps.rc', 'ice2wav_smapname:', 'ice2wav_smaptype:', samegrid_iw, &
                    arearead, wgtIdSi2w, 'mapper_Si2w MOAB initialization', esmf_map_flag, &
                    source_discretization_type=moab_mesh_discretization(mbixid), &
-                   target_discretization_type=2)
+                   target_discretization_type=moab_mesh_discretization(mbwxid))
                    call seq_map_setup_coverage(mapper_Si2w)
              endif
           endif

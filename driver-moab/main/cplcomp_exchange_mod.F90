@@ -1358,7 +1358,12 @@ if (single_column .and. .not. scm_multcols) then
       integer :: nvert(3), nvise(3), nbl(3), nsurf(3), nvisBC(3)
       integer :: nfields
       integer :: min_points, max_points
-      integer, parameter :: wave_partition_method = 0
+      ! Geometric (RCB) repartition. WW3 distributes sea points round-robin,
+      ! so a trivial transfer leaves every coupler rank with cells scattered
+      ! over the globe, and MOAB's shared-vertex resolution on such a
+      ! partition fails at a few hundred ranks. RCB needs every sender rank
+      ! to own cells, which the WW3 cap ensures (iostyp = 1).
+      integer, parameter :: wave_partition_method = 2
       logical :: root_cpl, root_comp
       real(R8), allocatable :: zero_fields(:,:)
       type(mct_list) :: field_list
@@ -1376,20 +1381,17 @@ if (single_column .and. .not. scm_multcols) then
          ierr = iMOAB_GetMeshInfo(mwwid, nvert, nvise, nbl, nsurf, nvisBC)
          if (ierr /= 0) call shr_sys_abort(subname//' cannot inspect WW3 component mesh')
          comp%mbApCCid = mwwid
-         comp%mbGridType = 0
-         comp%mblsize = nvert(1)
-         call wave_init_stage('inspect component mesh: complete; reduce sender point counts: begin')
-         call MPI_Allreduce(nvert(1), min_points, 1, MPI_INTEGER, MPI_MIN, mpicom_old, ierr)
-         if (ierr /= MPI_SUCCESS) call shr_sys_abort(subname//' cannot reduce Wave minimum point count')
-         call MPI_Allreduce(nvert(1), max_points, 1, MPI_INTEGER, MPI_MAX, mpicom_old, ierr)
-         if (ierr /= MPI_SUCCESS) call shr_sys_abort(subname//' cannot reduce Wave maximum point count')
+         comp%mbGridType = 1 ! WW3 cells (polygons)
+         comp%mblsize = nvise(1)
+         call wave_init_stage('inspect component mesh: complete; reduce sender cell counts: begin')
+         call MPI_Allreduce(nvise(1), min_points, 1, MPI_INTEGER, MPI_MIN, mpicom_old, ierr)
+         if (ierr /= MPI_SUCCESS) call shr_sys_abort(subname//' cannot reduce Wave minimum cell count')
+         call MPI_Allreduce(nvise(1), max_points, 1, MPI_INTEGER, MPI_MAX, mpicom_old, ierr)
+         if (ierr /= MPI_SUCCESS) call shr_sys_abort(subname//' cannot reduce Wave maximum cell count')
          if (root_comp) then
-            write(logunit,*) '(Wave MOAB init) component points per rank min/max:', min_points, max_points
+            write(logunit,*) '(Wave MOAB init) component cells per rank min/max:', min_points, max_points
             call shr_sys_flush(logunit)
          endif
-         ! Geometric repartitioning can skip empty sender ranks before its
-         ! collectives. The count-based transfer includes every sender rank
-         ! and is sufficient for a point cloud with precomputed weight files.
          call wave_init_stage('send component mesh: begin')
          call moab_send_mesh(mwwid, mpicom_join, mpigrp_cplid, id_join, wave_partition_method, subname)
          call wave_init_stage('send component mesh: complete')
@@ -1412,22 +1414,22 @@ if (single_column .and. .not. scm_multcols) then
          call mct_list_init(field_list, trim(seq_flds_x2w_fields))
          nfields = mct_list_nitem(field_list)
          call mct_list_clean(field_list)
-         if (nfields > 0 .and. nvert(1) > 0) then
-            allocate(zero_fields(nvert(1),nfields))
+         if (nfields > 0 .and. nvise(1) > 0) then
+            allocate(zero_fields(nvise(1),nfields))
             zero_fields = 0.0_R8
             ierr = iMOAB_SetDoubleTagStorage(mbwxid, trim(seq_flds_x2w_fields)//C_NULL_CHAR, &
-                 nvert(1)*nfields, 0, zero_fields)
+                 nvise(1)*nfields, 1, zero_fields)
             if (ierr /= 0) call shr_sys_abort(subname//' cannot initialize Wave input tags')
             deallocate(zero_fields)
          endif
          call mct_list_init(field_list, trim(seq_flds_w2x_fields))
          nfields = mct_list_nitem(field_list)
          call mct_list_clean(field_list)
-         if (nfields > 0 .and. nvert(1) > 0) then
-            allocate(zero_fields(nvert(1),nfields))
+         if (nfields > 0 .and. nvise(1) > 0) then
+            allocate(zero_fields(nvise(1),nfields))
             zero_fields = 0.0_R8
             ierr = iMOAB_SetDoubleTagStorage(mbwxid, trim(seq_flds_w2x_fields)//C_NULL_CHAR, &
-                 nvert(1)*nfields, 0, zero_fields)
+                 nvise(1)*nfields, 1, zero_fields)
             if (ierr /= 0) call shr_sys_abort(subname//' cannot initialize Wave output tags')
             deallocate(zero_fields)
          endif
@@ -1439,7 +1441,7 @@ if (single_column .and. .not. scm_multcols) then
       call wave_init_stage('release mesh sender buffers: complete; build component/coupler graph: begin')
 
       call cplcomp_moab_compute_comm_graph(mwwid, mbwxid, mpicom_join, mpigrp_old, mpigrp_cplid, &
-           .false., .false., id_old, id_join, subname, 'wave model')
+           .true., .true., id_old, id_join, subname, 'wave model')
       call wave_init_stage('build component/coupler graph: complete; exchange domain tags: begin')
       call moab_exchange_domain_tags(comp, mwwid, mbwxid, 'lat:lon:area:frac:mask', 'domw')
       call wave_init_stage('exchange domain tags: complete; Wave mesh initialization finished')

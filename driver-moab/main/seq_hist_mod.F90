@@ -404,7 +404,7 @@ contains
                   trim(seq_flds_x2g_fields), whead=whead, wdata=wdata, nx=glc_nx, ny=glc_ny, nt=1, dims2din=latlonid)
           endif
 
-          ! WW3's coupler mesh is a point cloud of sea points whose GLOBAL_ID is
+          ! WW3's coupler mesh holds one cell per sea point with GLOBAL_ID
           ! ix + (iy-1)*nx, so size the output by the full grid, as the restart
           ! does. Domain and fraction tags are not filled on this mesh yet.
           if (wav_present .and. mbwxid >= 0) then

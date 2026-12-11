@@ -477,7 +477,7 @@ contains
     tgt_tag_entity_type = mapper%tag_entity_type
     if (valid_moab_context) then
        ! Same source of truth as the copy/rearrange path below and the rest of
-       ! the MOAB driver: 0 for point clouds (GLL atm, SCM, WW3), 1 for cells.
+       ! the MOAB driver: 0 for point clouds (GLL atm, SCM), 1 for cells.
        src_tag_entity_type = mbGetEntityType(mapper%src_mbid)
        tgt_tag_entity_type = mbGetEntityType(mapper%tgt_mbid)
     endif

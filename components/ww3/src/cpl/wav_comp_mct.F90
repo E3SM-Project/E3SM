@@ -568,7 +568,11 @@ CONTAINS
       ! Define output type and fields
       !--------------------------------------------------------------------
 
-      iostyp = 2        ! gridded field
+      ! No dedicated output process: with iostyp = 2 WW3 reserves the last
+      ! rank for gridded output and gives it no sea points. The MOAB wave
+      ! mesh migration (geometric repartition) cannot handle an empty
+      ! sender rank with the MOAB currently installed for E3SM.
+      iostyp = 1
       if ( iaproc .eq. napout ) then
         write (ndso,940) 'no dedicated output process, any file system '
         call shr_sys_flush(ndso)
@@ -1332,9 +1336,9 @@ CONTAINS
       use seq_flds_mod, only: seq_flds_x2w_fields, seq_flds_w2x_fields
       use w3gdatmd, only: nx, nseal, mapsf, xgrd, ygrd
       use w3odatmd, only: naproc, iaproc
-      use iMOAB, only: iMOAB_RegisterApplication, iMOAB_CreateVertices, &
+      use iMOAB, only: iMOAB_RegisterApplication, iMOAB_CreateVertices, iMOAB_CreateElements, &
           iMOAB_DefineTagStorage, iMOAB_SetIntTagStorage, iMOAB_SetDoubleTagStorage, &
-          iMOAB_ResolveSharedEntities, iMOAB_UpdateMeshInfo
+          iMOAB_UpdateMeshInfo
       use iso_c_binding, only: C_NULL_CHAR
       use seq_cdata_mod, only: seq_cdata, seq_cdata_setptrs
       use seq_comm_mct, only: mwwid, num_inst_wav, num_inst_atm, num_inst_ocn, num_inst_ice
@@ -1344,8 +1348,9 @@ CONTAINS
       type(mct_aVect), intent(in) :: x2w_w, w2x_w
       integer :: compid, mpi_comm, ierr, tagindex, tagtype, numco, ent_type
       integer :: jsea, isea, ix, iy, nattrs, ifield
-      integer, allocatable :: global_id(:)
-      real(r8), allocatable :: xyz(:), vals(:)
+      integer :: ncorner, nvtx, nlvtx, iv, k, mbtype, block_id
+      integer, allocatable :: global_id(:), conn(:), cell_conn(:), vtx_local(:), vtx_gid(:)
+      real(r8), allocatable :: xyz(:), vals(:), vlon(:), vlat(:)
       real(r8), parameter :: deg2rad = SHR_CONST_PI/180.0_r8
       character(len=32) :: appname
       character(CXX) :: taglist
@@ -1358,33 +1363,72 @@ CONTAINS
       ierr = iMOAB_RegisterApplication(trim(appname)//C_NULL_CHAR, mpi_comm, compid, mwwid)
       if (ierr /= 0) call shr_sys_abort('(wav_init_moab) cannot register WW3 MOAB app')
 
-      allocate(global_id(nseal), xyz(3*nseal), vals(nseal))
+      ! Each local sea point is one polygon cell, GLOBAL_ID ix + (iy-1)*nx.
+      ! The polygons are the SCRIP cells W3GRID computes (the dual mesh for
+      ! an unstructured grid), the grid the coupler map files were made
+      ! from; short cells are padded by repeating their last corner.
+      call wav_moab_cell_corners(mpi_comm, ncorner, nvtx, vlon, vlat, conn)
+
+      allocate(global_id(nseal), cell_conn(ncorner*nseal), vtx_local(nvtx), vals(nseal))
+      vtx_local = 0
+      nlvtx = 0
       do jsea = 1,nseal
         isea = iaproc + (jsea-1)*naproc
         ix = mapsf(isea,1)
         iy = mapsf(isea,2)
         global_id(jsea) = ix + (iy-1)*nx
-        xyz(3*jsea-2) = cos(ygrd(iy,ix)*deg2rad)*cos(xgrd(iy,ix)*deg2rad)
-        xyz(3*jsea-1) = cos(ygrd(iy,ix)*deg2rad)*sin(xgrd(iy,ix)*deg2rad)
-        xyz(3*jsea  ) = sin(ygrd(iy,ix)*deg2rad)
+        do k = 1,ncorner
+          iv = conn(k + (global_id(jsea)-1)*ncorner)
+          if (vtx_local(iv) == 0) then
+            nlvtx = nlvtx + 1
+            vtx_local(iv) = nlvtx
+          endif
+          cell_conn(k + (jsea-1)*ncorner) = vtx_local(iv)
+        enddo
       enddo
-      if (nseal > 0) then
-        ierr = iMOAB_CreateVertices(mwwid, 3*nseal, 3, xyz)
+      allocate(vtx_gid(nlvtx), xyz(3*nlvtx))
+      do iv = 1,nvtx
+        k = vtx_local(iv)
+        if (k > 0) then
+          vtx_gid(k) = iv
+          xyz(3*k-2) = cos(vlat(iv)*deg2rad)*cos(vlon(iv)*deg2rad)
+          xyz(3*k-1) = cos(vlat(iv)*deg2rad)*sin(vlon(iv)*deg2rad)
+          xyz(3*k  ) = sin(vlat(iv)*deg2rad)
+        endif
+      enddo
+      deallocate(conn, vtx_local, vlon, vlat)
+
+      if (nlvtx > 0) then
+        ierr = iMOAB_CreateVertices(mwwid, 3*nlvtx, 3, xyz)
         if (ierr /= 0) call shr_sys_abort('(wav_init_moab) cannot create WW3 MOAB vertices')
+      endif
+      if (nseal > 0) then
+        mbtype = 4 ! polygon
+        block_id = 100*compid + iaproc
+        ierr = iMOAB_CreateElements(mwwid, nseal, mbtype, ncorner, cell_conn, block_id)
+        if (ierr /= 0) call shr_sys_abort('(wav_init_moab) cannot create WW3 MOAB cells')
       endif
 
       tagtype = 0
       numco = 1
-      ent_type = 0
       taglist = 'GLOBAL_ID'//C_NULL_CHAR
       ierr = iMOAB_DefineTagStorage(mwwid, taglist, tagtype, numco, tagindex)
       if (ierr /= 0) call shr_sys_abort('(wav_init_moab) cannot define GLOBAL_ID')
+      if (nlvtx > 0) then
+        ent_type = 0 ! vertices
+        ierr = iMOAB_SetIntTagStorage(mwwid, taglist, nlvtx, ent_type, vtx_gid)
+        if (ierr /= 0) call shr_sys_abort('(wav_init_moab) cannot set vertex GLOBAL_ID')
+      endif
+      ent_type = 1 ! cells; every WW3 tag below lives on the cells
       if (nseal > 0) then
         ierr = iMOAB_SetIntTagStorage(mwwid, taglist, nseal, ent_type, global_id)
-        if (ierr /= 0) call shr_sys_abort('(wav_init_moab) cannot set GLOBAL_ID')
+        if (ierr /= 0) call shr_sys_abort('(wav_init_moab) cannot set cell GLOBAL_ID')
       endif
-      ierr = iMOAB_ResolveSharedEntities(mwwid, nseal, global_id)
-      if (ierr /= 0) call shr_sys_abort('(wav_init_moab) cannot resolve WW3 vertices')
+      ! Shared vertices are not resolved here. WW3 can leave ranks without
+      ! sea points (nseal = 0), and MOAB releases before be6115eb skip the
+      ! collective resolve on such ranks, which deadlocks the others. The
+      ! coupler does not need it: iMOAB_ReceiveMesh merges the copies of a
+      ! vertex by GLOBAL_ID and resolves sharing on the coupler mesh.
       ierr = iMOAB_UpdateMeshInfo(mwwid)
       if (ierr /= 0) call shr_sys_abort('(wav_init_moab) cannot update WW3 mesh info')
 
@@ -1421,8 +1465,78 @@ CONTAINS
         enddo
         call wav_set_domain_tags(mwwid, nseal, vals)
       endif
-      deallocate(global_id, xyz, vals)
+      deallocate(global_id, cell_conn, vtx_gid, xyz, vals)
      end subroutine wav_init_moab
+
+    subroutine wav_moab_cell_corners(mpi_comm, ncorner, nvtx, vlon, vlat, conn)
+      ! Number the distinct corners of the SCRIP cells W3GRID built (only the
+      ! rank that ran W3GRID has them) and broadcast the result. On return,
+      ! conn(k + (icell-1)*ncorner) is the global vertex id (1..nvtx) of
+      ! corner k of cell icell = ix + (iy-1)*nx, at (vlon, vlat) in degrees.
+      ! Corners shared by neighbouring cells are bitwise identical in W3GRID
+      ! (each is computed once), so exact matching finds them.
+      use shr_kind_mod, only: r8 => shr_kind_r8
+      use shr_mpi_mod, only: shr_mpi_bcast
+      use m_MergeSorts, only: IndexSet, IndexSort
+      use w3gdatmd, only: nx, ny
+      use scrip_grids, only: grid1_size, grid1_corners, grid1_corner_lon, grid1_corner_lat
+      integer, intent(in) :: mpi_comm
+      integer, intent(out) :: ncorner, nvtx
+      real(r8), allocatable, intent(out) :: vlon(:), vlat(:)
+      integer, allocatable, intent(out) :: conn(:)
+      integer :: rank, ierr, ncell, ntot, n, k, ic, hdr(3)
+      integer, allocatable :: perm(:)
+      real(r8), allocatable :: klon(:), klat(:)
+      character(len=*), parameter :: subname = '(wav_moab_cell_corners) '
+
+      call mpi_comm_rank(mpi_comm, rank, ierr)
+      hdr = 0
+      if (rank == 0) then
+        if (.not. allocated(grid1_corner_lon)) &
+          call shr_sys_abort(subname//'W3GRID did not build SCRIP cells (SCRIP switch off?)')
+        ncell = grid1_size
+        ncorner = grid1_corners
+        if (ncell /= nx*ny) call shr_sys_abort(subname//'SCRIP cell count is not nx*ny')
+        ntot = ncell*ncorner
+        allocate(klon(ntot), klat(ntot), perm(ntot), conn(ntot))
+        n = 0
+        do ic = 1,ncell
+          do k = 1,ncorner
+            n = n + 1
+            klon(n) = modulo(real(grid1_corner_lon(k,ic),r8), 360.0_r8)
+            klat(n) = real(grid1_corner_lat(k,ic),r8)
+          enddo
+        enddo
+        ! stable sorts: lat first, then lon, gives (lon, lat) order
+        call IndexSet(ntot, perm)
+        call IndexSort(ntot, perm, klat, descend=.false.)
+        call IndexSort(ntot, perm, klon, descend=.false.)
+        nvtx = 0
+        do n = 1,ntot
+          if (n == 1) then
+            nvtx = 1
+          else if (klon(perm(n)) /= klon(perm(n-1)) .or. klat(perm(n)) /= klat(perm(n-1))) then
+            nvtx = nvtx + 1
+          endif
+          conn(perm(n)) = nvtx
+        enddo
+        allocate(vlon(nvtx), vlat(nvtx))
+        do n = 1,ntot
+          vlon(conn(n)) = klon(n)
+          vlat(conn(n)) = klat(n)
+        enddo
+        deallocate(klon, klat, perm)
+        hdr = (/ ncell, ncorner, nvtx /)
+      endif
+      call shr_mpi_bcast(hdr, mpi_comm)
+      ncell = hdr(1)
+      ncorner = hdr(2)
+      nvtx = hdr(3)
+      if (rank /= 0) allocate(vlon(nvtx), vlat(nvtx), conn(ncell*ncorner))
+      call shr_mpi_bcast(vlon, mpi_comm)
+      call shr_mpi_bcast(vlat, mpi_comm)
+      call shr_mpi_bcast(conn, mpi_comm)
+    end subroutine wav_moab_cell_corners
 
     subroutine wav_set_domain_tags(appid, npoints, work)
       use iMOAB, only: iMOAB_SetDoubleTagStorage
@@ -1443,7 +1557,7 @@ CONTAINS
         iy = mapsf(isea,2)
         work(jsea) = xgrd(iy,ix)
       enddo
-      ierr = iMOAB_SetDoubleTagStorage(appid, 'lon'//C_NULL_CHAR, npoints, 0, work)
+      ierr = iMOAB_SetDoubleTagStorage(appid, 'lon'//C_NULL_CHAR, npoints, 1, work)
       if (ierr /= 0) call shr_sys_abort('(wav_set_domain_tags) cannot set lon')
       do jsea = 1,npoints
         isea = iaproc + (jsea-1)*naproc
@@ -1451,7 +1565,7 @@ CONTAINS
         iy = mapsf(isea,2)
         work(jsea) = ygrd(iy,ix)
       enddo
-      ierr = iMOAB_SetDoubleTagStorage(appid, 'lat'//C_NULL_CHAR, npoints, 0, work)
+      ierr = iMOAB_SetDoubleTagStorage(appid, 'lat'//C_NULL_CHAR, npoints, 1, work)
       if (ierr /= 0) call shr_sys_abort('(wav_set_domain_tags) cannot set lat')
       do jsea = 1,npoints
         isea = iaproc + (jsea-1)*naproc
@@ -1459,7 +1573,7 @@ CONTAINS
         iy = mapsf(isea,2)
         work(jsea) = merge(1.0_r8,0.0_r8,mapsta(iy,ix) /= 0)
       enddo
-      ierr = iMOAB_SetDoubleTagStorage(appid, 'mask:frac'//C_NULL_CHAR, 2*npoints, 0, &
+      ierr = iMOAB_SetDoubleTagStorage(appid, 'mask:frac'//C_NULL_CHAR, 2*npoints, 1, &
           reshape([work,work],[2*npoints]))
       if (ierr /= 0) call shr_sys_abort('(wav_set_domain_tags) cannot set mask/fraction')
       do jsea = 1,npoints
@@ -1467,9 +1581,9 @@ CONTAINS
         ix = mapsf(isea,1)
          work(jsea) = grid_area(ix)*deg2rad**2
       enddo
-      ierr = iMOAB_SetDoubleTagStorage(appid, 'area'//C_NULL_CHAR, npoints, 0, work)
+      ierr = iMOAB_SetDoubleTagStorage(appid, 'area'//C_NULL_CHAR, npoints, 1, work)
       if (ierr /= 0) call shr_sys_abort('(wav_set_domain_tags) cannot set area')
-      ierr = iMOAB_SetDoubleTagStorage(appid, 'aream'//C_NULL_CHAR, npoints, 0, work)
+      ierr = iMOAB_SetDoubleTagStorage(appid, 'aream'//C_NULL_CHAR, npoints, 1, work)
       if (ierr /= 0) call shr_sys_abort('(wav_set_domain_tags) cannot set aream')
      end subroutine wav_set_domain_tags
 
@@ -1490,7 +1604,7 @@ CONTAINS
       nfields = mct_aVect_nRattr(av)
       do ifield = 1,nfields
         field = trim(mct_aVect_getRList2c(ifield,av))//C_NULL_CHAR
-        ierr = iMOAB_GetDoubleTagStorage(mwwid, field, nseal, 0, values)
+        ierr = iMOAB_GetDoubleTagStorage(mwwid, field, nseal, 1, values)
         if (ierr /= 0) call shr_sys_abort('(wav_moab_tags_to_av) cannot read '//trim(field))
         av%rAttr(ifield,:) = values
       enddo
@@ -1515,7 +1629,7 @@ CONTAINS
       do ifield = 1,nfields
         field = trim(mct_aVect_getRList2c(ifield,av))//C_NULL_CHAR
         values = av%rAttr(ifield,:)
-        ierr = iMOAB_SetDoubleTagStorage(mwwid, field, nseal, 0, values)
+        ierr = iMOAB_SetDoubleTagStorage(mwwid, field, nseal, 1, values)
         if (ierr /= 0) call shr_sys_abort('(wav_moab_av_to_tags) cannot write '//trim(field))
       enddo
       deallocate(values)
