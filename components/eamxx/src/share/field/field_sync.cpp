@@ -15,6 +15,9 @@ sync_to_host (const bool fence) const {
   EKAT_REQUIRE_MSG (is_allocated(),
       "Error! Input field must be allocated in order to sync host and device views.\n");
 
+  // A constant field was synced when it became one, and it cannot change
+  if (m_header->is_constant()) return;
+
   // Check for early return if Host and Device are the same memory space
   if (host_and_device_share_memory_space()) return;
 
@@ -53,6 +56,9 @@ sync_to_dev (const bool fence) const {
 
   EKAT_REQUIRE_MSG (is_allocated(),
       "Error! Input field must be allocated in order to sync host and device views.\n");
+
+  // A constant field was synced when it became one, and it cannot change
+  if (m_header->is_constant()) return;
 
   // Check for early return if Host and Device are the same memory space
   if (host_and_device_share_memory_space()) return;
