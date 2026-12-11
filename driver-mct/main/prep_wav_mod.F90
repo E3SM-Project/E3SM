@@ -82,11 +82,13 @@ contains
     integer                     :: lsize_w
     logical                     :: samegrid_ow   ! samegrid ocean and wave
     logical                     :: samegrid_aw   ! samegrid atm and wave
+    logical                     :: samegrid_iw   ! samegrid ice and wave
     logical                     :: iamroot_CPLID ! .true. => CPLID masterproc
     logical                     :: esmf_map_flag ! .true. => use esmf for mapping
     logical                     :: wav_present   ! .true. => wav is present
     character(CL)               :: atm_gnam      ! atm grid
     character(CL)               :: ocn_gnam      ! ocn grid
+    character(CL)               :: ice_gnam      ! ice grid
     character(CL)               :: wav_gnam      ! wav grid
     type(mct_avect) , pointer   :: w2x_wx
     character(*)    , parameter :: subname = '(prep_wav_init)'
@@ -96,6 +98,7 @@ contains
     call seq_infodata_getData(infodata, &
          wav_present=wav_present      , &
          ocn_gnam=ocn_gnam            , &
+         ice_gnam=ice_gnam            , &
          wav_gnam=wav_gnam            , &
          atm_gnam=atm_gnam            , &
          esmf_map_flag=esmf_map_flag  )
@@ -131,6 +134,7 @@ contains
        samegrid_aw = .true.
        if (trim(ocn_gnam) /= trim(wav_gnam)) samegrid_ow = .false.
        if (trim(atm_gnam) /= trim(wav_gnam)) samegrid_aw = .false.
+       samegrid_iw = (trim(ice_gnam) == trim(wav_gnam))
 
        if (atm_c2_wav) then
           if (iamroot_CPLID) then
@@ -158,7 +162,7 @@ contains
              write(logunit,F00) 'Initializing mapper_Si2w'
           end if
           call seq_map_init_rcfile(mapper_Si2w, ice(1), wav(1), &
-               'seq_maps.rc','ice2wav_smapname:','ice2wav_smaptype:',samegrid_ow, &
+               'seq_maps.rc','ice2wav_smapname:','ice2wav_smaptype:',samegrid_iw, &
                'mapper_Si2w initialization')
        endif
        call shr_sys_flush(logunit)

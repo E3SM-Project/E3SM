@@ -197,6 +197,7 @@ module cime_comp_mod
 
   ! --- control variables ---
   use seq_flds_mod,  only   : rof_heat
+  use seq_flds_mod,  only   : wav_atm_coup
 
   implicit none
 
@@ -4271,6 +4272,12 @@ contains
           ! Map to ocn
           if (ice_c2_ocn) call prep_ocn_calc_i2x_ox(timer='CPL:atmocnp_ice2ocn')
           if (wav_c2_ocn) call prep_ocn_calc_w2x_ox(timer='CPL:atmocnp_wav2ocn')
+       end if
+
+       ! AO fluxes on the atm grid read wave roughness from w2x_ax; map it
+       ! first, or seq_flux_atmocn_mct sees the zeros w2x_ax was created with.
+       if (trim(aoflux_grid) == 'atm' .and. wav_c2_atm .and. wav_atm_coup == 'twoway') then
+          call prep_atm_calc_w2x_ax(timer='CPL:atmocnp_wav2atm')
        end if
 
        ! atm/ocn flux on either atm or ocean grid
