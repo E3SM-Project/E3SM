@@ -166,7 +166,7 @@ class RCS(SystemTestsCommon):
         comments, new_ts = rcss.run_stats_comparison(
             run_dir,
             str(base_dir),
-            analysis_type="spatiotemporal",
+            analysis_type="allmean",
             test_type="ks",
             alpha=0.01,
             run_file_pattern=self.ENSEMBLE_FILE_PATTERN,

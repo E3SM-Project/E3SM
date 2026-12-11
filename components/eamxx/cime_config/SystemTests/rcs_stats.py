@@ -35,7 +35,7 @@ From Python code:
     from new_test import run_stats_comparison
     comments, status = run_stats_comparison(
         run_dir, base_dir,
-        analysis_type='spatiotemporal',
+        analysis_type='allmean',
         test_type='ks'
     )
 
@@ -647,7 +647,7 @@ def apply_multiple_testing_correction(results, alpha, method="bonferroni"):
 def run_stats_comparison(
     run_dir,
     base_dir,
-    analysis_type="spatiotemporal",
+    analysis_type="allmean",
     test_type="ks",
     alpha=None,
     critical_fraction=0.001,
@@ -663,7 +663,8 @@ def run_stats_comparison(
     Args:
         run_dir: Directory containing run ensemble output
         base_dir: Directory containing baseline ensemble output
-        analysis_type: 'spatiotemporal' (area-weighted means) or
+        analysis_type: 'allmean' (area-weighted, time means),
+                      'spatiotemporal' (area-weighted means), or
                       'temporal' (per-column means)
         test_type: Statistical test identifier:
             - 'ks': Kolmogorov-Smirnov (recommended, moderate sensitivity)
@@ -719,7 +720,8 @@ def run_stats_comparison(
 
     # Map analysis type to full description
     analysis_names = {
-        "spatiotemporal": "Spatiotemporal (area-weighted global means)",
+        "allmean": "All-mean (area-weighted global, time means)",
+        "spatiotemporal": "Spatiotemporal (area-weighted global)",
         "temporal": "Temporal (per-column means)",
     }
     analysis_full_name = analysis_names.get(
@@ -829,7 +831,7 @@ def run_stats_comparison(
 
     area_weights = (
         _get_area_weights(
-            sample_ds) if analysis_type == "spatiotemporal" else None
+            sample_ds) if analysis_type in ["spatiotemporal", "allmean"] else None
     )
     test_obj = get_test(test_type, alpha=ALPHA,
                         magnitude_threshold=MAGNITUDE_THRESHOLD)
@@ -1058,12 +1060,18 @@ def _extract_data_for_var(var, ensemble_1, ensemble_2, analysis_type, area_weigh
                 continue
             v = _prepare_variable_data(ds[var])
 
-            if analysis_type == "spatiotemporal":
+            if analysis_type in ["spatiotemporal", "allmean"]:
                 if area_weights is not None and "ncol" in v.dims:
-                    arr = (v * area_weights).sum(dim="ncol", skipna=True).values
+                    arr = (v * area_weights).sum(dim="ncol", skipna=True)
                 else:
                     spatial_dims = [d for d in v.dims if d != "time"]
-                    arr = v.mean(dim=spatial_dims, skipna=True).values
+                    arr = v.mean(dim=spatial_dims, skipna=True)
+
+                if analysis_type == "allmean" and "time" in v.dims:
+                    arr = arr.mean(dim="time").values
+                else:
+                    arr = arr.values
+
             else:  # temporal
                 # Compute temporal mean along time axis (axis=0)
                 with warnings.catch_warnings():
@@ -1105,7 +1113,13 @@ def _extract_data_for_var(var, ensemble_1, ensemble_2, analysis_type, area_weigh
     if not data1 or not data2:
         raise ValueError(f"No valid data for variable {var}")
 
-    return np.concatenate(data1), np.concatenate(data2)
+    # If the shape of the arrays contained within data1, data2 is 0, then
+    # they're point data, so just reutrn an array, otherwise the arrays have
+    # shape and they can be concatenated together
+    if not data1[0].shape:
+        return np.array(data1), np.array(data2)
+    else:
+        return np.concatenate(data1), np.concatenate(data2)
 
 
 def coll_from_dict(d):
@@ -1206,10 +1220,10 @@ OR
     parser.add_argument(
         "--analysis_type",
         type=str,
-        default="spatiotemporal",
-        choices=["spatiotemporal", "temporal"],
-        help="Analysis type: spatiotemporal (area-weighted "
-        "global means) or temporal (per-column means)",
+        default="allmean",
+        choices=["allmean", "spatiotemporal", "temporal"],
+        help="Analysis type: allmean (area-weighted global, time means), "
+        "spatiotemporal (area-weighted global means) or temporal (per-column means)",
     )
     parser.add_argument(
         "--test_type",
