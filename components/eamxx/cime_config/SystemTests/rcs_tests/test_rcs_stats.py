@@ -73,6 +73,16 @@ def test_regional_means_skip_nan_columns():
     assert np.isnan(out["tropics"])
 
 
+def test_1000hpa_skip_only_with_bands():
+    assert rcs_stats.region_skip_suffixes([("global", -90, 90)]) == ()
+    assert rcs_stats.region_skip_suffixes(rcs_stats.DEFAULT_REGIONS) == ("_at_1000hPa",)
+
+
+def test_empty_family_fails():
+    assert rcs_stats.family_decision([]) == ("FAIL", 0)
+    assert rcs_stats.family_decision([{"reject": False}]) == ("PASS", 0)
+
+
 # --------------------------------------------------------------------------------------------------
 # Seeds and yaml preparation
 # --------------------------------------------------------------------------------------------------
