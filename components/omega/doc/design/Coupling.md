@@ -97,6 +97,15 @@ accumulation and are read directly from their source at export time.
 
 ## 4 Design
 
+> **Note:** The class and API sketches in this section document the initial
+> design and have since been superseded (the intermediate `CplToOcnFields` /
+> `OcnToCplFields` containers and `applyImportFields` have been removed in
+> favor of device-side buffer unpacking/packing directly in `SfcCoupling`,
+> TEOS-10 `CT -> PT` conversion now runs per ocean timestep, melt potential is
+> computed at export, and `~SfcCoupling()` detaches `CouplingAlarm`). See the
+> [Surface Coupling developer guide](#omega-dev-sfc-coupling) for the current
+> API and field list.
+
 ### 4.1 Data types and parameters
 
 #### 4.1.1 Parameters
@@ -179,15 +188,13 @@ need direct access to the device arrays, so that logic lives on
 `SfcCoupling::updateExportFields` is now a thin wrapper that just calls
 `OcnToCpl.updateFields(...)` and increments `NAccumSteps`.
 
-Only the fields above are wired up in the initial implementation. The
-remaining fields from the original field list are deferred to follow-on
-work and added the same way (4.5): SW/LW heat fluxes, latent/sensible
-heat, snow/rain/evaporation, sea-ice and iceberg heat/freshwater fluxes,
-`SeaIceSaltFlux` (renamed from `SeaIceSalinityFlux`), river/ice runoff,
-ice fraction, `WindSpeed10m` (needed for KPP), sea-ice/atmospheric
-pressure, SSH gradients, sea-ice formation heat (to be renamed once
-sign-definite, e.g. melt potential), frazil ice mass, and freshwater heat
-flux.
+Only the fields above were wired up in the initial implementation. Most of the
+remaining atmosphere/sea-ice coupling fields (SW/LW heat fluxes,
+latent/sensible heat, snow/rain/evaporation, sea-ice heat/freshwater/salt
+fluxes, river/ice runoff, ice fraction, `WindSpeed10m`, sea-ice/atmospheric
+pressure, SSH gradients, melt potential, frazil fluxes, and freshwater heat
+flux) have since been added; iceberg, BGC, wave, and land-ice fields remain
+deferred to follow-on work.
 
 ```cpp
 class SfcCoupling {

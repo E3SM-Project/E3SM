@@ -169,23 +169,21 @@ The correction is exported as `Faoo_h2otemp`; see
 
 ### Data flow
 
-1. The coupled driver imports `Foxx_swnet` and stores it in
-  `CplToOcnFields::ShortWaveHeatFlux`.
-2. `SfcCoupling::applyImportFields()` copies the field to
-  `TracerForcingVars::ShortWaveHeatFluxCell`.
-3. Surface tracer forcing and penetrating shortwave heating are computed only
-  on owned cells, so the shortwave forcing field needs no halo exchange.
-4. `Forcing` owns the cell-centered annual-average fields
-  `ExtinctionCoeffRedCell` and `ExtinctionCoeffBlueCell` from the
-  `ShortwaveExtinctionIn` stream.
-5. `Tendencies::computeTracerTendenciesOnly()` invokes
-  `PenetratingShortwaveOnCell` when
-  `PenetratingShortwaveTendency.Enable` is enabled and
+1. `SfcCoupling::importFromCoupler()` copies the coupler `x2o` buffer to device
+   and unpacks `Foxx_swnet` directly into
+   `TracerForcingVars::ShortWaveHeatFluxCell`.
+2. Surface tracer forcing and penetrating shortwave heating are computed only
+   on owned cells, so the shortwave forcing field needs no halo exchange.
+3. `Forcing` owns the cell-centered annual-average fields
+   `ExtinctionCoeffRedCell` and `ExtinctionCoeffBlueCell` from the
+   `ShortwaveExtinctionIn` stream.
+4. `Tendencies::computeTracerTendenciesOnly()` invokes
+   `PenetratingShortwaveOnCell` when
+   `PenetratingShortwaveTendency.Enable` is enabled and
    `SfcTracerForcingTendencyEnable` is true.
 
 ### Key classes and fields
 
-- `CplToOcnFields::ShortWaveHeatFlux`: host-side coupled shortwave flux.
 - `TracerForcingVars::ShortWaveHeatFluxCell`: device-side cell forcing field.
 - `ShortwavePenForcingVars`: owns and registers the two extinction coefficient
   fields in the `ShortwaveExtinction` field group.
