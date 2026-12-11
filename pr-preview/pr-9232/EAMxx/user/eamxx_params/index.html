@@ -5567,8 +5567,13 @@
 <li>type: real</li>
 </ul>
 </li>
-<li>zm:<img alt="🇰🇪" class="twemoji" src="https://cdn.jsdelivr.net/gh/jdecked/twemoji@16.0.1/assets/svg/1f1f0-1f1ea.svg" title=":ke:" /><ul>
-<li>description: ZM evaporation efficiency</li>
+<li>zm::evap_efficiency_min:<ul>
+<li>description: ZM evaporation efficiency for zero shear scaling (only used if use_shear_scaling_evap=true)</li>
+<li>type: real</li>
+</ul>
+</li>
+<li>zm::evap_efficiency_max:<ul>
+<li>description: ZM evaporation efficiency for full shear scaling (always used if use_shear_scaling_evap=false)</li>
 <li>type: real</li>
 </ul>
 </li>
@@ -5650,6 +5655,46 @@
 <li>zm::mcsp_use_full_shear:<ul>
 <li>description: MCSP flag to use full shear vector instead of zonal-only</li>
 <li>type: logical</li>
+</ul>
+</li>
+<li>zm::use_shear_scaling_mcsp:<ul>
+<li>description: ZM flag to scale MCSP T/q coefficients by low-level shear (otherwise MCSP is gated between mcsp_shear_min and mcsp_shear_max)</li>
+<li>type: logical</li>
+</ul>
+</li>
+<li>zm::use_shear_scaling_evap:<ul>
+<li>description: ZM flag to scale evaporation efficiency between evap_efficiency_min/max by low-level shear (linear between evap_shear_min/max)</li>
+<li>type: logical</li>
+</ul>
+</li>
+<li>zm::mcsp_shear_min:<ul>
+<li>description: shear below which MCSP is inactive / shear scaling is zero [m/s]</li>
+<li>type: real</li>
+</ul>
+</li>
+<li>zm::mcsp_shear_optimal_min:<ul>
+<li>description: shear scaling: shear where ramp-up ends and full scaling begins [m/s]</li>
+<li>type: real</li>
+</ul>
+</li>
+<li>zm::mcsp_shear_optimal_max:<ul>
+<li>description: shear scaling: shear where full scaling ends and ramp-down begins [m/s]</li>
+<li>type: real</li>
+</ul>
+</li>
+<li>zm::mcsp_shear_max:<ul>
+<li>description: shear above which MCSP is inactive / shear scaling is zero [m/s]</li>
+<li>type: real</li>
+</ul>
+</li>
+<li>zm::evap_shear_min:<ul>
+<li>description: evap shear scaling: shear at or below which evap_efficiency_min is used [m/s]</li>
+<li>type: real</li>
+</ul>
+</li>
+<li>zm::evap_shear_max:<ul>
+<li>description: evap shear scaling: shear at or above which evap_efficiency_max is used [m/s]</li>
+<li>type: real</li>
 </ul>
 </li>
 <li>zm::number_of_subcycles:<ul>
