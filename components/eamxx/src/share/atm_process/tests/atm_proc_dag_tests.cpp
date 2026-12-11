@@ -3,6 +3,7 @@
 #include "share/atm_process/atmosphere_process.hpp"
 #include "share/atm_process/atmosphere_process_group.hpp"
 #include "share/atm_process/atmosphere_process_dag.hpp"
+#include "share/data_managers/field_manager.hpp"
 
 #include "share/grid/point_grid.hpp"
 #include "share/grid/library_grids_manager.hpp"
@@ -178,6 +179,115 @@ protected:
   }
 };
 
+// Processes for the "groups and updated fields" section.
+// Run order: MonoMaker, PlainMaker, XUpdater, GroupUser
+class MonoMaker : public DummyProcess
+{
+public:
+  MonoMaker (const ekat::Comm& comm,const ekat::ParameterList& params)
+   : DummyProcess(comm,params) {}
+
+  AtmosphereProcessType type () const { return AtmosphereProcessType::Physics; }
+
+  void create_requests () {
+    using namespace ekat::units;
+    using namespace ShortFieldTagsNames;
+    const auto lt = m_grids_manager->get_grid(m_grid_name)->get_3d_scalar_layout(LEV);
+
+    // Computes the members of a monolithic group, and the group itself
+    add_field<Computed>("A",lt,K,m_grid_name,"Mono Group");
+    add_field<Computed>("B",lt,K,m_grid_name,"Mono Group");
+    add_group<Computed>("Mono Group",m_grid_name,MonolithicAlloc::Required);
+
+    // Computes a field that a later process updates
+    add_field<Computed>("X",lt,K,m_grid_name);
+  }
+};
+
+class PlainMaker : public DummyProcess
+{
+public:
+  PlainMaker (const ekat::Comm& comm,const ekat::ParameterList& params)
+   : DummyProcess(comm,params) {}
+
+  AtmosphereProcessType type () const { return AtmosphereProcessType::Physics; }
+
+  void create_requests () {
+    using namespace ekat::units;
+    using namespace ShortFieldTagsNames;
+    const auto lt = m_grids_manager->get_grid(m_grid_name)->get_3d_scalar_layout(LEV);
+
+    // Computes the members of a group with no monolithic field
+    add_field<Computed>("C",lt,K,m_grid_name,"Plain Group");
+    add_field<Computed>("D",lt,K,m_grid_name,"Plain Group");
+  }
+};
+
+class XUpdater : public DummyProcess
+{
+public:
+  XUpdater (const ekat::Comm& comm,const ekat::ParameterList& params)
+   : DummyProcess(comm,params) {}
+
+  AtmosphereProcessType type () const { return AtmosphereProcessType::Physics; }
+
+  void create_requests () {
+    using namespace ekat::units;
+    using namespace ShortFieldTagsNames;
+    const auto lt = m_grids_manager->get_grid(m_grid_name)->get_3d_scalar_layout(LEV);
+
+    add_field<Updated>("X",lt,K,m_grid_name);
+  }
+};
+
+class GroupUser : public DummyProcess
+{
+public:
+  GroupUser (const ekat::Comm& comm,const ekat::ParameterList& params)
+   : DummyProcess(comm,params) {}
+
+  AtmosphereProcessType type () const { return AtmosphereProcessType::Physics; }
+
+  void create_requests () {
+    using namespace ekat::units;
+    using namespace ShortFieldTagsNames;
+    const auto lt = m_grids_manager->get_grid(m_grid_name)->get_3d_scalar_layout(LEV);
+
+    // Only reads the groups and X
+    add_group<Required>("Mono Group",m_grid_name);
+    add_group<Required>("Plain Group",m_grid_name);
+    add_field<Required>("X",lt,K,m_grid_name);
+  }
+};
+
+// Expose the DAG internals that the tests need to check
+class TestDAG : public AtmProcDAG
+{
+public:
+  int node_id (const std::string& name) const {
+    for (const auto& n : m_nodes) {
+      if (n.name==name) return n.id;
+    }
+    return -1;
+  }
+  bool has_edge (const std::string& parent, const std::string& child) const {
+    const int p = node_id(parent);
+    const int c = node_id(child);
+    REQUIRE (p>=0);
+    REQUIRE (c>=0);
+    return ekat::contains(m_nodes[p].children,c);
+  }
+  bool requires_field (const std::string& node, const std::string& field) const {
+    const int n = node_id(node);
+    REQUIRE (n>=0);
+    for (int i=0; i<static_cast<int>(m_fids.size()); ++i) {
+      if (m_fids[i].name()==field and m_nodes[n].required.count(i)==1)
+        return true;
+    }
+    return false;
+  }
+};
+
 // ================================ TESTS ============================== //
 
 TEST_CASE("atm_proc_dag", "") {
@@ -192,6 +302,10 @@ TEST_CASE("atm_proc_dag", "") {
   factory.register_product("Bar",&create_atmosphere_process<Bar>);
   factory.register_product("Baz",&create_atmosphere_process<Baz>);
   factory.register_product("grouP",&create_atmosphere_process<AtmosphereProcessGroup>);
+  factory.register_product("MonoMaker",&create_atmosphere_process<MonoMaker>);
+  factory.register_product("PlainMaker",&create_atmosphere_process<PlainMaker>);
+  factory.register_product("XUpdater",&create_atmosphere_process<XUpdater>);
+  factory.register_product("GroupUser",&create_atmosphere_process<GroupUser>);
 
   // Create a grids manager
   const int nlcols = 3;
@@ -260,6 +374,62 @@ TEST_CASE("atm_proc_dag", "") {
     dag.write_dag("broken_atm_proc_dag.dot",4);
 
     REQUIRE (dag.has_unmet_dependencies());
+  }
+
+  // Groups, and a field updated both before and after a consumer.
+  // Covers PROC-002, PROC-003 and PROC-004 of the EAMxx audit (E3SM issue #9327).
+  SECTION ("groups_and_updates") {
+    using strvec_t = std::vector<std::string>;
+    ekat::ParameterList params ("Atmosphere Processes");
+    params.set<std::string>("schedule_type","sequential");
+    const strvec_t procs = {"MonoMaker","PlainMaker","XUpdater","GroupUser"};
+    params.set<strvec_t>("atm_procs_list",procs);
+    for (const auto& p : procs) {
+      auto& pl = params.sublist(p);
+      pl.set<std::string>("type",p);
+      pl.set<std::string>("grid_name","point_grid");
+    }
+
+    auto atm_procs = std::dynamic_pointer_cast<AtmosphereProcessGroup>(
+        std::shared_ptr<AtmosphereProcess>(factory.create("group",comm,params)));
+    atm_procs->set_grids(gm);
+
+    // Use a field manager, like the atm driver, so groups get built
+    FieldManager fm(gm);
+    for (const auto& req : atm_procs->get_field_requests()) {
+      fm.register_field(req);
+    }
+    for (const auto& greq : atm_procs->get_group_requests()) {
+      fm.register_group(greq);
+    }
+    fm.registration_ends();
+    for (const auto& req : atm_procs->get_field_requests()) {
+      const auto& f = fm.get_field(req.fid);
+      if (req.usage & Required)
+        atm_procs->set_required_field(f.get_const());
+      if (req.usage & Computed)
+        atm_procs->set_computed_field(f);
+    }
+    for (const auto& req : atm_procs->get_group_requests()) {
+      auto group = fm.get_field_group(req.name, req.grid);
+      if (req.usage & Required)
+        atm_procs->set_required_group(group.get_const());
+      if (req.usage & Computed)
+        atm_procs->set_computed_group(group);
+    }
+
+    TestDAG dag;
+    dag.create_dag(*atm_procs);
+
+    // PROC-003: XUpdater gets X from MonoMaker, which runs before it
+    CHECK (dag.has_edge("MonoMaker","XUpdater"));
+
+    // PROC-004: GroupUser gets the monolithic group from MonoMaker
+    CHECK (dag.has_edge("MonoMaker","GroupUser"));
+
+    // PROC-002: members of an input group are inputs, provided by PlainMaker
+    CHECK (dag.requires_field("GroupUser","C"));
+    CHECK (dag.has_edge("PlainMaker","GroupUser"));
   }
 }
 

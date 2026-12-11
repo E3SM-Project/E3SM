@@ -1,7 +1,9 @@
 #include "share/atm_process/atmosphere_process_dag.hpp"
 #include "share/atm_process/atmosphere_process_group.hpp"
 
+#include <algorithm>
 #include <fstream>
+#include <iterator>
 #include <ranges>
 
 namespace scream {
@@ -43,8 +45,8 @@ create_dag(const group_type& atm_procs)
     auto& unmet = it.second;
     std::set<int> to_be_erased;
     for (auto fid : unmet) {
-      auto check = m_fid_to_last_provider.find(fid);
-      if (check!=m_fid_to_last_provider.end()) {
+      auto check = m_fid_to_providers.find(fid);
+      if (check!=m_fid_to_providers.end()) {
         // We found this 'unmet' dependency. So a process, which appears
         // later in the time-step dag, will compute it. It's not a 'real'
         // unmet dependency, but rather a dependency on the prev. time step.
@@ -52,7 +54,8 @@ create_dag(const group_type& atm_procs)
         begin_ts.children.push_back(id);
 
         end_ts.required.insert(check->first);
-        m_nodes[check->second].children.push_back(end_ts.id);
+        // The last provider in the step feeds the next step
+        m_nodes[check->second.back()].children.push_back(end_ts.id);
 
         // This fid is not really an unmet dep. Mark it to be erased from unmet.
         to_be_erased.insert(fid);
@@ -417,7 +420,7 @@ void AtmProcDAG::write_dag (const std::string& fname, const int verbosity) const
 
 void AtmProcDAG::cleanup () {
   m_nodes.clear();
-  m_fid_to_last_provider.clear();
+  m_fid_to_providers.clear();
   m_unmet_deps.clear();
   m_has_unmet_deps = false;
   m_IC_processed = false;
@@ -463,7 +466,7 @@ add_nodes (const group_type& atm_procs)
         const auto& fid = f.get_header().get_identifier();
         const int fid_id = add_fid(fid);
         node.computed.insert(fid_id);
-        m_fid_to_last_provider[fid_id] = id;
+        add_provider(fid_id,id);
       }
 
       // Input groups
@@ -473,8 +476,7 @@ add_nodes (const group_type& atm_procs)
           for (const auto& f : std::views::values(group.individual_fields())) {
             const auto& fid = f.get_header().get_identifier();
             const int fid_id = add_fid(fid);
-            node.computed.insert(fid_id);
-            m_fid_to_last_provider[fid_id] = id;
+            node.required.insert(fid_id);
           }
         } else {
           // Group allocates a monolithic field: process the monolithic field
@@ -493,14 +495,14 @@ add_nodes (const group_type& atm_procs)
             const auto& fid = f.get_header().get_identifier();
             const int fid_id = add_fid(fid);
             node.computed.insert(fid_id);
-            m_fid_to_last_provider[fid_id] = id;
+            add_provider(fid_id,id);
           }
         } else {
           // Group allocates a monolithic field: process the monolithic field
           const auto& gr_fid = group.monolithic_field().get_header().get_identifier();
           const int gr_fid_id = add_fid(gr_fid);
           node.gr_computed.insert(gr_fid_id);
-          m_fid_to_last_provider[gr_fid_id] = id;
+          add_provider(gr_fid_id,id);
           m_gr_fid_to_group.emplace(gr_fid,group);
 
           // Additionally, each field in the group is implicitly 'computed'
@@ -508,7 +510,7 @@ add_nodes (const group_type& atm_procs)
           for (const auto& f : std::views::values(group.individual_fields())) {
             const auto& fid = f.get_header().get_identifier();
             const int fid_id = add_fid(fid);
-            m_fid_to_last_provider[fid_id] = id;
+            add_provider(fid_id,id);
           }
         }
       }
@@ -516,16 +518,34 @@ add_nodes (const group_type& atm_procs)
   }
 }
 
+void AtmProcDAG::add_provider (const int fid_id, const int node_id) {
+  // Nodes are added in run order, so providers are appended in run order
+  auto& providers = m_fid_to_providers[fid_id];
+  if (providers.empty() or providers.back()!=node_id) {
+    providers.push_back(node_id);
+  }
+}
+
+int AtmProcDAG::last_provider_before (const int fid_id, const int node_id) const {
+  auto it = m_fid_to_providers.find(fid_id);
+  if (it==m_fid_to_providers.end()) {
+    return -1;
+  }
+  const auto& providers = it->second;
+  // First provider not before node_id; the one before it (if any) is what we want
+  auto ub = std::lower_bound(providers.begin(),providers.end(),node_id);
+  return ub==providers.begin() ? -1 : *std::prev(ub);
+}
+
 void AtmProcDAG::add_edges () {
   for (auto& node : m_nodes) {
-    // First individual input fields. Add this node as a children
-    // of any *previous* node that computes them. If none provides
-    // them, add to the unmet deps list
+    // First individual input fields. Add this node as a child of the
+    // last node *before* it that computes them. If no earlier node
+    // provides them, add to the unmet deps list (create_dag later moves
+    // them to 'Begin of atm time step' if a later node computes them)
     for (auto id : node.required) {
-      auto it = m_fid_to_last_provider.find(id);
-      // Note: check that last provider id is SMALLER than this node id
-      if (it!=m_fid_to_last_provider.end() and it->second<node.id) {
-        auto parent_id = it->second;
+      const int parent_id = last_provider_before(id,node.id);
+      if (parent_id>=0) {
         m_nodes[parent_id].children.push_back(node.id);
       } else {
         m_unmet_deps[node.id].insert(id);
@@ -534,51 +554,40 @@ void AtmProcDAG::add_edges () {
     // Then process groups, looking at both the monolithic field and individual fields.
     // NOTE: we don't know if the group as a whole is the last to be updated
     //       OR if each group member is updated after the last "group-update".
-    //       So get the id of the last node that updates each field and the group,
-    //       and use the most recent one
+    //       So get the id of the last earlier node that updates each field and the
+    //       group, and use the most recent one
     for (auto id : node.gr_required) {
       const auto& gr_fid = m_fids[id];
       const auto& group = m_gr_fid_to_group.at(gr_fid);
-      const auto  size  = group.size();
 
-      int last_group_update_id = -1;
-      std::vector<int> last_members_update_id(size,-1);
+      // When the group as a whole was last updated before this node
+      const int last_group_update_id = last_provider_before(id,node.id);
 
-      // First check when the group as a whole was last updated
-      auto it = m_fid_to_last_provider.find(id);
-      // Note: check that last provider id is SMALLER than this node id
-      if (it!=m_fid_to_last_provider.end() and it->second<node.id) {
-        last_group_update_id = it->second;
-      }
-      // Then check when each group member was last updated
-      int i=0;
+      // When each group member was last updated before this node
+      std::vector<int> last_members_update_id;
       for (const auto& f : std::views::values(group.individual_fields())) {
         const auto& fid = f.get_header().get_identifier();
-        auto fid_id = std::find(m_fids.begin(),m_fids.end(),fid) - m_fids.begin();
-        it = m_fid_to_last_provider.find(fid_id);
-        // Note: check that last provider id is SMALLER than this node id
-        if (it!=m_fid_to_last_provider.end() and it->second<node.id) {
-          last_members_update_id[i] = it->second;
-        }
-        ++i;
+        const int fid_id = std::find(m_fids.begin(),m_fids.end(),fid) - m_fids.begin();
+        last_members_update_id.push_back(last_provider_before(fid_id,node.id));
       }
 
-      auto min = *std::min_element(last_members_update_id.begin(),last_members_update_id.end());
+      const int min = last_members_update_id.empty() ? -1 :
+        *std::min_element(last_members_update_id.begin(),last_members_update_id.end());
       if (min==-1 && last_group_update_id==-1) {
         // Nobody computed the group as a whole and some member was not computed
         m_unmet_deps[node.id].insert(id);
       } else if (min>last_group_update_id) {
         // All members are updated after the group
-        for (auto fid_id : last_members_update_id) {
-          m_nodes[fid_id].children.push_back(node.id);
+        for (auto provider_id : last_members_update_id) {
+          m_nodes[provider_id].children.push_back(node.id);
         }
       } else {
         // Add the group provider as a parent, but also the provider of each
-        // field which is updated after the group
-        m_nodes[id].children.push_back(node.id);
-        for (auto fid_id : last_members_update_id) {
-          if (fid_id>last_group_update_id) {
-            m_nodes[fid_id].children.push_back(node.id);
+        // field which is updated after the group. Here last_group_update_id>=0.
+        m_nodes[last_group_update_id].children.push_back(node.id);
+        for (auto provider_id : last_members_update_id) {
+          if (provider_id>last_group_update_id) {
+            m_nodes[provider_id].children.push_back(node.id);
           }
         }
       }

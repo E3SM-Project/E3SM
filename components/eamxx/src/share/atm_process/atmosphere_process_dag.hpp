@@ -50,6 +50,13 @@ protected:
 
   void update_unmet_deps ();
 
+  // Record node_id as a provider of the field with index fid_id
+  void add_provider (const int fid_id, const int node_id);
+
+  // Return the id of the last node *before* node_id that computes the field
+  // with index fid_id, or -1 if no earlier node computes it
+  int last_provider_before (const int fid_id, const int node_id) const;
+
   struct Node {
     std::vector<int>  children;
     std::string       name;
@@ -66,8 +73,8 @@ protected:
   // Store groups so we can print info of their members if need be
   std::map<FieldIdentifier,FieldGroup>    m_gr_fid_to_group;
 
-  // Map each field id to its last provider
-  std::map<int,int>               m_fid_to_last_provider;
+  // Map each field id to all its providers, in the order they run
+  std::map<int,std::vector<int>>  m_fid_to_providers;
 
   // Map a node id to a set of unmet field dependencies
   std::map<int,std::set<int>>     m_unmet_deps;
