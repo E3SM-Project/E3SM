@@ -1,5 +1,3 @@
-include (EkatSetCompilerFlags)
-
 # Set cmake config options for Homme
 set (HOMME_SOURCE_DIR ${SCREAM_BASE_DIR}/../homme CACHE INTERNAL "Homme source directory")
 set (HOMME_BINARY_DIR ${CMAKE_CURRENT_BINARY_DIR}/homme CACHE INTERNAL "Homme binary directory")
@@ -130,22 +128,20 @@ macro (CreateDynamicsLib HOMME_TARGET NP PLEV QSIZE)
       target_link_libraries (${hommeLibName} PUBLIC composec++)
     endif()
 
-    string(TOLOWER "${CMAKE_BUILD_TYPE}" CMAKE_BUILD_TYPE_ci)
-    if ((SCREAM_MACHINE STREQUAL "pm-gpu") AND CMAKE_BUILD_TYPE_ci STREQUAL "debug")
-      # --fmad=false is causing nondeterminism in RRTMGP on pm-gpu,
-      # perhaps due to an nvcc bug. Provide a FLAGS entry to prevent
-      # SetCudaFlags from adding --fmad=false. Use -UNDEBUG as an (inert) entry
-      # for FLAGS so that cmake_parse_arguments defines SCF_FLAGS.
-      SetCudaFlags(${hommeLibName} CUDA_LANG FLAGS -UNDEBUG)
-    else()
-      # In the non-debug case, I want to make sure anything else that is done in
-      # SetCudaFlags continues to be done. Right now, I don't think any of it
-      # matters, but given the generality of the name "SetCudaFlags", it's
-      # possible something that matters will be added in the future.
-      SetCudaFlags(${hommeLibName} CUDA_LANG)
+    if (Kokkos_ENABLE_CUDA)
+      # In debug builds, turn off fused multiply-add, so that device results stay BFB with host.
+      # Except on pm-gpu, where --fmad=false is causing nondeterminism in RRTMGP,
+      # perhaps due to an nvcc bug.
+      string(TOLOWER "${CMAKE_BUILD_TYPE}" CMAKE_BUILD_TYPE_ci)
+      if (CMAKE_BUILD_TYPE_ci STREQUAL "debug" AND NOT SCREAM_MACHINE STREQUAL "pm-gpu")
+        target_compile_options(${hommeLibName} PUBLIC "$<$<COMPILE_LANGUAGE:CUDA>:--fmad=false>")
+      endif()
     endif()
 
-    SetOmpFlags(${hommeLibName} Fortran)
+    if (Kokkos_ENABLE_OPENMP)
+      find_package(OpenMP REQUIRED COMPONENTS Fortran)
+      target_link_libraries(${hommeLibName} PUBLIC OpenMP::OpenMP_Fortran)
+    endif()
 
     #####################################
     ###     Build SCREAM library      ###
