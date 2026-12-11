@@ -259,6 +259,7 @@ _TESTS = {
             "SMS_PS.ne30pg2_r05_IcoswISC30E3r5.WCYCL1850.mpaso-frazil_ice_porosity",
             "SMS_PS.ne30pg2_r05_IcoswISC30E3r5.WCYCL1850.mpassi-frazil_omega_coupling",
             "SMS_PS.ne30pg2_r05_IcoswISC30E3r5.CRYO1850.mpaso-frazil_porosity_omega_coupling",
+            "SMS_PS.ne30pg2_r05_SOwISC12to30E3r3.CRYO1950",
             )
         },
 
