@@ -58,7 +58,7 @@ fall back to their defaults:
 | ------------------ | ----------- | ------- |
 | BtrTimeStepper | scheme for the barotropic subcycle; `Predictor-Corrector` is the only option | Predictor-Corrector |
 | BtrTimeStep | barotropic time step, in the same format as `TimeStep`; must be positive and shorter than it | required |
-| BarotropicHaloWidth | number of cell halo layers used by the barotropic subcycle; must be at least 3; `Auto` selects the default halo width on host and eight times that width on device | Auto |
+| BarotropicHaloWidth | number of cell halo layers in the barotropic decomposition; must be at least `Decomp::HaloWidth`; `Auto` selects `HaloWidth` on host and for `UnsplitRK2` on device, and eight times `HaloWidth` for `SplitExplicitRK2` on device | Auto |
 | NTimeStepIteration | positive integer number of predictor-corrector iterations per time step | 2 |
 | NBclCoriolisIteration | positive integer number of Coriolis iterations in the baroclinic velocity update; forced to 1 for `UnsplitRK2` | 2 |
 | ReinitSplitVelocity | recompute the velocity split at every time step; has no effect for `UnsplitRK2` | false |
@@ -110,12 +110,11 @@ NTimeStepIteration * NBtrSubcycles` barotropic steps, 120 in the example above.
 
 ### Other requirements
 
-`SplitExplicitRK2` places two requirements on other sections of the
-configuration file:
+`SplitExplicitRK2` has two additional requirements:
 
-- `HaloWidth` in the `Decomp` section must be at least 3, which is the default.
-  The barotropic subcycle uses the extra halo layers to communicate only once
-  per subcycle. This is checked when the barotropic update is first called; see [Domain Decomposition](#omega-user-decomp).
+- `BarotropicHaloWidth` must be at least 3, checked when the barotropic update
+  is first called. Wider barotropic halos allow multiple subcycles between halo
+  exchanges; see [Domain Decomposition](#omega-user-decomp).
 - `SSHTendencyEnable` in the `Tendencies` section must be false, which is also
   the default. The split time stepper computes the barotropic pressure gradient
   itself. This is checked at initialization; see [Tendency Terms](#omega-user-tend-terms).

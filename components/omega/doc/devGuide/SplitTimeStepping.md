@@ -49,7 +49,7 @@ in a `SplitExplicitConfig` member of the stepper.
 | ------ | ------- | ----- |
 | BtrTimeStepper | Predictor-Corrector | only choice; ignored by `UnsplitRK2` |
 | BtrTimeStep | none | required for `SplitExplicitRK2`, must satisfy `0 < BtrTimeStep < TimeStep` |
-| BarotropicHaloWidth | Auto | `Auto` selects the default halo width on host and eight times that width on device; explicit values must be at least 3 |
+| BarotropicHaloWidth | Auto | must be at least `Decomp::HaloWidth`; `Auto` selects `HaloWidth` on host and for `UnsplitRK2` on device, and eight times `HaloWidth` for `SplitExplicitRK2` on device |
 | NTimeStepIteration | 2 | positive integer iterations over Stages 1-3; 1 retains only the first-order predictor |
 | NBclCoriolisIteration | 2 | must be positive if supplied; then forced to 1 for `UnsplitRK2` |
 | ReinitSplitVelocity | false | recompute the velocity split every step; no effect for `UnsplitRK2` |
@@ -191,9 +191,10 @@ Stage 2 call restarts from the current model time level, integrating over a
 window of length `2*TimeStep`.
 
 To avoid halo exchanges between predictor and corrector kernels, the two `Cur`
-buffers are exchanged, once at the top of each subcycle. Each kernel then
-computes over one halo layer fewer than its inputs cover, which is why the loop
-ranges use `NEdgesHaloH`/`NCellsHaloH` and why a halo width of at least 3 is
+buffers are exchanged at the top of a subcycle when their valid halo layers
+are insufficient. Each subcycle consumes two halo layers, so a wider
+barotropic halo allows multiple subcycles between exchanges. The loop ranges
+use `NEdgesHaloH`/`NCellsHaloH`, and a barotropic halo width of at least 3 is
 required.
 
 ### Transport velocity
