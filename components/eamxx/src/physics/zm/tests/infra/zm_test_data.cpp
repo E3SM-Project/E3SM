@@ -957,11 +957,15 @@ std::vector<bool> zm_conv_main(ZmConvMainData& d)
   // domain-wide convection level bounds (outputs not part of the F90 BFB comparison)
   Int ktm = d.pver - 1, kbm = d.pver - 1;
 
+  // c0 humidity scaling factor (disabled in these tests, so one everywhere)
+  view1dr_d c0_rh_fac_d("c0_rh_fac", d.pcols);
+  Kokkos::deep_copy(c0_rh_fac_d, 1);
+
   ZMF::zm_conv_main(
     init_cp,
     d.ncol, d.pver, d.pverp, d.is_first_step, d.time_step,
     t_mid_d, q_mid_in_d, omega_d, p_mid_in_d, p_int_in_d, p_del_in_d,
-    geos_d, z_mid_in_d, z_int_in_d, pbl_hgt_d, tpert_d, landfrac_d,
+    geos_d, z_mid_in_d, z_int_in_d, pbl_hgt_d, tpert_d, landfrac_d, c0_rh_fac_d,
     t_star_d, q_star_d,
     msemax_klev_d, cldtop_klev_d, active_d, prec_d,
     heat_d, qtnd_d, cape_d, dcape_d,
@@ -1323,6 +1327,11 @@ void zm_downdraft_properties(ZmDowndraftPropertiesData& d)
 
 void zm_cloud_properties(ZmCloudPropertiesData& d)
 {
+  zm_cloud_properties(d, ZmC0ScalingTestOpts());
+}
+
+void zm_cloud_properties(ZmCloudPropertiesData& d, const ZmC0ScalingTestOpts& c0_opts)
+{
   zm_opts_init();
 
   // create device views and copy
@@ -1381,6 +1390,12 @@ void zm_cloud_properties(ZmCloudPropertiesData& d)
   init_cp.frac_turb_detr = d.frac_turb_detr;
   WSM wsm(d.pverp, 21, policy);
 
+  // apply the optional c0 scaling settings (no-op for the legacy defaults)
+  init_cp.use_rh_scaling_c0   = c0_opts.use_rh_scaling_c0;
+  init_cp.use_temp_scaling_c0 = c0_opts.use_temp_scaling_c0;
+  if (c0_opts.c0_t_min_frac >= 0) init_cp.c0_t_min_frac = c0_opts.c0_t_min_frac;
+  const Real c0_rh_fac = c0_opts.c0_rh_fac;
+
   // unpack data scalars because we do not want the lambda to capture d
   const Int limcnv = d.limcnv;
   const Int msg = d.msg;
@@ -1432,6 +1447,7 @@ void zm_cloud_properties(ZmCloudPropertiesData& d)
       s_int_c,
       q_mid_c,
       landfrac_d(i),
+      c0_rh_fac,
       tpert_g_d(i),
       jb_d(i),
       lel_d(i),
