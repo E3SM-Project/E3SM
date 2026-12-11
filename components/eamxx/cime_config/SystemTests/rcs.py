@@ -124,8 +124,10 @@ class RCS(SystemTestsCommon):
                    "run_days and discard_days must be multiples of avg_chunk_days")
             expect(cfg["run_days"] > cfg["discard_days"],
                    "run_days must be longer than discard_days")
+            expect(len(cfg["start_months"]) > 0, "start_months must not be empty")
             expect(len(set(cfg["start_months"])) == len(cfg["start_months"]),
                    "start_months must be unique")
+            expect(len(cfg["tests"]) > 0, "tests must not be empty")
         return cfg
 
     @staticmethod

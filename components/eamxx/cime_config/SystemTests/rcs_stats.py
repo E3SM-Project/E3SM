@@ -850,11 +850,13 @@ def run_stats_comparison(
             raise KeyError("Output files need 'area' and 'lat' for regional means")
         area = _strip_time(sample_ds["area"]).values
         masks = region_masks(_strip_time(sample_ds["lat"]).values, regions)
-        test_vars = [v for v in test_vars if not v.endswith(REGION_SKIP_SUFFIXES)]
+        skip = region_skip_suffixes(regions)
+        if skip:
+            test_vars = [v for v in test_vars if not v.endswith(skip)]
         comments.extend([
             "Regions: " + ", ".join(f"{n} [{lo:g},{hi:g}]" for n, lo, hi in regions),
-            f"Sub-tests: {len(test_vars)} variables x {len(regions)} regions "
-            "(fields ending in " + ", ".join(REGION_SKIP_SUFFIXES) + " are left out)",
+            f"Sub-tests: {len(test_vars)} variables x {len(regions)} regions"
+            + (" (fields ending in " + ", ".join(skip) + " are left out)" if skip else ""),
             "",
         ])
 
@@ -1231,8 +1233,8 @@ DEFAULT_REGIONS = (
 
 DEFAULT_FAMILY_TESTS = ("ks", "ttest")
 
-# Fields left out of regional comparisons. 1000 hPa is below ground over much of the globe, so a
-# member's regional mean can be all fill values (e.g. sh_polar).
+# Fields left out when latitude bands are tested. 1000 hPa is below ground over much of the globe,
+# so a member's band mean can be all fill values (e.g. sh_polar). Global means are unaffected.
 REGION_SKIP_SUFFIXES = ("_at_1000hPa",)
 
 CORRECTION_DESCRIPTIONS = {
@@ -1361,7 +1363,14 @@ def _strip_time(da):
     return da.isel(time=0) if "time" in da.dims else da
 
 
-def _candidate_variables(ds):
+def region_skip_suffixes(regions):
+    """REGION_SKIP_SUFFIXES when any region is narrower than the globe, otherwise ()."""
+    if all(lo <= -90.0 and hi >= 90.0 for _, lo, hi in regions):
+        return ()
+    return REGION_SKIP_SUFFIXES
+
+
+def _candidate_variables(ds, skip_suffixes=REGION_SKIP_SUFFIXES):
     """Data variables with a time dimension and a column dimension."""
     skip = {"time", "time_bnds", "lat", "lon", "ncol", "lev", "ilev", "area", "hyam", "hybm"}
     out = []
@@ -1369,7 +1378,7 @@ def _candidate_variables(ds):
         dims = ds[name].dims
         if name in skip or "time" not in dims or "ncol" not in dims:
             continue
-        if name.endswith(REGION_SKIP_SUFFIXES):
+        if skip_suffixes and name.endswith(skip_suffixes):
             continue
         extra = [d for d in dims if d not in ("time", "ncol", "lev", "ilev")]
         if extra:
@@ -1401,7 +1410,7 @@ def reduce_member(files, n_discard, regions=DEFAULT_REGIONS, var_names=None):
         masks = region_masks(_strip_time(first["lat"]).values, regions)
 
         if var_names is None:
-            var_names = _candidate_variables(first)
+            var_names = _candidate_variables(first, region_skip_suffixes(regions))
 
         # Order every snapshot of this member by time and drop the spin-up snapshots
         times = np.concatenate([np.atleast_1d(ds["time"].values) for ds in datasets])
@@ -1497,7 +1506,13 @@ def run_family_tests(run_samples, base_samples, tests=DEFAULT_FAMILY_TESTS,
 
 
 def family_decision(records, max_failed=0):
-    """PASS when the number of rejected sub-tests is <= max_failed."""
+    """
+    PASS when the number of rejected sub-tests is <= max_failed.
+
+    An empty family is a FAIL, so the test cannot pass without comparing anything.
+    """
+    if not records:
+        return "FAIL", 0
     n_fail = sum(1 for r in records if r["reject"])
     return ("PASS" if n_fail <= max_failed else "FAIL"), n_fail
 
@@ -1640,6 +1655,8 @@ def run_seasonal_comparison(
             f"p_adj={rec['pvalue_adjusted']:.2e}"
         )
 
+    if not records:
+        comments += ["", "ERROR: no sub-tests were run (no variables common to both ensembles)"]
     comments += ["", f"Rejected sub-tests: {n_fail} of {len(records)} -> {status}"]
 
     output_file = os.path.join(run_dir, "rcs_seasonal_results.json")
