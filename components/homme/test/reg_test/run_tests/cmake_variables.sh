@@ -13,15 +13,6 @@ HOMME_DEFAULT_BASELINE_DIR=${HOMME_DIR}/tests/baseline
 # The location of the tests directory
 HOMME_TESTING_DIR=${HOMME_DIR}/tests
 
-# Are we using queuing
-HOMME_QUEUING=@HOMME_QUEUING@
-
-# The "type" of submission (lsf, pbs, none mpi etc.) for creating the executable scripts 
-HOMME_Submission_Type=@HOMME_SUBMISSION_TYPE@
-
-# Account ID for charging
-HOMME_ACCOUNT=@HOMME_PROJID@
-
 # The cprnc Netcdf comparison tool
 CPRNC_BINARY=@CPRNC_BINARY@
 
@@ -32,18 +23,16 @@ PYTHON_EXECUTABLE=@PYTHON_EXECUTABLE@
 RUN_OPENMP=@ENABLE_HORIZ_OPENMP@
 
 # User defined MPI executable
-MPI_EXEC=@USE_MPIEXEC@
+MPI_EXEC="@MPIEXEC_EXECUTABLE@"
+
+# User defined flag for the number of MPI ranks
+MPI_NUMPROC_FLAG="@MPIEXEC_NUMPROC_FLAG@"
 
 # User defined MPI options
-MPI_OPTIONS="@USE_MPI_OPTIONS@"
+MPI_OPTIONS="@HOMME_MPIEXEC_PREFLAGS_STR@"
 
-# User defined MPI run line. This is a script that is given 'n', the number of
-# processes, as its first argument and an arbitrary number of additional
-# arguments that make up the run command. The run script must be executable.
-MPI_RUN_SCRIPT=@USE_MPI_RUN_SCRIPT@
-
-# User provided header for submission
-HOMME_Submission_Header=@HOMME_SUBMISSION_HEADER@
+# User defined MPI options, after the executable
+MPI_POSTFLAGS="@HOMME_MPIEXEC_POSTFLAGS_STR@"
 
 # Machine
 HOMME_MACHINE=@HOMME_MACHINE@
