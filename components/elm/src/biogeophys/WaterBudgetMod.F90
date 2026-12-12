@@ -10,7 +10,7 @@ module WaterBudgetMod
   use lnd2atmType       , only : lnd2atm_type
   use spmdMod           , only : masterproc
   use SoilHydrologyType , only : soilhydrology_type
-  use GridcellDataType  , only : grc_ws, grc_wf
+  use GridcellDataType  , only : grc_ws
   use ColumnDataType    , only : col_ws
   use timeinfoMod
 
@@ -334,7 +334,7 @@ contains
          nf = f_roff; budg_fluxL(nf,ip) = budg_fluxL(nf,ip) &
               - qflx_rofliq_qsur(g)*af - qflx_rofliq_qsurp(g)*af &
               - qflx_rofliq_qsub(g)*af - qflx_rofliq_qsubp(g)*af &
-              - qflx_rofliq_qgwl(g)*af - grc_wf%qflx_irr_return(g)*af
+              - qflx_rofliq_qgwl(g)*af
          nf = f_ioff; budg_fluxL(nf,ip) = budg_fluxL(nf,ip) - qflx_rofice(g)*af
          nf = f_irri; budg_fluxL(nf,ip) = budg_fluxL(nf,ip) + qflx_irrig_supply(g)*af
 
