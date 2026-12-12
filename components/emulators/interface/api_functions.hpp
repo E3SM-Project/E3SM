@@ -47,6 +47,7 @@ struct ProcessDescriptor_Ctype {
 
 void* harness_create();
 void  harness_destroy(void* handle);
+void  harness_initialize(void *handle, const char *coupling_plan_path);
 bool  harness_run_process(void* handle, const char *name, int ymd, int tod);
 void  harness_add_process(void* handle, ProcessDescriptor_Ctype desc);
 void  harness_import_to_external(void *handle);

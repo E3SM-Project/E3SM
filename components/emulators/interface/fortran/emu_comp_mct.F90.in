@@ -30,16 +30,21 @@
 !> which stay the emulator's staging buffers, around every step.
 module @COMP@_comp_mct
 
-   use esmf
-   use mct_mod
+   use api_functions_mod,only: dimension_desc, grid_desc, process_run_opts, &
+                               harness, harness_create, harness_destroy, &
+                               harness_initialize, harness_add_process, &
+                               harness_import_to_external, harness_export_from_external, &
+                               harness_run_process, harness_register_field
+   use esmf              only: esmf_clock
+   use mct_mod,          only: mct_avect, mct_gsmap, mct_ggrid
    use seq_cdata_mod,    only: seq_cdata, seq_cdata_setptrs
    use seq_infodata_mod, only: seq_infodata_type, seq_infodata_getdata, seq_infodata_putdata
-   use seq_timemgr_mod,  only: seq_timemgr_EClockGetData, seq_timemgr_RestartAlarmIsOn
+   use seq_timemgr_mod,  only: seq_timemgr_eclockgetdata, seq_timemgr_restartalarmison
    use seq_flds_mod,     only: seq_flds_@C@2x_fields, seq_flds_x2@C@_fields
    use seq_comm_mct,     only: seq_comm_suffix
-   use shr_kind_mod,     only: R8=>SHR_KIND_R8, CL=>SHR_KIND_CL, CXX=>SHR_KIND_CXX
-   use shr_file_mod,     only: shr_file_getunit, shr_file_freeunit, shr_file_setIO, &
-                               shr_file_getLogUnit, shr_file_setLogUnit
+   use shr_kind_mod,     only: r8=>shr_kind_r8, cl=>shr_kind_cl, cxx=>shr_kind_cxx
+   use shr_file_mod,     only: shr_file_getunit, shr_file_freeunit, shr_file_setio, &
+                               shr_file_getlogunit, shr_file_setlogunit
    use shr_sys_mod,      only: shr_sys_flush, shr_sys_abort
    use shr_mpi_mod,      only: shr_mpi_bcast, shr_mpi_commrank
    use shr_dmodel_mod,   only: shr_dmodel_readgrid
@@ -60,28 +65,35 @@ module @COMP@_comp_mct
    character(len=16)  :: inst_suffix = ""
    character(len=256) :: case_name = ""
    logical            :: continue_run = .false.
-   type(emulator_cpl7_type), save :: emu
+   type(harness), save:: cpl7_harness
+
    character(len=*), parameter :: tag = '(emulator @COMP@)'
 
 contains
 
-   subroutine @COMP@_init_mct(EClock, cdata, x2c, c2x, NLFilename)
-      type(ESMF_Clock),           intent(inout) :: EClock
+   subroutine @COMP@_init_mct(eclock, cdata, x2c, c2x, nlfilename)
+      type(esmf_clock),           intent(inout) :: eclock
       type(seq_cdata),            intent(inout) :: cdata
-      type(mct_aVect),            intent(inout) :: x2c, c2x
-      character(len=*), optional, intent(in)    :: NLFilename
+      type(mct_avect),            intent(inout) :: x2c, c2x
+      character(len=*), optional, intent(in)    :: nlfilename
 
       type(seq_infodata_type), pointer :: infodata
-      type(mct_gsMap),         pointer :: gsmap
-      type(mct_gGrid),         pointer :: domain
-      integer :: phase, ierr, lsize, nx, ny, nz, dt, ymd, tod, shrlogunit, unit, rc
-      integer, pointer :: gids(:)
-      real(R8) :: nextsw_cday
-      character(len=CL) :: emulator_config, coupling_plan, domain_file, start_type
+      type(mct_gsmap),         pointer :: gsmap
+      type(mct_ggrid),         pointer :: domain
+
+      integer            :: phase, ierr, lsize, gsize, nx, ny, nz, dt, &
+                            ymd, tod, shrlogunit, unit, rc
+      integer, pointer   :: gids(:)
+      real(R8)           :: nextsw_cday
+      character(len=CL)  :: emulator_config, coupling_plan, domain_file, start_type
       character(len=CXX) :: msg, summary
+
+      type(grid_desc)        :: grid
+      type(process_run_opts) :: run_opts
+
       namelist /emulator_inparm/ emulator_config, coupling_plan, domain_file
 
-      call seq_cdata_setptrs(cdata, id=compid, mpicom=mpicom, gsMap=gsmap, dom=domain, &
+      call seq_cdata_setptrs(cdata, id=compid, mpicom=mpicom, gsmap=gsmap, dom=domain, &
                              infodata=infodata)
       call seq_infodata_getdata(infodata, @COMP@_phase=phase, start_type=start_type, &
                                 case_name=case_name)
@@ -94,8 +106,8 @@ contains
             call shr_file_setIO('@COMP@_modelio.nml'//trim(inst_suffix), logunit)
          end if
       end if
-      call shr_file_getLogUnit(shrlogunit)
-      call shr_file_setLogUnit(logunit)
+      call shr_file_getlogunit(shrlogunit)
+      call shr_file_setlogunit(logunit)
 
       if (phase == 1) then
          ! A branch run starts from another case's restart files, which CIME stages
@@ -107,7 +119,8 @@ contains
                               '(try `startup`, `hybrid`, `continue` or `branch`)'
          end if
 
-         emulator_config = 'emulator_config.yaml'
+         ! Determine metadata files and read in on all processes
+         emulator_config = 'emulator_config.yaml' ! defaults
          coupling_plan   = 'coupling_plan.yaml'
          domain_file     = ''
          if (my_task == master_task) then
@@ -128,14 +141,46 @@ contains
          ! The grid, its decomposition, and the domain the coupler checks
          call shr_dmodel_readgrid(domain, gsmap, nx, ny, nz, trim(domain_file), compid, mpicom, &
                                   decomp='2d1d', readfrac=.true.)
-         lsize = mct_gsMap_lsize(gsmap, mpicom)
-         call mct_aVect_init(x2c, rList=seq_flds_x2@C@_fields, lsize=lsize)
-         call mct_aVect_init(c2x, rList=seq_flds_@C@2x_fields, lsize=lsize)
-         call mct_aVect_zero(x2c)
-         call mct_aVect_zero(c2x)
+         lsize = mct_gsmap_lsize(gsmap, mpicom)
+         call mct_avect_init(x2c, rlist=seq_flds_x2@C@_fields, lsize=lsize)
+         call mct_avect_init(c2x, rlist=seq_flds_@C@2x_fields, lsize=lsize)
+         call mct_avect_zero(x2c)
+         call mct_avect_zero(c2x)
 
-         call seq_timemgr_EClockGetData(EClock, dtime=dt)
-         call mct_gsMap_orderedPoints(gsmap, my_task, gids)
+         call seq_timemgr_eclockgetdata(eclock, dtime=dt)
+         call mct_gsmap_orderedpoints(gsmap, my_task, gids)
+
+         gsize = nx * ny
+
+         grid = grid_desc(                &
+            grid_type = 0,                &
+            nx = gsize,                   &
+            ny = 1,                       &
+            num_global_columns = gsize,   &
+            num_local_columns  = lsize,   &
+            mpi_comm = mpicom,            &
+            id = 0                        &
+         )
+         allocate(grid%dimensions, 1)
+         grid%dimensions(1) = dimension_desc( &
+            name = "column",                       &
+            local_extent = gsize,                  &
+            global_extent = gsize,                 &
+         )
+         allocate(grid%col_gids, gsize)
+         do i = 1, gsize
+            grid%col_gids(i) = i
+         end do
+
+         ! FIXME: set lat, lon, area
+
+         run_opts%dt = dt
+         run_opts%coupling_interval = 1 ! FIXME: Where's this?
+
+         cpl7_harness = harness_create()
+         call harness_add_bindings(cpl7_harness, bindings) ! FIXME:!
+         call harness_add_process(cpl7_harness, run_opts, grid_desc, trim(emulator_config))
+         call harness_initialize(cpl7_harness, trim(coupling_plan))
          call emulator_cpl7_init(emu, mpicom, trim(emulator_config), trim(coupling_plan), gids, &
                                  nx * ny, dt, seq_flds_x2@C@_fields, x2c%rAttr,                &
                                  seq_flds_@C@2x_fields, c2x%rAttr, summary, msg, rc)
@@ -172,7 +217,7 @@ contains
    end subroutine @COMP@_init_mct
 
    subroutine @COMP@_run_mct(EClock, cdata, x2c, c2x)
-      type(ESMF_Clock), intent(inout) :: EClock
+      type(esmf_clock), intent(inout) :: EClock
       type(seq_cdata),  intent(inout) :: cdata
       type(mct_aVect),  intent(inout) :: x2c, c2x
 
@@ -204,7 +249,7 @@ contains
    end subroutine @COMP@_run_mct
 
    subroutine @COMP@_final_mct(EClock, cdata, x2c, c2x)
-      type(ESMF_Clock), intent(inout) :: EClock
+      type(esmf_clock), intent(inout) :: EClock
       type(seq_cdata),  intent(inout) :: cdata
       type(mct_aVect),  intent(inout) :: x2c, c2x
 
@@ -221,7 +266,7 @@ contains
    !> otherwise the surface's albedos, and everything after, differ from the
    !> run that was not interrupted.
    subroutine put_nextsw_cday(EClock, infodata)
-      type(ESMF_Clock),        intent(inout) :: EClock
+      type(esmf_clock),        intent(inout) :: EClock
       type(seq_infodata_type), intent(inout) :: infodata
       real(R8) :: nextsw_cday
       if (continue_run) then
@@ -235,7 +280,7 @@ contains
    !> The first exports (on a continue run, the ones the original run exported
    !> at this time, after restoring the emulator's state)
    subroutine first_exports(EClock, x2c, c2x)
-      type(ESMF_Clock), intent(inout) :: EClock
+      type(esmf_clock), intent(inout) :: EClock
       type(mct_aVect),  intent(inout) :: x2c, c2x
       integer :: ymd, tod, rc
       character(len=CXX) :: msg

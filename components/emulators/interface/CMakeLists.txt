@@ -38,7 +38,12 @@ target_include_directories(emulator_interface PUBLIC
   ${CMAKE_CURRENT_SOURCE_DIR}/../coupler_api
 )
 
-target_link_libraries(emulator_interface PUBLIC E3SM::coupler_api emulator_common emulator_field_types)
+target_link_libraries(emulator_interface PUBLIC
+  E3SM::coupler_api
+  emulator_common
+  emulator_field_types
+  csm_share
+)
 
 # Runs one emulator through the Harness with CPL7-style buffers, outside E3SM
 if(STANDALONE_MODE)

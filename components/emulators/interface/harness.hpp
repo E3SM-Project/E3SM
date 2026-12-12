@@ -67,7 +67,7 @@ public:
   Harness& operator=(const Harness&) = delete;
   Harness& operator=(const Harness&&) = delete;
 
-  // Sets bindings to those given. Pass in bindings using `std::move`.
+  // Sets external process memory bindings to those given. Pass in via `std::move`.
   void add_bindings(ExternalBindings bindings);
   void add_hook(Hook hook);
 

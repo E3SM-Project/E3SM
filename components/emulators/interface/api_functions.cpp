@@ -1,6 +1,7 @@
 #include "api_functions.hpp"
 #include "harness.hpp"
 
+#include <coupler.hpp>
 #include <field_types.hpp>
 
 #include <sstream>
@@ -42,6 +43,12 @@ void* harness_create() {
 }
 
 void harness_destroy(void* handle) { delete static_cast<Harness*>(handle); }
+
+void harness_initialize(void *handle, const char *coupling_plan_path) {
+  Harness* harness = static_cast<Harness*>(handle);
+  auto coupled_field_entries = read_coupling_fields_from_yaml(coupling_plan_path);
+  harness->initialize(coupled_field_entries);
+}
 
 bool harness_run_process(void* handle, const char *name, int ymd, int tod) {
   Harness* harness = static_cast<Harness*>(handle);

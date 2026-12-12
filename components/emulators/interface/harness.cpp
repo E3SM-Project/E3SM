@@ -133,7 +133,9 @@ void Harness::initialize(const std::vector<CoupledFieldEntry>& coupled_fields) {
 }
 
 void Harness::add_process(ProcessDescriptor desc) {
-
+  if (initialized_) {
+    throw std::runtime_error("Harness::add_process: can't add a process after initialization");
+  }
   driver_.add_component(
       std::make_unique<Emulator>(desc.grid, desc.emulator_config));
 
