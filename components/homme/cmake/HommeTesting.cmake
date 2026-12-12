@@ -77,6 +77,20 @@ set (HOMME_TESTING_TIMELIMIT 1800 CACHE STRING "Time limit (in seconds) of each 
 # The macros below create, for each test, the bash run scripts used by test_execs/CMakeLists.txt
 
 macro (copyDirFiles testDir)
+  # Namelists can use HOMME_TEST_QVARS in output_varnames, to output all the tracers (Homme
+  # can output up to 5 tracers), e.g.: output_varnames1 = 'ps','T'${HOMME_TEST_QVARS}
+  SET (HOMME_TEST_QVARS)
+  IF (HOMME_TEST_QSIZE)
+    FOREACH (iq RANGE 1 5)
+      IF (iq GREATER HOMME_TEST_QSIZE)
+        BREAK()
+      ELSEIF (iq EQUAL 1)
+        STRING (APPEND HOMME_TEST_QVARS ",'Q'")
+      ELSE ()
+        STRING (APPEND HOMME_TEST_QVARS ",'Q${iq}'")
+      ENDIF ()
+    ENDFOREACH ()
+  ENDIF ()
   # Copy all of the files into the binary dir
   FOREACH (singleFile ${NAMELIST_FILES})
     # Some namelist contain cmake variable, to generate
