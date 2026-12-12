@@ -1,7 +1,15 @@
 # Utilities to create Homme's ctest tests.
 #
+# Everything here is plain CMake: tests are registered with add_test. A system test 'foo' runs
+#   <mpi-launcher> <exe> foo.nl foo.log
+# in its folder ${HOMME_TESTS_DIR}/foo, which contains the input files and the outputs (foo.log,
+# movies/*.nc). The checks on the outputs are separate tests, which run CMake scripts (in cmake/testing)
+# via 'cmake -P'. Use 'ctest -R foo -V' to see the commands of foo and its checks.
+#
 # Including this file also sets up the variables used by all the tests (MPI launcher, ...).
 # It is included in the top-level CMakeLists.txt, if testing is enabled (HOMME_ENABLE_TESTING=ON).
+
+set (HOMME_TESTING_SCRIPTS_DIR ${CMAKE_CURRENT_LIST_DIR}/testing)
 
 # Set up the variables used by all the tests (this code runs when the file is included)
 
@@ -31,9 +39,10 @@ endif()
 #               MPI launcher                 #
 ##############################################
 # Tests are launched with
-#   ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} <nranks> ${MPIEXEC_PREFLAGS} <exe> ${MPIEXEC_POSTFLAGS}
+#   ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} <nranks> [${HOMME_MPIEXEC_THREADS_FLAG} <nthreads>] ${MPIEXEC_PREFLAGS} <exe> ${MPIEXEC_POSTFLAGS}
 # The MPIEXEC_XYZ names are the standard ones used by CMake's FindMPI module, which also
-# tries to set some defaults for them.
+# tries to set some defaults for them. The threads flag is only used for runs where the test
+# specifies a number of threads (e.g., '-c' for srun, which is the default if the launcher is srun).
 # NOTE: the tests must run inside an allocation. There is no support for submitting jobs to a queue.
 if (NOT MPIEXEC_EXECUTABLE)
   # Not set by the user, and FindMPI (if called) could not find it either
@@ -42,6 +51,14 @@ endif()
 set (MPIEXEC_NUMPROC_FLAG "-n" CACHE STRING "Flag used by MPIEXEC_EXECUTABLE to specify the number of ranks")
 set (MPIEXEC_PREFLAGS     "" CACHE STRING "Flags for MPIEXEC_EXECUTABLE, before the executable")
 set (MPIEXEC_POSTFLAGS    "" CACHE STRING "Flags for MPIEXEC_EXECUTABLE, after the executable")
+get_filename_component (_homme_mpiexec_name "${MPIEXEC_EXECUTABLE}" NAME)
+if (_homme_mpiexec_name STREQUAL "srun")
+  set (_homme_threads_flag_default "-c")
+else()
+  set (_homme_threads_flag_default "")
+endif()
+set (HOMME_MPIEXEC_THREADS_FLAG "${_homme_threads_flag_default}" CACHE STRING
+     "Flag used by MPIEXEC_EXECUTABLE to specify the threads per rank, for tests that set the number of threads")
 # MPIEXEC_PREFLAGS/POSTFLAGS can be CMake lists (as in FindMPI, e.g. "--bind-to;core") or
 # space-separated strings (as in our machine files, e.g. "-K --cpu-bind=cores"), or a mix of the two.
 # Turn them into lists of arguments: replace the list separators with spaces, then split as a unix
@@ -70,6 +87,323 @@ endif ()
 
 # Per-test time limit (seconds). 0 means no limit.
 set (HOMME_TESTING_TIMELIMIT 1800 CACHE STRING "Time limit (in seconds) of each Homme system test (0 = no limit)")
+
+##############################################
+#                 Baselines                  #
+##############################################
+# Tests run in ${HOMME_TESTS_DIR}/<test-name>
+set (HOMME_TESTS_DIR ${CMAKE_BINARY_DIR}/tests)
+
+# The baselines for test X are in ${HOMME_BASELINES_DIR}/X/movies.
+# NOTE: CIME's HOMME test relies on the '/tests/baseline' suffix.
+if (DEFINED HOMME_BASELINE_DIR)
+  set (HOMME_BASELINES_DIR ${HOMME_BASELINE_DIR}/tests/baseline)
+else ()
+  set (HOMME_BASELINES_DIR ${HOMME_TESTS_DIR}/baseline)
+endif ()
+message (STATUS "Homme baselines dir: ${HOMME_BASELINES_DIR}")
+
+# Allow to skip the comparison of the tests' output against baselines (e.g., if we only care about
+# comparisons within the same build, like f90 vs cxx)
+option (HOMME_SKIP_BASELINE_COMPARE "Skip the comparison against baseline results in the tests" OFF)
+
+# If ON, instead of tests comparing against baselines, create tests that copy the output files
+# in the baselines dir. These tests have the 'baseline_gen' label, so baselines can be generated
+# by running 'ctest -L baseline_gen'.
+option (HOMME_GENERATE_BASELINES "Create tests that copy the tests outputs to the baselines dir" OFF)
+if (HOMME_GENERATE_BASELINES AND HOMME_SKIP_BASELINE_COMPARE)
+  message (FATAL_ERROR "HOMME_GENERATE_BASELINES and HOMME_SKIP_BASELINE_COMPARE cannot be both ON")
+endif()
+
+# The 'baseline' target runs the tests that generate baselines, and copies their outputs in
+# ${HOMME_TESTS_DIR}/baseline. This script, created at the end of the configuration, does the copy.
+set (HOMME_COPY_BASELINES_SCRIPT ${HOMME_TESTS_DIR}/copy-baselines.cmake)
+set_property (GLOBAL PROPERTY HOMME_COPY_BASELINES_CMDS "")
+
+# Create a system test, that is, a test that runs a Homme executable with one or more namelists
+#
+# Usage:
+#   homme_add_system_test (<name>
+#     EXEC <exe-target>          # The Homme executable to run (must be a target)
+#     RANKS <n>                  # Number of MPI ranks (adjusted to the available ranks, see homme_resolve_test_ranks)
+#     NAMELISTS <files...>       # Namelists, run in the given order. They are configured (via configure_file) in the test dir.
+#     [MAX_RANKS <n>]            # Max number of ranks that the test supports
+#     [VCOORD_FILES <files...>]  # Copied in <test-dir>/vcoord
+#     [MESH_FILES <files...>]    # Copied in <test-dir>
+#     [NCL_FILES <files...>]     # Copied in <test-dir>
+#     [OUTPUTS <files...>]       # Files in <test-dir>/movies to compare against the baselines
+#     [OMP_THREADS <n...>]       # If ENABLE_HORIZ_OPENMP=ON, rerun the last namelist with n threads per rank, for each n
+#                                # (test <name>_omp<n>), with RANKS/max(n) ranks. See below.
+#     [REF_OUTPUTS <files...>]   # Compare these files in <test-dir>/movies against the CHECK_OUTPUTS (test <name>_ref_cmp)
+#     [CHECK_OUTPUTS <files...>]
+#     [REF_TOL <tol>]            # Tolerance on the normalized RMS difference for the REF/CHECK comparison (default: 0)
+#     [ERROR_NORMS <anchor> <upper-bounds...>]
+#                                # Check the error norms printed in the log of the (last) run (test <name>_l2err)
+#     [LABELS <labels...>]
+#     [TIMEOUT <seconds>])       # Default: HOMME_TESTING_TIMELIMIT
+#
+# The test is not created if EXEC is not a target. The following tests are created:
+#   <name>              : runs EXEC with the namelist (see homme_add_run_tests). With N>1 namelists, there are N tests
+#                         <name>_run1, ..., <name>_runN, run in this order.
+#                         Labels: system, and baseline_gen (if OUTPUTS are given).
+#   <name>_baseline_cmp : compares the OUTPUTS against the baselines (if OUTPUTS are given). Label: baseline_cmp.
+#                         Not created if HOMME_SKIP_BASELINE_COMPARE or HOMME_GENERATE_BASELINES is ON.
+#   <name>_baseline_gen : copies the OUTPUTS in the baselines dir (if HOMME_GENERATE_BASELINES is ON). Label: baseline_gen
+#   <name>_omp<n>       : reruns the last namelist with n threads per rank (if OMP_THREADS is given, and
+#                         ENABLE_HORIZ_OPENMP is ON). The namelist is configured again (as <namelist>-omp<n>.nl)
+#                         with HOMME_TEST_NTHREADS=n and HOMME_TEST_OUTPUT_SUFFIX=-omp<n> (1 and empty for the
+#                         other runs): the namelist should set NThreads = ${HOMME_TEST_NTHREADS}, and add
+#                         ${HOMME_TEST_OUTPUT_SUFFIX} to its output_prefix, so the outputs are not overwritten.
+#                         The <name>_omp<n> tests run after <name>, one after the other.
+#   <name>_ref_cmp      : compares CHECK_OUTPUTS against REF_OUTPUTS (if given)
+#   <name>_l2err        : checks the l2 error norms printed in the log of the (last) run of <name> (if ERROR_NORMS
+#                         is given), against the upper bounds. See testing/HommeCheckErrorNorms.cmake.
+# The tests that check the outputs of <name> require the fixture <name> (set up by all the runs of
+# NAMELISTS), so 'ctest -R <name>_baseline_cmp' also runs <name> (or <name>_run1, ..., <name>_runN) first.
+function (homme_add_system_test name)
+  set (options)
+  set (single_args EXEC RANKS MAX_RANKS REF_TOL TIMEOUT)
+  set (multi_args NAMELISTS VCOORD_FILES MESH_FILES NCL_FILES OUTPUTS OMP_THREADS REF_OUTPUTS CHECK_OUTPUTS LABELS ERROR_NORMS)
+  cmake_parse_arguments (PARSE_ARGV 1 hast "${options}" "${single_args}" "${multi_args}")
+  if (hast_UNPARSED_ARGUMENTS)
+    message (FATAL_ERROR "homme_add_system_test(${name}): unrecognized arguments: ${hast_UNPARSED_ARGUMENTS}")
+  endif()
+  foreach (arg IN ITEMS EXEC RANKS NAMELISTS)
+    if (NOT hast_${arg})
+      message (FATAL_ERROR "homme_add_system_test(${name}): missing required argument ${arg}")
+    endif()
+  endforeach()
+
+  if (NOT TARGET ${hast_EXEC})
+    message (STATUS "Not configuring test ${name} since it depends upon the executable ${hast_EXEC}, which isn't built with this configuration")
+    return()
+  endif()
+  message (STATUS "Adding test: ${name}, using exec ${hast_EXEC}")
+
+  # Allow wildcards in file names. The namelists are run in the given order, so only expand
+  # the entries that contain a wildcard (file(GLOB) sorts the files).
+  foreach (arg IN ITEMS VCOORD_FILES MESH_FILES NCL_FILES)
+    file (GLOB hast_${arg} ${hast_${arg}})
+  endforeach()
+  set (files)
+  foreach (f IN LISTS hast_NAMELISTS)
+    if (f MATCHES "[*?]")
+      file (GLOB expanded ${f})
+      list (APPEND files ${expanded})
+    else()
+      list (APPEND files ${f})
+    endif()
+  endforeach()
+  set (hast_NAMELISTS ${files})
+
+  #################################
+  #     Set up the test folder    #
+  #################################
+  set (test_dir ${HOMME_TESTS_DIR}/${name})
+  # Namelists can use HOMME_TEST_QVARS in output_varnames, to output all the tracers (Homme
+  # can output up to 5 tracers), e.g.: output_varnames1 = 'ps','T'${HOMME_TEST_QVARS}
+  SET (HOMME_TEST_QVARS)
+  IF (HOMME_TEST_QSIZE)
+    FOREACH (iq RANGE 1 5)
+      IF (iq GREATER HOMME_TEST_QSIZE)
+        BREAK()
+      ELSEIF (iq EQUAL 1)
+        STRING (APPEND HOMME_TEST_QVARS ",'Q'")
+      ELSE ()
+        STRING (APPEND HOMME_TEST_QVARS ",'Q${iq}'")
+      ENDIF ()
+    ENDFOREACH ()
+  ENDIF ()
+  # Some namelists contain cmake variables (e.g., to generate multiple testcases
+  # with different ne or ndays), so use configure_file to replace them with their values
+  set (HOMME_TEST_NTHREADS 1)
+  set (HOMME_TEST_OUTPUT_SUFFIX)
+  foreach (nl IN LISTS hast_NAMELISTS)
+    get_filename_component (nl_name ${nl} NAME)
+    configure_file (${nl} ${test_dir}/${nl_name})
+  endforeach()
+  # The OMP runs rerun the last namelist with threads (see above)
+  set (omp_namelists)
+  if (hast_OMP_THREADS AND ENABLE_HORIZ_OPENMP)
+    list (GET hast_NAMELISTS -1 nl)
+    get_filename_component (nl_name_we ${nl} NAME_WLE)
+    foreach (HOMME_TEST_NTHREADS IN LISTS hast_OMP_THREADS)
+      set (HOMME_TEST_OUTPUT_SUFFIX -omp${HOMME_TEST_NTHREADS})
+      configure_file (${nl} ${test_dir}/${nl_name_we}-omp${HOMME_TEST_NTHREADS}.nl)
+      list (APPEND omp_namelists ${test_dir}/${nl_name_we}-omp${HOMME_TEST_NTHREADS}.nl)
+    endforeach()
+  endif()
+  if (hast_VCOORD_FILES)
+    file (COPY ${hast_VCOORD_FILES} DESTINATION ${test_dir}/vcoord)
+  endif()
+  if (hast_MESH_FILES OR hast_NCL_FILES)
+    file (COPY ${hast_MESH_FILES} ${hast_NCL_FILES} DESTINATION ${test_dir})
+  endif()
+  file (MAKE_DIRECTORY ${test_dir}/movies ${test_dir}/restart)
+
+  #################################
+  #        The run test(s)        #
+  #################################
+  set (TEST_NAME ${name}) # Used in homme_resolve_test_ranks messages
+  homme_resolve_test_ranks (nranks ${hast_RANKS} "${hast_MAX_RANKS}" "${hast_NAMELISTS}")
+
+  set (labels system ${hast_LABELS})
+  if (hast_OUTPUTS)
+    list (APPEND labels baseline_gen)
+  endif()
+  if (DEFINED hast_TIMEOUT)
+    set (timeout ${hast_TIMEOUT})
+  else()
+    set (timeout ${HOMME_TESTING_TIMELIMIT})
+  endif()
+
+  homme_add_run_tests (${name} ${hast_EXEC} ${test_dir} ${nranks} 0 "${hast_NAMELISTS}" "" "${labels}" ${timeout})
+
+  set (all_fixtures ${name})
+  if (omp_namelists)
+    # All the OMP runs use the same number of ranks, so that the total number of threads
+    # does not exceed the number of ranks of the other runs
+    set (max_threads 1)
+    foreach (nthreads IN LISTS hast_OMP_THREADS)
+      if (nthreads GREATER max_threads)
+        set (max_threads ${nthreads})
+      endif()
+    endforeach()
+    math (EXPR omp_mod "${nranks} % ${max_threads}")
+    if (NOT omp_mod EQUAL 0)
+      message (STATUS "In test ${name} NUM_CPUS not divisible by OMP_NUM_THREADS.")
+    endif()
+    math (EXPR omp_nranks "${nranks} / ${max_threads}")
+    # The OMP runs may need files from the first runs (e.g., restart files), and they
+    # run one after the other (they share the test dir)
+    set (requires ${name})
+    foreach (nthreads IN LISTS hast_OMP_THREADS)
+      list (GET omp_namelists 0 nl)
+      list (REMOVE_AT omp_namelists 0)
+      homme_add_run_tests (${name}_omp${nthreads} ${hast_EXEC} ${test_dir} ${omp_nranks} ${nthreads}
+                           "${nl}" ${requires} "system;${hast_LABELS}" ${timeout})
+      list (APPEND all_fixtures ${name}_omp${nthreads})
+      set (requires ${name}_omp${nthreads})
+    endforeach()
+  endif()
+
+  #################################
+  #   Checks on the test outputs  #
+  #################################
+  # NOTE: lists passed to add_test would be expanded into separate arguments, so we join them with commas
+  string (REPLACE ";" "," outputs "${hast_OUTPUTS}")
+  string (REPLACE ";" "," ref_outputs "${hast_REF_OUTPUTS}")
+  string (REPLACE ";" "," check_outputs "${hast_CHECK_OUTPUTS}")
+  if (hast_OUTPUTS)
+    if (HOMME_GENERATE_BASELINES)
+      add_test (NAME ${name}_baseline_gen
+                COMMAND ${CMAKE_COMMAND} -DSRC_DIR=${test_dir}/movies -DDST_DIR=${HOMME_BASELINES_DIR}/${name}/movies
+                        -DFILES=${outputs}
+                        -P ${HOMME_TESTING_SCRIPTS_DIR}/HommeCopyFiles.cmake)
+      set_tests_properties (${name}_baseline_gen PROPERTIES FIXTURES_REQUIRED ${name} LABELS "baseline_gen;${hast_LABELS}")
+    elseif (NOT HOMME_SKIP_BASELINE_COMPARE)
+      add_test (NAME ${name}_baseline_cmp
+                COMMAND ${CMAKE_COMMAND} -DCPRNC=${CPRNC_BINARY} -DSRC_DIR=${test_dir}/movies
+                        -DTGT_DIR=${HOMME_BASELINES_DIR}/${name}/movies -DFILES=${outputs}
+                        -DLOG_PREFIX=${name}
+                        -P ${HOMME_TESTING_SCRIPTS_DIR}/HommeCprncCompare.cmake
+                WORKING_DIRECTORY ${test_dir})
+      set_tests_properties (${name}_baseline_cmp PROPERTIES FIXTURES_REQUIRED ${name} LABELS "baseline_cmp;${hast_LABELS}")
+    endif()
+
+    # Used by the 'baseline' target
+    set_property (GLOBAL APPEND PROPERTY HOMME_COPY_BASELINES_CMDS
+      "homme_copy_files(\"${test_dir}/movies\" \"${HOMME_TESTS_DIR}/baseline/${name}/movies\" \"${outputs}\")")
+  endif()
+
+  if (hast_CHECK_OUTPUTS)
+    list (LENGTH hast_REF_OUTPUTS nref)
+    list (LENGTH hast_CHECK_OUTPUTS nchk)
+    if (nchk GREATER nref)
+      message (FATAL_ERROR "homme_add_system_test(${name}): CHECK_OUTPUTS has more entries than REF_OUTPUTS")
+    endif()
+    if (NOT DEFINED hast_REF_TOL)
+      set (hast_REF_TOL 0.0)
+    endif()
+    add_test (NAME ${name}_ref_cmp
+              COMMAND ${CMAKE_COMMAND} -DCPRNC=${CPRNC_BINARY} -DTGT_DIR=${test_dir}/movies -DSRC_DIR=${test_dir}/movies
+                      -DTGT_FILES=${ref_outputs} -DFILES=${check_outputs} -DTOL=${hast_REF_TOL}
+                      -DLOG_PREFIX=${name}.ref
+                      -P ${HOMME_TESTING_SCRIPTS_DIR}/HommeCprncCompare.cmake
+              WORKING_DIRECTORY ${test_dir})
+    set_tests_properties (${name}_ref_cmp PROPERTIES FIXTURES_REQUIRED "${all_fixtures}" LABELS "system;${hast_LABELS}")
+  endif()
+
+  # Check the error norms printed at the end of the (last) run
+  if (hast_ERROR_NORMS)
+    list (POP_FRONT hast_ERROR_NORMS anchor)
+    if (NOT hast_ERROR_NORMS)
+      message (FATAL_ERROR "homme_add_system_test(${name}): ERROR_NORMS needs an anchor and at least one upper bound")
+    endif()
+    list (JOIN hast_ERROR_NORMS "," upper_bounds)
+    list (LENGTH hast_NAMELISTS nruns)
+    if (nruns GREATER 1)
+      set (log_file ${name}_run${nruns}.log)
+    else()
+      set (log_file ${name}.log)
+    endif()
+    add_test (NAME ${name}_l2err
+              COMMAND ${CMAKE_COMMAND} -DANCHOR=${anchor} -DFILENAME=${log_file} -DUPPER_BOUNDS=${upper_bounds}
+                      -P ${HOMME_TESTING_SCRIPTS_DIR}/HommeCheckErrorNorms.cmake
+              WORKING_DIRECTORY ${test_dir})
+    set_tests_properties (${name}_l2err PROPERTIES FIXTURES_REQUIRED ${name} LABELS "system;${hast_LABELS}")
+  endif()
+
+  add_dependencies (test-execs ${hast_EXEC})
+endfunction()
+
+# Internal: create the tests that run an executable, one test per namelist. With one namelist,
+# the test is <name>, otherwise the tests are <name>_run1, <name>_run2, ... Each test runs (in test_dir)
+#   ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} <nranks> [${HOMME_MPIEXEC_THREADS_FLAG} <nthreads>]
+#       ${MPIEXEC_PREFLAGS} <exe> ${MPIEXEC_POSTFLAGS} <namelist> <test>.log
+# so Homme reads the namelist file, and writes its log in <test_dir>/<test>.log.
+# The runs happen in order (each run requires the previous one, and the first one requires the
+# fixture <requires>, if not empty), and they are all setup tests of the fixture <name>, so the
+# tests requiring <name> run after all of them. If nthreads>0, OMP_NUM_THREADS is set for the runs.
+function (homme_add_run_tests name exe test_dir nranks nthreads namelists requires labels timeout)
+  set (cmd ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} ${nranks})
+  if (nthreads GREATER 0 AND HOMME_MPIEXEC_THREADS_FLAG)
+    list (APPEND cmd ${HOMME_MPIEXEC_THREADS_FLAG} ${nthreads})
+  endif()
+  list (APPEND cmd ${HOMME_MPIEXEC_PREFLAGS_LIST} $<TARGET_FILE:${exe}> ${HOMME_MPIEXEC_POSTFLAGS_LIST})
+
+  set (nprocs ${nranks})
+  if (nthreads GREATER 0)
+    math (EXPR nprocs "${nranks} * ${nthreads}")
+  endif()
+
+  list (LENGTH namelists nruns)
+  set (irun 0)
+  foreach (nl IN LISTS namelists)
+    math (EXPR irun "${irun} + 1")
+    if (nruns EQUAL 1)
+      set (test_name ${name})
+    else()
+      set (test_name ${name}_run${irun})
+    endif()
+    get_filename_component (nl_name ${nl} NAME)
+    add_test (NAME ${test_name} COMMAND ${cmd} ${nl_name} ${test_name}.log WORKING_DIRECTORY ${test_dir})
+    set (fixtures ${name} ${test_name})
+    list (REMOVE_DUPLICATES fixtures)
+    set_tests_properties (${test_name} PROPERTIES FIXTURES_SETUP "${fixtures}"
+                          LABELS "${labels}" PROCESSORS ${nprocs})
+    if (requires)
+      set_tests_properties (${test_name} PROPERTIES FIXTURES_REQUIRED ${requires})
+    endif()
+    if (timeout GREATER 0)
+      set_tests_properties (${test_name} PROPERTIES TIMEOUT ${timeout})
+    endif()
+    if (nthreads GREATER 0)
+      set_tests_properties (${test_name} PROPERTIES ENVIRONMENT "OMP_NUM_THREADS=${nthreads};OMP_STACKSIZE=128M")
+    endif()
+    set (requires ${test_name})
+  endforeach()
+endfunction()
 
 ##############################################
 #        Old (bash-based) test runner        #
@@ -325,6 +659,36 @@ function (homme_resolve_test_ranks out_var nranks_in max_ranks namelists)
   endif ()
   set (${out_var} ${NUM_CPUS} PARENT_SCOPE)
 endfunction()
+# Create a test that checks that the netcdf outputs of a F90 test and a C++ test are bit-for-bit identical.
+#   homme_add_cxx_vs_f90_test (<name> F90_TEST <f90-test> CXX_TEST <cxx-test> OUTPUTS <files...> [LABELS ...])
+function (homme_add_cxx_vs_f90_test name)
+  set (options)
+  set (single_args F90_TEST CXX_TEST)
+  set (multi_args OUTPUTS LABELS)
+  cmake_parse_arguments (PARSE_ARGV 1 hacvf "${options}" "${single_args}" "${multi_args}")
+  string (REPLACE ";" "," outputs "${hacvf_OUTPUTS}")
+  add_test (NAME ${name}
+            COMMAND ${CMAKE_COMMAND} -DCPRNC=${CPRNC_BINARY}
+                    -DF90_DIR=${HOMME_TESTS_DIR}/${hacvf_F90_TEST}
+                    -DCXX_DIR=${HOMME_TESTS_DIR}/${hacvf_CXX_TEST}
+                    -DFILES=${outputs}
+                    -P ${HOMME_TESTING_SCRIPTS_DIR}/HommeCxxVsF90.cmake
+            WORKING_DIRECTORY ${HOMME_TESTS_DIR}/${hacvf_CXX_TEST})
+  set_tests_properties (${name} PROPERTIES FIXTURES_REQUIRED "${hacvf_F90_TEST};${hacvf_CXX_TEST}"
+                        LABELS "cxx_vs_f90;${hacvf_LABELS}")
+endfunction()
+
+# Create the script used by the 'baseline' target to copy the tests outputs in ${HOMME_TESTS_DIR}/baseline
+function (homme_write_copy_baselines_script)
+  get_property (cmds GLOBAL PROPERTY HOMME_COPY_BASELINES_CMDS)
+  set (content "# Generated by CMake: copies the outputs of the tests in ${HOMME_TESTS_DIR}/baseline\n")
+  string (APPEND content "include (\"${HOMME_TESTING_SCRIPTS_DIR}/HommeCopyFiles.cmake\")\n")
+  foreach (cmd IN LISTS cmds)
+    string (APPEND content "${cmd}\n")
+  endforeach()
+  file (WRITE ${HOMME_COPY_BASELINES_SCRIPT} "${content}")
+endfunction()
+
 
 ###############################################################################
 #  Support for the test description files in test/reg_test/run_tests/*.cmake  #
