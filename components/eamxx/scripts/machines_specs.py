@@ -386,74 +386,20 @@ class GHCIHip(Machine):
         cls.num_bld_res = min(32,get_available_cpu_count())
 
 ###############################################################################
-class LLNLIntel(Machine):
+class DaneIntel(Machine):
 ###############################################################################
+    concrete = True
     @classmethod
-    def setup_llnl_intel(cls,name):
-        super().setup_base(name)
+    def setup(cls):
+        super().setup_base("dane-intel")
 
         cls.env_setup = ["module --force purge",
-                          "module use --append /usr/workspace/e3sm/install/quartz/modulefiles",
-                          "module load StdEnv cmake/3.19.2 mkl/2022.1.0 intel-classic/2021.6.0-magic mvapich2/2.3.7 hdf5/1.12.2 netcdf-c/4.9.0 netcdf-fortran/4.6.0 parallel-netcdf/1.12.3 python/3.9.12 screamML-venv/0.0.1"
-                         ]
-        cls.batch = "salloc --partition=pdebug",
-
-
-###############################################################################
-class RubyIntel(LLNLIntel):
-###############################################################################
-    concrete = True
-    @classmethod
-    def setup(cls):
-        super().setup_llnl_intel("ruby-intel")
-
-###############################################################################
-class DaneIntel(LLNLIntel):
-###############################################################################
-    concrete = True
-    @classmethod
-    def setup(cls):
-        super().setup_llnl_intel("dane-intel")
-
-###############################################################################
-class QuartzIntel(LLNLIntel):
-###############################################################################
-    concrete = True
-    @classmethod
-    def setup(cls):
-        super().setup_llnl_intel("quartz-intel")
-
-        cls.env_setup = ["module --force purge",
-                         "module use --append /usr/workspace/e3sm/install/quartz/modulefiles",
-                         "module load StdEnv cmake/3.19.2 mkl/2022.1.0 intel-classic/2021.6.0-magic mvapich2/2.3.7 hdf5/1.12.2 netcdf-c/4.9.0 netcdf-fortran/4.6.0 parallel-netcdf/1.12.3 python/3.9.12 screamML-venv/0.0.1"
+                         "module load StdEnv",
+                         "module load python/3.10.8 git subversion cmake/3.26.3 ninja/1.11.1 mkl/2022.1.0 intel/2025.2.0-magic",
+                         "module load mvapich2/2.3.7 mvapich2-tce/2.3.7 hdf5-parallel/1.14.0 netcdf-c-parallel/4.9.0 netcdf-fortran-parallel/4.6.0",
+                         "unset CTEST_PARALLEL_LEVEL"
                         ]
-        cls.batch = "salloc --partition=pdebug",
-
-###############################################################################
-class QuartzGCC(Machine):
-###############################################################################
-    concrete = True
-    @classmethod
-    def setup(cls):
-        super().setup_base("quartz-gcc")
-
-        cls.env_setup = ["module --force purge",
-                         "module load StdEnv cmake/3.16.8 mkl/2019.0 gcc-8.3.1 netcdf-fortran/4.4.4 netcdf/4.4.1.1 pnetcdf/1.9.0 mvapich2/2.3"
-                        ]
-        cls.batch = "salloc --partition=pdebug",
-
-###############################################################################
-class Syrah(Machine):
-###############################################################################
-    concrete = True
-    @classmethod
-    def setup(cls):
-        super().setup_base("syrah")
-
-        cls.env_setup = ["module --force purge",
-                         "module load StdEnv cmake/3.16.8 mkl/2019.0 intel/19.0.4 netcdf-fortran/4.4.4 netcdf/4.4.1.1 pnetcdf/1.9.0 mvapich2/2.3"
-                        ]
-        cls.batch = "salloc --partition=pdebug --time=60",
+        cls.batch = "salloc --partition=pdebug"
 
 ###############################################################################
 class AnlGce(Machine):
