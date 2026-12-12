@@ -10,7 +10,7 @@ foreach (profile IN LISTS HOMME_TESTING_PROFILES)
   homme_set_profile_params (theta ${profile})
   set (HOMME_TEST_VCOORD_INT_FILE sabi-128.ascii)
   set (HOMME_TEST_VCOORD_MID_FILE sabm-128.ascii)
-  homme_add_f90_cxx_system_tests (theta-fhs1 F90_IF_BFB CXX_VS_F90 NAME_SUFFIX ${HOMME_PROFILE_SUFFIX} LABELS ${profile}
+  homme_add_f90_cxx_system_tests (theta-fhs1 ${f90_if_bfb} CXX CXX_VS_F90 NAME_SUFFIX ${HOMME_PROFILE_SUFFIX} LABELS ${profile}
     EXEC          theta-nlev128
     RANKS         16
     NAMELISTS     namelists/thetahs1.nl
@@ -21,7 +21,7 @@ foreach (profile IN LISTS HOMME_TESTING_PROFILES)
   if (HOMME_ENABLE_COMPOSE)
     set (HOMME_TEST_VCOORD_INT_FILE sabi-128.ascii)
     set (HOMME_TEST_VCOORD_MID_FILE sabm-128.ascii)
-    homme_add_f90_cxx_system_tests (theta-fhs2 F90_IF_BFB CXX_VS_F90 NAME_SUFFIX ${HOMME_PROFILE_SUFFIX} LABELS ${profile}
+    homme_add_f90_cxx_system_tests (theta-fhs2 ${f90_if_bfb} CXX CXX_VS_F90 NAME_SUFFIX ${HOMME_PROFILE_SUFFIX} LABELS ${profile}
       EXEC          theta-nlev128
       RANKS         16
       NAMELISTS     namelists/thetahs2.nl
@@ -30,7 +30,7 @@ foreach (profile IN LISTS HOMME_TESTING_PROFILES)
 
     set (HOMME_TEST_VCOORD_INT_FILE sabi-128.ascii)
     set (HOMME_TEST_VCOORD_MID_FILE sabm-128.ascii)
-    homme_add_f90_cxx_system_tests (theta-fhs3 F90_IF_BFB CXX_VS_F90 NAME_SUFFIX ${HOMME_PROFILE_SUFFIX} LABELS ${profile}
+    homme_add_f90_cxx_system_tests (theta-fhs3 ${f90_if_bfb} CXX CXX_VS_F90 NAME_SUFFIX ${HOMME_PROFILE_SUFFIX} LABELS ${profile}
       EXEC          theta-nlev128
       RANKS         16
       NAMELISTS     namelists/thetahs3.nl
