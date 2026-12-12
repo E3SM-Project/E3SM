@@ -34,6 +34,9 @@ module seq_map_mod
 
   public :: seq_map_init_rcfile     ! cpl pes
   public :: moab_map_init_rcfile    ! cpl pes
+  public :: moab_map_app_register   ! cpl pes: application holding read maps between two coupler meshes
+  public :: moab_map_read_pair      ! cpl pes: moab context + map file for one mapper of such a pair
+  public :: moab_map_app_finalize   ! cpl pes: coverage migration and comm graph for such a pair
   public :: seq_map_initvect_moab   ! cpl pes
   public :: seq_map_map             ! cpl pes
   public :: seq_map_mapvect         ! cpl pes
@@ -174,6 +177,79 @@ contains
 
   end subroutine seq_map_init_rcfile
 
+
+  !=======================================================================
+  ! Read (offline) maps between two FV coupler meshes, e.g. ocn<->glc or glc->ice.
+  ! One iMOAB application per (source, target) pair holds every map of the pair; after all
+  ! of them are loaded, moab_map_app_finalize migrates the source coverage and builds the
+  ! comm graph once (as the rof->ocn and lnd->glc maps do).
+  !=======================================================================
+
+  subroutine moab_map_app_register(appname, src_cplcompid, tgt_cplcompid, intx_mbid)
+    use iMOAB, only: iMOAB_RegisterApplication
+    use iso_c_binding, only: C_NULL_CHAR
+    character(len=*), intent(in)    :: appname
+    integer,          intent(in)    :: src_cplcompid, tgt_cplcompid
+    integer,          intent(inout) :: intx_mbid   ! registered only if < 0 on entry
+    integer :: ierr, idintx, mpicom
+    character(len=*), parameter :: subname = "(moab_map_app_register) "
+    if (intx_mbid >= 0) return
+    call seq_comm_setptrs(CPLID, mpicom=mpicom)
+    idintx = 100*src_cplcompid + tgt_cplcompid
+    ierr = iMOAB_RegisterApplication(trim(appname)//C_NULL_CHAR, mpicom, idintx, intx_mbid)
+    if (ierr /= 0) call shr_sys_abort(subname//' ERROR registering map application '//trim(appname))
+  end subroutine moab_map_app_register
+
+  subroutine moab_map_read_pair(mapper, src_mbid, tgt_mbid, intx_mbid, src_cplcompid, tgt_cplcompid, &
+       maprcname, maprctype, map_identifier, mbname, samegrid, esmf_map, arearead)
+    type(seq_map),    intent(inout) :: mapper
+    integer,          intent(in)    :: src_mbid, tgt_mbid, intx_mbid, src_cplcompid, tgt_cplcompid
+    character(len=*), intent(in)    :: maprcname, maprctype   ! seq_maps.rc keys
+    character(len=*), intent(in)    :: map_identifier         ! weight identifier in the application
+    character(len=*), intent(in)    :: mbname
+    logical,          intent(in)    :: samegrid
+    logical,          intent(in), optional :: esmf_map
+    integer,          intent(in), optional :: arearead  ! 0 (default) none, 1 area_a into the
+                                                        ! source aream, 2 area_b into the target
+                                                        ! aream, 3 both
+    character(len=32) :: wgtid
+    integer :: aread
+    character(len=*), parameter :: subname = "(moab_map_read_pair) "
+    if (samegrid) call shr_sys_abort(subname//' ERROR: '//trim(mbname)// &
+         ' needs distinct grids and a map file in the moab driver')
+    wgtid = map_identifier
+    mapper%src_mbid = src_mbid
+    mapper%tgt_mbid = tgt_mbid
+    mapper%intx_mbid = intx_mbid
+    mapper%src_context = src_cplcompid
+    mapper%intx_context = 100*src_cplcompid + tgt_cplcompid
+    mapper%weight_identifier = wgtid
+    mapper%mbname = mbname
+    ! FV-FV map; by default no area reading (aream comes from the component's own maps)
+    aread = 0
+    if (present(arearead)) aread = arearead
+    call moab_map_init_rcfile(mapper, 3, 'seq_maps.rc', maprcname, maprctype, samegrid, &
+         aread, wgtid, trim(mbname)//' MOAB initialization', esmf_map)
+  end subroutine moab_map_read_pair
+
+  subroutine moab_map_app_finalize(src_mbid, intx_mbid, src_cplcompid, tgt_cplcompid, appname)
+    use iMOAB, only: iMOAB_MigrateMapMesh, iMOAB_ComputeCommGraph
+    integer,          intent(in) :: src_mbid, intx_mbid, src_cplcompid, tgt_cplcompid
+    character(len=*), intent(in) :: appname
+    integer :: ierr, idintx, mpicom, mpigrp
+    integer, parameter :: type_grid = 3   ! FV meshes on both sides
+    character(len=*), parameter :: subname = "(moab_map_app_finalize) "
+    call seq_comm_setptrs(CPLID, mpicom=mpicom, mpigrp=mpigrp)
+    idintx = 100*src_cplcompid + tgt_cplcompid
+    ierr = iMOAB_MigrateMapMesh(src_mbid, intx_mbid, mpicom, mpigrp, mpigrp, type_grid, &
+         src_cplcompid, idintx)
+    if (ierr /= 0) call shr_sys_abort(subname//' ERROR migrating the source mesh for '//trim(appname))
+    ierr = iMOAB_ComputeCommGraph(src_mbid, intx_mbid, mpicom, mpigrp, mpigrp, type_grid, type_grid, &
+         src_cplcompid, idintx)
+    if (ierr /= 0) call shr_sys_abort(subname//' ERROR computing the comm graph for '//trim(appname))
+  end subroutine moab_map_app_finalize
+
+  !=======================================================================
 
   subroutine moab_map_init_rcfile( mapper, discretization_type, &
                    maprcfile, maprcname, maprctype, samegrid, arearead, map_identifier, &

@@ -3724,15 +3724,15 @@ contains
 
        ! Cryo fields
        if (trim(config_land_ice_flux_mode) == 'active' .or. trim(config_land_ice_flux_mode) == 'data') then
-          o2x_o(index_o2x_Foxo_ismw, n)  = avgLandIceFreshwaterFlux(i)
-          o2x_o(index_o2x_Foxo_ismh, n)  = avgLandIceHeatFlux(i)
+          if (index_o2x_Foxo_ismw > 0) o2x_o(index_o2x_Foxo_ismw, n)  = avgLandIceFreshwaterFlux(i)
+          if (index_o2x_Foxo_ismh > 0) o2x_o(index_o2x_Foxo_ismh, n)  = avgLandIceHeatFlux(i)
        endif
        if (config_remove_ais_river_runoff) then
-          o2x_o(index_o2x_Foxo_rrofl, n) = avgRemovedRiverRunoffFlux(i)
+          if (index_o2x_Foxo_rrofl > 0) o2x_o(index_o2x_Foxo_rrofl, n) = avgRemovedRiverRunoffFlux(i)
        endif
        if (config_remove_ais_ice_runoff) then
-          o2x_o(index_o2x_Foxo_rrofi, n) = avgRemovedIceRunoffFlux(i)
-          o2x_o(index_o2x_Foxo_rrofih, n) = avgRemovedIceRunoffHeatFlux(i)
+          if (index_o2x_Foxo_rrofi > 0) o2x_o(index_o2x_Foxo_rrofi, n) = avgRemovedIceRunoffFlux(i)
+          if (index_o2x_Foxo_rrofih > 0) o2x_o(index_o2x_Foxo_rrofih, n) = avgRemovedIceRunoffHeatFlux(i)
        endif
 
        if ( frazilIceActive ) then
@@ -3783,8 +3783,8 @@ contains
              o2x_o(index_o2x_Fioo_frazilm, n) = 0.0_RKIND
              o2x_o(index_o2x_Fioo_frazils, n) = 0.0_RKIND
              if (trim(config_land_ice_flux_mode) == 'active' .or. trim(config_land_ice_flux_mode) == 'data') then
-                o2x_o(index_o2x_Foxo_q_li, n) = accumulatedFrazilIceEnergy(i) / ocn_cpl_dt
-                o2x_o(index_o2x_Foxo_frazil_li, n) = accumulatedFrazilIceMass(i) / ocn_cpl_dt
+                if (index_o2x_Foxo_q_li > 0) o2x_o(index_o2x_Foxo_q_li, n) = accumulatedFrazilIceEnergy(i) / ocn_cpl_dt
+                if (index_o2x_Foxo_frazil_li > 0) o2x_o(index_o2x_Foxo_frazil_li, n) = accumulatedFrazilIceMass(i) / ocn_cpl_dt
              endif
 
           end if

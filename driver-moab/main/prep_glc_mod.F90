@@ -10,6 +10,8 @@ module prep_glc_mod
   use seq_comm_mct    , only: CPLID, GLCID, logunit
   use seq_comm_mct    , only: seq_comm_getData=>seq_comm_setptrs
   use seq_comm_mct    , only: mblxid, mbgxid, mbintxlg, mbintxgl ! iMOAB app ids: lnd and glc on coupler, l2g and g2l map holders
+  use seq_comm_mct    , only: mboxid  ! iMOAB id of the ocean mesh on coupler pes
+  use shr_moab_mod    , only: mbGetnCells
   use seq_infodata_mod, only: seq_infodata_type, seq_infodata_getdata
   use seq_map_type_mod
   use seq_map_mod
@@ -31,6 +33,7 @@ module prep_glc_mod
 
   public :: prep_glc_init
   public :: prep_glc_mrg_ocn
+  public :: prep_glc_mrg_ocn_shelf
   public :: prep_glc_mrg_lnd
 
   public :: prep_glc_accum_ocn
@@ -56,6 +59,11 @@ module prep_glc_mod
   public :: prep_glc_get_o2x_gx
   public :: prep_glc_get_x2gacc_gx
   public :: prep_glc_get_x2gacc_gx_cnt
+  public :: prep_glc_get_x2gacc_gm        ! moab: ice-shelf inputs accumulated at the ocean frequency
+  public :: prep_glc_get_x2gacc_gm_cnt
+  public :: prep_glc_get_x2gacc_gm_cnt_avg
+  public :: prep_glc_get_shelfFieldsX2g   ! moab: the fields in x2gacc_gm
+  public :: prep_glc_have_x2gacc_gm       ! moab: x2gacc_gm is set up (ice-shelf coupling on the coupler)
 
   public :: prep_glc_get_mapper_Sl2g
   public :: prep_glc_get_mapper_Fl2g
@@ -124,6 +132,16 @@ module prep_glc_mod
   integer , target      :: l2gacc_lm_cnt           ! l2gacc_lm: number of time samples accumulated
   integer , target      :: l2gacc_lm_cnt_avg       ! l2gacc_lm: number of samples in last average
   integer               :: lsize_lm = 0            ! number of local cells, land coupler mesh
+  ! ocn <-> glc (thermal forcing and ice-shelf) coupling on moab
+  integer               :: mbintxog = -1           ! iMOAB app holding the ocn->glc read maps
+  character(CXX)        :: shelfFieldsX2g = ''     ! ice-shelf x2g fields from ocn (x2g_shelf_fields_from_ocn)
+  integer               :: nflds_og = 0            ! number of fields in shelfFieldsX2g
+  real(r8), allocatable, target :: x2gacc_gm(:,:)  ! accumulated shelfFieldsX2g (lsize_gm, nflds_og)
+  integer , target      :: x2gacc_gm_cnt = 0       ! x2gacc_gm: number of time samples accumulated
+  integer , target      :: x2gacc_gm_cnt_avg = 0   ! x2gacc_gm: number of time samples in the last average
+  real(r8), allocatable :: o2x_gm_shelf(:,:)      ! latest mapped shelfFieldsX2g (lsize_gm, nflds_og)
+  integer               :: ntf_og = 0              ! number of ocean thermal forcing fields
+  real(r8), allocatable :: o2x_gm_tf(:,:)          ! latest mapped thermal forcing (lsize_gm, ntf_og)
   integer               :: lsize_gm = 0            ! number of local cells, glc coupler mesh
   integer               :: nflds_lg = 0            ! number of fields in sharedFieldsLndGlc
 
@@ -431,20 +449,65 @@ contains
        x2gacc_gx_cnt = 0
        samegrid_go = .true.
        if (trim(ocn_gnam) /= trim(glc_gnam)) samegrid_go = .false.
+
+       ! moab: one map application for every ocn->glc map (OCN_GLC_COU)
+       if ((mboxid >= 0) .and. (mbgxid >= 0)) then
+          if (iamroot_CPLID) then
+             write(logunit,*) ' '
+             write(logunit,F00) 'Initializing MOAB ocn->glc maps (OCN_GLC_COU)'
+          end if
+          call moab_map_app_register('OCN_GLC_COU', ocn(1)%cplcompid, glc(1)%cplcompid, mbintxog)
+          lsize_gm = mbGetnCells(mbgxid)
+       endif
     end if
 
     ! setup needed for ocn2glc TF coupling
-    ! MOABTODO: give these mappers moab context when the ocn<->glc coupling is ported
     if (glc_present .and. ocn_c2_glctf) then
        call seq_map_mapinit(mapper_So2g_tf, mpicom_CPLID)
+       if (mbintxog >= 0) then
+          call moab_map_read_pair(mapper_So2g_tf, mboxid, mbgxid, mbintxog, &
+               ocn(1)%cplcompid, glc(1)%cplcompid, 'ocn2glc_tf_smapname:', 'ocn2glc_tf_smaptype:', &
+               'scalar_o2g_tf', 'mapper_So2g_tf', samegrid_go, esmf_map_flag)
+          ! the latest mapped thermal forcing, kept apart from the x2g tags (which are zeroed
+          ! between glc steps), as driver-mct keeps o2x_gx
+          ntf_og = shr_string_listGetNum(trim(seq_flds_x2g_tf_states_from_ocn))
+          allocate(o2x_gm_tf(lsize_gm, max(ntf_og,1)))
+          o2x_gm_tf = 0._r8
+       endif
     end if
 
     ! setup needed for ocn2glcshelf coupling
     if (glc_present .and. ocn_c2_glcshelf) then
        call seq_map_mapinit(mapper_So2g_shelf, mpicom_CPLID)
        call seq_map_mapinit(mapper_Fo2g_shelf, mpicom_CPLID)
+       if (mbintxog >= 0) then
+          ! states (interface temperature and its weight) and the melt flux, each with
+          ! its own map, as in driver-mct
+          call moab_map_read_pair(mapper_So2g_shelf, mboxid, mbgxid, mbintxog, &
+               ocn(1)%cplcompid, glc(1)%cplcompid, 'ocn2glc_shelf_smapname:', 'ocn2glc_shelf_smaptype:', &
+               'scalar_o2g_shelf', 'mapper_So2g_shelf', samegrid_go, esmf_map_flag)
+          call moab_map_read_pair(mapper_Fo2g_shelf, mboxid, mbgxid, mbintxog, &
+               ocn(1)%cplcompid, glc(1)%cplcompid, 'ocn2glc_shelf_fmapname:', 'ocn2glc_shelf_fmaptype:', &
+               'flux_o2g_shelf', 'mapper_Fo2g_shelf', samegrid_go, esmf_map_flag)
+          ! the ice-shelf fields from the ocean, merged into x2g and accumulated at the
+          ! ocean coupling frequency (driver-mct's x2g_shelf_fields_from_ocn)
+          shelfFieldsX2g = trim(seq_flds_x2g_shelf_fields_from_ocn)
+          nflds_og = shr_string_listGetNum(trim(shelfFieldsX2g))
+          ! the latest mapped values, kept apart from the x2g tags as driver-mct keeps o2x_gx
+          allocate(o2x_gm_shelf(lsize_gm, max(nflds_og,1)))
+          o2x_gm_shelf = 0._r8
+          allocate(x2gacc_gm(lsize_gm, max(nflds_og,1)))
+          x2gacc_gm = 0._r8
+          x2gacc_gm_cnt = 0
+          x2gacc_gm_cnt_avg = 0
+       endif
 
     end if
+
+    ! one coverage migration and comm graph for all the ocn->glc maps
+    if (mbintxog >= 0) then
+       call moab_map_app_finalize(mboxid, mbintxog, ocn(1)%cplcompid, glc(1)%cplcompid, 'OCN_GLC_COU')
+    endif
 
     call shr_sys_flush(logunit)
 
@@ -503,28 +566,34 @@ contains
 
     !---------------------------------------------------------------
     ! Description
-    ! Accumulate glc inputs from ocn
+    ! Accumulate glc ice-shelf inputs from ocn (shelfFieldsX2g, driver-mct's
+    ! x2g_shelf_fields_from_ocn) from the x2g tags on the glc coupler mesh, as
+    ! driver-mct accumulates them in x2gacc_gx
     !
+    use iMOAB, only : iMOAB_GetDoubleTagStorage
+    use iso_c_binding, only : C_NULL_CHAR
     ! Arguments
     character(len=*), intent(in) :: timer
     !
     ! Local Variables
-    integer :: egi
-    type(mct_avect), pointer :: x2g_gx
-
+    integer :: ierr
+    real(r8), allocatable :: tmp(:,:)
     character(*), parameter :: subname = '(prep_glc_accum_ocn)'
     !---------------------------------------------------------------
 
+    if (.not. allocated(x2gacc_gm) .or. nflds_og == 0) return
     call t_drvstartf (trim(timer),barrier=mpicom_CPLID)
-    do egi = 1,num_inst_glc
-       x2g_gx => component_get_x2c_cx(glc(egi))
-       if (x2gacc_gx_cnt == 0) then
-          call mct_avect_copy(x2g_gx, x2gacc_gx(egi))
-       else
-          call mct_avect_accum(x2g_gx, x2gacc_gx(egi))
-       endif
-    end do
-    x2gacc_gx_cnt = x2gacc_gx_cnt + 1
+    allocate(tmp(lsize_gm, nflds_og))
+    ierr = iMOAB_GetDoubleTagStorage(mbgxid, trim(shelfFieldsX2g)//C_NULL_CHAR, &
+         nflds_og*lsize_gm, 1, tmp)
+    if (ierr /= 0) call shr_sys_abort(subname//' ERROR getting the ice-shelf x2g tags')
+    if (x2gacc_gm_cnt == 0) then
+       x2gacc_gm = tmp
+    else
+       x2gacc_gm = x2gacc_gm + tmp
+    endif
+    deallocate(tmp)
+    x2gacc_gm_cnt = x2gacc_gm_cnt + 1
     call t_drvstopf  (trim(timer))
 
   end subroutine prep_glc_accum_ocn
@@ -583,31 +652,51 @@ contains
     ! duration of the horizontal map, so the l2x tags keep their instantaneous
     ! values for the coupler history.
     !
-    ! Note: the driver-mct version also averages the ocn accumulation (x2gacc);
-    ! that part of the moab port is deferred with the rest of the ocn<->glc
-    ! coupling, so nothing currently consumes what prep_glc_accum_ocn builds up.
+    ! Also averages the ice-shelf inputs accumulated at the ocean coupling frequency
+    ! (x2gacc_gm, driver-mct's x2gacc_gx) and writes them back into the x2g tags.
     !
+    use iMOAB, only : iMOAB_SetDoubleTagStorage
+    use iso_c_binding, only : C_NULL_CHAR
     ! Arguments
     character(len=*), intent(in) :: timer
     logical, intent(inout) :: lnd2glc_averaged_now ! Set to .true. if lnd2glc averages were taken this timestep (otherwise left unchanged)
     !
     ! Local Variables
     real(r8) :: ravg ! averaging factor
+    integer  :: ierr
     character(*), parameter :: subname = '(prep_glc_accum_avg)'
     !---------------------------------------------------------------
 
-    if (.not. allocated(l2gacc_lm)) return ! moab accumulator not set up
+    if (.not. allocated(l2gacc_lm) .and. .not. allocated(x2gacc_gm)) return ! nothing set up
 
     call t_drvstartf (trim(timer),barrier=mpicom_CPLID)
-    if (l2gacc_lm_cnt > 0) then
-       lnd2glc_averaged_now = .true.
-    end if
-    if (l2gacc_lm_cnt > 1) then
-       ravg = 1.0_r8/real(l2gacc_lm_cnt, r8)
-       l2gacc_lm = l2gacc_lm * ravg
-    end if
-    l2gacc_lm_cnt_avg = l2gacc_lm_cnt
-    l2gacc_lm_cnt = 0
+    if (allocated(l2gacc_lm)) then
+       if (l2gacc_lm_cnt > 0) then
+          lnd2glc_averaged_now = .true.
+       end if
+       if (l2gacc_lm_cnt > 1) then
+          ravg = 1.0_r8/real(l2gacc_lm_cnt, r8)
+          l2gacc_lm = l2gacc_lm * ravg
+       end if
+       l2gacc_lm_cnt_avg = l2gacc_lm_cnt
+       l2gacc_lm_cnt = 0
+    endif
+
+    ! ice-shelf inputs: as driver-mct's x2gacc_gx, averaged when more than one sample
+    ! was accumulated and written back into the x2g tags whenever there is a sample
+    if (allocated(x2gacc_gm) .and. nflds_og > 0) then
+       if (x2gacc_gm_cnt > 0) then
+          if (x2gacc_gm_cnt > 1) then
+             ravg = 1.0_r8/real(x2gacc_gm_cnt, r8)
+             x2gacc_gm = x2gacc_gm * ravg
+          endif
+          ierr = iMOAB_SetDoubleTagStorage(mbgxid, trim(shelfFieldsX2g)//C_NULL_CHAR, &
+               nflds_og*lsize_gm, 1, x2gacc_gm)
+          if (ierr /= 0) call shr_sys_abort(subname//' ERROR setting the ice-shelf x2g tags')
+       endif
+       x2gacc_gm_cnt_avg = x2gacc_gm_cnt
+       x2gacc_gm_cnt = 0
+    endif
     call t_drvstopf (trim(timer))
 
   end subroutine prep_glc_accum_avg
@@ -618,31 +707,61 @@ contains
 
     !---------------------------------------------------------------
     ! Description
-    ! Merge glc inputs
+    ! Merge the ocean thermal forcing into the glc input. driver-mct copies o2x_gx into
+    ! x2g (prep_glc_merge_ocn_forcing, a plain copy); on moab the latest mapped values are
+    ! kept in o2x_gm_tf (prep_glc_calc_o2x_gx) and written into the x2g tags of the same
+    ! names here.
     !
+    use iMOAB, only : iMOAB_SetDoubleTagStorage
+    use iso_c_binding, only : C_NULL_CHAR
     ! Arguments
     type(seq_infodata_type) , intent(in)    :: infodata
-    type(mct_aVect)         , intent(in)    :: fractions_gx(:)
+    type(mct_aVect)         , intent(in)    :: fractions_gx(:)   ! unused (metadata of the mct interface)
     character(len=*)        , intent(in)    :: timer_mrg
     !
     ! Local Variables
-    integer :: egi, eoi, efi
-    type(mct_avect), pointer :: x2g_gx
+    integer :: ierr
     character(*), parameter  :: subname = '(prep_glc_mrg_ocn)'
     !---------------------------------------------------------------
 
+    if (.not. allocated(o2x_gm_tf) .or. ntf_og == 0 .or. mbgxid < 0) return
     call t_drvstartf (trim(timer_mrg),barrier=mpicom_CPLID)
-    do egi = 1,num_inst_glc
-       ! Use fortran mod to address ensembles in merge
-       eoi = mod((egi-1),num_inst_ocn) + 1
-       efi = mod((egi-1),num_inst_frc) + 1
-
-       x2g_gx => component_get_x2c_cx(glc(egi))
-       call prep_glc_merge_ocn_forcing(o2x_gx(eoi), fractions_gx(efi), x2g_gx)
-    enddo
+    ierr = iMOAB_SetDoubleTagStorage(mbgxid, trim(seq_flds_x2g_tf_states_from_ocn)//C_NULL_CHAR, &
+         ntf_og*lsize_gm, 1, o2x_gm_tf)
+    if (ierr /= 0) call shr_sys_abort(subname//' ERROR setting the thermal forcing x2g tags')
     call t_drvstopf  (trim(timer_mrg))
 
   end subroutine prep_glc_mrg_ocn
+
+  !================================================================================================
+
+  subroutine prep_glc_mrg_ocn_shelf(timer_mrg)
+
+    !---------------------------------------------------------------
+    ! Description
+    ! Copy the ice-shelf fields mapped from ocn into the glc input so they
+    ! can be accumulated over the glc coupling interval. driver-mct copies
+    ! o2x_gx into x2g_gx; on moab the latest mapped values are kept in
+    ! o2x_gm_shelf (prep_glc_calc_o2x_gx) and written into the x2g tags here.
+    !
+    use iMOAB, only : iMOAB_SetDoubleTagStorage
+    use iso_c_binding, only : C_NULL_CHAR
+    ! Arguments
+    character(len=*), intent(in) :: timer_mrg
+    !
+    ! Local Variables
+    integer :: ierr
+    character(*), parameter  :: subname = '(prep_glc_mrg_ocn_shelf)'
+    !---------------------------------------------------------------
+
+    if (.not. allocated(o2x_gm_shelf) .or. nflds_og == 0 .or. mbgxid < 0) return
+    call t_drvstartf (trim(timer_mrg),barrier=mpicom_CPLID)
+    ierr = iMOAB_SetDoubleTagStorage(mbgxid, trim(shelfFieldsX2g)//C_NULL_CHAR, &
+         nflds_og*lsize_gm, 1, o2x_gm_shelf)
+    if (ierr /= 0) call shr_sys_abort(subname//' ERROR setting the ice-shelf x2g tags')
+    call t_drvstopf  (trim(timer_mrg))
+
+  end subroutine prep_glc_mrg_ocn_shelf
 
   !================================================================================================
 
@@ -767,6 +886,9 @@ contains
     ! Description
     ! Create o2x_gx
 
+    use iMOAB, only : iMOAB_GetDoubleTagStorage, iMOAB_SetDoubleTagStorage
+    use iso_c_binding, only : C_NULL_CHAR
+    use shr_string_mod, only : shr_string_listGetNum
     ! Arguments
     character(len=*), intent(in) :: timer
     logical, intent(in) :: ocn_c2_glctf
@@ -775,9 +897,33 @@ contains
     character(*), parameter :: subname = '(prep_glc_calc_o2x_gx)'
     ! Local Variables
     integer eoi
+    integer :: ierr, nsave
     type(mct_avect), pointer :: o2x_ox
+    character(CXX) :: savelist             ! x2g tags written by the maps below (moab)
+    real(r8), allocatable :: x2g_save(:,:) ! their values before the maps
 
     call t_drvstartf (trim(timer),barrier=mpicom_CPLID)
+
+    ! moab: the maps below write into the x2g tags of the same names, while driver-mct maps
+    ! into o2x_gx and changes x2g only at the merges; save these x2g values and put them
+    ! back after the maps, so the x2g tags (sent to glc, written to the coupler history)
+    ! behave as driver-mct's x2g_gx
+    savelist = ''
+    nsave = 0
+    if (mbgxid >= 0 .and. mbintxog >= 0) then
+       if (ocn_c2_glctf .and. ntf_og > 0) savelist = trim(seq_flds_x2g_tf_states_from_ocn)
+       if (ocn_c2_glcshelf .and. nflds_og > 0) then
+          if (len_trim(savelist) > 0) savelist = trim(savelist)//':'
+          savelist = trim(savelist)//trim(shelfFieldsX2g)
+       endif
+       if (len_trim(savelist) > 0) nsave = shr_string_listGetNum(trim(savelist))
+    endif
+    if (nsave > 0) then
+       allocate(x2g_save(lsize_gm, nsave))
+       ierr = iMOAB_GetDoubleTagStorage(mbgxid, trim(savelist)//C_NULL_CHAR, nsave*lsize_gm, 1, x2g_save)
+       if (ierr /= 0) call shr_sys_abort(subname//' ERROR saving the x2g tags')
+    endif
+
     do eoi = 1,num_inst_ocn
       o2x_ox => component_get_c2x_cx(ocn(eoi))
       if (ocn_c2_glctf) then
@@ -785,10 +931,36 @@ contains
                        fldlist=seq_flds_x2g_tf_states_from_ocn,norm=.true.)
       end if
       if (ocn_c2_glcshelf) then
+         ! not normalized: glc divides the remapped interface temperature by the
+         ! remapped weight, and the area integral of the flux is conserved
          call seq_map_map(mapper_So2g_shelf, o2x_ox, o2x_gx(eoi), &
-                       fldlist=seq_flds_x2g_shelf_states_from_ocn,norm=.true.)
+                       fldlist=seq_flds_x2g_shelf_states_from_ocn,norm=.false.)
+         call seq_map_map(mapper_Fo2g_shelf, o2x_ox, o2x_gx(eoi), &
+                       fldlist=seq_flds_x2g_shelf_fluxes_from_ocn,norm=.false.)
       end if
     enddo
+
+    ! moab: the mapped thermal forcing lands in the x2g tags, which are zeroed between glc
+    ! steps; keep the latest values (driver-mct keeps them in o2x_gx)
+    if (ocn_c2_glctf .and. allocated(o2x_gm_tf) .and. ntf_og > 0) then
+       ierr = iMOAB_GetDoubleTagStorage(mbgxid, trim(seq_flds_x2g_tf_states_from_ocn)//C_NULL_CHAR, &
+            ntf_og*lsize_gm, 1, o2x_gm_tf)
+       if (ierr /= 0) call shr_sys_abort(subname//' ERROR getting the thermal forcing x2g tags')
+    endif
+
+    ! moab: likewise keep the latest mapped ice-shelf fields; prep_glc_mrg_ocn_shelf
+    ! copies them into the x2g tags, as driver-mct copies them from o2x_gx
+    if (ocn_c2_glcshelf .and. allocated(o2x_gm_shelf) .and. nflds_og > 0) then
+       ierr = iMOAB_GetDoubleTagStorage(mbgxid, trim(shelfFieldsX2g)//C_NULL_CHAR, &
+            nflds_og*lsize_gm, 1, o2x_gm_shelf)
+       if (ierr /= 0) call shr_sys_abort(subname//' ERROR getting the ice-shelf x2g tags')
+    endif
+
+    if (nsave > 0) then
+       ierr = iMOAB_SetDoubleTagStorage(mbgxid, trim(savelist)//C_NULL_CHAR, nsave*lsize_gm, 1, x2g_save)
+       if (ierr /= 0) call shr_sys_abort(subname//' ERROR restoring the x2g tags')
+       deallocate(x2g_save)
+    endif
 
     call t_drvstopf  (trim(timer))
   end subroutine prep_glc_calc_o2x_gx
@@ -1282,6 +1454,30 @@ contains
   end subroutine prep_glc_mrg_lnd
 
   !================================================================================================
+
+  logical function prep_glc_have_x2gacc_gm()
+    prep_glc_have_x2gacc_gm = allocated(x2gacc_gm)
+  end function prep_glc_have_x2gacc_gm
+
+  function prep_glc_get_x2gacc_gm()
+    real(r8), pointer :: prep_glc_get_x2gacc_gm(:,:)
+    prep_glc_get_x2gacc_gm => x2gacc_gm
+  end function prep_glc_get_x2gacc_gm
+
+  function prep_glc_get_x2gacc_gm_cnt()
+    integer, pointer :: prep_glc_get_x2gacc_gm_cnt
+    prep_glc_get_x2gacc_gm_cnt => x2gacc_gm_cnt
+  end function prep_glc_get_x2gacc_gm_cnt
+
+  function prep_glc_get_x2gacc_gm_cnt_avg()
+    integer, pointer :: prep_glc_get_x2gacc_gm_cnt_avg
+    prep_glc_get_x2gacc_gm_cnt_avg => x2gacc_gm_cnt_avg
+  end function prep_glc_get_x2gacc_gm_cnt_avg
+
+  function prep_glc_get_shelfFieldsX2g()
+    character(CXX) :: prep_glc_get_shelfFieldsX2g
+    prep_glc_get_shelfFieldsX2g = shelfFieldsX2g
+  end function prep_glc_get_shelfFieldsX2g
 
   function prep_glc_get_l2gacc_lm()
     real(r8), pointer :: prep_glc_get_l2gacc_lm(:,:)
