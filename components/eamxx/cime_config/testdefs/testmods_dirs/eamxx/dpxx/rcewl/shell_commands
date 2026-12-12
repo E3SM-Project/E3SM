@@ -6,6 +6,10 @@
 # Adds:
 #  - water loading on
 #  - a small HOMME statefreq, so homme_atm.log prints the global dry mass
+#  - the column conservation checker on SHOC and P3, fatal on failure, for
+#    the column water budget (change of column water = E - P)
+#  - a POSTRUN check of HOMME's printouts: dry M is constant, and the total
+#    mass changes by more than the vapor (so dp3d carries the condensates)
 
 ATMCHANGE=$CIMEROOT/../components/eamxx/scripts/atmchange
 
@@ -14,3 +18,14 @@ $ATMCHANGE driver_options::water_loading=true -b
 # HOMME prints its global state (M, dry M, tracer masses) every statefreq
 # dynamics steps.  12 dynamics steps = one 100 s physics step.
 $ATMCHANGE statefreq=12 -b
+
+# Column water budget in SHOC (surface evaporation) and P3 (precipitation).
+# The checker also checks energy, which this test doesn't target: a relative
+# tolerance of 1 turns that part off.
+$ATMCHANGE shoc::enable_column_conservation_checks=true -b
+$ATMCHANGE p3::enable_column_conservation_checks=true -b
+$ATMCHANGE driver_options::column_conservation_checks_fail_handling_type=fatal -b
+$ATMCHANGE driver_options::mass_column_conservation_error_tolerance=1e-10 -b
+$ATMCHANGE driver_options::energy_column_conservation_error_tolerance=1.0 -b
+
+./xmlchange POSTRUN_SCRIPT="$CIMEROOT/../components/eamxx/scripts/check-homme-dry-mass"
