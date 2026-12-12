@@ -198,8 +198,17 @@ contains
 
        atm2lnd_vars%volr_grc(g)   = x2l(index_x2l_Flrr_volr,i) * (ldomain%area(g) * 1.e6_r8)
        atm2lnd_vars%volrmch_grc(g)= x2l(index_x2l_Flrr_volrmch,i) * (ldomain%area(g) * 1.e6_r8)
-       atm2lnd_vars%supply_grc(g) = x2l(index_x2l_Flrr_supply,i)
-       atm2lnd_vars%deficit_grc(g) = x2l(index_x2l_Flrr_deficit,i)
+       ! MOSART sends supply and deficit as rates over the whole grid cell area.
+       ! ELM gridcell fluxes are rates over the land part of the cell (the coupler
+       ! scales the lnd->rof fluxes, demand included, by the land fraction), so
+       ! convert them here. The volume applied then equals the volume extracted.
+       if (ldomain%frac(g) > 0._r8) then
+          atm2lnd_vars%supply_grc(g)  = x2l(index_x2l_Flrr_supply,i)  / ldomain%frac(g)
+          atm2lnd_vars%deficit_grc(g) = x2l(index_x2l_Flrr_deficit,i) / ldomain%frac(g)
+       else
+          atm2lnd_vars%supply_grc(g)  = 0._r8
+          atm2lnd_vars%deficit_grc(g) = 0._r8
+       end if
 
        if (index_x2l_Sr_h2orof /= 0) then
          atm2lnd_vars%h2orof_grc(g)      = x2l(index_x2l_Sr_h2orof,i)
