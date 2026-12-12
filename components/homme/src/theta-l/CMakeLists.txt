@@ -61,7 +61,14 @@ ENDIF ()
 # Make SRCS global so the tests can access it
 SET(EXEC_SOURCES ${THETAL_SRCS} ${THETAL_SRCS_C} ${THETAL_SRCS_F90} )
 
-# Set up defaults
+IF (${ENABLE_HORIZ_OPENMP} AND ${ENABLE_COLUMN_OPENMP})
+  SET(NESTED_OPENMP TRUE CACHE BOOL "Both horizontal and column threading")
+ENDIF ()
+
+endmacro(thetal_setup)
+
+# Set up defaults. They are set here (not in thetal_setup), since they are
+# the arguments of homme_add_model_exec below, which calls thetal_setup
 IF (NOT PREQX_NP)
   SET (PREQX_NP 4) 
 ENDIF ()
@@ -85,15 +92,8 @@ IF (PREQX_QSIZE_D)
   SET (QSIZE_D ${PREQX_QSIZE_D})
 ENDIF ()
 
-IF (${ENABLE_HORIZ_OPENMP} AND ${ENABLE_COLUMN_OPENMP})
-  SET(NESTED_OPENMP TRUE CACHE BOOL "Both horizontal and column threading")
-ENDIF ()
-
-endmacro(thetal_setup)
-
-thetal_setup()
 ############################################################################
-# createTestExec(exec_name exec_type NP PLEV USE_PIO USE_ENERGY)
+# homme_add_model_exec(exec_name exec_type NP PLEV USE_PIO USE_ENERGY)
 ############################################################################
-createTestExec(theta-l theta-l ${PREQX_NP} ${PREQX_NC} ${PREQX_PLEV} ${PREQX_USE_PIO}  ${PREQX_USE_ENERGY} ${QSIZE_D})
+homme_add_model_exec(theta-l theta-l ${PREQX_NP} ${PREQX_NC} ${PREQX_PLEV} ${PREQX_USE_PIO}  ${PREQX_USE_ENERGY} ${QSIZE_D})
 
