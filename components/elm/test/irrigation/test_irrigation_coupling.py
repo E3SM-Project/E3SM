@@ -2,9 +2,9 @@
 """Compile focused irrigation regressions without a CIME case.
 
 Run with FC=gfortran python3 test_irrigation_coupling.py. The harness compiles
-the production allocation module and extracts the production clock expressions,
-alignment checks, and MOSART direct-transfer block. It does not replace a coupled
-smoke/budget/restart test on a supported E3SM machine.
+the production allocation module and extracts the production clock expressions
+and alignment checks. It does not replace a coupled smoke/budget/restart test on
+a supported E3SM machine.
 """
 
 import itertools
@@ -48,30 +48,15 @@ class IrrigationCouplingTest(unittest.TestCase):
         )
         canopy = source("components/elm/src/biogeophys/CanopyHydrologyMod.F90")
         guards = canopy[canopy.index("    if (river_dt <= 0") : canopy.index("    begp = bounds%begp")]
-        routing = source("components/mosart/src/riverroute/RtmMod.F90")
-        transfer = routing[
-            routing.index("          !---- all dto water") :
-            routing.index("       enddo\n    enddo\n    call mct_avect_zero(avdst_direct)")
-        ]
         template = r"""
 module harness
-! !DESCRIPTION: Execute production clock and direct-transfer code in isolation.
+! !DESCRIPTION: Execute production clock and allocation code in isolation.
 use shr_kind_mod, only: r8 => shr_kind_r8
 use IrrigationAllocationMod
 implicit none
 integer, parameter :: SHR_KIND_R8=r8, seq_timemgr_nclock_lnd=1, seq_timemgr_nclock_rof=2
-integer, parameter :: nt_nliq=1
 integer :: step_dt
 logical :: rejected
-type routing_type
-  real(r8) :: qdto(1,2), qgwl(1,2), qsub(1,2), qsur(1,2), wr(1,2)
-  real(r8) :: area(1), qirr_return(1)
-  integer :: mask(1)
-  logical :: euler_calc(2)
-end type
-type vector_type
-  real(r8) :: rAttr(2,1)
-end type
 contains
 integer function get_step_size()
 ! !DESCRIPTION: Supply the configured land step to the production guards.
@@ -108,48 +93,24 @@ integer, intent(out) :: seq_timemgr_irr_phase ! river-run phase on the land cloc
 integer :: irrigation_land_offset
 @MOAB@
 end subroutine
-subroutine route(gwl,returned,mask,inundflag,direct,channel)
-! !DESCRIPTION: Execute the production MOSART direct-transfer block.
-real(r8), intent(in) :: gwl ! ordinary glacier/wetland/lake runoff [m3/s]
-real(r8), intent(in) :: returned ! unused irrigation delivery [m3/s]
-integer, intent(in) :: mask ! river routing cell mask [-]
-logical, intent(in) :: inundflag ! inundation scheme flag [-]
-real(r8), intent(out) :: direct ! liquid flow sent directly to outlet [m3/s]
-real(r8), intent(out) :: channel ! liquid flow retained for channel routing [m3/s]
-type(routing_type) :: rtmCTL, TRunoff, TUnit
-type(vector_type) :: avsrc_direct
-integer :: nr,nt,cnt
-real(r8) :: qgwl_volume,river_volume_minimum
-real(r8), parameter :: delt_mosart=900._r8,river_depth_minimum=1.e-6_r8
-rtmCTL%qdto=0._r8
-rtmCTL%qirr_return=returned
-rtmCTL%mask=mask
-rtmCTL%area=1.e6_r8
-TRunoff%qgwl=0._r8
-TRunoff%qgwl(1,1)=gwl
-TRunoff%qsur=0._r8
-TRunoff%qsub=0._r8
-TRunoff%wr=1.e9_r8
-TUnit%mask=mask
-TUnit%euler_calc=.true.
-avsrc_direct%rAttr=0._r8
-nr=1
-cnt=1
-do nt=1,2
-@TRANSFER@
+subroutine allocate(request,weight,supply,deficit,extra_gw,surface,groundwater)
+! !DESCRIPTION: Split one gridcell supply between two patches with the production routine.
+real(r8), intent(in) :: request(2) ! lagged patch requests [mm/s per patch area]
+real(r8), intent(in) :: weight(2) ! patch weights on the gridcell [-]
+real(r8), intent(in) :: supply, deficit ! river supply and unmet request [mm/s per gridcell area]
+logical, intent(in) :: extra_gw ! true to meet the deficit with extra groundwater
+real(r8), intent(out) :: surface(2), groundwater(2) ! applied water [mm/s per patch area]
+integer :: p
+do p=1,2
+  call IrrigationDemandFlux(request(p),sum(weight*request),supply,deficit,extra_gw,surface(p),groundwater(p))
 enddo
-direct=avsrc_direct%rAttr(1,1)
-channel=TRunoff%qgwl(1,1)
-if (TRunoff%qgwl(1,2)/=0._r8) error stop 'liquid return entered the ice tracer'
-if (any(TRunoff%qsur/=0._r8).or.any(TRunoff%qsub/=0._r8)) &
-  error stop 'return entered hillslope or tributary forcing'
 end subroutine
 end module
 program test
 use harness
 implicit none
-real(r8) :: start_seconds,land_time,gwl,returned,direct,channel
-integer :: mode,ios,ld,rd,dd,lo,ro,phase,other,i,mask,wet
+real(r8) :: start_seconds,land_time,request(2),weight(2),supply,deficit,surface(2),groundwater(2)
+integer :: mode,ios,ld,rd,dd,lo,ro,phase,other,i,gw
 integer :: closes(18),offset(2)
 do
   read(*,*,iostat=ios) mode
@@ -169,9 +130,9 @@ do
     enddo
     write(*,*) merge(1,0,rejected),closes
   else
-    read(*,*) gwl,returned,mask,wet
-    call route(gwl,returned,mask,wet==1,direct,channel)
-    write(*,*) direct,channel
+    read(*,*) request,weight,supply,deficit,gw
+    call allocate(request,weight,supply,deficit,gw==1,surface,groundwater)
+    write(*,*) surface,groundwater
   endif
 enddo
 end program
@@ -180,7 +141,6 @@ end program
             "GUARDS": guards,
             "MCT": phase_body("driver-mct"),
             "MOAB": phase_body("driver-moab"),
-            "TRANSFER": transfer,
         }.items():
             template = template.replace(f"@{key}@", value)
         (cls.work / "test.F90").write_text(template)
@@ -220,14 +180,31 @@ end program
         actual = [[int(x) for x in line.split()] for line in self.run_cases(cases)]
         self.assertEqual(actual, expected)
 
-    def test_return_reaches_channel_without_changing_gwl_transfer(self):
-        cases, expected = [], []
-        for gwl, returned, mask, wet in itertools.product((-3, 0, 4), (0, 5), (0, 1, 3), (0, 1)):
-            cases += ["2", f"{gwl} {returned} {mask} {wet}"]
-            routed = returned if mask > 0 else 0
-            expected.append((gwl + returned - routed, routed))
-        actual = [tuple(float(x) for x in line.split()) for line in self.run_cases(cases)]
-        self.assertEqual(actual, expected)
+    def test_allocation_applies_all_supply_in_proportion_to_request(self):
+        # A small patch with a large request next to a large patch with a small
+        # one (the reported case), supply below, equal to and above the request.
+        cases, inputs = [], []
+        for (r1, r2), (w1, w2), ratio, gw in itertools.product(
+            ((2e-4, 5e-5), (1e-4, 0.0), (0.0, 0.0)), ((0.001, 0.6), (0.3, 0.3)), (0.0, 0.4, 1.0, 1.3), (0, 1)
+        ):
+            grid = w1 * r1 + w2 * r2
+            supply = ratio * grid if grid > 0 else 1e-6
+            deficit = max(0.0, grid - supply)
+            cases += ["2", f"{r1} {r2} {w1} {w2} {supply} {deficit} {gw}"]
+            inputs.append((r1, r2, w1, w2, grid, supply, deficit, gw))
+        actual = [[float(x) for x in line.split()] for line in self.run_cases(cases)]
+        for (r1, r2, w1, w2, grid, supply, deficit, gw), (s1, s2, g1, g2) in zip(inputs, actual):
+            if grid <= 0:
+                # No request: nothing is applied here; the caller sends the supply to runoff.
+                self.assertEqual((s1, s2, g1, g2), (0.0, 0.0, 0.0, 0.0))
+                continue
+            # All of the supply is applied, whatever its size relative to the request.
+            self.assertAlmostEqual((w1 * s1 + w2 * s2) / grid, supply / grid, places=12)
+            # Each patch gets the same fraction of its own request; no patch area enters.
+            self.assertAlmostEqual(s1 * r2, s2 * r1, delta=1e-12 * max(s1 * r2, 1e-300))
+            # Extra groundwater covers the unmet request and nothing more.
+            extra = (w1 * g1 + w2 * g2) / grid
+            self.assertAlmostEqual(extra, deficit / grid if gw else 0.0, places=12)
 
 
 if __name__ == "__main__":

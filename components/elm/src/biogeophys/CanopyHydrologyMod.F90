@@ -29,7 +29,6 @@ module CanopyHydrologyMod
   use elm_varcon        , only : snw_rds_min
   use pftvarcon         , only : irrigated
   use GridcellType      , only : grc_pp
-  use GridcellDataType  , only : grc_wf
   use timeinfoMod       , only : dtime_mod
   !
   ! !PUBLIC TYPES:
@@ -222,7 +221,9 @@ contains
      real(r8) :: qflx_irrig_grid(bounds%begg:bounds%endg)      ! irrigation at grid level [mm/s] 
      integer :: irrigated_ppg(bounds%begg:bounds%endg)        ! irrigated pft per grid
      integer :: gg
-     real(r8) :: grid_request(bounds%begg:bounds%endg)
+     real(r8) :: grid_request(bounds%begg:bounds%endg)      ! patch-weighted lagged surface request [mm/s per gridcell area]
+     real(r8) :: nonlake_area(bounds%begg:bounds%endg)      ! summed gridcell weight of active non-lake patches [-]
+     real(r8) :: unmatched_supply(bounds%begg:bounds%endg)  ! river supply in a gridcell with no request [mm/s per gridcell area]
      real(r8) :: allocated_surface, allocated_groundwater
 
      !-----------------------------------------------------------------------
@@ -315,23 +316,31 @@ contains
           endif
        end do
        grid_request = 0._r8
+       nonlake_area = 0._r8
        do f = 1, num_nolakep
           p = filter_nolakep(f)
           g = pgridcell(p)
           c = pcolumn(p)
           if (.not. col_pp%active(c) .or. pgwgt(p) <= 0._r8) cycle
+          nonlake_area(g) = nonlake_area(g) + pgwgt(p)
           if ((col_pp%is_soil(c) .or. col_pp%is_crop(c)) .and. irrigated(veg_pp%itype(p)) == 1) then
              grid_request(g) = grid_request(g) + pgwgt(p)*veg_wf%irrig_demand_lag(p)
           end if
        end do
-       ! River supply not applied as irrigation goes straight back to the MOSART
-       ! main channel through the Flrl_irr_return coupler field. It never enters
-       ! column storage.
-       grc_wf%qflx_irr_return(bounds%begg:bounds%endg) = 0._r8
+       ! The river extracts no more than the land requested, so all of the supply
+       ! is applied to the requesting patches. Supply that arrives in a gridcell
+       ! with no request (patch weights changed since the request was made, or
+       ! the land and river grids differ) becomes surface runoff of the non-lake
+       ! columns and flows back to the river with the rest of the runoff.
+       unmatched_supply = 0._r8
        if (irrigate .and. tw_irr) then
           do g = bounds%begg, bounds%endg
-             grc_wf%qflx_irr_return(g) = max(0._r8, atm2lnd_vars%supply_grc(g)) &
-                  - min(max(0._r8, atm2lnd_vars%supply_grc(g)), grid_request(g))
+             if (grid_request(g) <= 0._r8) then
+                unmatched_supply(g) = max(0._r8, atm2lnd_vars%supply_grc(g))
+                if (unmatched_supply(g) > 0._r8 .and. nonlake_area(g) <= 0._r8) then
+                   call endrun('Irrigation supply has no non-lake area to receive it')
+                end if
+             end if
           end do
        end if
 
@@ -457,6 +466,9 @@ contains
                qflx_surf_irrig(p) = 0._r8
                qflx_grnd_irrig(p) = 0._r8
                qflx_over_supply(p) = 0._r8
+               if (col_pp%active(c) .and. pgwgt(p) > 0._r8 .and. unmatched_supply(g) > 0._r8) then
+                  qflx_over_supply(p) = unmatched_supply(g)/nonlake_area(g)
+               end if
                if (col_pp%active(c) .and. pgwgt(p) > 0._r8 .and. &
                     (col_pp%is_soil(c) .or. col_pp%is_crop(c))) then
                   if (irrigated(veg_pp%itype(p)) == 1) then
@@ -515,14 +527,14 @@ contains
 
        end do ! (end pft loop)
 
-       ! Verify the delivered volume reaches irrigation or the river return.
+       ! Verify the delivered volume reaches irrigation or surface runoff.
        if (irrigate .and. tw_irr) then
-          qflx_irrig_grid = grc_wf%qflx_irr_return(bounds%begg:bounds%endg)
+          qflx_irrig_grid = 0._r8
           do f = 1, num_nolakep
              p = filter_nolakep(f)
              g = pgridcell(p)
              if (col_pp%active(pcolumn(p)) .and. pgwgt(p) > 0._r8) &
-                  qflx_irrig_grid(g) = qflx_irrig_grid(g) + pgwgt(p)*qflx_surf_irrig(p)
+                  qflx_irrig_grid(g) = qflx_irrig_grid(g) + pgwgt(p)*(qflx_surf_irrig(p)+qflx_over_supply(p))
           end do
           do g = bounds%begg, bounds%endg
              allocated_surface = max(0._r8,atm2lnd_vars%supply_grc(g))

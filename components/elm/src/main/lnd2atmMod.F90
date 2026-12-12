@@ -467,7 +467,7 @@ contains
          c2l_scale_type= urbanf, l2g_scale_type=unity )
 
     do g = bounds%begg, bounds%endg
-       qflx_rofliq_grc(g) = qflx_rofliq_grc(g) - grc_wf%qflx_liq_dynbal(g) + grc_wf%qflx_irr_return(g)
+       qflx_rofliq_grc(g) = qflx_rofliq_grc(g) - grc_wf%qflx_liq_dynbal(g)
     enddo
 
     call c2g( bounds, &
@@ -499,9 +499,6 @@ contains
          qflx_qrgwl          (bounds%begc:bounds%endc)         , &
          qflx_rofliq_qgwl_grc(bounds%begg:bounds%endg)    , &
          c2l_scale_type= urbanf, l2g_scale_type=unity )
-
-    ! Irrigation returns are exported separately as Flrl_irr_return. The gwl
-    ! flux is routed directly to basin outlets by MOSART, bypassing channels.
     
     qflx_snwcp_ice(bounds%begc:bounds%endc) = qflx_snwcp_ice(bounds%begc:bounds%endc) + qflx_ice_runoff_xs(bounds%begc:bounds%endc) 
     call c2g( bounds, &

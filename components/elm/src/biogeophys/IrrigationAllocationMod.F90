@@ -10,8 +10,8 @@ module IrrigationAllocationMod
   !     window closes; the lagged request is the one the current supply answers.
   ! (3) IrrigationDemandFlux: split the gridcell surface supply, and the
   !     optional extra groundwater for the deficit, among patches in proportion
-  !     to their lagged request. Each patch is capped at its own request and
-  !     there is no division by patch area.
+  !     to their lagged request. All of the supply is applied and there is no
+  !     division by patch area.
   !
   ! !USES:
   use shr_kind_mod, only : r8 => shr_kind_r8
@@ -71,9 +71,12 @@ contains
     ! !DESCRIPTION:
     ! Allocate the gridcell river supply, and optionally extra groundwater for
     ! the unmet deficit, to one patch in proportion to its share of the gridcell
-    ! request. The allocation never exceeds the patch request. Supply is not
+    ! request. All of the supply is applied: the river extracts no more than
+    ! the land requested, so a patch receives more than its own request only
+    ! when patch weights changed after the request was made. Supply is not
     ! scaled by the non-lake fraction: it is already a gridcell mean, and lakes
-    ! receive none of it because they have no request.
+    ! receive none of it because they have no request. The caller handles
+    ! supply in a gridcell with no request.
     !
     ! !ARGUMENTS:
     real(r8), intent(in)  :: request       ! lagged surface request of this patch [mm/s per patch area]
@@ -85,7 +88,7 @@ contains
     real(r8), intent(out) :: groundwater   ! extra groundwater irrigation applied to this patch [mm/s per patch area]
     !
     ! !LOCAL VARIABLES:
-    real(r8) :: surface_volume             ! supply allocated to irrigation, capped at grid_request [mm/s per gridcell area]
+    real(r8) :: surface_volume             ! supply allocated to irrigation [mm/s per gridcell area]
     real(r8) :: groundwater_volume         ! extra groundwater allocated, capped at the unmet request [mm/s per gridcell area]
     !-----------------------------------------------------------------------
 
@@ -93,7 +96,7 @@ contains
     groundwater = 0._r8
     if (request <= 0._r8 .or. grid_request <= 0._r8) return
 
-    surface_volume = min(max(0._r8, supply), grid_request)
+    surface_volume = max(0._r8, supply)
     
     ! Divide volumes before multiplying by patch demand. No inverse patch area.
     surface = (surface_volume/grid_request)*request
