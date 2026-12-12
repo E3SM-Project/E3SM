@@ -1,6 +1,3 @@
-# String representation of pound since it is a cmake comment char.
-STRING(ASCII 35 POUND)
-
 function (prc var)
   message("${var} ${${var}}")
 endfunction ()
@@ -145,6 +142,9 @@ macro(createTestExec execName execType macroNP macroNC
 
   # Add this executable to a list
   SET(EXEC_LIST ${EXEC_LIST} ${execName} CACHE INTERNAL "List of configured executables")
+
+  # Record which model this executable runs (e.g., theta-l or theta-l_kokkos)
+  SET_TARGET_PROPERTIES(${execName} PROPERTIES HOMME_MODEL ${execType})
 
   # If this is a Kokkos executable, e.g. theta-l_kokkos, then link to the C++
   # Compose library; if not, then link to the F90 one.

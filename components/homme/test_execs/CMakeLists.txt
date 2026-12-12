@@ -1,81 +1,37 @@
-
-# Set up a file to hold a list of all of the  tests
-SET (HOMME_TEST_LIST ${CMAKE_BINARY_DIR}/tests/test_list.sh)
-FILE (WRITE ${HOMME_TEST_LIST} "${POUND}!/bin/bash\n")
-FILE (APPEND ${HOMME_TEST_LIST} "${POUND} A list of all of the HOMME tests\n")
-FILE (APPEND ${HOMME_TEST_LIST} "\n")
-SET (NUM_TEST_FILES 0)
-
-SET(Homme_Build_DIR ${CMAKE_BINARY_DIR})
-SET(Homme_Results_DIR ${CMAKE_SOURCE_DIR}/test/reg_test/results)
-
-# Want this to be resetable...
-IF (DEFINED HOMME_BASELINE_DIR)
-  # Need to check that the files are there...
-  SET(Homme_Baseline_DIR ${HOMME_BASELINE_DIR}/tests/baseline)
-ELSE ()
-  SET(Homme_Baseline_DIR ${CMAKE_BINARY_DIR}/tests/baseline)
-ENDIF ()
-
-MESSAGE(STATUS "Setting HOMME_BASELINE_DIR as ${Homme_Baseline_DIR}")
-
-# Allow to skip the comparison of the tests' output against baselines (e.g., if we only care about
-# comparisons within the same build, like f90 vs cxx)
-OPTION(HOMME_SKIP_BASELINE_COMPARE "Skip the comparison against baseline results in the tests" OFF)
-# CMake accepts many spellings of a boolean (1, YES, true, ...), but the test scripts only know ON/OFF
-IF (HOMME_SKIP_BASELINE_COMPARE)
-  SET (HOMME_SKIP_BASELINE_COMPARE ON)
-  MESSAGE(STATUS "HOMME_SKIP_BASELINE_COMPARE is ON: tests will not be compared against baselines")
-ELSE ()
-  SET (HOMME_SKIP_BASELINE_COMPARE OFF)
-ENDIF ()
-
-# The MPI launcher, the max number of ranks per test, and the tests time limit are set up in
-# cmake/HommeTesting.cmake (included in the top-level CMakeLists.txt), which also defines the
-# macros used below to create the tests.
-# There is no support for queues: the tests must run inside an allocation.
-# The test scripts get the launcher flags as space-separated strings
-string (JOIN " " HOMME_MPIEXEC_PREFLAGS_STR ${HOMME_MPIEXEC_PREFLAGS_LIST})
-string (JOIN " " HOMME_MPIEXEC_POSTFLAGS_STR ${HOMME_MPIEXEC_POSTFLAGS_LIST})
-
-# The following scripts prepare and run the tests' run scripts.
-CONFIGURE_FILE(${HOMME_SOURCE_DIR}/test/reg_test/run_tests/createRunScripts.sh 
-               ${CMAKE_BINARY_DIR}/tests/createRunScripts.sh @ONLY)
-CONFIGURE_FILE(${HOMME_SOURCE_DIR}/test/reg_test/run_tests/submit_tests.sh
-               ${CMAKE_BINARY_DIR}/tests/submit_tests.sh @ONLY)
-CONFIGURE_FILE(${HOMME_SOURCE_DIR}/test/reg_test/run_tests/diff_output.sh
-               ${CMAKE_BINARY_DIR}/tests/diff_output.sh @ONLY)
-CONFIGURE_FILE(${HOMME_SOURCE_DIR}/test/reg_test/run_tests/cmake_variables.sh
-               ${CMAKE_BINARY_DIR}/tests/cmake_variables.sh @ONLY)
-CONFIGURE_FILE(${HOMME_SOURCE_DIR}/test/reg_test/run_tests/check_baseline.sh
-               ${CMAKE_BINARY_DIR}/tests/check_baseline.sh @ONLY)
-
-CONFIGURE_FILE(${HOMME_SOURCE_DIR}/test/reg_test/run_tests/testing-utils.sh
-               ${CMAKE_BINARY_DIR}/tests/testing-utils.sh COPYONLY)
-
+# Homme tests: build the test executables, and create the ctest tests.
+#
+# The tests are created (only if HOMME_ENABLE_TESTING=ON) with the functions in
+# cmake/HommeTesting.cmake (included in the top-level CMakeLists.txt). Each system test X
+# runs in ${CMAKE_BINARY_DIR}/tests/X. Use 'ctest -N -L <label>' to list tests with a given label
+# (e.g., system, unit, baseline_gen, baseline_cmp, cxx_vs_f90, theta-l_kokkos, ...).
+#
+# Targets:
+#   test-execs: build all the executables needed by the tests (and cprnc)
+#   check     : run all the tests (same as running ctest)
+#   baseline  : run the tests that generate baselines (ctest -L baseline_gen), and copy
+#               their outputs in ${CMAKE_BINARY_DIR}/tests/baseline
+# NOTE: CIME's HOMME test uses the test-execs, check, and baseline targets.
 
 # create list of all executables needed by tests
 ADD_CUSTOM_TARGET(test-execs)
 
-ADD_CUSTOM_TARGET(check 
-                  COMMAND ${CMAKE_CTEST_COMMAND} "--output-on-failure")
-
 if(NOT BUILD_HOMME_WITHOUT_PIOLIBRARY)
-# Force cprnc to be built when make check is run
-ADD_DEPENDENCIES(check cprnc)
-# Same for test-execs, since the tests need cprnc (a no-op if cprnc is a prebuilt binary, found via CPRNC_DIR)
+# The tests need cprnc (a no-op if cprnc is a prebuilt binary, found via CPRNC_DIR)
 ADD_DEPENDENCIES(test-execs cprnc)
 endif()
 
+if (HOMME_ENABLE_TESTING)
+  add_custom_target (check
+    COMMAND ${CMAKE_CTEST_COMMAND} --output-on-failure
+    WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
+  add_dependencies (check test-execs)
 
-# Create a target for making the reference data
-ADD_CUSTOM_TARGET(baseline
-         COMMAND ${CMAKE_BINARY_DIR}/tests/submit_tests.sh "baseline")
-
-# Create a target for making the reference data
-ADD_TEST(verifyBaselineResults ${CMAKE_BINARY_DIR}/tests/check_baseline.sh)
-# looks like a target(check) cant depend on a test(verifyBaselineResults)
-#ADD_DEPENDENCIES(check verifyBaselineResults)
+  add_custom_target (baseline
+    COMMAND ${CMAKE_CTEST_COMMAND} --output-on-failure -L baseline_gen
+    COMMAND ${CMAKE_COMMAND} -P ${HOMME_COPY_BASELINES_SCRIPT}
+    WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
+  add_dependencies (baseline test-execs)
+endif()
 
 # Add the test exec subdirs for the sweqx executable
 IF(${BUILD_HOMME_SWEQX})
@@ -175,9 +131,6 @@ ENDIF ()
 
 # Read the test-list.cmake file to get the HOMME_TESTS list
 INCLUDE(${HOMME_SOURCE_DIR}/test/reg_test/run_tests/test-list.cmake)
-# Need a properly scoped variable to store the test directories for the
-#  replaceBaselineResults target
-SET(TEST_DIR_LIST "")
 createTests(HOMME_TESTS)
 
 IF (BUILD_HOMME_PREQX_KOKKOS)
@@ -205,51 +158,4 @@ IF (BUILD_HOMME_THETA_KOKKOS)
   ENDFOREACH ()
 ENDIF()
 
-# End the file with the total number of test files
-FILE (APPEND ${HOMME_TEST_LIST} "\n")
-FILE (APPEND ${HOMME_TEST_LIST} "NUM_TEST_FILES=${NUM_TEST_FILES}\n")
-
-# Create a target for making the reference data
-ADD_CUSTOM_TARGET(replaceBaselineResults)
-FOREACH(TEST_DIR ${TEST_DIR_LIST})
-  GET_FILENAME_COMPONENT(TEST_BASE_NAME ${TEST_DIR} NAME)
-  ADD_CUSTOM_COMMAND(TARGET replaceBaselineResults PRE_BUILD
-           COMMAND ${CMAKE_COMMAND} -E copy_directory 
-           ${TEST_DIR} ${Homme_Baseline_DIR}/${TEST_BASE_NAME})
-  ADD_CUSTOM_COMMAND(TARGET replaceBaselineResults PRE_BUILD
-           COMMAND ${CMAKE_COMMAND} -E echo 
-           "Copying test results ${TEST_DIR} to baseline directory ${Homme_Baseline_DIR}/${TEST_BASE_NAME}")
-ENDFOREACH()
-
-# Now create run scripts
-# To monitor the process, disable RESULT OUTPUT ERROR lines below
-# and add -x to the 1st line in createRunScripts
-EXECUTE_PROCESS(
-  COMMAND ${CMAKE_BINARY_DIR}/tests/createRunScripts.sh "all"
-  RESULT_VARIABLE CREATE_RUNS_RESULT
-  OUTPUT_VARIABLE CREATE_RUNS_OUTPUT
-  ERROR_VARIABLE CREATE_RUNS_ERROR)
-
-
-
-IF (NOT ${CREATE_RUNS_RESULT} EQUAL 0) 
-  MESSAGE(FATAL_ERROR "The script \"createRunScripts.sh all\" has failed with error
-                        ${CREATE_RUNS_RESULT}\n"
-          "OUTPUT: \n ${CREATE_RUNS_OUTPUT}\n"
-          "ERROR: \n ${CREATE_RUNS_ERROR}")
-ENDIF ()
-
-EXECUTE_PROCESS(
-  COMMAND ${CMAKE_BINARY_DIR}/tests/createRunScripts.sh "baseline"
-  RESULT_VARIABLE CREATE_RUNS_RESULT
-  OUTPUT_VARIABLE CREATE_RUNS_OUTPUT
-  ERROR_VARIABLE CREATE_RUNS_ERROR)
-
-IF (NOT ${CREATE_RUNS_RESULT} EQUAL 0) 
-  MESSAGE(FATAL_ERROR "The script \"createRunScripts.sh baseline\" has failed with error
-                        ${CREATE_RUNS_RESULT}\n"
-          "OUTPUT: \n ${CREATE_RUNS_OUTPUT}\n"
-          "ERROR: \n ${CREATE_RUNS_ERROR}")
-
-ENDIF ()
-
+homme_write_copy_baselines_script()
