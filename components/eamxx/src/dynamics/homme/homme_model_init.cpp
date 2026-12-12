@@ -145,6 +145,15 @@ run (const std::shared_ptr<FieldManager>& fm,
     pseudo_density_gll.get_header().get_tracking().update_time_stamp(t0);
   }
 
+  // Compute the accumulated diagnostics (energies, tracer and dry masses)
+  // only after the first step, as prim_driver_base does for EAM. The C++
+  // TimeLevel decides when to fill them (prim_run_subcycle_c); the F90 copy,
+  // set to the same value in prim_init_model_f90, decides when to print them.
+  {
+    auto& tl = Homme::Context::singleton().get<Homme::TimeLevel>();
+    tl.nstep0 = tl.nstep+1;
+  }
+
   // 5) Complete homme model initialization
   prim_init_model_f90 ();
 

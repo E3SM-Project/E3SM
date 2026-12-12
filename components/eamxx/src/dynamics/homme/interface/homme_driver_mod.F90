@@ -243,6 +243,12 @@ contains
     ! Init diags views
     call prim_init_diags_views (elem)
 
+    ! Compute the accumulated diagnostics (energies, tracer and dry masses)
+    ! only after the first step, as prim_driver_base does for EAM. They are
+    ! filled during a dynamics step, so at init they are still zero; without
+    ! this, a restart (nstep >= the default nstep0=2) prints them as zeros.
+    tl%nstep0 = tl%nstep+1
+
     ! In order to print up to date stuff in F90
     call prim_copy_cxx_to_f90 (.true.)
     if (.not. disable_diagnostics) then

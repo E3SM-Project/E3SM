@@ -1,0 +1,16 @@
+# DP-EAMxx RCE with condensate water loading on.
+# Closed domain with no IOP forcing (the RCE IOP file's divq, divT, omega
+# and Ptend are zero), so the global water and mass budgets close with only
+# surface evaporation and precipitation.
+#
+# Adds:
+#  - water loading on
+#  - a small HOMME statefreq, so homme_atm.log prints the global dry mass
+
+ATMCHANGE=$CIMEROOT/../components/eamxx/scripts/atmchange
+
+$ATMCHANGE driver_options::water_loading=true -b
+
+# HOMME prints its global state (M, dry M, tracer masses) every statefreq
+# dynamics steps.  12 dynamics steps = one 100 s physics step.
+$ATMCHANGE statefreq=12 -b
