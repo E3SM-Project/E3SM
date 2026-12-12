@@ -46,19 +46,7 @@ else
 
 fi
 
-if [ "${HOMME_QUEUING}" = TRUE -o "${HOMME_QUEUING}" = ON ]; then
-  # Submit the tests to the queue
-  submitTestsToQueue
-
-  # Print a summary of the submissions
-  printSubmissionSummary
-
-  # Wait for the jobs to run through the queue
-  queueWait
-   
-else
-  runTestsStd
-fi
+runTestsStd
 
 if [ "${SUBMIT_ALL_AT_ONCE}" == true ] ; then
 
