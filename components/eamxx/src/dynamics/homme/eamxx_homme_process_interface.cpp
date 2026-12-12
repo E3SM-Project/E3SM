@@ -760,6 +760,15 @@ void HommeDynamics::homme_post_process () {
     get_internal_field("w_int_dyn").get_header().get_alloc_properties().reset_subview_idx(tl.n0);
   }
 
+  // Zero the physics boundary fluxes so the dycore energy fixer does not use
+  // stale values left by physics processes (must happen on both pg2 and GLL paths)
+  if (has_energy_fixer()) {
+    get_field_out("vapor_flux").deep_copy(0);
+    get_field_out("ice_flux").deep_copy(0);
+    get_field_out("water_flux").deep_copy(0);
+    get_field_out("heat_flux").deep_copy(0);
+  }
+
   if (fv_phys_active()) {
     fv_phys_post_process();
     return;
@@ -843,16 +852,6 @@ void HommeDynamics::homme_post_process () {
       T_prev(ilev) = T_val;
     });
   }); //op()
-
-  if (has_energy_fixer()) {
-
-      get_field_out("vapor_flux").deep_copy(0);
-      get_field_out("ice_flux").deep_copy(0);
-      get_field_out("water_flux").deep_copy(0);
-      get_field_out("heat_flux").deep_copy(0);
-
-  }; //if fixer
-
 }//homme_post_proc
 
 void HommeDynamics::
