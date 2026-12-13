@@ -957,7 +957,9 @@ std::vector<bool> zm_conv_main(ZmConvMainData& d)
   // domain-wide convection level bounds (outputs not part of the F90 BFB comparison)
   Int ktm = d.pver - 1, kbm = d.pver - 1;
 
+  ekat::Comm comm(MPI_COMM_WORLD);
   ZMF::zm_conv_main(
+    comm,
     init_cp,
     d.ncol, d.pver, d.pverp, d.is_first_step, d.time_step,
     t_mid_d, q_mid_in_d, omega_d, p_mid_in_d, p_int_in_d, p_del_in_d,

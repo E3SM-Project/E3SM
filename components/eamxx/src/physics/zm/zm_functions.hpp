@@ -11,6 +11,7 @@
 #include <ekat_workspace.hpp>
 #include <ekat_reduction_utils.hpp>
 #include <ekat_math_utils.hpp>
+#include <ekat_comm.hpp>
 
 #include <iostream>
 
@@ -912,6 +913,7 @@ struct Functions {
 
   static void zm_conv_main(
     // Inputs
+    const ekat::Comm& comm,
     const ZmRuntimeOpt& runtime_opt,
     const Int& ncol, // number of columns
     const Int& pver, // number of mid-point levels

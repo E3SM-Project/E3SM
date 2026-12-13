@@ -22,6 +22,7 @@ namespace zm {
 template<typename S, typename D>
 void Functions<S,D>::zm_conv_main(
   // Inputs
+  const ekat::Comm& comm,
   const ZmRuntimeOpt& runtime_opt,
   const Int& ncol,
   const Int& pver,
@@ -496,6 +497,14 @@ void Functions<S,D>::zm_conv_main(
       if (active(i)) mn = Kokkos::min(mn, msemax_klev(i));
     }, Kokkos::Min<Int>(ktb_val));
   Kokkos::fence();
+
+  // The Kokkos reductions cover local columns only; make the bounds consistent
+  // across ranks before using them in the column kernels.
+  const Int local_bounds[] = {ktm_val, ktb_val};
+  Int global_bounds[2];
+  comm.all_reduce(local_bounds, global_bounds, 2, MPI_MIN);
+  ktm_val = global_bounds[0];
+  ktb_val = global_bounds[1];
 
   // export domain-wide convection level bounds for use in zm_transport_momentum
   ktm = ktm_val;

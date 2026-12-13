@@ -356,7 +356,8 @@ void ZMDeepConvection::run_impl (const double dt)
   //--------------------------------------------------------------------------
   // run the main ZM scheme
   start_timer("EAMxx::zm::main");
-  ZMF::zm_conv_main(zm_opts, m_ncol, nlev_mid, nlev_int, is_first_step, dt,
+  ZMF::zm_conv_main(
+                    get_comm(), zm_opts, m_ncol, nlev_mid, nlev_int, is_first_step, dt,
                     zm_input.T_mid, zm_input.qv, zm_input.omega,
                     zm_input.p_mid, zm_input.p_int, zm_input.p_del,
                     zm_input.phis, zm_input.z_mid, zm_input.z_int,
