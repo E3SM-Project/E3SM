@@ -58,6 +58,7 @@ module ocn_analysis_driver
    use ocn_fme_depth_coarsening
    use ocn_fme_derived_fields
    use ocn_fme_vertical_reduce
+   use ocn_fme_horiz_remap, only: ocn_fme_horiz_remap_sync_all
 !   use ocn_TEM_PLATE
 
    implicit none
@@ -953,6 +954,10 @@ contains
 
       err = 0
       err_tmp = 0
+
+      ! Flush all open FME monthly output files so the records written so
+      ! far survive a job killed after this restart point.
+      call ocn_fme_horiz_remap_sync_all()
 
       call mpas_pool_get_config(domain % configs, &
            'config_AM_fmeDepthCoarsening_enable', enable_dc)

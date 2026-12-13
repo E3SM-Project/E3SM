@@ -53,8 +53,9 @@ module ocn_fme_horiz_remap
                   pio_get_att, pio_get_var, &
                   pio_inq_dimid, pio_inq_varid, pio_inq_dimlen, &
                   pio_initdecomp, pio_freedecomp, pio_setframe, &
+                  pio_syncfile, &
                   PIO_IOTYPE_PNETCDF, PIO_IOTYPE_NETCDF4P, &
-                  PIO_CLOBBER, PIO_WRITE, PIO_REAL, PIO_DOUBLE, PIO_INT, &
+                  PIO_CLOBBER, PIO_WRITE, PIO_NOWRITE, PIO_REAL, PIO_DOUBLE, PIO_INT, &
                   PIO_OFFSET_KIND, PIO_GLOBAL, PIO_NOERR, &
                   PIO_UNLIMITED
 
@@ -73,8 +74,24 @@ module ocn_fme_horiz_remap
    public :: ocn_fme_horiz_remap_write_accum
    public :: ocn_fme_horiz_remap_read_accum
    public :: ocn_fme_horiz_remap_set_rewind
+   public :: ocn_fme_horiz_remap_sync_all
+   public :: ocn_fme_horiz_remap_accum_exists
 
    type(shr_horiz_remap_t) :: remap_data
+
+   ! Clock used to stamp accumulator sidecars with the restart time (set at
+   ! init). MPAS_NOW at the restart-write call and at restart init is the
+   ! restart point -- the same stamp the mpaso.rst file carries.
+   type(MPAS_Clock_type), pointer :: clock_ref => null()
+
+   ! Registry of the FME output files currently open (one per AM stream),
+   ! so the driver can flush them all on the restart alarm without each AM
+   ! exposing its file object. Filled by remap_file_open, emptied by
+   ! remap_file_close.
+   integer, parameter :: max_open_files = 32
+   type(file_desc_t)  :: open_files(max_open_files)
+   logical            :: open_used(max_open_files) = .false.
+   character(len=512) :: open_names(max_open_files) = ''
 
    ! Send-side cell mapping
    integer, allocatable :: send_local_cell(:)
@@ -444,6 +461,7 @@ contains
          end if
       end block
 
+      clock_ref => domain % clock
       is_initialized = .true.
 
       if (myrank == 0) then
@@ -656,13 +674,16 @@ contains
       success = .false.
       epoch_str = ''
       if (.not. is_initialized) return
+      ! Only a warm restart continues an existing time axis. On an initial
+      ! or hybrid start a sidecar in the run dir belongs to some other run
+      ! (e.g. a parent case's file symlinked in by GET_REFCASE).
+      if (.not. is_restart_run) return
 
-      call fme_accum_filename(trim(amName), filename)
-      inquire(file=trim(filename), exist=file_exists)
+      call fme_accum_read_filename(trim(amName), filename, file_exists)
       if (.not. file_exists) return
 
       ierr = pio_openfile(pio_sys, pio_acc_file, PIO_IOTYPE_PNETCDF, &
-           trim(filename), PIO_WRITE)
+           trim(filename), PIO_NOWRITE)
       if (ierr /= PIO_NOERR) return
 
       ierr = pio_get_att(pio_acc_file, PIO_GLOBAL, 'time_reference_date', &
@@ -884,6 +905,7 @@ contains
          self%n_pio_vars = 0
          self%file_is_open = .true.
          self%existing_file_reopened = .true.
+         call register_open_file(filename, self%pio_file)
 
          if (err /= 0) then
             call mpas_log_write('ocn_fme_remap_file: append-mode setup ' // &
@@ -997,8 +1019,66 @@ contains
       self%time_record = 0
       self%file_is_open = .true.
       self%existing_file_reopened = .false.
+      ! Registered for restart-time syncing at its first record (write_time):
+      ! a freshly created file stays in define mode until then.
 
    end subroutine remap_file_open!}}}
+
+   subroutine register_open_file(filename, pf)!{{{
+   !> Record an open FME output file for ocn_fme_horiz_remap_sync_all.
+   !> Keyed by filename; a reopen of the same name replaces the entry.
+      character(len=*),  intent(in) :: filename
+      type(file_desc_t), intent(in) :: pf
+      integer :: i, slot
+      slot = 0
+      do i = 1, max_open_files
+         if (open_used(i) .and. trim(open_names(i)) == trim(filename)) then
+            slot = i; exit
+         end if
+      end do
+      if (slot == 0) then
+         do i = 1, max_open_files
+            if (.not. open_used(i)) then
+               slot = i; exit
+            end if
+         end do
+      end if
+      if (slot == 0) then
+         call mpas_log_write('ocn_fme_horiz_remap: open-file registry full; ' // &
+              trim(filename) // ' will not be synced on restart writes', &
+              messageType=MPAS_LOG_WARN)
+         return
+      end if
+      open_files(slot) = pf
+      open_names(slot) = trim(filename)
+      open_used(slot)  = .true.
+   end subroutine register_open_file!}}}
+
+   subroutine unregister_open_file(filename)!{{{
+      character(len=*), intent(in) :: filename
+      integer :: i
+      do i = 1, max_open_files
+         if (open_used(i) .and. trim(open_names(i)) == trim(filename)) then
+            open_used(i)  = .false.
+            open_names(i) = ''
+         end if
+      end do
+   end subroutine unregister_open_file!}}}
+
+   subroutine ocn_fme_horiz_remap_sync_all()!{{{
+   !> Flush every open FME output file to disk. Called by the driver on the
+   !> coupler restart alarm, before the accumulator sidecars and restart
+   !> streams are written. PIO buffers pio_write_darray output until the
+   !> file is synced or closed, and these monthly files otherwise stay open
+   !> until month rotation or run end, so without this a job killed after
+   !> the restart point loses every record of the month written so far --
+   !> including the pre-restart ones the resubmitted leg cannot regenerate.
+   !> Collective over the ocean tasks (every task opens the same files).
+      integer :: i
+      do i = 1, max_open_files
+         if (open_used(i)) call pio_syncfile(open_files(i))
+      end do
+   end subroutine ocn_fme_horiz_remap_sync_all!}}}
 
    subroutine check_pio(label, ierr, accumulated_err)
       ! Aggregate first non-zero PIO error.  Lets us issue every dim/var
@@ -1076,10 +1156,18 @@ contains
          ierr = pio_inq_varid(self%pio_file, trim(varname), &
               self%pio_var_descs(self%n_pio_vars))
          if (ierr /= PIO_NOERR) then
-            call mpas_log_write('ocn_fme_remap_file: pio_inq_varid failed for ' &
-                 // trim(varname) // ' (code $i)', messageType=MPAS_LOG_ERR, &
-                 intArgs=(/ierr/))
-            err = ierr; return
+            ! The reopened file predates this field (written by a build with
+            ! fewer FME fields, e.g. a case switched builds mid-month). Do not
+            ! keep a slot with an undefined descriptor -- writes through it
+            ! would abort or corrupt the file. Leave the field out of this
+            ! month's file; the next monthly file is created with it.
+            call mpas_log_write('ocn_fme_remap_file: ' // trim(varname) // &
+                 ' is not in the reopened file ' // trim(self%current_filename) // &
+                 '; it is skipped until the next monthly file', &
+                 messageType=MPAS_LOG_WARN)
+            self%pio_var_names(self%n_pio_vars) = ''
+            self%n_pio_vars = self%n_pio_vars - 1
+            err = 0; return
          end if
          return
       end if
@@ -1244,6 +1332,7 @@ contains
               remap_data%lat(1:remap_data%nlat))
       end if
       self%time_record = self%time_record + 1
+      call register_open_file(self%current_filename, self%pio_file)
 
       call time_to_days_since_epoch(time_lo, t_lo_days, ierr)
       call time_to_days_since_epoch(time_hi, t_hi_days, ierr)
@@ -1273,6 +1362,7 @@ contains
       integer, intent(out) :: err
       err = 0
       if (self%file_is_open) then
+         call unregister_open_file(self%current_filename)
          call pio_closefile(self%pio_file)
          self%file_is_open = .false.
          self%n_pio_vars = 0
@@ -1514,13 +1604,63 @@ contains
 
    subroutine fme_accum_filename(amName, filename)!{{{
    !> Sidecar restart-state file for an FME analysis member's remap-space
-   !> accumulators. Fixed name in the run dir; one file per AM, overwritten
-   !> on every restart-write event. No date stamp because there is only
-   !> ever one valid snapshot at a time (the most recent restart point).
+   !> accumulators, stamped with the restart point (MPAS_NOW, the same
+   !> stamp as mpaso.rst), e.g. fmeDerivedFields.fme_accum_restart.
+   !> 0001-01-04_00000.nc. One file per AM per restart point: a leg
+   !> resubmitted from an OLDER restart set (manual rewind, archive restore,
+   !> or the rpointer .prev fallback after a kill mid restart-write) reads
+   !> only the sidecar of its own restart point, never a newer one left in
+   !> the run dir. (The name deliberately does not start with the casename,
+   !> so st_archive leaves it in the run dir.)
+      character(len=*), intent(in)  :: amName
+      character(len=*), intent(out) :: filename
+      type(MPAS_Time_Type) :: now
+      integer :: yr, mo, dy, hr, mn, sc, ierr
+      character(len=32) :: stamp
+      if (.not. associated(clock_ref)) then
+         call fme_accum_legacy_filename(amName, filename)
+         return
+      end if
+      now = mpas_get_clock_time(clock_ref, MPAS_NOW, ierr)
+      call mpas_get_time(now, YYYY=yr, MM=mo, DD=dy, H=hr, M=mn, S=sc, ierr=ierr)
+      write(stamp, '(i4.4,a,i2.2,a,i2.2,a,i5.5)') yr, '-', mo, '-', dy, '_', &
+           hr*3600 + mn*60 + sc
+      filename = trim(amName) // '.fme_accum_restart.' // trim(stamp) // '.nc'
+   end subroutine fme_accum_filename!}}}
+
+   subroutine fme_accum_legacy_filename(amName, filename)!{{{
+   !> Undated sidecar name written by builds before restart-stamped sidecars.
       character(len=*), intent(in)  :: amName
       character(len=*), intent(out) :: filename
       filename = trim(amName) // '.fme_accum_restart.nc'
-   end subroutine fme_accum_filename!}}}
+   end subroutine fme_accum_legacy_filename!}}}
+
+   subroutine fme_accum_read_filename(amName, filename, found)!{{{
+   !> Sidecar to read at this restart: the one stamped with this restart
+   !> point, else (backward compatibility, with a warning) the legacy
+   !> undated file. found=.false. when neither exists.
+      character(len=*), intent(in)  :: amName
+      character(len=*), intent(out) :: filename
+      logical,          intent(out) :: found
+      call fme_accum_filename(amName, filename)
+      inquire(file=trim(filename), exist=found)
+      if (found) return
+      call fme_accum_legacy_filename(amName, filename)
+      inquire(file=trim(filename), exist=found)
+      if (found) then
+         call mpas_log_write('ocn_fme_horiz_remap: no restart-stamped sidecar ' // &
+              'for ' // trim(amName) // '; reading legacy undated ' // &
+              trim(filename) // ' (cannot be checked against the restart time)', &
+              messageType=MPAS_LOG_WARN)
+      end if
+   end subroutine fme_accum_read_filename!}}}
+
+   logical function ocn_fme_horiz_remap_accum_exists(amName)!{{{
+   !> True when a sidecar this restart would read exists (stamped or legacy).
+      character(len=*), intent(in) :: amName
+      character(len=512) :: filename
+      call fme_accum_read_filename(amName, filename, ocn_fme_horiz_remap_accum_exists)
+   end function ocn_fme_horiz_remap_accum_exists!}}}
 
 !***********************************************************************
 
@@ -1690,12 +1830,11 @@ contains
       avg_last_output_time_str = ''
       if (.not. is_initialized) return
 
-      call fme_accum_filename(trim(amName), filename)
-      inquire(file=trim(filename), exist=file_exists)
+      call fme_accum_read_filename(trim(amName), filename, file_exists)
       if (.not. file_exists) return
 
       ierr = pio_openfile(pio_sys, pio_acc_file, PIO_IOTYPE_PNETCDF, &
-           trim(filename), PIO_WRITE)
+           trim(filename), PIO_NOWRITE)
       if (ierr /= PIO_NOERR) then
          call mpas_log_write('ocn_fme_read_accum: pio_openfile failed for ' &
               // trim(filename), messageType=MPAS_LOG_WARN)
