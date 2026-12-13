@@ -692,6 +692,7 @@ contains
       integer, allocatable :: levelMask(:)
       character(len=128) :: varName
       type(MPAS_Time_Type) :: currTime
+      logical :: flush_5D
       ! Pointers to coarsened arrays for generic field loop
       real(kind=RKIND), dimension(:,:), pointer :: coarsenedPtr
 
@@ -941,8 +942,13 @@ contains
                ! sharing currTime and per-step samples but using its own
                ! accumulator, last-output-time, output_interval, and
                ! output file. Written averaged-only (no _inst companion).
-               if (time_avg_5D_enabled .and. &
-                    currTime - avg_last_output_time_5D >= avg_output_interval_5D) then
+               ! Fortran does not short-circuit .and.: evaluating the 5D schedule
+               ! when the companion is off ('none') reads an uninitialized time
+               ! and segfaults in ESMF, so test the enable flag first.
+               flush_5D = .false.
+               if (time_avg_5D_enabled) flush_5D = &
+                    (currTime - avg_last_output_time_5D >= avg_output_interval_5D)
+               if (flush_5D) then
                   call remap_outfile_5D%check_rotate(domain, ierr)
                   if (remap_outfile_5D%file_is_open) then
                      call remap_outfile_5D%write_time(avg_last_output_time_5D, &

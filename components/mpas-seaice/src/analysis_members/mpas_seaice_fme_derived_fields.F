@@ -38,6 +38,8 @@ module seaice_fme_derived_fields
         seaice_fme_horiz_remap_write_accum_5D, seaice_fme_horiz_remap_read_accum_5D, &
         remap_stream_name_5D, file_is_open_5D, &
         seaice_fme_horiz_remap_set_rewind
+   use seaice_constants, only: seaiceAlbedoWtVisibleDirect, seaiceAlbedoWtNearIRDirect, &
+        seaiceAlbedoWtVisibleDiffuse, seaiceAlbedoWtNearIRDiffuse
 
    implicit none
    private
@@ -58,7 +60,7 @@ module seaice_fme_derived_fields
    !   3 snowVolumeTotal          8 uVelocityGeoCell
    !   4 iceThicknessMean         9 vVelocityGeoCell
    !   5 surfaceTemperatureMean
-   integer, parameter :: N_AVG_FIELDS = 9
+   integer, parameter :: N_AVG_FIELDS = 23
    real(r8), allocatable :: remap_accum(:,:)        ! (remap_nb_local, N_AVG_FIELDS)
    ! Per-cell, per-field valid-sample counter parallel to remap_accum.
    ! Used so that ice-edge cells (where source-side ice presence flips
@@ -283,6 +285,48 @@ contains
                   call seaice_fme_horiz_remap_register_var('vVelocityGeoCell', &
                        'm s^-1', 'True northwards ice velocity at cell centers', ierr, &
                        cell_methods=trim(cm))
+                  call seaice_fme_horiz_remap_register_var('congelation', &
+                       'm s^-1', 'Congelation ice growth rate', ierr, &
+                       cell_methods=trim(cm))
+                  call seaice_fme_horiz_remap_register_var('frazilFormation', &
+                       'm s^-1', 'Frazil ice formation rate', ierr, &
+                       cell_methods=trim(cm))
+                  call seaice_fme_horiz_remap_register_var('snowiceFormation', &
+                       'm s^-1', 'Snow-ice formation rate', ierr, &
+                       cell_methods=trim(cm))
+                  call seaice_fme_horiz_remap_register_var('surfaceIceMelt', &
+                       'm s^-1', 'Surface ice melt rate', ierr, &
+                       cell_methods=trim(cm))
+                  call seaice_fme_horiz_remap_register_var('basalIceMelt', &
+                       'm s^-1', 'Basal ice melt rate', ierr, &
+                       cell_methods=trim(cm))
+                  call seaice_fme_horiz_remap_register_var('lateralIceMelt', &
+                       'm s^-1', 'Lateral ice melt rate', ierr, &
+                       cell_methods=trim(cm))
+                  call seaice_fme_horiz_remap_register_var('broadbandAlbedo', &
+                       '1', 'Broadband albedo weighted by ice area (as the miscellaneous AM)', ierr, &
+                       cell_methods=trim(cm))
+                  call seaice_fme_horiz_remap_register_var('iceEnthalpyTotal', &
+                       'J m^-2', 'Total ice enthalpy per unit cell area', ierr, &
+                       cell_methods=trim(cm))
+                  call seaice_fme_horiz_remap_register_var('pondAreaCell', &
+                       '1', 'Melt pond fraction (of level-ice area with level ponds; = MPAS pondAreaCell)', ierr, &
+                       cell_methods=trim(cm))
+                  call seaice_fme_horiz_remap_register_var('snowMelt', &
+                       'm s^-1', 'Snow melt rate', ierr, &
+                       cell_methods=trim(cm))
+                  call seaice_fme_horiz_remap_register_var('iceVolumeTendencyThermodynamics', &
+                       'm s^-1', 'Time derivative of ice volume due to thermodynamics', ierr, &
+                       cell_methods=trim(cm))
+                  call seaice_fme_horiz_remap_register_var('iceVolumeTendencyTransport', &
+                       'm s^-1', 'Time derivative of ice volume due to transport', ierr, &
+                       cell_methods=trim(cm))
+                  call seaice_fme_horiz_remap_register_var('iceAreaTendencyThermodynamics', &
+                       's^-1', 'Time derivative of ice area due to thermodynamics', ierr, &
+                       cell_methods=trim(cm))
+                  call seaice_fme_horiz_remap_register_var('iceAreaTendencyTransport', &
+                       's^-1', 'Time derivative of ice area due to transport', ierr, &
+                       cell_methods=trim(cm))
 
                   ! Time-averaging setup
                   call mpas_pool_get_config(domain % configs, &
@@ -347,6 +391,48 @@ contains
                                    cell_methods='time: mean')
                               call seaice_fme_horiz_remap_register_var_5D('vVelocityGeoCell', &
                                    'm s^-1', 'True northwards ice velocity at cell centers', ierr, &
+                                   cell_methods='time: mean')
+                              call seaice_fme_horiz_remap_register_var_5D('congelation', &
+                                   'm s^-1', 'Congelation ice growth rate', ierr, &
+                                   cell_methods='time: mean')
+                              call seaice_fme_horiz_remap_register_var_5D('frazilFormation', &
+                                   'm s^-1', 'Frazil ice formation rate', ierr, &
+                                   cell_methods='time: mean')
+                              call seaice_fme_horiz_remap_register_var_5D('snowiceFormation', &
+                                   'm s^-1', 'Snow-ice formation rate', ierr, &
+                                   cell_methods='time: mean')
+                              call seaice_fme_horiz_remap_register_var_5D('surfaceIceMelt', &
+                                   'm s^-1', 'Surface ice melt rate', ierr, &
+                                   cell_methods='time: mean')
+                              call seaice_fme_horiz_remap_register_var_5D('basalIceMelt', &
+                                   'm s^-1', 'Basal ice melt rate', ierr, &
+                                   cell_methods='time: mean')
+                              call seaice_fme_horiz_remap_register_var_5D('lateralIceMelt', &
+                                   'm s^-1', 'Lateral ice melt rate', ierr, &
+                                   cell_methods='time: mean')
+                              call seaice_fme_horiz_remap_register_var_5D('broadbandAlbedo', &
+                                   '1', 'Broadband albedo weighted by ice area (as the miscellaneous AM)', ierr, &
+                                   cell_methods='time: mean')
+                              call seaice_fme_horiz_remap_register_var_5D('iceEnthalpyTotal', &
+                                   'J m^-2', 'Total ice enthalpy per unit cell area', ierr, &
+                                   cell_methods='time: mean')
+                              call seaice_fme_horiz_remap_register_var_5D('pondAreaCell', &
+                                   '1', 'Melt pond fraction (of level-ice area with level ponds; = MPAS pondAreaCell)', ierr, &
+                                   cell_methods='time: mean')
+                              call seaice_fme_horiz_remap_register_var_5D('snowMelt', &
+                                   'm s^-1', 'Snow melt rate', ierr, &
+                                   cell_methods='time: mean')
+                              call seaice_fme_horiz_remap_register_var_5D('iceVolumeTendencyThermodynamics', &
+                                   'm s^-1', 'Time derivative of ice volume due to thermodynamics', ierr, &
+                                   cell_methods='time: mean')
+                              call seaice_fme_horiz_remap_register_var_5D('iceVolumeTendencyTransport', &
+                                   'm s^-1', 'Time derivative of ice volume due to transport', ierr, &
+                                   cell_methods='time: mean')
+                              call seaice_fme_horiz_remap_register_var_5D('iceAreaTendencyThermodynamics', &
+                                   's^-1', 'Time derivative of ice area due to thermodynamics', ierr, &
+                                   cell_methods='time: mean')
+                              call seaice_fme_horiz_remap_register_var_5D('iceAreaTendencyTransport', &
+                                   's^-1', 'Time derivative of ice area due to transport', ierr, &
                                    cell_methods='time: mean')
 
                               call mpas_set_timeInterval(avg_output_interval_5D, &
@@ -567,7 +653,8 @@ contains
 
    subroutine seaice_compute_fme_derived_fields(domain, instance, timeLevel, err)!{{{
 
-      use seaice_mesh, only: seaice_latlon_vector_rotation_backward
+      use seaice_mesh, only: seaice_latlon_vector_rotation_backward, &
+           seaice_interpolate_vertex_to_cell
 
       !-----------------------------------------------------------------
       !
@@ -637,13 +724,45 @@ contains
 
       ! ice velocity (cell-centered) and geographic-frame outputs
       real(kind=RKIND), dimension(:), pointer :: &
-           uVelocityCell, &
-           vVelocityCell, &
+           uVelocity, &
+           vVelocity, &
            uVelocityGeoCell, &
            vVelocityGeoCell
+      real(kind=RKIND), dimension(:), allocatable :: &
+           uVelocityCell, &
+           vVelocityCell
+      type (mpas_pool_type), pointer :: &
+           boundaryPool
 
       real(kind=RKIND), pointer :: &
            sphereRadius
+
+      ! growth/melt rates, albedos, enthalpy and ponds (wishlist additions)
+      type (mpas_pool_type), pointer :: &
+           meltGrowthRatesPool, &
+           shortwavePool, &
+           icestatePool, &
+           tracersAggregatePool
+      real(kind=RKIND), dimension(:), pointer :: &
+           congelation, frazilFormation, snowiceFormation, &
+           surfaceIceMelt, basalIceMelt, lateralIceMelt, &
+           albedoVisibleDirectCell, albedoIRDirectCell, &
+           albedoVisibleDiffuseCell, albedoIRDiffuseCell, &
+           iceAreaCellInitial, pondAreaCell, snowMelt, &
+           iceVolumeTendencyThermodynamics, iceVolumeTendencyTransport, &
+           iceAreaTendencyThermodynamics, iceAreaTendencyTransport
+      type (mpas_pool_type), pointer :: &
+           diagnosticsPool
+      real(kind=RKIND), dimension(:,:,:), pointer :: &
+           iceEnthalpy
+      integer, pointer :: &
+           nIceLayers
+      real(kind=RKIND), dimension(:), allocatable :: &
+           broadbandAlbedo, iceEnthalpyTotal, pondAreaOut
+      integer :: &
+           iIceLayer
+      logical :: &
+           have_ponds
 
       logical, pointer :: &
            rotateCartesianGrid
@@ -660,6 +779,7 @@ contains
       real(r8), allocatable :: fld_remap(:)
       integer :: ierr_remap
       type(MPAS_Time_Type) :: currTime
+      logical :: flush_5D
 
       real(kind=RKIND) :: &
            areaSum, &
@@ -706,13 +826,60 @@ contains
 
          call MPAS_pool_get_array(velocitySolverPool, 'airStressCellU', airStressCellU)
          call MPAS_pool_get_array(velocitySolverPool, 'airStressCellV', airStressCellV)
-         call MPAS_pool_get_array(velocitySolverPool, 'uVelocityCell', uVelocityCell)
-         call MPAS_pool_get_array(velocitySolverPool, 'vVelocityCell', vVelocityCell)
+         ! Interpolate the vertex velocity (prognostic, restart state) to
+         ! cell centres here rather than reading the velocity_solver pool's
+         ! uVelocityCell/vVelocityCell: those are refreshed only inside the
+         ! column physics (high-frequency coupling, before the velocity
+         ! solve) and by the regionalStatistics AM on its own schedule and
+         ! at startup, so the pool value lags the current velocity and a
+         ! warm restart changed it (window means differed by ~1e-4 m/s).
+         call MPAS_pool_get_array(velocitySolverPool, 'uVelocity', uVelocity)
+         call MPAS_pool_get_array(velocitySolverPool, 'vVelocity', vVelocity)
+         call mpas_pool_get_subpool(block % structs, 'boundary', boundaryPool)
+         allocate(uVelocityCell(size(iceAreaTotal)), vVelocityCell(size(iceAreaTotal)))
+         uVelocityCell = 0.0_RKIND
+         vVelocityCell = 0.0_RKIND
+         call seaice_interpolate_vertex_to_cell(meshPool, boundaryPool, uVelocityCell, uVelocity)
+         call seaice_interpolate_vertex_to_cell(meshPool, boundaryPool, vVelocityCell, vVelocity)
 
          call MPAS_pool_get_array(amPool, 'airStressZonal', airStressZonal)
          call MPAS_pool_get_array(amPool, 'airStressMeridional', airStressMeridional)
          call MPAS_pool_get_array(amPool, 'uVelocityGeoCell', uVelocityGeoCell)
          call MPAS_pool_get_array(amPool, 'vVelocityGeoCell', vVelocityGeoCell)
+
+         call mpas_pool_get_subpool(block % structs, 'melt_growth_rates', meltGrowthRatesPool)
+         call mpas_pool_get_subpool(block % structs, 'shortwave', shortwavePool)
+         call mpas_pool_get_subpool(block % structs, 'icestate', icestatePool)
+         call mpas_pool_get_subpool(block % structs, 'tracers_aggregate', tracersAggregatePool)
+         call mpas_pool_get_dimension(block % dimensions, 'nIceLayers', nIceLayers)
+         call MPAS_pool_get_array(meltGrowthRatesPool, 'congelation', congelation)
+         call MPAS_pool_get_array(meltGrowthRatesPool, 'frazilFormation', frazilFormation)
+         call MPAS_pool_get_array(meltGrowthRatesPool, 'snowiceFormation', snowiceFormation)
+         call MPAS_pool_get_array(meltGrowthRatesPool, 'surfaceIceMelt', surfaceIceMelt)
+         call MPAS_pool_get_array(meltGrowthRatesPool, 'basalIceMelt', basalIceMelt)
+         call MPAS_pool_get_array(meltGrowthRatesPool, 'lateralIceMelt', lateralIceMelt)
+         call MPAS_pool_get_array(meltGrowthRatesPool, 'snowMelt', snowMelt)
+         ! Volume/area tendencies split into thermodynamics and transport
+         ! (set every step by the icepack state update).
+         call mpas_pool_get_subpool(block % structs, 'diagnostics', diagnosticsPool)
+         call MPAS_pool_get_array(diagnosticsPool, 'iceVolumeTendencyThermodynamics', iceVolumeTendencyThermodynamics)
+         call MPAS_pool_get_array(diagnosticsPool, 'iceVolumeTendencyTransport', iceVolumeTendencyTransport)
+         call MPAS_pool_get_array(diagnosticsPool, 'iceAreaTendencyThermodynamics', iceAreaTendencyThermodynamics)
+         call MPAS_pool_get_array(diagnosticsPool, 'iceAreaTendencyTransport', iceAreaTendencyTransport)
+         call MPAS_pool_get_array(shortwavePool, 'albedoVisibleDirectCell', albedoVisibleDirectCell)
+         call MPAS_pool_get_array(shortwavePool, 'albedoIRDirectCell', albedoIRDirectCell)
+         call MPAS_pool_get_array(shortwavePool, 'albedoVisibleDiffuseCell', albedoVisibleDiffuseCell)
+         call MPAS_pool_get_array(shortwavePool, 'albedoIRDiffuseCell', albedoIRDiffuseCell)
+         call MPAS_pool_get_array(icestatePool, 'iceAreaCellInitial', iceAreaCellInitial)
+         call MPAS_pool_get_array(tracersPool, 'iceEnthalpy', iceEnthalpy, timeLevel)
+         ! pondAreaCell only exists when the pond tracer package is active
+         nullify(pondAreaCell)
+         call MPAS_pool_get_array(tracersAggregatePool, 'pondAreaCell', pondAreaCell)
+         have_ponds = associated(pondAreaCell)
+         if (have_ponds) have_ponds = (size(pondAreaCell) >= nCellsSolve)
+
+         allocate(broadbandAlbedo(nCellsSolve), iceEnthalpyTotal(nCellsSolve), &
+              pondAreaOut(nCellsSolve))
 
          do iCell = 1, nCellsSolve
 
@@ -784,6 +951,36 @@ contains
                vVelocityGeoCell(iCell) = fillValue
             end if
 
+            ! Broadband albedo exactly as the miscellaneous AM computes it:
+            ! band albedos weighted by the shortwave band fractions, times
+            ! the ice area at the start of the step (an extensive, per-cell-
+            ! area quantity: zero over open water, not fill).
+            broadbandAlbedo(iCell) = &
+                 (seaiceAlbedoWtVisibleDirect  * albedoVisibleDirectCell(iCell) + &
+                  seaiceAlbedoWtNearIRDirect   * albedoIRDirectCell(iCell) + &
+                  seaiceAlbedoWtVisibleDiffuse * albedoVisibleDiffuseCell(iCell) + &
+                  seaiceAlbedoWtNearIRDiffuse  * albedoIRDiffuseCell(iCell)) * &
+                  iceAreaCellInitial(iCell)
+
+            ! Column ice enthalpy per unit cell area (J m-2; negative):
+            ! layer enthalpy (J m-3) times layer volume per area, summed over
+            ! layers and categories, as the conservation-check AM does.
+            iceEnthalpyTotal(iCell) = 0.0_RKIND
+            do iCategory = 1, nCategories
+               do iIceLayer = 1, nIceLayers
+                  iceEnthalpyTotal(iCell) = iceEnthalpyTotal(iCell) + &
+                       iceEnthalpy(iIceLayer, iCategory, iCell) * &
+                       iceVolumeCategory(1, iCategory, iCell) / real(nIceLayers, RKIND)
+               end do
+            end do
+
+            ! Pond fraction (relative to level ice with level ponds): intensive, undefined without ice.
+            if (have_ponds .and. areaSum > 0.0_RKIND) then
+               pondAreaOut(iCell) = pondAreaCell(iCell)
+            else
+               pondAreaOut(iCell) = fillValue
+            end if
+
          end do ! iCell
 
          ! --- Horizontal remapping to lat-lon grid ---
@@ -801,6 +998,20 @@ contains
                call remap_1field(airStressMeridional, 7)
                call remap_1field(uVelocityGeoCell, 8)
                call remap_1field(vVelocityGeoCell, 9)
+               call remap_1field(congelation, 10)
+               call remap_1field(frazilFormation, 11)
+               call remap_1field(snowiceFormation, 12)
+               call remap_1field(surfaceIceMelt, 13)
+               call remap_1field(basalIceMelt, 14)
+               call remap_1field(lateralIceMelt, 15)
+               call remap_1field(broadbandAlbedo, 16)
+               call remap_1field(iceEnthalpyTotal, 17)
+               call remap_1field(pondAreaOut, 18)
+               call remap_1field(snowMelt, 19)
+               call remap_1field(iceVolumeTendencyThermodynamics, 20)
+               call remap_1field(iceVolumeTendencyTransport, 21)
+               call remap_1field(iceAreaTendencyThermodynamics, 22)
+               call remap_1field(iceAreaTendencyTransport, 23)
                nAccum = nAccum + 1
                if (time_avg_5D_enabled) nAccum_5D = nAccum_5D + 1
 
@@ -821,6 +1032,20 @@ contains
                      call write_avg_field('airStressMeridional', 7)
                      call write_avg_field('uVelocityGeoCell', 8)
                      call write_avg_field('vVelocityGeoCell', 9)
+                     call write_avg_field('congelation', 10)
+                     call write_avg_field('frazilFormation', 11)
+                     call write_avg_field('snowiceFormation', 12)
+                     call write_avg_field('surfaceIceMelt', 13)
+                     call write_avg_field('basalIceMelt', 14)
+                     call write_avg_field('lateralIceMelt', 15)
+                     call write_avg_field('broadbandAlbedo', 16)
+                     call write_avg_field('iceEnthalpyTotal', 17)
+                     call write_avg_field('pondAreaCell', 18)
+                     call write_avg_field('snowMelt', 19)
+                     call write_avg_field('iceVolumeTendencyThermodynamics', 20)
+                     call write_avg_field('iceVolumeTendencyTransport', 21)
+                     call write_avg_field('iceAreaTendencyThermodynamics', 22)
+                     call write_avg_field('iceAreaTendencyTransport', 23)
                   end if
                   remap_accum = 0.0_r8
                   remap_accum_count = 0.0_r8
@@ -832,8 +1057,13 @@ contains
                ! 5-day-average companion: parallel to the 1D path above,
                ! shares per-step samples but uses its own accumulator,
                ! last-output-time, output_interval, and output file.
-               if (time_avg_5D_enabled .and. &
-                    currTime - avg_last_output_time_5D >= avg_output_interval_5D) then
+               ! Fortran does not short-circuit .and.: evaluating the 5D schedule
+               ! when the companion is off ('none') reads an uninitialized time
+               ! and segfaults in ESMF, so test the enable flag first.
+               flush_5D = .false.
+               if (time_avg_5D_enabled) flush_5D = &
+                    (currTime - avg_last_output_time_5D >= avg_output_interval_5D)
+               if (flush_5D) then
                   call seaice_fme_horiz_remap_check_rotate_5D(domain, ierr_remap)
                   if (file_is_open_5D) then
                      call seaice_fme_horiz_remap_write_time_5D( &
@@ -847,6 +1077,20 @@ contains
                      call write_avg_field_5D('airStressMeridional', 7)
                      call write_avg_field_5D('uVelocityGeoCell', 8)
                      call write_avg_field_5D('vVelocityGeoCell', 9)
+                     call write_avg_field_5D('congelation', 10)
+                     call write_avg_field_5D('frazilFormation', 11)
+                     call write_avg_field_5D('snowiceFormation', 12)
+                     call write_avg_field_5D('surfaceIceMelt', 13)
+                     call write_avg_field_5D('basalIceMelt', 14)
+                     call write_avg_field_5D('lateralIceMelt', 15)
+                     call write_avg_field_5D('broadbandAlbedo', 16)
+                     call write_avg_field_5D('iceEnthalpyTotal', 17)
+                     call write_avg_field_5D('pondAreaCell', 18)
+                     call write_avg_field_5D('snowMelt', 19)
+                     call write_avg_field_5D('iceVolumeTendencyThermodynamics', 20)
+                     call write_avg_field_5D('iceVolumeTendencyTransport', 21)
+                     call write_avg_field_5D('iceAreaTendencyThermodynamics', 22)
+                     call write_avg_field_5D('iceAreaTendencyTransport', 23)
                   end if
                   remap_accum_5D = 0.0_r8
                   remap_accum_count_5D = 0.0_r8
@@ -871,11 +1115,27 @@ contains
                   call remap_and_write_inst('airStressMeridional', airStressMeridional)
                   call remap_and_write_inst('uVelocityGeoCell', uVelocityGeoCell)
                   call remap_and_write_inst('vVelocityGeoCell', vVelocityGeoCell)
+                  call remap_and_write_inst('congelation', congelation)
+                  call remap_and_write_inst('frazilFormation', frazilFormation)
+                  call remap_and_write_inst('snowiceFormation', snowiceFormation)
+                  call remap_and_write_inst('surfaceIceMelt', surfaceIceMelt)
+                  call remap_and_write_inst('basalIceMelt', basalIceMelt)
+                  call remap_and_write_inst('lateralIceMelt', lateralIceMelt)
+                  call remap_and_write_inst('broadbandAlbedo', broadbandAlbedo)
+                  call remap_and_write_inst('iceEnthalpyTotal', iceEnthalpyTotal)
+                  call remap_and_write_inst('pondAreaCell', pondAreaOut)
+                  call remap_and_write_inst('snowMelt', snowMelt)
+                  call remap_and_write_inst('iceVolumeTendencyThermodynamics', iceVolumeTendencyThermodynamics)
+                  call remap_and_write_inst('iceVolumeTendencyTransport', iceVolumeTendencyTransport)
+                  call remap_and_write_inst('iceAreaTendencyThermodynamics', iceAreaTendencyThermodynamics)
+                  call remap_and_write_inst('iceAreaTendencyTransport', iceAreaTendencyTransport)
                end if
             end if
 
             deallocate(fld_remap)
          end if
+         deallocate(broadbandAlbedo, iceEnthalpyTotal, pondAreaOut)
+         deallocate(uVelocityCell, vVelocityCell)
 
          block => block % next
       end do

@@ -82,7 +82,8 @@ module ocn_fme_derived_fields
    !  12  (unused, was totalFreshWaterTemperatureFlux until 2026-04-30,
    !       removed per SamudrACE spec p3ai/6154289880 -- struck through)
    !                                   24  riverRunoffFluxTemperature
-   integer, parameter :: N_AVG_FIELDS = 24
+   !                                   25  dThreshMLD (density-threshold mixed layer depth)
+   integer, parameter :: N_AVG_FIELDS = 25
    real(r8), allocatable :: remap_accum(:,:)        ! (n_b_local, N_AVG_FIELDS)
    ! Static surface ocean mask in remap space, written as `mask_2d` in
    ! every output file. 1.0 on ocean cells, 0.0 elsewhere. Computed once
@@ -233,6 +234,9 @@ contains
                        'kg degC m^-2 s^-1', &
                        'riverRunoffFlux times top-layer temperature', ierr, &
                        cell_methods=trim(cm))
+                  call remap_outfile%register_var('dThreshMLD', 'm', &
+                       'mixed layer depth based on density threshold', ierr, &
+                       cell_methods=trim(cm))
                   ! Static surface ocean mask: shape (lon, lat), 1=ocean,
                   ! 0=land. Written once per file. Matches the SamudrACE
                   ! convention (compute_ocean_dataset_e3sm.py:53).
@@ -324,6 +328,9 @@ contains
                               call remap_outfile_5D%register_var('riverRunoffFluxTemperature', &
                                    'kg degC m^-2 s^-1', &
                                    'riverRunoffFlux times top-layer temperature', ierr, &
+                                   cell_methods='time: mean')
+                              call remap_outfile_5D%register_var('dThreshMLD', 'm', &
+                                   'mixed layer depth based on density threshold', ierr, &
                                    cell_methods='time: mean')
                               call remap_outfile_5D%register_var('mask_2d', '1', &
                                    'Surface ocean wet mask (1=ocean, 0=land/invalid)', ierr, &
@@ -534,6 +541,7 @@ contains
       real(r8), allocatable :: fld_remap(:,:)
       real(kind=RKIND), allocatable :: field_1lev(:,:)
       type(MPAS_Time_Type) :: currTime
+      logical :: flush_5D
 
       err = 0
 
@@ -698,6 +706,10 @@ contains
                call remap_1field(snowFluxLf, 22)
                call remap_1field(iceRunoffFluxLf, 23)
                call remap_1field(riverRunoffFluxTemperature, 24)
+               ! dThreshMLD (ocn_diagnostics_variables) is recomputed every step
+               ! by the forward model (ocn_eddy_compute_mixed_layer_depth in
+               ! mpas_ocn_forward_mode.F), independent of the mixedLayerDepths AM.
+               if (associated(dThreshMLD)) call mask_and_remap(dThreshMLD, 25)
                nAccum = nAccum + 1
                if (time_avg_5D_enabled) nAccum_5D = nAccum_5D + 1
 
@@ -734,6 +746,7 @@ contains
                      call write_avg_field('snowFluxLf', 22)
                      call write_avg_field('iceRunoffFluxLf', 23)
                      call write_avg_field('riverRunoffFluxTemperature', 24)
+                     call write_avg_field('dThreshMLD', 25)
                   end if
                   remap_accum = 0.0_r8
                   remap_accum_count = 0.0_r8
@@ -745,8 +758,13 @@ contains
                ! 5-day-average companion: parallel to the 1D path above,
                ! shares per-step samples but uses its own accumulator,
                ! last-output-time, output_interval, and output file.
-               if (time_avg_5D_enabled .and. &
-                    currTime - avg_last_output_time_5D >= avg_output_interval_5D) then
+               ! Fortran does not short-circuit .and.: evaluating the 5D schedule
+               ! when the companion is off ('none') reads an uninitialized time
+               ! and segfaults in ESMF, so test the enable flag first.
+               flush_5D = .false.
+               if (time_avg_5D_enabled) flush_5D = &
+                    (currTime - avg_last_output_time_5D >= avg_output_interval_5D)
+               if (flush_5D) then
                   call remap_outfile_5D%check_rotate(domain, ierr)
                   if (remap_outfile_5D%file_is_open) then
                      call remap_outfile_5D%write_time(avg_last_output_time_5D, &
@@ -776,6 +794,7 @@ contains
                      call write_avg_field_5D('snowFluxLf', 22)
                      call write_avg_field_5D('iceRunoffFluxLf', 23)
                      call write_avg_field_5D('riverRunoffFluxTemperature', 24)
+                     call write_avg_field_5D('dThreshMLD', 25)
                   end if
                   remap_accum_5D = 0.0_r8
                   remap_accum_count_5D = 0.0_r8
@@ -834,6 +853,8 @@ contains
                   call inst_remap_and_write(iceRunoffFluxLf, 'iceRunoffFluxLf', .false.)
                   call inst_remap_and_write(riverRunoffFluxTemperature, &
                        'riverRunoffFluxTemperature', .false.)
+                  if (associated(dThreshMLD)) &
+                       call inst_remap_and_write(dThreshMLD, 'dThreshMLD', .true.)
                end if
             end if
 
