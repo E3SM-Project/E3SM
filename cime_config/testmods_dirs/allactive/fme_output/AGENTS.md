@@ -13,18 +13,46 @@ postprocessing. Overhead: +1.6% wallclock.
 
 ## Source Files
 
+Coupler (in `driver-mct/main/`):
+- `cpl_fme_mod.F90` -- as-exchanged merged forcing and component exports,
+  remapped and written directly from the coupler. 16 streams across 11
+  bundles: `x2o`/`o2x`, `x2i`/`i2x`, `xao` (ocean mesh), `x2a`/`a2x` (atm
+  grid), `x2l`/`l2x` (lnd grid), `x2r`/`r2x` (rof grid). See gotchas #51
+  (sampling phases) and #60 (the land/river additions).
+- `cime_comp_mod.F90` (modified) -- seven `cpl_fme_accum` hooks, one per
+  sampling phase
+
 Shared infrastructure (pure computation, no I/O or MPI):
 - `share/util/shr_horiz_remap_mod.F90` -- CRS SpMV remap + apply_masked
 - `share/util/shr_vcoarsen_mod.F90` -- vertical coarsening (pressure/depth)
 - `share/util/shr_derived_mod.F90` -- expression parser (e.g. `STW=Q+CLDICE+CLDLIQ`)
+- `share/util/shr_horiz_remap_col_mod.F90` -- generic remap driver for
+  components whose decomposition is a plain list of global column indices
+  (ELM, MOSART). Owns gcol_to_rank construction, send packing, PIO
+  decomposition caching, partial source coverage and per-level fill.
+  See gotchas #57-#59.
 
 EAM wrappers (in `components/eam/src/control/`):
 - `horiz_remap_mod.F90` -- per-tape remap via cam_history (transparent)
-- `eam_vcoarsen.F90` -- 8-layer pressure-bounded averaging + column integration
+- `eam_vcoarsen.F90` -- 8-layer pressure-bounded averaging, column
+  integration, and linear interpolation to fixed pressure levels
+  (T/U/V/Z/Q on 13 levels, 50-1000 hPa) and to heights AGL. See gotcha #53.
 - `eam_derived.F90` -- chained expressions, tendencies, phys/dyn split
 - `cam_history.F90` (modified) -- adds `hist_file_storage_type` namelist
   for calendar-based file rotation (`one_month` / `one_year`),
   ported from EAMxx's StorageType pattern
+
+ELM (in `components/elm/src/main/`):
+- `elmHorizRemapMod.F90` -- per-tape remap over the gridcell decomposition
+- `elmVcoarsenMod.F90` -- collapses the levgrnd soil profile and the numrad
+  albedos to 2-d fields so the tape carries lat-lon images only (gotcha #61)
+- `histFileMod.F90` (modified) -- adds `hist_horiz_remap_file` and
+  `hist_file_storage_type` namelist entries
+
+MOSART (in `components/mosart/src/riverroute/`):
+- `RtmHorizRemap.F90` -- per-tape remap over the runoff decomposition
+- `RtmHistFile.F90` (modified) -- adds `rtmhist_horiz_remap_file` and
+  `rtmhist_file_storage_type` namelist entries
 
 MPAS-Ocean (in `components/mpas-ocean/src/`):
 - `analysis_members/mpas_ocn_fme_depth_coarsening.F` -- 25-level depth coarsening
@@ -77,6 +105,10 @@ Map files default to `$DIN_LOC_ROOT/fme/` (the standard E3SM inputdata tree --
 override with the `FME_MAPS_DIR` environment variable to point elsewhere.
 - `map_ne30pg2_to_gaussian_180by360_shifted.nc` (EAM, n_a=21600)
 - `map_IcoswISC30E3r5_to_gaussian_180by360_shifted.nc` (MPAS, n_a=465044)
+- `map_r05_to_gaussian_180by360_shifted_trintbilin.nc` (ELM + MOSART,
+  n_a=259200). Shared by both: land and river run on the same grid in the
+  production configuration. `FME_LND_ENABLE=FALSE` / `FME_ROF_ENABLE=FALSE`
+  leave those tapes native while the map is not yet staged.
 
 ## Architecture Gotchas
 
@@ -105,6 +137,13 @@ These are hard-won lessons. Read before modifying FME code.
    handles the *spatial* dimension. Time-averaging accumulators need
    per-cell valid-sample counts to avoid summing fill into the mean —
    see gotcha #36.
+   Exception: ELM's history tapes declare `spval` (1e36) as
+   `_FillValue`/`missing_value`, not 1e20. `shr_horiz_remap_col_field`
+   therefore writes the caller's `fillval` into uncovered target cells, so
+   ELM's remapped tapes carry 1e36 in both data and attributes. Before this
+   was fixed, the remapped ELM h-files held 1e20 in empty cells under 1e36
+   attributes, so readers treated those cells as valid data. MOSART
+   (`spval` = 1e20) and the cpl.fme streams are unaffected.
 
 6. **MPAS remapped output bypasses the stream manager.** The stream manager only
    supports `nCells`/`nEdges`/`nVertices` decomposed dims (hardcoded in
@@ -1668,6 +1707,413 @@ These are hard-won lessons. Read before modifying FME code.
     candidate. LR testing cannot catch these; the safe habit is to form
     such products in `i8` unconditionally.
 
+### gotcha #53 — pressure-level fields: `shr_vcoarsen_select_nearest` INTERPOLATES, and Z3 needed PHIS back (ADDED 2026-09-13)
+
+`vcoarsen_select_pres` / `vcoarsen_select_pres_flds` produce `<FLD>at<P>hPa`
+(e.g. `Tat850hPa`, `Zat500hPa`). Two things were misleading about that path
+before the T/U/V/Z/Q 13-level set was added to the production tape:
+
+1. **The name says "nearest"; the code interpolates.**
+   `shr_vcoarsen_select_nearest` brackets the target value between the two
+   model midpoints on either side and interpolates linearly, falling back to
+   the nearest end value only when the target lies outside the column. That
+   is exactly EAM's own `vertinterp` (what `Z500`/`T850` use): linear in
+   pressure, no extrapolation. The routine name is kept (MPAS calls it too)
+   but the comments and the registered `long_name` now say what it does.
+
+   Consequence to know when reading the tape: at 925 and 1000 hPa over
+   terrain, and at 50 hPa if the model top is lower, the value is the nearest
+   model level's, **not** an under-ground or above-top estimate. Mask with
+   `PS` if that matters.
+
+2. **`Z3` was returning `state%zm`**, which is height above the *surface*.
+   `cam_diagnostics` defines `Z3 = state%zm + PHIS/g` (above sea level), so
+   Z on a pressure surface was short by the terrain height. `get_state_field`
+   now adds PHIS/g back. Latent until now because no production namelist
+   listed Z3. `'Z'` is accepted as an alias so the tape reads `Zat500hPa`
+   rather than `Z3at500hPa`; it resolves to the same field.
+
+### gotcha #54 — ELM/MOSART remap: the map covers the whole grid, the component does not (ADDED 2026-09-13)
+
+`shr_horiz_remap_build_comm` **fails** when a target row needs a source
+column that no rank claims — a dropped column would later index
+`ws_recv_buf` out of bounds with `ierr=0`, so failing loudly is right. But
+ELM's decomposition holds only the *land* cells of the r05 grid while the map
+file is built against all 259200, so that check fires on every ELM map.
+
+`shr_horiz_remap_col_mod` resolves it without touching the shared SpMV:
+every unclaimed column gets a deterministic **virtual owner**,
+`mod(gcol-1, npes)`, which spreads the extra send volume evenly instead of
+piling ~170k columns onto rank 0. A virtual column has local index 0 and is
+packed as missing.
+
+What "missing" means is the caller's choice:
+- **default** (`missing_as_zero` absent/false): value 0, mask 0 — excluded
+  from the masked average. A half-land target cell reports the mean over its
+  land part, which is what a land emulator wants from `QRUNOFF` or `TSOI`.
+- **`missing_as_zero=.true.`**: value 0, mask 1 — counted as a real zero.
+  This is what `landfrac` uses; with the default it would read ~1 in every
+  cell containing any land at all.
+
+MOSART decomposes the full runoff grid, so it has no virtual columns in
+practice — but its `landfrac` still needs `missing_as_zero` because its
+*ocean* cells are real cells with mask 2/3 that must count as zeros.
+
+### gotcha #55 — ELM snow fields are fill per LEVEL, not per column (ADDED 2026-09-13)
+
+`apply_masked` carries one validity mask for the whole packed column. That is
+exact when a column is either valid at every level or fill at every level —
+which the EAM wrapper can assume ("EAM enforces z-invariant fill per column")
+and which holds for the virtual columns of gotcha #54. It is **false** for
+ELM: a `levsno` field is `spval` in exactly the snow layers that are absent,
+so a single level-1 test would either discard valid deep layers or remap
+`1e36` as a real number.
+
+`shr_horiz_remap_col_mod` therefore remaps a multi-level field **one level at
+a time** whenever a caller fill value is supplied, each level with its own
+mask. Cost is `numlev` small `MPI_Alltoallv` calls instead of one larger one
+— for `levgrnd=15` at daily output that is noise next to the rest of the
+step. Do not "optimize" it back into a single call without first extending
+`apply_masked` to carry per-level masks.
+
+### gotcha #56 — PIO_REAL decomposition + real(r8) darray = silent garbage, again (ADDED 2026-09-13)
+
+Gotcha #1 restated because ELM and MOSART walk straight into it: both
+default to `hist_ndens=2` / `rtmhist_ndens=2`, i.e. `ncprec = PIO_REAL`,
+while every history buffer is `real(r8)`. `shr_horiz_remap_col_write`
+narrows to `real(r4)` when `data_type == PIO_REAL` before calling
+`pio_write_darray`. The EAM wrapper never needed this because it always
+passes `PIO_DOUBLE`.
+
+### gotcha #56b — never free a PIO decomp mid-file (gotcha #49, in the col driver) (ADDED 2026-09-13)
+
+The EAM wrapper keeps one 2-D and one 3-D decomposition per tape and frees
+the 3-D one whenever the level count changes. That is fine for the EAM tape
+(one 3-D shape) but not in general: a tape carrying both `levgrnd` and
+`levsno` fields would free the decomposition between two writes into the same
+open file, and PIO dereferences the freed decomp when the file is later
+flushed — gotcha #49's crash, from a different direction.
+
+`shr_horiz_remap_col_write` therefore keys a small growable cache on
+`(numlev, data_type)` and never frees mid-run; PIO finalize cleans up. The
+cache is bounded by the number of distinct field shapes on a tape (a handful).
+
+### gotcha #57 — `errmsg` collides with the use-associated `errMsg` in ELM (ADDED 2026-09-13)
+
+`elmHorizRemapMod` does `use shr_log_mod, only : errMsg => shr_log_errMsg`,
+the standard ELM idiom. Fortran is case-insensitive, so a local
+`character(len=512) :: errmsg` is a redeclaration of that function, and
+gfortran reports it as "Invalid procedure argument" at the *call site* plus
+"'string' argument of 'trim' must be CHARACTER" — neither of which points at
+the actual declaration. The local is named `remap_errmsg`.
+
+### gotcha #57b — a continue run never calls `hist_htapes_build` (ADDED 2026-09-13)
+
+ELM calls `hist_htapes_build` only when `nsrest /= nsrContinue`, and MOSART
+calls `RtmHistHtapesBuild` only for `nsrStartup`/`nsrBranch` — a continue run
+restores the tape definitions from the restart file instead. Remap state is
+module state rebuilt from the namelist each run, so putting the remap init
+inside those routines silently dropped it on every RESUBMIT leg: leg 1 wrote a
+remapped tape, leg 2 wrote a native one under the same file name, with no
+error anywhere.
+
+The init lives in its own routine (`hist_htapes_remap_init` /
+`RtmHistRemapInit`) called unconditionally after the restart read, which is
+where `ntapes` and `tape(t)%dov2xy` are valid on every run type. Anything
+else added to this path later belongs there too, not in the build routine.
+
+### gotcha #58 — MOSART remapped output is NOT budget-conserving (ADDED 2026-09-13)
+
+The remap produces an area-weighted **mean** of the source cells covering
+each target cell. That is the right operation for a flux density, and EAM /
+MPAS / ELM fields are densities. MOSART's are not: `RIVER_DISCHARGE_*`,
+`STORAGE_*`, `QSUR/QSUB/QGWL` are `m3/s` and `m3`, extensive quantities whose
+**sum** is the physical invariant, and a mean does not preserve it (r05 ->
+1 deg is ~4 source cells per target cell, so the total is ~4x the mean).
+
+A remapped river tape is therefore for emulator forcing and diagnostics.
+When a water budget has to close, use the native tape
+(`FME_ROF_ENABLE=FALSE`). Making it conservative needs cell areas, which
+`shr_horiz_remap_read_mapfile` does not currently read from the map file —
+that is the work item, not a one-line normalization.
+
+### gotcha #59 — calendar rotation in ELM/MOSART hangs off `ntimes`, not `mfilt` (ADDED 2026-09-13)
+
+EAM's `hist_file_storage_type` (gotcha #27) rotates inside `wshist`. ELM and
+MOSART have no equivalent hook, so the port sits in `hist_htapes_wrapup` /
+`RtmHistHtapesWrapup` immediately **before** `ntimes` is incremented: if the
+record's calendar period differs from the open file's, close the file and set
+`ntimes = 0`, which makes the existing `ntimes == 1` branch create the next
+file. `mfilt` becomes a safety bound, exactly as in EAM.
+
+Two details that are easy to get wrong:
+
+- **The period comes from `get_prev_date`, not `get_curr_date`.** A daily
+  mean for Feb 1 is written at Feb 2 00:00; using the current date would put
+  it in February's file and the Jan 31 mean (written Feb 1 00:00) in
+  February's too. The previous date puts each record in the month it
+  describes — the same convention `set_hist_filename` already used for
+  `nhtfrq=0, mfilt=1` monthly files.
+- **After a restart the period is parsed back out of `locfnh(t)`.**
+  `hist_storage_curr_idx` is module state, not restart state, so it comes
+  back as -1. Seeding it from the *current record* would be wrong for a
+  restart that lands exactly on a month boundary: the first record after the
+  restart would adopt the new month and keep appending to the old month's
+  reopened file. `hist_storage_idx_from_filename` reads `.YYYY-MM.nc` /
+  `.YYYY.nc` off the open file instead, and falls back to the record only
+  when no file is open.
+
+### gotcha #60 — coupler-native land/river streams: l2x is not in the coupler restart (ADDED 2026-09-13)
+
+The cpl-FME tape grew four more bundles — `x2l`/`l2x` on the LND grid and
+`x2r`/`r2x` on the ROF grid — so every component now has its as-exchanged
+import and export on the same lat-lon grid and cadence as the rest of the
+training tape. Three things about them differ from the atm/ocean pattern:
+
+1. **The exports get their own phases.** `o2x`/`i2x`/`a2x` are sampled at the
+   ocean hook, one driver step behind, and that is safe only because
+   `seq_rest_mod` writes `o2x_ox`, `i2x_ix` and `a2x_ax` into the coupler
+   restart: a warm leg reads back exactly what the continuous run had.
+   **`l2x_lx` is not in the coupler restart** (`seq_rest_mod` writes
+   `r2x_rx` but no `l2x`). Sampling it before the land runs would take the
+   init-time export on the first step of a warm leg and the previous step's
+   export on a continuous run — gotcha #51 all over again. So `l2x` samples at
+   `CPL_FME_PHASE_L2X` (in `cime_run_lnd_recv_post`, after the land has run)
+   and `r2x` at `CPL_FME_PHASE_R2X` (in `cime_run_rof_recv_post`), where every
+   sample is freshly computed. `x2l`/`x2r` sample right after their own merge,
+   like `x2i`/`x2a`.
+
+2. **The river hooks only fire on river coupling steps.** `ROF_NCPL` is
+   normally coarser than the base step (8 vs 48 in WCYCL), and
+   `cime_run_rof_setup_send` / `cime_run_rof_recv_post` run on `rofrun_alarm`.
+   That is fine — the window mean is over river coupling steps, which is the
+   right answer for a river emulator. What is NOT fine is a river step that
+   does not divide `cpl_fme_rof_interval`: the flush then fires on the first
+   river step PAST the boundary, so records land late and drift against the
+   other streams. `cpl_fme_init` warns when `mod(interval, rof_cpl_dt) /= 0`.
+
+3. **`cpl_fme_init` no longer requires an ocean.** It used to return early on
+   `.not. ocn_present`, which would have made the land/river streams useless in
+   a land-only configuration. The guard is now
+   `.not. (ocn_present .or. lnd_present .or. rof_present)` and the ocean block
+   is guarded individually. Note `x2l` is only merged when the land is
+   prognostic — enabling it against a data land yields a stream of zeros.
+
+`r2x` carries `Flrr_volr` / `Flrr_volrmch` (channel volumes) and `Forr_rof*`
+(discharge). Two things to know about them:
+
+* The conservation caveat of gotcha #58 applies: the remap is an area-weighted
+  mean, so these do not sum to the global total on the target grid.
+* `Flrr_volr` / `Flrr_volrmch` are storage terms that `seq_flds` classifies as
+  fluxes (the `F` prefix drives `fld_is_state`), so the tape writes them as
+  window MEANS, not end-of-window snapshots. That is mean channel storage over
+  the window — fine for training, but do not read them as instantaneous state
+  the way `Sa_*` / `Sl_*` fields are.
+
+### gotcha #61 — collapsing ELM's multi-level fields to 2-d (ADDED 2026-09-13)
+
+The FME land tape is meant to be lat-lon images and nothing else, but the
+merged field list brought in the only multi-level fields ELM has here: `TSOI`
+and `H2OSOI` on `levgrnd` (15 levels) and `ALBD`/`ALBI` on `numrad` (2).
+`elmVcoarsenMod` collapses both, registering the results as ordinary 1-d
+history fields so they average, remap and restart like everything else.
+
+**The two kinds are not the same operation.** The soil profile is integrated;
+the radiation bands are not. Visible and near-IR albedo are distinct
+quantities, so averaging them would be meaningless — they are split into
+`ALBD_vis` / `ALBD_nir` (ELM's `numrad` order is 1 = visible, 2 = near-IR).
+
+**Depth bounds, not index ranges.** EAM's vcoarsen offers both; ELM only
+needs depth. The default `0.0, 0.07, 0.28, 1.00` m reproduces ERA5-Land's
+first three soil layers (0-7, 7-28, 28-100 cm), so `TSOI_0/1/2` and
+`H2OSOI_0/1/2` line up with SM1/SM2/SM3-style predictors. Append `2.89` for
+ERA5-Land's fourth layer (100-289 cm); a Noah-MP-style scheme is
+`0.0, 0.07, 0.21, 0.72`. **None of these align with ELM's exponential soil
+grid** (interfaces at 1.75, 4.51, 9.06, 16.55, 28.91, 49.29, 82.89 cm ...),
+which is the whole reason to collapse by depth: `shr_vcoarsen_avg_cols`
+splits a partially covered ELM layer by the fraction inside the bound. An
+index-range scheme would have to be re-derived for every vertical grid.
+
+Verified against the real soil grid (`nlevgrnd=15`, `scalez=0.025`,
+`zecoeff=0.5`) with the ERA5-Land bounds:
+* a constant profile returns exactly, to the last bit — partition of unity;
+* the overlap weights sum to 0.070000 / 0.210000 / 0.720000 m, i.e. the bound
+  thicknesses exactly, so partial layers are split correctly;
+* an all-fill column gives fill in every output layer, and fill in levels
+  9-15 (below 1.38 m) leaves the three shallow layers untouched.
+
+**Known approximation:** for a field linear in depth the result differs from
+the exact depth-mean by up to ~0.05 K over these bounds. That is not a bug —
+ELM's layer values sit at `zsoi` node depths, which are not the geometric
+centres of the exponential layers, so a thickness-weighted mean of node
+samples is not the continuous depth integral. Well below any signal of
+interest, but do not expect bit-exact agreement with an offline integration
+that interpolates first.
+
+**Thickness-weighted MEAN only.** Correct for intensive quantities (a
+temperature, a volumetric water fraction). A per-layer MASS such as `SOILLIQ`
+(kg/m2) needs a SUM, and that mode is deliberately not implemented —
+`validate_soil_field` aborts on any field it does not know rather than
+silently applying the wrong reduction. Adding one means extending both
+`get_soil_source` and `validate_soil_field`; ELM has no name->array registry
+the way EAM has constituents and the physics buffer.
+
+**Two ordering constraints**, both easy to break:
+* `elm_vcoarsen_init` must run after every component `InitHistory` (so the
+  new names reach the masterlist) and before `htapes_fieldlist` resolves
+  `hist_fincl1` against it. It sits right after `elm_inst_biogeochem` in
+  `initialize2`.
+* `elm_vcoarsen_update` must run before `hist_update_hbuf`, or the buffers
+  sample the previous step's values.
+
+`surfalb_vars` is passed into the update rather than taken from
+`elm_instMod`: that module uses `controlMod`, which uses this one for the
+namelist, and the cycle would not compile.
+
+### gotcha #62 — the coupler EXPORTS rode the ocean hook, which a data ocean never reaches (ADDED 2026-09-20)
+
+`a2x`, `i2x` and `o2x` fell through `case default` in `add_stream` onto
+`CPL_FME_PHASE_OCN`. That is correct reasoning for a prognostic ocean — those
+three bundles *are* valid at the ocean hook, and they survive a warm restart
+because `seq_rest` writes `o2x_ox`/`i2x_ix`/`a2x_ax` (the gotcha #60
+argument). What it missed is **where the ocean hook lives**:
+
+```fortran
+if (iamin_CPLID .and. ocn_prognostic) then      ! cime_comp_mod, OCNPREP
+   call prep_ocn_accum_avg(...)
+   call cpl_fme_accum(EClock_d, CPL_FME_PHASE_OCN)
+```
+
+With `DOCN%DOM` — i.e. **every F compset** — `ocn_prognostic` is false, the
+whole OCNPREP block is skipped, and the atmosphere and sea-ice exports never
+accumulate. No file, no error, and `cpl_fme_init` still reports
+`nstreams=16` ACTIVE. On `ne30pg2_r05_IcoswISC30E3r5` + `F2010` this silently
+produced 7 of 16 streams; the same source on `WCYCL20TR` produces 12. If you
+are ever missing streams, diff the produced set against the historical run's
+before suspecting the remap.
+
+Fix: each export samples after **its own** component has run, exactly as
+`l2x`/`r2x` already did — `CPL_FME_PHASE_A2X` at `CPL:ATMPOST`,
+`CPL_FME_PHASE_I2X` at `CPL:ICEPOST`, `CPL_FME_PHASE_O2X` at `CPL:OCNPOSTT`.
+That is ocean-independent *and* fresher, so the gotcha #51/#60 staleness
+argument no longer has to be made for them at all.
+
+`x2o` and `xao` stay on the ocean hook because they are genuinely built by
+`prep_ocn_accum_avg`: with a data ocean they do not exist and cannot be
+written. `cpl_fme_init` now names each one in a WARNING rather than leaving
+the count to imply output that never comes. Expect **12 of 16** streams in an
+F compset and all 16 in WCYCL.
+
+### gotcha #63 — the coupler streams needed gotcha #54's virtual owners too, and the refusal deadlocked (ADDED 2026-09-20)
+
+Two bugs stacked on the same line of `shr_horiz_remap_build_comm`.
+
+`cpl_fme_stream_setup` built `gcol_to_rank` straight from the source gsmap
+and left unowned columns at `-1`. For `x2l`/`l2x` the source is ELM's
+land-only decomposition against a map whose `n_a` spans all 259200 r05 cells
+— precisely gotcha #54 — so the build refused. `shr_horiz_remap_col_mod`
+already solved this for ELM's own history remap; `cpl_fme_mod` now applies
+the same `mod(gcol-1, npes)` virtual owner, with local index 0 packed as
+`(0, mask 0)` so a part-land target cell reports the mean over its land part.
+
+The refusal itself was worse than the missing feature:
+
+```fortran
+do i = 1, rd%n_src_need            ! THIS RANK's needed source columns
+   ...                             ! n_dropped is therefore RANK-LOCAL
+if (n_dropped > 0) then
+   ierr = 1 ; return               ! some ranks return here...
+end if
+call MPI_Allgather(...)            ! ...the rest block here forever
+```
+
+`n_src_need` comes from the rank's own target rows, so one rank can drop a
+column while others drop none. The early return sits in front of
+`MPI_Allgather`/`MPI_Alltoallv`, and that path prints nothing, so the job
+**hangs silently** — every log simply stops, with no error and no traceback.
+Worth knowing how this looks: the last flushed line of `atm.log` was
+byte-identical across three runs (745331 B), which reads like a program
+counter but is only a stdio buffer boundary. `cpl_fme_init` runs *after* all
+`component_init_cc` calls, so the true stall was nowhere near where the logs
+pointed.
+
+`n_dropped` is now `mpi_allreduce`'d (MPI_MAX) before anyone returns, so every
+caller — ELM and MOSART included — either all return or none do. On top of
+that, `cpl_fme_agree_ierr` globalises the outcome of every rank-local check in
+`cpl_fme_stream_setup` that precedes a collective, and reports how many ranks
+failed. A stream can no longer be enabled on some ranks and disabled on
+others, which on its own would deadlock the first `cpl_fme_accum` collective.
+
+### gotcha #64 — ELM's 3-d time-constant fields abort a remapped tape (ADDED 2026-09-20)
+
+`htape_create`, `htape_timeconst` and `hfields_write` all learned about
+`hist_horiz_remap_file`. `htape_timeconst3D` did not. It writes `ZSOI`,
+`DZSOI`, `WATSAT`, `SUCSAT`, `BSW`, `HKSAT` (and `ZLAKE`/`DZLAKE`) through
+plain `ncd_io(dim1name=grlnd)` on the **native** land decomposition, while
+`htape_create` has already declared the file's `lon`/`lat` as the map's target
+grid. `ncd_getiodesc` then computes `fullsize` from the file's dims and
+compares it against the native `gsize`:
+
+```
+ncd_getiodesc ERROR in vsize   972000   259200   3   3   360   180   15
+                               ^target 360x180x15  ^source r05
+```
+
+`972000/259200` is not an integer, so it aborts at `nstep=0` while writing the
+first `elm.h0`. These are native soil-column properties the FME tape never
+requests (`hist_empty_htapes=.true.` plus an explicit `hist_fincl1`), `ZSOI`
+is a globally uniform profile anyway, and `elm_horiz_remap_write_field` cannot
+carry them regardless — it is time-record based (`pio_setframe`) and these
+variables have no time dimension. So they are skipped on a remapped tape, in
+both `define` and `write`, with a masterproc note naming the omitted fields.
+Nothing downstream consumes them: `TimeConst3DVars`/`_Filename` only feed two
+global attributes, both guarded by `len_trim > 0`.
+
+### gotcha #65 — measure throughput over days, never over one day (ADDED 2026-09-20)
+
+A one-day timing run of the production F2010 configuration reported
+`58.15 s/mday` (4.07 SYPD). The steady-state figure is `17.8 s/mday`
+(13.3 SYPD) — the one-day number was **3.3x pessimistic** because a single
+day absorbs every one-time cost: creating all seven history files, the first
+flush of every FME stream, MPAS-SI AM setup, and a full restart write. Sizing
+resubmit legs on it produced ten legs where three were needed.
+
+Measured cost model for `ne30pg2_r05_IcoswISC30E3r5` + `F2010` + this testmod
+at 45 crux nodes (2880 ranks, 64/node), from `tStamp_write ... dt =` in
+`cpl.log`:
+
+| item | cost |
+|---|---|
+| steady state | 17.8 s per model day (1.80 h per model year) |
+| first day of a leg | +4 s (history file creation) |
+| calendar month rotation | +12 s, once per model month |
+| annual restart write | +40 s (~22.8 GB; `elm.r` alone is 14.6 GB) |
+
+A 10-year leg is therefore ~18.6 h, which fits a 24 h `workq-route` wall with
+~5.4 h of margin: `STOP_N=10, RESUBMIT=2` covers 30 years in three legs.
+Adding the three gotcha #62 export streams cost nothing measurable
+(17.76 -> 17.79 s/mday). When you re-measure, drop the first day and any day
+carrying a restart before averaging, or you will repeat the mistake.
+
+### gotcha #66 — APPEND mode: adding the testmod to a production run (ADDED 2026-11-02)
+- The testmod used to own tape 1 of EAM/ELM/MOSART and empty the rest, and turned off MPAS analysis
+  members. Added to a run with its own history setup (v3.HR.FME.control-1950) that remapped the base
+  EAM h0 (COSP fields -> "PIO: Unexpected num_extra_dims" at the first month end), emptied ELM/MOSART
+  output and removed MPAS globalStats/timeSeriesStats*.
+- FME_APPEND=TRUE: each FME stream gets its own tape and ONLY that tape's elements are written
+  (nhtfrq(N)=..., mfilt(N), avgflag_pertape(N), hist_file_storage_type(N), horiz_remap_file(N),
+  fincl{N}); no *empty_htapes; MPAS analysis members left alone. CIME keeps `nhtfrq(N)` and a later
+  whole-array `nhtfrq = a,b,c` from the run script as separate entries, so order does not matter.
+- Tapes: FME_EAM_TAPE (default 10; EAM tolerates empty tapes in between),
+  FME_LND_TAPE (default 2) and FME_ROF_TAPE (default 2) must be EXACTLY one past the base run's last
+  ELM / MOSART tape: both abort at init on a hole ("Tape N is empty"); ELM max 6, MOSART max 3.
+  For Jon's HR script: FME_APPEND=TRUE FME_EAM_TAPE=7 FME_LND_TAPE=3 FME_ROF_TAPE=2.
+- Tested 2026-11-02 on crux: his user_nl() + COSP, WCYCL20TR ne30pg2_r05_IcoswISC30E3r5 from
+  1950-01-01, 35 days: base EAM h0-h5 / ELM h0-h1 / MOSART h0 native and unchanged, FME on EAM h6,
+  ELM h2, MOSART h1 at 1 deg, all MPAS analysis output present, his streams.ocean patch applies.
+  The HR namelist composition (ne120pg2_r025_RRSwISC6to18E3r5) was checked the same way.
+- FME_APPEND=FALSE (default) is byte-identical to the previous standalone layout.
+
 ## Runtime Configuration
 
 Both `fme_output` and `fme_legacy_output` testmods accept environment variables:
@@ -1686,6 +2132,25 @@ FME_MPAS_INTERVAL=00-00-01_00:00:00      # MPAS output/averaging interval (defau
 FME_MPAS_INTERVAL_5D=00-00-05_00:00:00   # 5-day-mean companion stream cadence
                                          # (set to 'none' to disable; see #42)
 FME_MAPS_DIR=/path/to/fme_maps  # SCRIP map directory (default: $DIN_LOC_ROOT/fme)
+
+FME_LND_ENABLE=TRUE             # Remap the ELM tape onto the Gaussian grid
+FME_ROF_ENABLE=TRUE             # Remap the MOSART tape (see gotcha #58 --
+                                # NOT budget-conserving)
+FME_LND_OUTPUT_HOURS=24         # ELM output frequency in hours (default: 24)
+FME_ROF_OUTPUT_HOURS=24         # MOSART output frequency in hours (default: 24)
+FME_LND_STORAGE=one_month       # ELM file rotation (gotcha #59)
+FME_LND_DEPTH_BOUNDS="0.0, 0.07, 0.28, 1.00"
+                                # soil-profile collapse, m (gotcha #61);
+                                # default = ERA5-Land L1/L2/L3
+FME_ROF_STORAGE=one_month       # MOSART file rotation (gotcha #59)
+
+FME_CPL_X2L_ENABLE=.true.       # coupler-native lnd import  (gotcha #60)
+FME_CPL_L2X_ENABLE=.true.       # coupler-native lnd export  (gotcha #60)
+FME_CPL_X2R_ENABLE=.true.       # coupler-native rof import  (gotcha #60)
+FME_CPL_R2X_ENABLE=.true.       # coupler-native rof export  (gotcha #60)
+FME_CPL_LND_INTERVAL=1.0        # x2l/l2x window (days)
+FME_CPL_ROF_INTERVAL=1.0        # x2r/r2x window (days); must be a multiple
+                                # of the river coupling step
 ```
 
 Example: `FME_EAM_OUTPUT_HOURS=24 FME_MPAS_INTERVAL=00-00-05_00:00:00 ./create_test ...`
@@ -1744,6 +2209,83 @@ that gates production. The certification passes when:
   ice-only fields exempt)
 - Physical ranges respected
 - Radiation/heat-flux budgets close to within ~5 W/m^2
+
+### gotcha #67 — coupler/MPAS FME records lost on a killed job; sidecars not tied to a restart set (FIXED 2026-12-12)
+
+**Symptom (reproduced on compy, WCYCL1850NS ne30pg2_r05_IcoswISC30E3r5).**
+A 5-day run with daily restarts was `scancel`led at day 3.5. On disk, every
+`cpl.fme.*` and MPAS `*.remapped.nc` monthly file had `time = 0` records,
+although restart sets existed for Jan 2-4. Resuming from Jan 4 produced
+files missing every pre-Jan-4 record (12 six-hourly / 3 daily per stream).
+EAM, ELM and MOSART were complete and BFB with an uninterrupted run.
+
+**Cause 1 — no flush at the restart point.** `pio_write_darray` buffers
+until the file is synced or closed; the coupler and MPAS FME monthly
+files stay open until month rotation or run end, and their restart hooks
+only wrote sidecars. EAM/ELM/MOSART close and reopen tapes on `rstwr`.
+**Fix:** `cpl_fme_restart_write` calls `pio_syncfile` on every open stream
+file before writing sidecars; `ocn_analysis_fme_write_restart` and
+`seaice_analysis_fme_write_restart` call new `*_horiz_remap_sync_all`
+first. The ocean module keeps a small registry of open FME files (filled
+at a file's first record or on an append reopen, emptied at close); sea
+ice syncs its daily and 5-day module files directly. Only files in data
+mode are synced (a fresh file is in define mode until its first record).
+
+**Cause 2 — undated sidecars.** One fixed-name sidecar per stream/AM was
+overwritten at every restart, so resuming from an OLDER restart set
+(manual rewind, archive restore, or the `rpointer.*.prev` fallback after
+a kill during the restart write — the MPAS sidecar is written before the
+MPAS restart streams) read a NEWER sidecar: either the rewind check fired
+and clobber-created the month (losing pre-restart records), or, within
+one averaging window, samples were silently double counted.
+**Fix:** sidecars are stamped with the restart point and only the exact
+match is read: `<case>.cpl.fme.<stream>.accum.YYYY-MM-DD-SSSSS.nc` (coupler
+clock, same stamp as `cpl.r`; `restart_ymd`/`restart_tod` attributes are
+checked on read) and `<amName>.fme_accum_restart.YYYY-MM-DD_SSSSS.nc` (MPAS
+clock `MPAS_NOW`, same stamp as `mpaso.rst`/`mpassi.rst`). A missing stamped
+sidecar falls back to the legacy undated name with a WARN (so runs
+restarting from pre-fix restart sets still continue); the #45 rewind
+logic now only matters for that legacy path. A legacy sidecar is used only
+if its averaging window contains the restart time; otherwise the window
+cold-starts (WARN).
+
+**Sidecar housekeeping (manual by design).** Sidecars are written only at
+restart points (every REST_N and at the end of each job) and read only at a
+warm-restart init; nothing deletes them, and st_archive deliberately leaves
+them in the run dir. Treat them as part of the restart set: keep a set's
+sidecars while you keep the set, delete them when you delete it. Size at
+ne120pg2/RRSwISC6to18 with everything on (measured): ~3.2 GB coupler +
+~5.5 GB MPAS per restart point, ~4% of the ~226 GB restart set; MPAS-only
+(coupler FME off) ~5.5 GB, or ~3.2 GB with the 5D companions set to 'none'
+(a huge 5D interval such as '00-00-365000_00:00:00' keeps the companions,
+and their sidecars, alive). To list sidecars whose restart set is no longer
+in the run dir (dry run; append `| xargs rm -f` to delete):
+
+```bash
+cd $RUNDIR
+for f in *.cpl.fme.*.accum.[0-9]*.nc *.fme_accum_restart.[0-9]*.nc; do
+  [ -e "$f" ] || continue
+  d=$(echo "$f" | grep -oE '[0-9]{4}-[0-9]{2}-[0-9]{2}[-_][0-9]{5}')   # restart stamp
+  ls *.cpl.r.${d/_/-}.nc >/dev/null 2>&1 || echo "$f"                 # no cpl.r for it
+done
+```
+
+**Also:** coupler sidecar reads now check every PIO return code and the
+`ncol` size and abort on a missing field (a changed field list used to
+copy the previous field's sums silently); MPAS sidecars are opened
+`PIO_NOWRITE`, and the MPAS epoch is read from a sidecar only on a warm
+restart (an initial/hybrid start no longer adopts a parent's sidecar
+symlinked in by `GET_REFCASE`).
+
+**Not fixed (known):** a resumed leg that stops EARLIER than the killed
+leg got leaves the killed leg's trailing records in the month file
+(netCDF cannot shrink the record dimension); they are overwritten once
+the run passes that point. With `DOUT_S=TRUE`, st_archive still moves a
+month file that a mid-month restart will reopen.
+
+**Test:** `fme32_killtest` recipe — 5 days, `REST_N=1 ndays`, kill
+~half a day after the day-4 restart, resume with `CONTINUE_RUN=TRUE`, and
+compare every history file record-by-record with an uninterrupted run.
 
 ### Production-readiness assessment (as of 2026-04-30)
 
@@ -1826,6 +2368,58 @@ submit (one resolved 2026-05-05; two remain):
    preference, then rename in `mpas_seaice_fme_derived_fields.F`
    (register_var calls + local target arrays + verify_mpas.py
    expected names).
+
+### ELM / ROF emulation follow-ups (added 2026-09-13)
+
+The land and river tapes now come off the model already remapped. What is
+NOT done yet:
+
+1. **Stage `map_r05_to_gaussian_180by360_shifted_trintbilin.nc`** in
+   `$DIN_LOC_ROOT/fme` and on the inputdata server. Until then a case must
+   either keep the map locally (`FME_MAPS_DIR`) or run with
+   `FME_LND_ENABLE=FALSE FME_ROF_ENABLE=FALSE`. `shell_commands` registers
+   the map in `Buildconf/fme.input_data_list`, so `check_input_data` reports
+   it as missing rather than failing at runtime.
+
+2. **Conservative remap for MOSART** (gotcha #58). Needs `area_a`/`area_b`
+   from the map file, which `shr_horiz_remap_read_mapfile` does not read
+   today. Until that exists the river tape carries means, not totals.
+
+3. **`verify_lnd.py` / `verify_rof.py`.** There is no dashboard for the two
+   new tapes yet — `verify_eam.py` and `verify_mpas.py` cover the others.
+   The checks worth porting first: fill-leak scan against `landfrac`,
+   global-mean cross-compare vs a native-grid companion run, and (for ELM)
+   a per-level mask check on `TSOI`/`H2OSOI` to confirm gotcha #55's
+   per-level path.
+
+4. **Derived fields for ELM.** Vertical coarsening is now done
+   (`elmVcoarsenMod`, gotcha #61). `shr_derived_mod`'s expression parser is
+   still EAM/MPAS only — an ELM wrapper would let the tape carry combinations
+   (a total-runoff or a Bowen-ratio field) without a second offline pass. A
+   per-layer-mass SUM reduction is the other open piece of the coarsening.
+
+5. **Field-list review with the land/ROF emulation team.** The ELM list in
+   `shell_commands` is the union of the original water/energy set and a list
+   from the land emulation group (2026-09-13) — 64 fields, plus `NEE`/`NEM` when the
+   land is in a CN/BGC mode. It has not been checked against a written spec
+   the way the SamudrACE atm/ocean lists were. The MOSART list is still a
+   starting point only.
+
+   Two things to keep in mind when editing it:
+   * **An unknown name in `hist_fincl1` is fatal**, not a warning —
+     `htapes_fieldlist` validates against the masterlist and calls `endrun`.
+     Check a new name with
+     `grep -rn "fname='X'" components/elm/src --include=*.F90` and check
+     whether the registration sits inside a `use_*` conditional; if it does,
+     gate it on `ELM_BLDNML_OPTS` the way `NEE` and `NEM` are.
+   * **`user_nl` `+=` and mid-value `!` comments are not used** — the list is
+     assembled into `FME_ELM_FINCL` in the shell and interpolated once, so the
+     conditional fields can be appended without relying on either.
+
+   Size: the tape now writes ~96 2-D slices per record (62 single-level
+   fields, `ALBD`/`ALBI` on `numrad`, `TSOI`/`H2OSOI` on `levgrnd`), i.e.
+   roughly 25 MB/record at 180x360 -> ~750 MB per monthly file at daily
+   output. Comparable to the EAM tape; budget for it before a 100-yr run.
 
 ### Near-term
 - **Monthly-boundary smoke test for the 5D companion stream
