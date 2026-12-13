@@ -444,6 +444,50 @@ int main(int argc, char *argv[]) {
          }
       }
 
+      // A column with a single active layer has no interior interfaces, so
+      // computeVerticalFluxes must leave zero flux on its top and bottom
+      // interfaces for every flux order
+      {
+         constexpr I4 NLayers  = 4;
+         constexpr I4 OneLayer = 1;
+         OMEGA_SCOPE(LocMinLyrCell, DefVCoord->MinLayerCell);
+         parallelFor(
+             {1}, KOKKOS_LAMBDA(const int &) {
+                LocMinLyrCell(0) = OneLayer;
+                LocMaxLyrCell(0) = OneLayer;
+             });
+         DefVertAdv->NVertLayers   = NLayers;
+         DefVertAdv->VertAdvChoice = VertAdvOption::Standard;
+         DefVertAdv->TotalVerticalTransportPseudoVelocity = Array2DReal(
+             "TotalVerticalTransportPseudoVelocity", 1, NLayers + 1);
+         DefVertAdv->VertFlux = Array3DReal("VertFlux", 1, 1, NLayers + 1);
+         deepCopy(DefVertAdv->TotalVerticalTransportPseudoVelocity, 1._Real);
+         Array3DReal TracerArray("TracerArray", 1, 1, NLayers);
+         Array2DReal PseudoThick("PseudoThick", 1, NLayers);
+         deepCopy(TracerArray, 1._Real);
+         deepCopy(PseudoThick, 1._Real);
+
+         for (VertFluxOption Order : AllOrders) {
+            Err                        = 0;
+            DefVertAdv->VertFluxChoice = Order;
+            deepCopy(DefVertAdv->VertFlux, 1._Real);
+            DefVertAdv->computeVerticalFluxes(TracerArray, PseudoThick);
+            HostArray3DReal VertFluxH =
+                createHostMirrorCopy(DefVertAdv->VertFlux);
+            for (int K : {OneLayer, OneLayer + 1}) {
+               if (VertFluxH(0, 0, K) != 0._Real) {
+                  ++Err;
+               }
+            }
+            if (Err != 0) {
+               ErrAll += Error(ErrorCode::Fail,
+                               "VertAdvTest: computeVerticalFluxes with {} "
+                               "order in a one-layer column FAIL",
+                               OrderStr.at(Order));
+            }
+         }
+      }
+
       finalizeVertAdvTest();
    }
    Pacer::finalize();

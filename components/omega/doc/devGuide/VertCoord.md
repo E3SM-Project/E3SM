@@ -161,6 +161,8 @@ Kokkos::parallel_for(
 This `parallel_for` iterates over the active vertical layers.
 The `computeGeopotential` method uses hierarchical parallelism in a very similar way to `computeTargetThickness`, except that it doesn't require a column sum.
 It has an outer `parallel_for` that splits horizontal cells into teams and an inner `parallel_for` that computes each active layer.
+Nothing calls `computeGeopotential` during a run yet: the pressure gradient forms the geopotential gradient from `GeomZInterface` and its own tidal-potential and SAL arrays.
+For that reason, `GeopotentialMid` is not registered as a field and cannot be written to a stream.
 
 ### Layer masking
 

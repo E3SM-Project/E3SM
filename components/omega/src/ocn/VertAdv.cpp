@@ -226,18 +226,6 @@ void VertAdv::defineFields() {
        DimNames                             // dimension names
    );
 
-   auto LowOrderVertFluxField = Field::create(
-       LowOrderVertFluxFldName, // field name
-       "Low-order vertical flux of tracers across a pseudo-height "
-       "surface",                           // long name or description
-       "",                                  // units
-       "",                                  // CF standard Name
-       std::numeric_limits<Real>::lowest(), // min valid value
-       std::numeric_limits<Real>::max(),    // max valid value
-       NDims,                               // number of dimensions
-       DimNames                             // dimension names
-   );
-
    GroupName = "VertAdv";
    if (Name != "Default") {
       GroupName.append(Name);
@@ -251,7 +239,6 @@ void VertAdv::defineFields() {
    VertAdvGroup->addField(TotalVertPseudoVelocityFldName);
    VertAdvGroup->addField(TotalVertTransportPseudoVelocityFldName);
    VertAdvGroup->addField(VertFluxFldName);
-   VertAdvGroup->addField(LowOrderVertFluxFldName);
 
    // Associate Fields with data
    VerticalPseudoVelocityField->attachData<Array2DReal>(VerticalPseudoVelocity);
@@ -262,7 +249,23 @@ void VertAdv::defineFields() {
    TotalVertTransportPseudoVelocityField->attachData<Array2DReal>(
        TotalVerticalTransportPseudoVelocity);
    VertFluxField->attachData<Array3DReal>(VertFlux);
-   LowOrderVertFluxField->attachData<Array3DReal>(LowOrderVertFlux);
+
+   // The low-order flux array is only allocated for flux-corrected transport
+   if (VertAdvChoice == VertAdvOption::FCT) {
+      auto LowOrderVertFluxField = Field::create(
+          LowOrderVertFluxFldName, // field name
+          "Low-order vertical flux of tracers across a pseudo-height "
+          "surface",                           // long name or description
+          "",                                  // units
+          "",                                  // CF standard Name
+          std::numeric_limits<Real>::lowest(), // min valid value
+          std::numeric_limits<Real>::max(),    // max valid value
+          NDims,                               // number of dimensions
+          DimNames                             // dimension names
+      );
+      VertAdvGroup->addField(LowOrderVertFluxFldName);
+      LowOrderVertFluxField->attachData<Array3DReal>(LowOrderVertFlux);
+   }
 
 } // end defineFields
 
@@ -276,7 +279,9 @@ VertAdv::~VertAdv() {
       Field::destroy(TotalVertPseudoVelocityFldName);
       Field::destroy(TotalVertTransportPseudoVelocityFldName);
       Field::destroy(VertFluxFldName);
-      Field::destroy(LowOrderVertFluxFldName);
+      if (Field::exists(LowOrderVertFluxFldName)) {
+         Field::destroy(LowOrderVertFluxFldName);
+      }
       FieldGroup::destroy(GroupName);
    }
 
@@ -781,6 +786,7 @@ void VertAdv::computeVerticalFluxes(
    // Handle fluxes on interfaces near top and bottom layers. Fluxes are 0 on
    // top-most (KMin) and bottom-most (KMax + 1) interfaces, use second order
    // for fluxes on next-to-top (KMin + 1) and next-to-bottom (KMax) interfaces.
+   // A column with a single active layer has no interior interfaces.
    parallelFor(
        "computeVerticalFluxes-TopBot", {NTracers, NCellsOwned},
        KOKKOS_LAMBDA(int L, int ICell) {
@@ -788,6 +794,9 @@ void VertAdv::computeVerticalFluxes(
           const I4 KMax = MaxLayerCell(ICell);
           for (int K : {KMin, KMax + 1}) {
              LocVertFlux(L, ICell, K) = 0._Real;
+          }
+          if (KMax <= KMin) {
+             return;
           }
           for (int K : {KMin + 1, KMax}) {
              const Real InvPseudoThickSum =

@@ -247,7 +247,6 @@ void VertCoord::defineFields() {
    GeomZInterfFldName           = "GeomZInterface";
    GeomZMidFldName              = "GeomZMid";
    SshFldName                   = "SshCell";
-   GeopotFldName                = "GeopotentialMid";
    PseudoThicknessTargetFldName = "PseudoThicknessTarget";
    SurfacePressureFldName       = "SurfacePressure";
    TotalPseudoThickFldName      = "TotalPseudoThickness";
@@ -262,7 +261,6 @@ void VertCoord::defineFields() {
       PressMidFldName.append(Name);
       GeomZInterfFldName.append(Name);
       GeomZMidFldName.append(Name);
-      GeopotFldName.append(Name);
       PseudoThicknessTargetFldName.append(Name);
       SshFldName.append(Name);
       SurfacePressureFldName.append(Name);
@@ -430,17 +428,6 @@ void VertCoord::defineFields() {
        DimNames                               // dimension names
    );
 
-   auto GeopotentialMidField = Field::create(
-       GeopotFldName,                       // field name
-       "Geopotential at layer midpoints",   // long name or description
-       "m2 s-2",                            // units
-       "geopotential",                      // CF standard Name
-       std::numeric_limits<Real>::lowest(), // min valid value
-       std::numeric_limits<Real>::max(),    // max valid value
-       NDims,                               // number of dimensions
-       DimNames                             // dimension names
-   );
-
    auto PseudoThicknessTargetField = Field::create(
        PseudoThicknessTargetFldName, // field name
        "desired pseudo-thickness based on total perturbation "
@@ -487,7 +474,6 @@ void VertCoord::defineFields() {
    VCoordGroup->addField(PressMidFldName);
    VCoordGroup->addField(GeomZInterfFldName);
    VCoordGroup->addField(GeomZMidFldName);
-   VCoordGroup->addField(GeopotFldName);
    VCoordGroup->addField(PseudoThicknessTargetFldName);
    VCoordGroup->addField(SshFldName);
    VCoordGroup->addField(TotalPseudoThickFldName);
@@ -497,7 +483,6 @@ void VertCoord::defineFields() {
    PressureMidField->attachData<Array2DReal>(PressureMid);
    GeomZInterfaceField->attachData<Array2DReal>(GeomZInterface);
    GeomZMidField->attachData<Array2DReal>(GeomZMid);
-   GeopotentialMidField->attachData<Array2DReal>(GeopotentialMid);
    PseudoThicknessTargetField->attachData<Array2DReal>(PseudoThicknessTarget);
    PseudoThicknessTargetField->setTimeMeanWeight(Field::NoTimeMeanWeight);
    SshField->attachData<Array1DReal>(SshCell);
@@ -543,7 +528,6 @@ VertCoord::~VertCoord() {
       Field::destroy(PressMidFldName);
       Field::destroy(GeomZInterfFldName);
       Field::destroy(GeomZMidFldName);
-      Field::destroy(GeopotFldName);
       Field::destroy(PseudoThicknessTargetFldName);
       Field::destroy(SshFldName);
       Field::destroy(TotalPseudoThickFldName);
@@ -1005,7 +989,7 @@ void VertCoord::setMasks() {
    OMEGA_SCOPE(LocBoundaryCell, BoundaryCell);
    OMEGA_SCOPE(LocBoundaryVertex, BoundaryVertex);
    OMEGA_SCOPE(LocCellsOnEdge, CellsOnEdge);
-   OMEGA_SCOPE(LocVerticesOnEdge, CellsOnEdge);
+   OMEGA_SCOPE(LocVerticesOnEdge, VerticesOnEdge);
    OMEGA_SCOPE(LocNVertLayers, NVertLayers);
 
    deepCopy(BoundaryCell, 0.);
