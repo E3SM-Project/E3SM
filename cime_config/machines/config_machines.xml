@@ -234,17 +234,17 @@
       </modules>
 
       <modules compiler="gnu" mpilib="mpich">
-        <command name="load">PrgEnv-gnu/8.6.0</command>
+        <command name="load">PrgEnv-gnu/8.7.0</command>
         <command name="load">gcc-native/14</command>
-        <command name="load">cray-libsci/25.09.0</command>
+        <command name="load">cray-libsci/26.03.0</command>
       </modules>
       <modules compiler="gnu" mpilib="openmpi">
-        <command name="load">PrgEnv-gnu/8.6.0</command>
+        <command name="load">PrgEnv-gnu/8.7.0</command>
         <command name="load">gcc-native/14</command>
       </modules>
 
       <modules compiler="intel">
-        <command name="load">PrgEnv-intel/8.6.0</command>
+        <command name="load">PrgEnv-intel/8.7.0</command>
         <command name="load">intel/2025.3</command>
         <command name="unload">cray-libsci</command>
       </modules>
@@ -252,13 +252,13 @@
       <modules compiler="nvidia">
         <command name="load">PrgEnv-nvidia</command>
         <command name="load">nvidia/25.9</command>
-        <command name="load">cray-libsci/25.09.0</command>
+        <command name="load">cray-libsci/26.03.0</command>
       </modules>
 
       <modules compiler="amdclang">
         <command name="load">PrgEnv-aocc</command>
         <command name="load">aocc/4.1.0</command>
-        <command name="load">cray-libsci/25.09.0</command>
+        <command name="load">cray-libsci/26.03.0</command>
       </modules>
 
       <modules compiler="!nvidia">
@@ -266,21 +266,21 @@
       </modules>
 
       <modules mpilib="mpich">
-        <command name="load">craype/2.7.35</command>
-        <command name="load">cray-mpich/9.0.1</command>
-        <command name="load">cray-hdf5-parallel/1.14.3.7</command>
-        <command name="load">cray-netcdf-hdf5parallel/4.9.2.1</command>
-        <command name="load">cray-parallel-netcdf/1.12.3.19</command>
+        <command name="load">craype/2.7.36</command>
+        <command name="load">cray-mpich/9.1.0</command>
+        <command name="load">cray-hdf5-parallel/1.14.3.9</command>
+        <command name="load">cray-netcdf-hdf5parallel/4.9.2.3</command>
+        <command name="load">cray-parallel-netcdf/1.12.3.21</command>
         <command name="load">cmake/3.30.2</command>
       </modules>
       <modules mpilib="openmpi">
-        <command name="load">craype/2.7.35</command>
+        <command name="load">craype/2.7.36</command>
         <command name="load">openmpi/5.0.7</command>
         <command name="load">cmake/3.30.2</command>
       </modules>
       <modules compiler="gnu" mpilib="openmpi">
         <command name="unload">cray-libsci</command>
-        <command name="load">cray-libsci/25.09.0</command>
+        <command name="load">cray-libsci/26.03.0</command>
       </modules>
     </module_system>
 
@@ -484,7 +484,7 @@
       </modules>
 
       <modules compiler="gnu.*">
-        <command name="load">PrgEnv-gnu/8.6.0</command>
+        <command name="load">PrgEnv-gnu/8.7.0</command>
         <command name="load">gcc-native/14</command>
       </modules>
 
@@ -494,23 +494,23 @@
       </modules>
 
       <modules compiler="intel.*">
-        <command name="load">PrgEnv-intel/8.6.0</command>
+        <command name="load">PrgEnv-intel/8.7.0</command>
         <command name="load">intel/2025.3</command>
       </modules>
 
       <modules compiler="gnugpu">
-        <command name="load">cudatoolkit/12.9</command>
+        <command name="load">cudatoolkit/13.2</command>
         <command name="load">craype-accel-nvidia80</command>
       </modules>
 
       <modules compiler="nvidiagpu">
-        <command name="load">cudatoolkit/12.9</command>
+        <command name="load">cudatoolkit/13.2</command>
         <command name="load">craype-accel-nvidia80</command>
         <command name="load">gcc-native-mixed/14</command>
       </modules>
 
       <modules compiler="intelgpu">
-        <command name="load">cudatoolkit/12.9</command>
+        <command name="load">cudatoolkit/13.2</command>
         <command name="load">craype-accel-nvidia80</command>
       </modules>
 
@@ -527,22 +527,22 @@
       </modules>
 
       <modules mpilib="mpich">
-        <command name="load">cray-libsci/25.09.0</command>
-        <command name="load">craype/2.7.35</command>
-        <command name="load">cray-mpich/9.0.1</command>
-        <command name="load">cray-hdf5-parallel/1.14.3.7</command>
-        <command name="load">cray-netcdf-hdf5parallel/4.9.2.1</command>
-        <command name="load">cray-parallel-netcdf/1.12.3.19</command>
+        <command name="load">cray-libsci/26.03.0</command>
+        <command name="load">craype/2.7.36</command>
+        <command name="load">cray-mpich/9.1.0</command>
+        <command name="load">cray-hdf5-parallel/1.14.3.9</command>
+        <command name="load">cray-netcdf-hdf5parallel/4.9.2.3</command>
+        <command name="load">cray-parallel-netcdf/1.12.3.21</command>
         <command name="load">cmake/3.30.2</command>
       </modules>
       <modules mpilib="openmpi">
-        <command name="load">craype/2.7.35</command>
+        <command name="load">craype/2.7.36</command>
         <command name="load">openmpi/5.0.7</command>
         <command name="load">cmake/3.30.2</command>
       </modules>
       <modules compiler="gnu.*" mpilib="openmpi">
         <command name="unload">cray-libsci</command>
-        <command name="load">cray-libsci/25.09.0</command>
+        <command name="load">cray-libsci/26.03.0</command>
       </modules>
 
       <modules compiler="intel.*">
@@ -944,17 +944,17 @@
       </modules>
 
       <modules compiler="gnu" mpilib="mpich">
-        <command name="load">PrgEnv-gnu/8.6.0</command>
+        <command name="load">PrgEnv-gnu/8.7.0</command>
         <command name="load">gcc-native/14</command>
-        <command name="load">cray-libsci/25.09.0</command>
+        <command name="load">cray-libsci/26.03.0</command>
       </modules>
       <modules compiler="gnu" mpilib="openmpi">
-        <command name="load">PrgEnv-gnu/8.6.0</command>
+        <command name="load">PrgEnv-gnu/8.7.0</command>
         <command name="load">gcc-native/14</command>
       </modules>
 
       <modules compiler="intel">
-        <command name="load">PrgEnv-intel/8.6.0</command>
+        <command name="load">PrgEnv-intel/8.7.0</command>
         <command name="load">intel/2025.3</command>
         <command name="unload">cray-libsci</command>
       </modules>
@@ -962,13 +962,13 @@
       <modules compiler="nvidia">
         <command name="load">PrgEnv-nvidia</command>
         <command name="load">nvidia/25.9</command>
-        <command name="load">cray-libsci/25.09.0</command>
+        <command name="load">cray-libsci/26.03.0</command>
       </modules>
 
       <modules compiler="amdclang">
         <command name="load">PrgEnv-aocc</command>
         <command name="load">aocc/4.1.0</command>
-        <command name="load">cray-libsci/25.09.0</command>
+        <command name="load">cray-libsci/26.03.0</command>
       </modules>
 
       <modules compiler="!nvidia">
@@ -976,21 +976,21 @@
       </modules>
 
       <modules mpilib="mpich">
-        <command name="load">craype/2.7.35</command>
-        <command name="load">cray-mpich/9.0.1</command>
-        <command name="load">cray-hdf5-parallel/1.14.3.7</command>
-        <command name="load">cray-netcdf-hdf5parallel/4.9.2.1</command>
-        <command name="load">cray-parallel-netcdf/1.12.3.19</command>
+        <command name="load">craype/2.7.36</command>
+        <command name="load">cray-mpich/9.1.0</command>
+        <command name="load">cray-hdf5-parallel/1.14.3.9</command>
+        <command name="load">cray-netcdf-hdf5parallel/4.9.2.3</command>
+        <command name="load">cray-parallel-netcdf/1.12.3.21</command>
         <command name="load">cmake/3.30.2</command>
       </modules>
       <modules mpilib="openmpi">
-        <command name="load">craype/2.7.35</command>
+        <command name="load">craype/2.7.36</command>
         <command name="load">openmpi/5.0.7</command>
         <command name="load">cmake/3.30.2</command>
       </modules>
       <modules compiler="gnu" mpilib="openmpi">
         <command name="unload">cray-libsci</command>
-        <command name="load">cray-libsci/25.09.0</command>
+        <command name="load">cray-libsci/26.03.0</command>
       </modules>
 
     </module_system>
@@ -1187,7 +1187,7 @@
       </modules>
 
       <modules compiler="gnu.*">
-        <command name="load">PrgEnv-gnu/8.6.0</command>
+        <command name="load">PrgEnv-gnu/8.7.0</command>
         <command name="load">gcc-native/14</command>
       </modules>
 
@@ -1197,23 +1197,23 @@
       </modules>
 
       <modules compiler="intel.*">
-        <command name="load">PrgEnv-intel/8.6.0</command>
+        <command name="load">PrgEnv-intel/8.7.0</command>
         <command name="load">intel/2025.3</command>
       </modules>
 
       <modules compiler="gnugpu">
-        <command name="load">cudatoolkit/12.9</command>
+        <command name="load">cudatoolkit/13.2</command>
         <command name="load">craype-accel-nvidia80</command>
       </modules>
 
       <modules compiler="nvidiagpu">
-        <command name="load">cudatoolkit/12.9</command>
+        <command name="load">cudatoolkit/13.2</command>
         <command name="load">craype-accel-nvidia80</command>
         <command name="load">gcc-native-mixed/14</command>
       </modules>
 
       <modules compiler="intelgpu">
-        <command name="load">cudatoolkit/12.9</command>
+        <command name="load">cudatoolkit/13.2</command>
         <command name="load">craype-accel-nvidia80</command>
       </modules>
 
@@ -1230,22 +1230,22 @@
       </modules>
 
       <modules mpilib="mpich">
-        <command name="load">cray-libsci/25.09.0</command>
-        <command name="load">craype/2.7.35</command>
-        <command name="load">cray-mpich/9.0.1</command>
-        <command name="load">cray-hdf5-parallel/1.14.3.7</command>
-        <command name="load">cray-netcdf-hdf5parallel/4.9.2.1</command>
-        <command name="load">cray-parallel-netcdf/1.12.3.19</command>
+        <command name="load">cray-libsci/26.03.0</command>
+        <command name="load">craype/2.7.36</command>
+        <command name="load">cray-mpich/9.1.0</command>
+        <command name="load">cray-hdf5-parallel/1.14.3.9</command>
+        <command name="load">cray-netcdf-hdf5parallel/4.9.2.3</command>
+        <command name="load">cray-parallel-netcdf/1.12.3.21</command>
         <command name="load">cmake/3.30.2</command>
       </modules>
       <modules mpilib="openmpi">
-        <command name="load">craype/2.7.35</command>
+        <command name="load">craype/2.7.36</command>
         <command name="load">openmpi/5.0.7</command>
         <command name="load">cmake/3.30.2</command>
       </modules>
       <modules compiler="gnu.*" mpilib="openmpi">
         <command name="unload">cray-libsci</command>
-        <command name="load">cray-libsci/25.09.0</command>
+        <command name="load">cray-libsci/26.03.0</command>
       </modules>
 
       <modules compiler="intel.*">
@@ -1420,17 +1420,17 @@
       </modules>
 
       <modules compiler="gnu" mpilib="mpich">
-        <command name="load">PrgEnv-gnu/8.6.0</command>
+        <command name="load">PrgEnv-gnu/8.7.0</command>
         <command name="load">gcc-native/14</command>
-        <command name="load">cray-libsci/25.09.0</command>
+        <command name="load">cray-libsci/26.03.0</command>
       </modules>
       <modules compiler="gnu" mpilib="openmpi">
-        <command name="load">PrgEnv-gnu/8.6.0</command>
+        <command name="load">PrgEnv-gnu/8.7.0</command>
         <command name="load">gcc-native/14</command>
       </modules>
 
       <modules compiler="intel">
-        <command name="load">PrgEnv-intel/8.6.0</command>
+        <command name="load">PrgEnv-intel/8.7.0</command>
         <command name="load">intel/2025.3</command>
         <command name="unload">cray-libsci</command>
       </modules>
@@ -1438,13 +1438,13 @@
       <modules compiler="nvidia">
         <command name="load">PrgEnv-nvidia</command>
         <command name="load">nvidia/25.9</command>
-        <command name="load">cray-libsci/25.09.0</command>
+        <command name="load">cray-libsci/26.03.0</command>
       </modules>
 
       <modules compiler="amdclang">
         <command name="load">PrgEnv-aocc</command>
         <command name="load">aocc/4.1.0</command>
-        <command name="load">cray-libsci/25.09.0</command>
+        <command name="load">cray-libsci/26.03.0</command>
       </modules>
 
       <modules compiler="!nvidia">
@@ -1452,21 +1452,21 @@
       </modules>
 
       <modules mpilib="mpich">
-        <command name="load">craype/2.7.35</command>
-        <command name="load">cray-mpich/9.0.1</command>
-        <command name="load">cray-hdf5-parallel/1.14.3.7</command>
-        <command name="load">cray-netcdf-hdf5parallel/4.9.2.1</command>
-        <command name="load">cray-parallel-netcdf/1.12.3.19</command>
+        <command name="load">craype/2.7.36</command>
+        <command name="load">cray-mpich/9.1.0</command>
+        <command name="load">cray-hdf5-parallel/1.14.3.9</command>
+        <command name="load">cray-netcdf-hdf5parallel/4.9.2.3</command>
+        <command name="load">cray-parallel-netcdf/1.12.3.21</command>
         <command name="load">cmake/3.30.2</command>
       </modules>
       <modules mpilib="openmpi">
-        <command name="load">craype/2.7.35</command>
+        <command name="load">craype/2.7.36</command>
         <command name="load">openmpi/5.0.7</command>
         <command name="load">cmake/3.30.2</command>
       </modules>
       <modules compiler="gnu" mpilib="openmpi">
         <command name="unload">cray-libsci</command>
-        <command name="load">cray-libsci/25.09.0</command>
+        <command name="load">cray-libsci/26.03.0</command>
       </modules>
     </module_system>
 
@@ -1662,7 +1662,7 @@
       </modules>
 
       <modules compiler="gnu.*">
-        <command name="load">PrgEnv-gnu/8.6.0</command>
+        <command name="load">PrgEnv-gnu/8.7.0</command>
         <command name="load">gcc-native/14</command>
       </modules>
 
@@ -1672,23 +1672,23 @@
       </modules>
 
       <modules compiler="intel.*">
-        <command name="load">PrgEnv-intel/8.6.0</command>
+        <command name="load">PrgEnv-intel/8.7.0</command>
         <command name="load">intel/2025.3</command>
       </modules>
 
       <modules compiler="gnugpu">
-        <command name="load">cudatoolkit/12.9</command>
+        <command name="load">cudatoolkit/13.2</command>
         <command name="load">craype-accel-nvidia80</command>
       </modules>
 
       <modules compiler="nvidiagpu">
-        <command name="load">cudatoolkit/12.9</command>
+        <command name="load">cudatoolkit/13.2</command>
         <command name="load">craype-accel-nvidia80</command>
         <command name="load">gcc-native-mixed/14</command>
       </modules>
 
       <modules compiler="intelgpu">
-        <command name="load">cudatoolkit/12.9</command>
+        <command name="load">cudatoolkit/13.2</command>
         <command name="load">craype-accel-nvidia80</command>
       </modules>
 
@@ -1705,22 +1705,22 @@
       </modules>
 
       <modules mpilib="mpich">
-        <command name="load">cray-libsci/25.09.0</command>
-        <command name="load">craype/2.7.35</command>
-        <command name="load">cray-mpich/9.0.1</command>
-        <command name="load">cray-hdf5-parallel/1.14.3.7</command>
-        <command name="load">cray-netcdf-hdf5parallel/4.9.2.1</command>
-        <command name="load">cray-parallel-netcdf/1.12.3.19</command>
+        <command name="load">cray-libsci/26.03.0</command>
+        <command name="load">craype/2.7.36</command>
+        <command name="load">cray-mpich/9.1.0</command>
+        <command name="load">cray-hdf5-parallel/1.14.3.9</command>
+        <command name="load">cray-netcdf-hdf5parallel/4.9.2.3</command>
+        <command name="load">cray-parallel-netcdf/1.12.3.21</command>
         <command name="load">cmake/3.30.2</command>
       </modules>
       <modules mpilib="openmpi">
-        <command name="load">craype/2.7.35</command>
+        <command name="load">craype/2.7.36</command>
         <command name="load">openmpi/5.0.7</command>
         <command name="load">cmake/3.30.2</command>
       </modules>
       <modules compiler="gnu.*" mpilib="openmpi">
         <command name="unload">cray-libsci</command>
-        <command name="load">cray-libsci/25.09.0</command>
+        <command name="load">cray-libsci/26.03.0</command>
       </modules>
 
       <modules compiler="intel.*">
