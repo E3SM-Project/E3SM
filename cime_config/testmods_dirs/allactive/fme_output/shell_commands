@@ -31,18 +31,92 @@ FME_EAM_MFILT=${FME_EAM_MFILT:-1500}
 # slot for the FME tape; the testmod contributes only the FME field list, its
 # horiz remap, and the non-per-tape derived/vcoarsen/aerocom globals. The hard
 # max is ptapes=17 (cam_history_support.F90).
+# APPEND MODE. FME_APPEND=TRUE layers the FME output on top of a run that
+# already has its own EAM/ELM/MOSART history tapes and MPAS analysis output
+# (e.g. a v3.HR production case): every FME tape goes to a slot of its own,
+# only that slot's per-tape elements are set (nhtfrq(N)=..., never the whole
+# array), no *empty_htapes is set, and the base run's MPAS analysis members are
+# left on. Order does not matter: CIME keeps nhtfrq(N) and a later
+# "nhtfrq = a,b,c" from the run script as separate entries.
+#   EAM    tape FME_EAM_TAPE (append default 10; EAM tolerates empty tapes in
+#          between).
+#   ELM    tape FME_LND_TAPE (append default 2) -- ELM aborts at init on a
+#          hole ("Tape N is empty"), so it must be exactly one past the base
+#          run's last ELM tape (max 6).
+#   MOSART tape FME_ROF_TAPE (append default 2) -- same rule, max 3.
+# FME_APPEND=FALSE (default) is the standalone layout: the testmod owns tape 1
+# of each component and empties the rest, as before.
+FME_APPEND=${FME_APPEND:-FALSE}
+if [ "${FME_APPEND^^}" = "TRUE" ]; then
+  FME_EAM_TAPE=${FME_EAM_TAPE:-10}
+  FME_LND_TAPE=${FME_LND_TAPE:-2}
+  FME_ROF_TAPE=${FME_ROF_TAPE:-2}
+  echo "FME: APPEND mode -- EAM tape ${FME_EAM_TAPE}, ELM tape ${FME_LND_TAPE}, MOSART tape ${FME_ROF_TAPE}; base history and MPAS analysis members untouched"
+fi
 FME_EAM_TAPE=${FME_EAM_TAPE:-1}
+FME_LND_TAPE=${FME_LND_TAPE:-1}
+# Stratospheric AOD (SAODVIS) needs is_output_interactive_volc=.true., which
+# also adds SAODVIS to EAM's default tape 1. On by default in STANDALONE mode
+# (the testmod owns tape 1); off by default in APPEND mode so the base run's
+# tapes are untouched -- set FME_EAM_SAODVIS=TRUE there if the run already
+# sets is_output_interactive_volc (or accepts SAODVIS on its h0).
+if [ "${FME_APPEND^^}" = "TRUE" ]; then
+  FME_EAM_SAODVIS=${FME_EAM_SAODVIS:-FALSE}
+else
+  FME_EAM_SAODVIS=${FME_EAM_SAODVIS:-TRUE}
+fi
+if [ "${FME_EAM_SAODVIS^^}" = "TRUE" ]; then
+  FME_EAM_SAODVIS_FINCL="'SAODVIS:A',"
+  FME_EAM_VOLC_NL="is_output_interactive_volc = .true."
+else
+  FME_EAM_SAODVIS_FINCL=""
+  FME_EAM_VOLC_NL=""
+fi
+FME_ROF_TAPE=${FME_ROF_TAPE:-1}
 # MPAS compute/output interval (MPAS time interval string)
-FME_MPAS_INTERVAL=${FME_MPAS_INTERVAL:-00-00-01_00:00:00}
+# Default is 5-DAY means: MPAS FME output is 5-daily only for now
+# (2026-12-12). The primary stream cannot be switched off, so 5-daily-only is
+# done by giving the primary stream the 5-day interval and disabling the *5D
+# companion below; the 5-day means therefore land in the files WITHOUT the 5D
+# suffix. For the previous daily + 5-day layout export
+# FME_MPAS_INTERVAL=00-00-01_00:00:00 FME_MPAS_INTERVAL_5D=00-00-05_00:00:00.
+FME_MPAS_INTERVAL=${FME_MPAS_INTERVAL:-00-00-05_00:00:00}
 # Optional 5-day-mean companion stream interval. Set to 'none' (or empty)
 # to disable. When set, each FME AM writes a parallel *5D.YYYY-MM.remapped.nc
-# file alongside the primary 1-day stream, sharing per-step samples.
-FME_MPAS_INTERVAL_5D=${FME_MPAS_INTERVAL_5D:-00-00-05_00:00:00}
+# file alongside the primary stream, sharing per-step samples.
+FME_MPAS_INTERVAL_5D=${FME_MPAS_INTERVAL_5D:-none}
 # NOTE: the CF time-coordinate epoch is auto-discovered at runtime by the
 # MPAS FME AMs (see AGENTS.md gotcha #39). On cold start the AMs read it
 # from MPAS_START_TIME (== CIME RUN_STARTDATE on initial runs); on warm
 # restart they read it back from the per-AM accumulator sidecar's
 # `time_reference_date` global attribute. No shell-side plumbing required.
+# Land / river online remapping. ELM and MOSART write their FME tape straight
+# onto the same Gaussian target grid as EAM and MPAS, which is what ELM/ROF
+# emulation training needs. Set FME_LND_ENABLE / FME_ROF_ENABLE to FALSE to
+# leave those tapes on their native grids (e.g. while the r05 map file is not
+# yet staged in the inputdata tree).
+FME_LND_ENABLE=${FME_LND_ENABLE:-TRUE}
+FME_ROF_ENABLE=${FME_ROF_ENABLE:-TRUE}
+# ELM / MOSART output frequency and averaging, mimicking EAM: 6-hourly by
+# default (was daily), tape default 'I' (instantaneous) with fluxes marked
+# :A per field in the fincl lists below -- the same state/flux split EAM
+# uses (avgflag_pertape='I' + explicit :A on fluxes), so a land or river
+# emulator sees the same sampling convention as the atmosphere.
+FME_LND_OUTPUT_HOURS=${FME_LND_OUTPUT_HOURS:-6}
+FME_ROF_OUTPUT_HOURS=${FME_ROF_OUTPUT_HOURS:-6}
+FME_LND_AVGFLAG=${FME_LND_AVGFLAG:-I}
+FME_ROF_AVGFLAG=${FME_ROF_AVGFLAG:-I}
+# File rotation policy shared with EAM ('one_month', 'one_year', 'num_snapshots')
+FME_LND_STORAGE=${FME_LND_STORAGE:-one_month}
+# Depth boundaries (m) that collapse ELM's 15-level levgrnd soil profile into
+# 2-d layers -- N boundaries give N-1 layers, named TSOI_0.. / H2OSOI_0.. .
+# The default reproduces ERA5-Land's first three soil layers (0-7, 7-28,
+# 28-100 cm) so the output lines up with SM1/SM2/SM3 style predictors.
+# Append 2.89 for ERA5-Land's fourth layer (100-289 cm); a Noah-MP-style
+# scheme would be '0.0, 0.07, 0.21, 0.72'.
+FME_LND_DEPTH_BOUNDS=${FME_LND_DEPTH_BOUNDS:-0.0, 0.07, 0.28, 1.00}
+FME_ROF_STORAGE=${FME_ROF_STORAGE:-one_month}
+
 # Directory containing the gaussian-grid SCRIP map files (180x360 for
 # ne30pg2, 720x1440 for ne120pg2). Defaults to
 # $DIN_LOC_ROOT/fme so the maps are managed by CIME's inputdata machinery
@@ -58,14 +132,22 @@ FME_MAPS_DIR=${FME_MAPS_DIR:-$(./xmlquery --value DIN_LOC_ROOT)/fme}
 # Set FME_CPL_ENABLE=FALSE to turn it off (e.g. to isolate a component issue).
 # Imports (cpl->component, what each component integrates):
 #   x2o = ocean merged forcing (the prize); x2i = sea-ice import;
-#   x2a = atm import (ACE boundary forcing IN, ATM grid).
+#   x2a = atm import (ACE boundary forcing IN, ATM grid);
+#   x2l = land import (a land emulator's inputs, LND grid);
+#   x2r = river import (a river emulator's inputs, ROF grid).
 # Exports (component->cpl, what each component produces):
 #   o2x = ocean state out (Samudra outputs); i2x = sea-ice export;
-#   a2x = atm export (ACE forcing OUT, ATM grid).
+#   a2x = atm export (ACE forcing OUT, ATM grid);
+#   l2x = land export (a land emulator's outputs); r2x = river export.
 # Coupler-computed: xao = atm-ocean bulk fluxes (Faox_*).
-# x2i/o2x/i2x/xao share the ocean mesh map; x2a/a2x use the ATM (EAM) map.
+# x2i/o2x/i2x/xao share the ocean mesh map; x2a/a2x use the ATM (EAM) map;
+# x2l/l2x use the LND map and x2r/r2x the ROF map (both r05 in production --
+# the same file ELM and MOSART use for their own FME tapes).
 # The atm streams (x2a, a2x) run at a configurable sub-daily cadence
-# (FME_CPL_ATM_INTERVAL, default 6 h); the ocean/ice streams have 1D + 5D means.
+# (FME_CPL_ATM_INTERVAL, default 6 h); the land and river streams match it
+# (FME_CPL_LND_INTERVAL / FME_CPL_ROF_INTERVAL, default 6 h, mimicking EAM's
+# cadence and the ELM/MOSART FME tapes); the ocean/ice streams are 5-day
+# means (daily ones behind FME_CPL_1D_ENABLE).
 FME_CPL_ENABLE=${FME_CPL_ENABLE:-.true.}         # x2o ocean merged forcing
 FME_CPL_XAO_ENABLE=${FME_CPL_XAO_ENABLE:-.true.} # xao atm-ocean fluxes
 FME_CPL_ICE_ENABLE=${FME_CPL_ICE_ENABLE:-.true.} # x2i sea-ice import
@@ -73,16 +155,52 @@ FME_CPL_O2X_ENABLE=${FME_CPL_O2X_ENABLE:-.true.} # o2x ocean export
 FME_CPL_I2X_ENABLE=${FME_CPL_I2X_ENABLE:-.true.} # i2x sea-ice export
 FME_CPL_X2A_ENABLE=${FME_CPL_X2A_ENABLE:-.true.} # x2a atm import (ATM grid)
 FME_CPL_A2X_ENABLE=${FME_CPL_A2X_ENABLE:-.true.} # a2x atm export (ATM grid)
+FME_CPL_X2L_ENABLE=${FME_CPL_X2L_ENABLE:-.true.} # x2l lnd import (LND grid)
+FME_CPL_L2X_ENABLE=${FME_CPL_L2X_ENABLE:-.true.} # l2x lnd export (LND grid)
+FME_CPL_X2R_ENABLE=${FME_CPL_X2R_ENABLE:-.true.} # x2r rof import (ROF grid)
+FME_CPL_R2X_ENABLE=${FME_CPL_R2X_ENABLE:-.true.} # r2x rof export (ROF grid)
 FME_CPL_INTERVAL=${FME_CPL_INTERVAL:-1.0}        # 1D mean window (days)
 FME_CPL_INTERVAL_5D=${FME_CPL_INTERVAL_5D:-5.0}  # 5D mean window (days)
 FME_CPL_ATM_INTERVAL=${FME_CPL_ATM_INTERVAL:-0.25} # atm x2a/a2x window (days; 6 h)
+# Matches FME_CPL_ATM_INTERVAL (6 h) so the coupler-native land/river exports
+# sample on the same cadence as the atmosphere. 6 h divides evenly into the
+# river coupling step of every compset this testmod targets (3 h, i.e.
+# ROF_NCPL=8/day), so the multiple-of-ROF_NCPL requirement below still holds
+# at this default; re-check it before overriding to something else.
+FME_CPL_LND_INTERVAL=${FME_CPL_LND_INTERVAL:-0.25} # lnd x2l/l2x window (days; 6 h)
+# The river window must be a multiple of the river coupling step (ROF_NCPL is
+# normally coarser than the base step); cpl_fme_init warns if it is not.
+FME_CPL_ROF_INTERVAL=${FME_CPL_ROF_INTERVAL:-0.25} # rof x2r/r2x window (days; 6 h)
 # Set FME_CPL_5D_ENABLE=.false. to skip ALL 5-day companion streams.
 FME_CPL_5D_ENABLE=${FME_CPL_5D_ENABLE:-.true.}
+# Daily (1D) ocean/ice streams (x2o1D, xao1D, x2i1D, o2x1D, i2x1D and their
+# *1Dinst companions). Off by default: ocean/ice FME output is 5-daily only
+# for now (2026-12-12), matching the MPAS AMs. Set .true. to restore them.
+FME_CPL_1D_ENABLE=${FME_CPL_1D_ENABLE:-.false.}
+# Accept TRUE/true/.TRUE./T/1 (and the FALSE equivalents) for every coupler
+# switch: they are written straight into the namelist AND compared as strings
+# below (map registration, per-bundle 1D/5D derivation), so normalize once.
+fme_norm_logical() {
+  case "$(echo "$1" | tr '[:upper:]' '[:lower:]')" in
+    .true.|true|t|.t.|1|yes|y) echo ".true." ;;
+    .false.|false|f|.f.|0|no|n) echo ".false." ;;
+    *) echo "FME: invalid logical value '$1'" >&2; exit 1 ;;
+  esac
+}
+for v in FME_CPL_ENABLE FME_CPL_XAO_ENABLE FME_CPL_ICE_ENABLE FME_CPL_O2X_ENABLE \
+         FME_CPL_I2X_ENABLE FME_CPL_X2A_ENABLE FME_CPL_A2X_ENABLE FME_CPL_X2L_ENABLE \
+         FME_CPL_L2X_ENABLE FME_CPL_X2R_ENABLE FME_CPL_R2X_ENABLE FME_CPL_5D_ENABLE \
+         FME_CPL_1D_ENABLE; do
+  eval "$v=\$(fme_norm_logical \"\${$v}\")" || exit 1
+done
 
 echo "FME output configuration:"
 echo "  EAM: ${FME_EAM_OUTPUT_HOURS}-hourly, avgflag=${FME_EAM_AVGFLAG}, mfilt=${FME_EAM_MFILT}, storage=${FME_EAM_STORAGE}"
 echo "  MPAS: interval=${FME_MPAS_INTERVAL}, 5D companion=${FME_MPAS_INTERVAL_5D}"
-echo "  CPL: enable=${FME_CPL_ENABLE}, ocn 1D=${FME_CPL_INTERVAL}d, ocn 5D=${FME_CPL_INTERVAL_5D}d (5D enable=${FME_CPL_5D_ENABLE})"
+echo "  ELM: ${FME_LND_OUTPUT_HOURS}-hourly, avgflag=${FME_LND_AVGFLAG}, storage=${FME_LND_STORAGE}, remap=${FME_LND_ENABLE}"
+echo "  ROF: ${FME_ROF_OUTPUT_HOURS}-hourly, avgflag=${FME_ROF_AVGFLAG}, storage=${FME_ROF_STORAGE}, remap=${FME_ROF_ENABLE}"
+echo "  CPL: enable=${FME_CPL_ENABLE}, ocn 1D=${FME_CPL_INTERVAL}d (1D enable=${FME_CPL_1D_ENABLE}), ocn 5D=${FME_CPL_INTERVAL_5D}d (5D enable=${FME_CPL_5D_ENABLE})"
+echo "  CPL lnd/rof: x2l=${FME_CPL_X2L_ENABLE} l2x=${FME_CPL_L2X_ENABLE} (${FME_CPL_LND_INTERVAL}d), x2r=${FME_CPL_X2R_ENABLE} r2x=${FME_CPL_R2X_ENABLE} (${FME_CPL_ROF_INTERVAL}d)"
 echo "  MPAS time epoch: auto-discovered at runtime from MPAS_START_TIME / sidecar"
 #
 # ---------------------------------------------------------------------------
@@ -125,12 +243,14 @@ echo "  MPAS time epoch: auto-discovered at runtime from MPAS_START_TIME / sidec
 #     -g $GAUSS \
 #     -m $OUTDIR/map_ne30pg2_to_gaussian_${GRIDTAG}_shifted.nc
 #
-#   # ELM and MOSART (r05 = 0.5x0.5 regular lat-lon). Not needed for
+#   # ELM and MOSART (r05 = 0.5x0.5 regular lat-lon). Shared by both: the
+#   # land and river grids are the same in the production configuration, and
+#   # the testmod looks the map up under LND_GRID / ROF_GRID. Not needed for
 #   # ne120pg2 land-less (DOCN/no r025 land) configurations.
 #   ncremap \
 #     -s /global/cfs/cdirs/e3sm/inputdata/lnd/clm2/mappingdata/grids/SCRIPgrid_0.5x0.5_nomask_c110308.nc \
 #     -g $GAUSS \
-#     -m $OUTDIR/map_r05_to_gaussian_${GRIDTAG}_shifted.nc
+#     -m $OUTDIR/map_r05_to_gaussian_${GRIDTAG}_shifted_trintbilin.nc
 #
 #   # MPAS-O and MPAS-SI (IcoswISC30E3r5 unstructured mesh; for
 #   # ne120pg2_r025_RRSwISC6to18E3r5 use the RRSwISC6to18E3r5 mesh instead:
@@ -199,11 +319,25 @@ fi
 EAM_MAP="${FME_MAPS_DIR}/map_${ATM_GRID_NORM}_to_gaussian_${GAUSS_GRID}_shifted_trintbilin.nc"
 OCN_MAP="${FME_MAPS_DIR}/map_${OCN_GRID}_to_gaussian_${GAUSS_GRID}_shifted_trintbilin.nc"
 
+# Land and river run on their own grids (r05 in the production configuration,
+# the atm grid in the ne4pg2 land-on-atm smoke test), so they get their own
+# map lookups. Same npN. normalization as the atm grid.
+LND_GRID=$(./xmlquery --value LND_GRID)
+ROF_GRID=$(./xmlquery --value ROF_GRID)
+LND_GRID_NORM=$(echo "$LND_GRID" | sed 's/np[0-9]*\.//')
+ROF_GRID_NORM=$(echo "$ROF_GRID" | sed 's/np[0-9]*\.//')
+LND_MAP="${FME_MAPS_DIR}/map_${LND_GRID_NORM}_to_gaussian_${GAUSS_GRID}_shifted_trintbilin.nc"
+ROF_MAP="${FME_MAPS_DIR}/map_${ROF_GRID_NORM}_to_gaussian_${GAUSS_GRID}_shifted_trintbilin.nc"
+
 echo "FME map detection:"
 echo "  ATM_GRID=${ATM_GRID} -> normalized: ${ATM_GRID_NORM}"
 echo "  OCN_GRID=${OCN_GRID}"
+echo "  LND_GRID=${LND_GRID} -> normalized: ${LND_GRID_NORM}"
+echo "  ROF_GRID=${ROF_GRID} -> normalized: ${ROF_GRID_NORM}"
 echo "  EAM map : ${EAM_MAP} $([ -f "${EAM_MAP}" ] && echo '[cached]' || echo '[will be staged by check_input_data]')"
 echo "  OCN map : ${OCN_MAP} $([ -f "${OCN_MAP}" ] && echo '[cached]' || echo '[will be staged by check_input_data]')"
+echo "  LND map : ${LND_MAP} (remap enabled=${FME_LND_ENABLE})"
+echo "  ROF map : ${ROF_MAP} (remap enabled=${FME_ROF_ENABLE})"
 
 # ---------------------------------------------------------------------------
 # Register maps with CIME's inputdata machinery
@@ -218,6 +352,21 @@ cat > Buildconf/fme.input_data_list << EOF
 fme_map_eam = ${EAM_MAP}
 fme_map_ocn = ${OCN_MAP}
 EOF
+# The land map is needed by the ELM tape AND by the coupler's x2l/l2x streams;
+# same for the river map. Register it if any of its consumers is on.
+FME_LND_MAP_REGISTERED=FALSE
+if [ "${FME_LND_ENABLE}" = "TRUE" ] || [ "${FME_CPL_X2L_ENABLE}" = ".true." ] \
+   || [ "${FME_CPL_L2X_ENABLE}" = ".true." ]; then
+  echo "fme_map_lnd = ${LND_MAP}" >> Buildconf/fme.input_data_list
+  FME_LND_MAP_REGISTERED=TRUE
+fi
+# Skip the river map only when it is the same file AND it was registered above
+# (land consumers can be off while river consumers are on).
+if { [ "${FME_ROF_ENABLE}" = "TRUE" ] || [ "${FME_CPL_X2R_ENABLE}" = ".true." ] \
+     || [ "${FME_CPL_R2X_ENABLE}" = ".true." ]; } \
+   && ! { [ "${ROF_MAP}" = "${LND_MAP}" ] && [ "${FME_LND_MAP_REGISTERED}" = "TRUE" ]; }; then
+  echo "fme_map_rof = ${ROF_MAP}" >> Buildconf/fme.input_data_list
+fi
 
 # ---------------------------------------------------------------------------
 # EAM namelist
@@ -260,6 +409,15 @@ mfilt  = ${FME_EAM_MFILT}
 ! Calendar-aligned file rotation (EAMxx-style; one_month = files named %y-%m.nc).
 hist_file_storage_type = '${FME_EAM_STORAGE}'
 EOF
+else
+# ADDITIVE / APPEND mode: set only this tape's elements; the base run's tapes
+# and empty_htapes stay exactly as the run script writes them.
+cat >> user_nl_eam << EOF
+avgflag_pertape(${FME_EAM_TAPE}) = '${FME_EAM_AVGFLAG}'
+nhtfrq(${FME_EAM_TAPE}) = -${FME_EAM_OUTPUT_HOURS}
+mfilt(${FME_EAM_TAPE}) = ${FME_EAM_MFILT}
+hist_file_storage_type(${FME_EAM_TAPE}) = '${FME_EAM_STORAGE}'
+EOF
 fi
 
 cat >> user_nl_eam << EOF
@@ -268,6 +426,11 @@ cat >> user_nl_eam << EOF
 ! aerindex/angstrm/cdnc/lwp/ccn.3bl in fincl1 below. See AGENTS.md
 ! gotcha #43.
 do_aerocom_ind3 = .true.
+
+! Stratospheric AOD (SAODVIS, the volcanic forcing signal) is only
+! registered when is_output_interactive_volc is on (FME_EAM_SAODVIS); the
+! switch adds diagnostics, not physics.
+${FME_EAM_VOLC_NL}
 
 ! Derived fields (computed at full resolution before vcoarsen).
 ! STW -> specific_total_water in ACE naming.
@@ -314,6 +477,7 @@ fincl${FME_EAM_TAPE} = 'SOLIN:A', 'PHIS',
           'TAUX:A', 'TAUY:A',
           'PRECT:A', 'PRECST:A',
           'DTENDTTW:A',
+          'FLUTC:A', 'FSUTOAC:A', 'FLDSC:A', 'FSNSC:A', ${FME_EAM_SAODVIS_FINCL}
           'AODVISall', 'aerindexall', 'ccn.3bl', 'colccn.3',
           'cdnc', 'lwp', 'lcc'
 
@@ -349,40 +513,223 @@ if [ "${FME_CPL_5D_ENABLE}" = ".true." ]; then
   FME_CPL_O2X5D=${FME_CPL_O2X_ENABLE}
   FME_CPL_I2X5D=${FME_CPL_I2X_ENABLE}
 fi
+# Per-bundle 1-day enables: the bundle enable AND the global 1D toggle.
+FME_CPL_OCN1D=.false.; FME_CPL_XAO1D=.false.; FME_CPL_ICE1D=.false.
+FME_CPL_O2X1D=.false.; FME_CPL_I2X1D=.false.
+if [ "${FME_CPL_1D_ENABLE}" = ".true." ]; then
+  FME_CPL_OCN1D=${FME_CPL_ENABLE}
+  FME_CPL_XAO1D=${FME_CPL_XAO_ENABLE}
+  FME_CPL_ICE1D=${FME_CPL_ICE_ENABLE}
+  FME_CPL_O2X1D=${FME_CPL_O2X_ENABLE}
+  FME_CPL_I2X1D=${FME_CPL_I2X_ENABLE}
+fi
 cat >> user_nl_cpl << EOF
 cpl_fme_ocn_map         = '${OCN_MAP}'
 cpl_fme_atm_map         = '${EAM_MAP}'
+cpl_fme_lnd_map         = '${LND_MAP}'
+cpl_fme_rof_map         = '${ROF_MAP}'
 cpl_fme_ocn_interval    = ${FME_CPL_INTERVAL}
 cpl_fme_ocn_5d_interval = ${FME_CPL_INTERVAL_5D}
 cpl_fme_atm_interval    = ${FME_CPL_ATM_INTERVAL}
-cpl_fme_x2o_enable      = ${FME_CPL_ENABLE}
+cpl_fme_lnd_interval    = ${FME_CPL_LND_INTERVAL}
+cpl_fme_rof_interval    = ${FME_CPL_ROF_INTERVAL}
+cpl_fme_x2o_enable      = ${FME_CPL_OCN1D}
 cpl_fme_x2o_5d_enable   = ${FME_CPL_OCN5D}
-cpl_fme_xao_enable      = ${FME_CPL_XAO_ENABLE}
+cpl_fme_xao_enable      = ${FME_CPL_XAO1D}
 cpl_fme_xao_5d_enable   = ${FME_CPL_XAO5D}
-cpl_fme_x2i_enable      = ${FME_CPL_ICE_ENABLE}
+cpl_fme_x2i_enable      = ${FME_CPL_ICE1D}
 cpl_fme_x2i_5d_enable   = ${FME_CPL_ICE5D}
-cpl_fme_o2x_enable      = ${FME_CPL_O2X_ENABLE}
+cpl_fme_o2x_enable      = ${FME_CPL_O2X1D}
 cpl_fme_o2x_5d_enable   = ${FME_CPL_O2X5D}
-cpl_fme_i2x_enable      = ${FME_CPL_I2X_ENABLE}
+cpl_fme_i2x_enable      = ${FME_CPL_I2X1D}
 cpl_fme_i2x_5d_enable   = ${FME_CPL_I2X5D}
 cpl_fme_x2a_enable      = ${FME_CPL_X2A_ENABLE}
 cpl_fme_a2x_enable      = ${FME_CPL_A2X_ENABLE}
+cpl_fme_x2l_enable      = ${FME_CPL_X2L_ENABLE}
+cpl_fme_l2x_enable      = ${FME_CPL_L2X_ENABLE}
+cpl_fme_x2r_enable      = ${FME_CPL_X2R_ENABLE}
+cpl_fme_r2x_enable      = ${FME_CPL_R2X_ENABLE}
 EOF
 
 # ---------------------------------------------------------------------------
-# ELM namelist: stub for now
+# ELM namelist
 # ---------------------------------------------------------------------------
-cat >> user_nl_elm << 'EOF'
+# Tape 1 is the FME land tape: gridcell-averaged (hist_dov2xy) daily output,
+# remapped online onto the same Gaussian grid as EAM/MPAS, in monthly files.
+# The forcing fields are carried on the land grid so a land emulator has its
+# inputs and outputs on one self-consistent tape.
+#
+# NOTE ON NAMES: an unknown name in hist_fincl1 is a FATAL error in ELM
+# (htapes_fieldlist validates every entry against the masterlist and calls
+# endrun). Every field below is registered unconditionally EXCEPT NEE (needs
+# use_cn or use_fates) and NEM (needs use_lch4), which are appended only after
+# checking ELM_BLDNML_OPTS. Verify any addition with:
+#   grep -rn "fname='NEWFIELD'" components/elm/src --include=*.F90
+#
+# The list is assembled here rather than written straight into the heredoc so
+# the conditional fields can be appended; user_nl does not reliably support
+# Fortran-namelist '+=' append syntax, and a '!' comment inside an array value
+# is not safe either, so all commentary lives outside the value.
+#
+# Groups, in list order:
+#   1. atmospheric forcing as ELM receives it (emulator INPUTS). FSDS{V,N}{D,I}
+#      are the direct/diffuse visible/near-IR components of FSDS; *DEP are
+#      aerosol deposition onto the snowpack.
+#   2. surface and canopy state
+#   3. energy fluxes -- note 'FIRE' is ELM's emitted infrared (longwave)
+#      radiation, NOT wildfire
+#   4. water fluxes
+#   5. the soil profile and the solar-band albedos, collapsed to 2-d by
+#      elmVcoarsenMod (see FME_LND_DEPTH_BOUNDS below). Nothing on this tape
+#      carries a vertical dimension.
+#
+# avgflag: mimics EAM's split (see FME_LND_AVGFLAG above). Fields are marked
+# :A (time-averaged) where the underlying quantity is a rate -- precip,
+# radiation, deposition, energy/water/carbon fluxes, momentum stress.
+# Everything else (forcing states, surface/canopy/soil state, LAI, albedo)
+# is left unmarked and inherits the tape default 'I' (instantaneous), same
+# as EAM's PS/TS/T_0../U_0.. etc.
+# Soil-layer outputs follow FME_LND_DEPTH_BOUNDS: N bounds give N-1 layers,
+# registered by elmVcoarsenMod as TSOI_0..N-2 and H2OSOI_0..N-2.
+FME_LND_NLAYERS=$(( $(echo "${FME_LND_DEPTH_BOUNDS}" | tr ',' '\n' | grep -c '[0-9]') - 1 ))
+if [ "${FME_LND_NLAYERS}" -lt 1 ]; then
+  echo "FME: FME_LND_DEPTH_BOUNDS needs at least two depths" >&2; exit 1
+fi
+FME_LND_SOIL_FINCL=""
+for f in TSOI H2OSOI; do
+  for ((k = 0; k < FME_LND_NLAYERS; k++)); do
+    FME_LND_SOIL_FINCL="${FME_LND_SOIL_FINCL:+${FME_LND_SOIL_FINCL}, }'${f}_${k}'"
+  done
+done
+FME_ELM_FINCL="'TBOT', 'THBOT', 'PBOT', 'QBOT', 'RH', 'WIND', 'ZBOT',
+              'RAIN:A', 'SNOW:A', 'FLDS:A',
+              'FSDS:A', 'FSDSVD:A', 'FSDSND:A', 'FSDSVI:A', 'FSDSNI:A',
+              'BCDEP:A', 'OCDEP:A', 'DSTDEP:A',
+              'TSA', 'RH2M', 'Q2M', 'U10', 'TG', 'FSNO',
+              'H2OSNO', 'SNOWDP', 'SNOWICE', 'SNOWLIQ',
+              'ELAI', 'TLAI', 'TSAI', 'ALBD_vis', 'ALBD_nir',
+              'ALBI_vis', 'ALBI_nir',
+              'ZWT', 'TWS', 'SOILWATER_10CM', 'TSOI_10CM', 'FH2OSFC',
+              'FSA:A', 'FIRA:A', 'FIRE:A', 'FSH:A', 'EFLX_LH_TOT:A',
+              'FCEV:A', 'FCTR:A', 'FGR:A', 'TAUX:A', 'TAUY:A',
+              'QRUNOFF:A', 'QOVER:A', 'QH2OSFC:A', 'QDRAI:A', 'QDRAI_PERCH:A',
+              'QRGWL:A', 'QSNWCPICE:A', 'QCHARGE:A', 'QINFL:A',
+              'QSOIL:A', 'QVEGE:A', 'QVEGT:A', 'QINTR:A', 'QSNOMELT:A',
+              ${FME_LND_SOIL_FINCL}"
+
+# Carbon fluxes exist only for a CN/BGC/FATES land; methane only with -methane.
+# Requesting them against an SP land aborts at startup, so gate on the actual
+# ELM build options rather than assuming the compset.
+ELM_OPTS=$(./xmlquery --value ELM_BLDNML_OPTS 2>/dev/null || echo "")
+case "${ELM_OPTS}" in
+  *"-bgc bgc"*|*"-bgc cn"*|*"-bgc fates"*)
+    FME_ELM_FINCL="${FME_ELM_FINCL},
+              'NEE:A'" ;;
+  *)
+    echo "FME: ELM is not in a CN/BGC/FATES mode -- omitting NEE" ;;
+esac
+case "${ELM_OPTS}" in
+  *-methane*)
+    FME_ELM_FINCL="${FME_ELM_FINCL},
+              'NEM:A'" ;;
+  *)
+    echo "FME: ELM methane model is off -- omitting NEM" ;;
+esac
+
+T=${FME_LND_TAPE}
+if [ "${T}" = "1" ]; then
+cat >> user_nl_elm << EOF
 hist_empty_htapes = .true.
+hist_dov2xy  = .true.
+hist_nhtfrq  = -${FME_LND_OUTPUT_HOURS}
+hist_mfilt   = 1500
+hist_avgflag_pertape = '${FME_LND_AVGFLAG}'
+hist_file_storage_type = '${FME_LND_STORAGE}'
+EOF
+else
+# APPEND: tape T only; the base ELM tapes (h0 ...) keep their settings.
+cat >> user_nl_elm << EOF
+hist_dov2xy(${T})  = .true.
+hist_nhtfrq(${T})  = -${FME_LND_OUTPUT_HOURS}
+hist_mfilt(${T})   = 1500
+hist_avgflag_pertape(${T}) = '${FME_LND_AVGFLAG}'
+hist_file_storage_type(${T}) = '${FME_LND_STORAGE}'
+EOF
+fi
+cat >> user_nl_elm << EOF
 
+! Collapse the only multi-level fields on this tape so every variable is a
+! plain lat-lon image. TSOI/H2OSOI become thickness-weighted means over the
+! depth bounds below; ALBD/ALBI split into their visible and near-IR bands.
+vcoarsen_depth_bounds = ${FME_LND_DEPTH_BOUNDS}
+vcoarsen_soil_flds = 'TSOI', 'H2OSOI'
+vcoarsen_band_flds = 'ALBD', 'ALBI'
+
+hist_fincl${FME_LND_TAPE} = ${FME_ELM_FINCL}
 EOF
 
+if [ "${FME_LND_ENABLE}" = "TRUE" ]; then
+cat >> user_nl_elm << EOF
+! Horizontal remapping to the shared Gaussian grid. Cells ELM does not own
+! contribute nothing to the masked average, so a coastal target cell reports
+! the mean over its land part; landfrac on the tape gives that land fraction.
+hist_horiz_remap_file(${FME_LND_TAPE}) = '${LND_MAP}'
+EOF
+fi
+
 # ---------------------------------------------------------------------------
-# MOSART namelist: stub for now
+# MOSART namelist
 # ---------------------------------------------------------------------------
-cat >> user_nl_mosart << 'EOF'
+# NOTE on conservation: the remap produces an area-weighted MEAN of the source
+# cells covering each target cell. MOSART's history fields are extensive
+# (m3/s, m3), so their sum is NOT preserved by that operation -- the remapped
+# river tape is for emulator forcing and diagnostics, not for closing a water
+# budget on the target grid. Use the native tape (FME_ROF_ENABLE=FALSE) when a
+# budget has to close.
+#
+# avgflag: mimics EAM's split (see FME_ROF_AVGFLAG above), but by per-field
+# suffix only -- MOSART has no usable tape-default lever. Every field here
+# is registered with avgflag='A' as ITS OWN source-code default
+# (RtmHistFlds.F90), including the two true states below, and unlike ELM/EAM
+# there is no working way to flip that default for a whole tape: MOSART's
+# Fortran declares rtmhist_avgflag_pertape (RtmHistFile.F90) but it was never
+# added to namelist_definition_mosart.xml, so build-namelist rejects it as an
+# unknown variable the moment user_nl_mosart sets it. The per-field :A/:I
+# suffix bypasses that entirely (RtmHistFile.F90's getflag/htape_addfld
+# chain explicitly accepts an 'I' override regardless of any tape default,
+# the same mechanism ELM and EAM use), so every field below is marked
+# explicitly rather than relying on an unmarked default. Units confirm the
+# classification: discharge/Q* fields are m3/s (rates); STORAGE fields are
+# m3 (amounts).
+T=${FME_ROF_TAPE}
+if [ "${T}" = "1" ]; then
+cat >> user_nl_mosart << EOF
 rtmhist_empty_htapes = .true.
+rtmhist_nhtfrq = -${FME_ROF_OUTPUT_HOURS}
+rtmhist_mfilt  = 1500
+rtmhist_file_storage_type = '${FME_ROF_STORAGE}'
 EOF
+else
+# APPEND: tape T only; the base MOSART tapes keep their settings.
+cat >> user_nl_mosart << EOF
+rtmhist_nhtfrq(${T}) = -${FME_ROF_OUTPUT_HOURS}
+rtmhist_mfilt(${T})  = 1500
+rtmhist_file_storage_type(${T}) = '${FME_ROF_STORAGE}'
+EOF
+fi
+cat >> user_nl_mosart << EOF
+
+rtmhist_fincl${FME_ROF_TAPE} = 'RIVER_DISCHARGE_OVER_LAND_LIQ:A', 'RIVER_DISCHARGE_TO_OCEAN_LIQ:A',
+                 'DIRECT_DISCHARGE_TO_OCEAN_LIQ:A', 'TOTAL_DISCHARGE_TO_OCEAN_LIQ:A',
+                 'STORAGE_LIQ:${FME_ROF_AVGFLAG}', 'Main_Channel_STORAGE_LIQ:${FME_ROF_AVGFLAG}',
+                 'QSUR_LIQ:A', 'QSUB_LIQ:A', 'QGWL_LIQ:A'
+EOF
+
+if [ "${FME_ROF_ENABLE}" = "TRUE" ]; then
+cat >> user_nl_mosart << EOF
+rtmhist_horiz_remap_file(${FME_ROF_TAPE}) = '${ROF_MAP}'
+EOF
+fi
 
 # ---------------------------------------------------------------------------
 # MPAS-Ocean namelist
@@ -453,7 +800,12 @@ config_AM_fmeDerivedFields_stream_output_interval_5D = '${FME_MPAS_INTERVAL_5D}'
 ! kineticEnergy are not requested by SamudrACE (Confluence p3ai/6154289880).
 config_AM_fmeVerticalReduce_enable = .false.
 
-! Disable non-FME analysis members. The SamudrACE training tape only
+EOF
+
+if [ "${FME_APPEND^^}" != "TRUE" ]; then
+cat >> user_nl_mpaso << EOF
+! Disable non-FME analysis members (standalone mode only; FME_APPEND=TRUE
+! leaves the base run's members on). The SamudrACE training tape only
 ! consumes the fmeDepthCoarsening + fmeDerivedFields remapped files;
 ! globalStats, timeSeriesStats*, highFrequencyOutput,
 ! meridionalHeatTransport, and oceanHeatContent are pure storage
@@ -468,6 +820,7 @@ config_AM_highFrequencyOutput_enable       = .false.
 config_AM_meridionalHeatTransport_enable   = .false.
 config_AM_oceanHeatContent_enable          = .false.
 EOF
+fi
 
 cat >> user_nl_mpaso << EOF
 config_AM_fmeDepthCoarsening_output_stream = 'none'
@@ -497,12 +850,17 @@ config_AM_fmeSeaiceDerivedFields_time_averaging = .true.
 config_AM_fmeSeaiceDerivedFields_stream_output_interval = '${FME_MPAS_INTERVAL}'
 config_AM_fmeSeaiceDerivedFields_stream_output_interval_5D = '${FME_MPAS_INTERVAL_5D}'
 
-! Disable non-FME sea-ice analysis members (storage overhead only;
-! see comment in user_nl_mpaso block above).
+EOF
+
+if [ "${FME_APPEND^^}" != "TRUE" ]; then
+cat >> user_nl_mpassi << EOF
+! Disable non-FME sea-ice analysis members (standalone mode only; storage
+! overhead; see comment in user_nl_mpaso block above).
 config_AM_regionalStatistics_enable     = .false.
 config_AM_timeSeriesStatsDaily_enable   = .false.
 config_AM_timeSeriesStatsMonthly_enable = .false.
 EOF
+fi
 
 cat >> user_nl_mpassi << EOF
 config_AM_fmeSeaiceDerivedFields_output_stream = 'none'
