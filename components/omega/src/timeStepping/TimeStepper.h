@@ -336,27 +336,27 @@ class TimeStepper {
    /// Resets the pseudo-thickness at the working time level to the initial
    /// condition stored at the reference time level.
    void prescribeThickness(
-       OceanState *State1, ///< [out] destination state
-       int TimeLevel1,     ///< [in] time level index of the destination data
-       OceanState *State2, ///< [in] source state (initial condition)
-       int TimeLevel2      ///< [in] time level index of the reference data
+       OceanState *DstState, ///< [out] destination state
+       int DstTimeLevel,     ///< [in] time level index of the destination data
+       OceanState *SrcState, ///< [in] source state (initial condition)
+       int SrcTimeLevel      ///< [in] time level index of the reference data
    ) const;
 
    /// Resets the velocity at the working time level to the initial condition.
    void prescribeVelocity(
-       OceanState *State1, ///< [out] destination state
-       int TimeLevel1,     ///< [in] time level index of the destination data
-       OceanState *State2, ///< [in] source state (initial condition)
-       int TimeLevel2,     ///< [in] time level index of the reference data
+       OceanState *DstState, ///< [out] destination state
+       int DstTimeLevel,     ///< [in] time level index of the destination data
+       OceanState *SrcState, ///< [in] source state (initial condition)
+       int SrcTimeLevel,     ///< [in] time level index of the reference data
        const TimeInstant &SimTime ///< [in] current simulation time
    ) const;
 
    /// Reset thickness and velocity to their initial values
    void prescribeState(
-       OceanState *State1, ///< [out] destination state
-       int TimeLevel1,     ///< [in] time level index of the destination data
-       OceanState *State2, ///< [in] source state (initial condition)
-       int TimeLevel2,     ///< [in] time level index of the reference data
+       OceanState *DstState, ///< [out] destination state
+       int DstTimeLevel,     ///< [in] time level index of the destination data
+       OceanState *SrcState, ///< [in] source state (initial condition)
+       int SrcTimeLevel,     ///< [in] time level index of the reference data
        const TimeInstant &SimTime ///< [in] current simulation time
    ) const;
 
