@@ -83,6 +83,50 @@ def test_empty_family_fails():
     assert rcs_stats.family_decision([{"reject": False}]) == ("PASS", 0)
 
 
+def test_small_but_different_samples_are_tested():
+    # Tracer-sized means: allclose's absolute tolerance would call these identical
+    rng = np.random.default_rng(1)
+    a = 1e-10 * (1 + 0.01 * rng.standard_normal(16))
+    b = 2e-10 * (1 + 0.01 * rng.standard_normal(16))
+    for name in ("ks", "ttest"):
+        res = rcs_stats.get_test(name, alpha=0.01).compare(a, b)
+        assert res.get("reason") != "Samples identical"
+        assert res["pvalue"] < 1e-6
+
+
+def _family(run, base):
+    records, missing, empty = rcs_stats.run_family_tests(run, base, alpha=0.01)
+    n_missing_run = sum(1 for side, _ in missing if side == "baseline_only")
+    return rcs_stats.family_decision(records, 0, n_missing_run)[0], records, empty
+
+
+def test_family_without_valid_comparisons_fails():
+    rng = np.random.default_rng(2)
+    good = {("m01", "T", "global"): rng.standard_normal(8)}
+    good_b = {("m01", "T", "global"): rng.standard_normal(8)}
+    assert _family(good, good_b)[0] == "PASS"
+
+    # One-member ensembles cannot be compared
+    one = {k: v[:1] for k, v in good.items()}
+    status, records, _ = _family(one, {k: v[:1] for k, v in good_b.items()})
+    assert status == "FAIL" and not any(r["valid"] for r in records)
+
+    # A run field that became all NaN
+    nan_run = {**good, ("m01", "Q", "global"): np.full(8, np.nan)}
+    nan_base = {**good_b, ("m01", "Q", "global"): rng.standard_normal(8)}
+    assert _family(nan_run, nan_base)[0] == "FAIL"
+
+    # Empty on both sides (e.g. a field that is all fill in a band) is left out, not a failure
+    both = {**good, ("m01", "Q", "sh_polar"): np.full(8, np.nan)}
+    both_b = {**good_b, ("m01", "Q", "sh_polar"): np.full(8, np.nan)}
+    status, _, empty = _family(both, both_b)
+    assert status == "PASS" and empty == [("m01", "Q", "sh_polar")]
+
+    # A baseline sample missing from the run
+    extra_b = {**good_b, ("m01", "Q", "global"): rng.standard_normal(8)}
+    assert _family(good, extra_b)[0] == "FAIL"
+
+
 # --------------------------------------------------------------------------------------------------
 # Seeds and yaml preparation
 # --------------------------------------------------------------------------------------------------

@@ -114,9 +114,9 @@ class StatisticalTest(ABC):
                 "reason": "Insufficient samples",
             }
 
-        # NaN removal can leave the two samples with different sizes, and allclose
-        # needs equal shapes, so the identical-samples shortcut only applies then
-        if len(a) == len(b) and np.allclose(a, b, equal_nan=True):
+        # Only exactly equal samples skip the test. A tolerance such as allclose's 1e-8 would
+        # treat small fields (e.g. tracer means near 1e-10) as identical even when disjoint.
+        if np.array_equal(a, b):
             return {
                 "statistic": 0.0,
                 "pvalue": 1.0,
@@ -1490,12 +1490,17 @@ def run_family_tests(run_samples, base_samples, tests=DEFAULT_FAMILY_TESTS,
 
     run_samples and base_samples map a key (any hashable, normally (season, var, region)) to a
     1-D array with one value per member. Keys present on only one side are reported as missing
-    and are not tested.
+    and are not tested. A key with no finite values on either side (e.g. a field that is all
+    fill values in one band for every member) is left out as empty on both sides.
 
-    Returns (records, missing). Each record is a dict with the key, the test name, the raw and
-    adjusted p-values, descriptive statistics and a boolean 'reject'.
+    A record is valid when both sides have at least 2 finite values and the test returned a
+    finite p-value. Only valid records enter the correction and can be rejected; the family
+    decision treats any invalid record as a failure to compare.
+
+    Returns (records, missing, empty). Each record is a dict with the key, the test name, the
+    raw and adjusted p-values, descriptive statistics, and booleans 'valid' and 'reject'.
     """
-    records = []
+    records, empty = [], []
     keys = [k for k in run_samples if k in base_samples]
     missing = sorted(
         [("run_only", k) for k in run_samples if k not in base_samples]
@@ -1503,30 +1508,43 @@ def run_family_tests(run_samples, base_samples, tests=DEFAULT_FAMILY_TESTS,
         key=str,
     )
     for key in keys:
+        n_run = int(np.isfinite(np.asarray(run_samples[key], dtype=float)).sum())
+        n_base = int(np.isfinite(np.asarray(base_samples[key], dtype=float)).sum())
+        if n_run == 0 and n_base == 0:
+            empty.append(key)
+            continue
         for test_name in tests:
             # alpha here only sets the per-test label, which is overwritten below
             res = get_test(test_name, alpha=alpha).compare(run_samples[key], base_samples[key])
             res["key"] = key
             res["test"] = test_name
+            res["n_run"], res["n_base"] = n_run, n_base
+            res["valid"] = bool(n_run >= 2 and n_base >= 2 and np.isfinite(res["pvalue"]))
             records.append(res)
 
-    pvals = np.array([r["pvalue"] for r in records], dtype=float)
+    # The correction runs over valid records only, invalid ones are counted by family_decision
+    pvals = np.array([r["pvalue"] if r["valid"] else np.nan for r in records], dtype=float)
     padj = adjust_pvalues(pvals, correction)
     for rec, pa in zip(records, padj):
         rec["pvalue_adjusted"] = float(pa) if np.isfinite(pa) else np.nan
-        rec["reject"] = bool(np.isfinite(pa) and pa <= alpha)
-        rec["hypothesis"] = "FAIL" if rec["reject"] else "PASS"
-    return records, missing
+        rec["reject"] = bool(rec["valid"] and np.isfinite(pa) and pa <= alpha)
+        if not rec["valid"]:
+            rec["hypothesis"] = "INVALID"
+        else:
+            rec["hypothesis"] = "FAIL" if rec["reject"] else "PASS"
+    return records, missing, empty
 
 
-def family_decision(records, max_failed=0):
+def family_decision(records, max_failed=0, n_missing_run=0):
     """
-    PASS when the number of rejected sub-tests is <= max_failed.
+    PASS when every sub-test is valid and the number of rejected ones is <= max_failed.
 
-    An empty family is a FAIL, so the test cannot pass without comparing anything.
+    A family with no sub-tests, or with any invalid sub-test (too few finite members on a side,
+    or a non-finite p-value), is a FAIL, so the test cannot pass without actually comparing.
+    n_missing_run counts samples that exist in the baseline but not in the run; any is a FAIL.
     """
-    if not records:
-        return "FAIL", 0
+    if not records or n_missing_run or not all(r.get("valid", True) for r in records):
+        return "FAIL", sum(1 for r in records if r["reject"])
     n_fail = sum(1 for r in records if r["reject"])
     return ("PASS" if n_fail <= max_failed else "FAIL"), n_fail
 
@@ -1584,10 +1602,11 @@ def run_seasonal_comparison(
             for reg, arr in by_region.items():
                 base_samples[(tag, var, reg)] = arr
 
-    records, missing = run_family_tests(
+    records, missing, empty = run_family_tests(
         run_samples, base_samples, tests=tests, alpha=alpha, correction=correction
     )
-    status, n_fail = family_decision(records, max_failed)
+    n_missing_run = sum(1 for side, _ in missing if side == "baseline_only")
+    status, n_fail = family_decision(records, max_failed, n_missing_run)
     n_vars = len({k[1] for k in run_samples if k in base_samples})
 
     # --------------------------------------------------------------------------
@@ -1631,6 +1650,12 @@ def run_seasonal_comparison(
         comments.append(f"Samples present on one side only (not tested): {len(missing)}")
         for side, key in missing[:10]:
             comments.append(f"  {side}: {key}")
+        if n_missing_run:
+            comments.append(f"ERROR: {n_missing_run} baseline samples are missing from the run")
+    if empty:
+        comments.append(f"Samples with no finite values on either side (not tested): {len(empty)}")
+        for key in empty[:10]:
+            comments.append(f"  {key}")
 
     # Rejections by season and region
     comments += ["", bar, "REJECTIONS BY SEASON AND REGION", bar]
@@ -1669,8 +1694,20 @@ def run_seasonal_comparison(
             f"p_adj={rec['pvalue_adjusted']:.2e}"
         )
 
+    invalid = [r for r in records if not r.get("valid", True)]
     if not records:
         comments += ["", "ERROR: no sub-tests were run (no variables common to both ensembles)"]
+    if invalid:
+        comments += ["", bar, f"INVALID SUB-TESTS: {len(invalid)} (cannot compare, test fails)",
+                     bar]
+        for rec in invalid[:25]:
+            tag, var, reg = rec["key"]
+            comments.append(
+                f"{var:45s} {tag:4s} {reg:10s} {rec['test']:6s} "
+                f"finite members run {rec['n_run']} baseline {rec['n_base']}"
+            )
+        if len(invalid) > 25:
+            comments.append(f"  ... and {len(invalid) - 25} more")
     comments += ["", f"Rejected sub-tests: {n_fail} of {len(records)} -> {status}"]
 
     output_file = os.path.join(run_dir, "rcs_seasonal_results.json")
@@ -1691,6 +1728,7 @@ def run_seasonal_comparison(
                 "summary": {
                     "n_subtests": len(records),
                     "n_rejected": n_fail,
+                    "n_invalid": len(invalid),
                     "test_status": status,
                 },
                 "details": [
@@ -1699,6 +1737,7 @@ def run_seasonal_comparison(
                     for r in records
                 ],
                 "missing": [[side, list(key)] for side, key in missing],
+                "empty": [list(key) for key in empty],
             },
             f,
             indent=1,
