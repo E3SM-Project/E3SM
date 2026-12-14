@@ -1,6 +1,6 @@
 %YAML 1.1
 ---
-filename_prefix: p3_zm_mam4_wetscav_output
+filename_prefix: p3_zm_mam4_wetscav_${POSTFIX}_output
 averaging_type: instant
 field_names:
   # Cloud fraction
