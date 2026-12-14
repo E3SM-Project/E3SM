@@ -1515,6 +1515,8 @@ contains
    else ! end of adjustment
       ! apply forcing to Qdp
       elem%derived%FQps(:,:)=0
+      ! a valid condensate list fills every slot below; zero them in case it doesn't
+      dqdp(:,:,:,0:ncond) = 0
       do q=1,qsize
          ! slot of tracer q in dqdp, or -1 if it is not a water species
          iw = -1
