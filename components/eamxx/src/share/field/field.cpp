@@ -148,7 +148,9 @@ void Field::set_constant () const {
   EKAT_REQUIRE_MSG (m_header->get_parent()==nullptr,
       "Error! Only a field that is not a subfield can be set constant.\n"
       " - field name: " + name() + "\n");
-  for (const auto& c : m_header->get_children()) {
+  // NOTE: the tracking (unlike the header) is shared by aliases, so this also finds the subfields
+  //       made through an alias of this field
+  for (const auto& c : m_header->get_tracking().get_children()) {
     EKAT_REQUIRE_MSG (c.expired(),
         "Error! A field with subfields cannot be set constant.\n"
         " - field name: " + name() + "\n");
