@@ -44,7 +44,16 @@ struct DirkFunctorImpl {
   static_assert(num_lev_aligned >= 3,
                 "We use wrk(0:2,:) and so need num_lev_aligned >= 3");
 
+#if defined(HOMMEXX_CUDA_MIN_BLOCKS)
+# ifndef HOMMEXX_CUDA_MAX_THREADS
+#  define HOMMEXX_CUDA_MAX_THREADS 512
+# endif
+  using TeamPolicy = Kokkos::TeamPolicy<ExecSpace, Kokkos::LaunchBounds<HOMMEXX_CUDA_MAX_THREADS, HOMMEXX_CUDA_MIN_BLOCKS>>;
+#elif !defined(NDEBUG)
+  using TeamPolicy = Kokkos::TeamPolicy<ExecSpace, Kokkos::LaunchBounds<512, 1>>;
+#else
   using TeamPolicy = Kokkos::TeamPolicy<ExecSpace>;
+#endif
   using MT = typename TeamPolicy::member_type;
 
   using Work
@@ -88,9 +97,17 @@ struct DirkFunctorImpl {
   TeamPolicy m_policy, m_ig_policy;
   TeamUtils<ExecSpace> m_tu, m_tu_ig;
   int nslot;
+#if defined(HOMMEXX_ENABLE_GPU) && defined(KOKKOS_ENABLE_CUDA)
+  using ErrorFlagView = Kokkos::View<int, Kokkos::CudaHostPinnedSpace>;
+#elif defined(HOMMEXX_ENABLE_GPU) && defined(KOKKOS_ENABLE_HIP)
+  using ErrorFlagView = Kokkos::View<int, Kokkos::HIPHostPinnedSpace>;
+#else
+  using ErrorFlagView = HostViewManaged<int>;
+#endif
+  ErrorFlagView m_nerr;
 
   DirkFunctorImpl (const int nelem)
-    : m_policy(1,1,1), m_ig_policy(1,1,1), m_tu(m_policy), m_tu_ig(m_ig_policy) // throwaway settings
+    : m_policy(1,1,1), m_ig_policy(1,1,1), m_tu(m_policy), m_tu_ig(m_ig_policy), m_nerr("dirk_nerr") // throwaway settings
   {
     init(nelem);
   }
@@ -141,11 +158,9 @@ struct DirkFunctorImpl {
             const bool bfb_solver = default_bfb_solver) {
     if ( ! calc_initial_guess_in_newton_kernel) {
       run_initial_guess(np1, e, hvcoord);
-      Kokkos::fence();
     }
 
     run_newton(nm1, alphadt_nm1, n0, alphadt_n0, np1, dt2, e, hvcoord, bfb_solver);
-    Kokkos::fence();
   }
 
   // Optimal impl of phi_from_eos for the initial guess. See comments for the
@@ -226,8 +241,9 @@ struct DirkFunctorImpl {
     const auto e_initial_guess = e.m_derived.m_divdp_proj;
     const auto hybi = hvcoord.hybrid_bi;
     const auto tu   = m_tu;
+    const auto nerr = m_nerr;
 
-    const auto toplevel = KOKKOS_LAMBDA (const MT& team, int& nerr) {
+    const auto toplevel = KOKKOS_LAMBDA (const MT& team) {
       KernelVariables kv(team, tu);
       const auto ie = kv.ie;
       const int nlev = num_phys_lev;
@@ -280,7 +296,7 @@ struct DirkFunctorImpl {
         kv.team_barrier();
         const bool ok = pnh_and_exner_from_eos(kv, hvcoord, vtheta_dp, dp3d,
                                                dphi, pnh, wrk, dpnh_dp_i);
-        if ( ! ok) nerr = 1;
+        if ( ! ok) nerr() = 1;
         kv.team_barrier();
         loop_ki(kv, nlev, nvec, [&] (const int k, const int i) {
           w_n0(k,i) += dt3*grav*(dpnh_dp_i(k,i) - 1);
@@ -344,7 +360,7 @@ struct DirkFunctorImpl {
       for (; it < maxiter; ++it) { // Newton iteration
         const bool ok = pnh_and_exner_from_eos(kv, hvcoord, vtheta_dp, dp3d,
                                                dphi, pnh, wrk, dpnh_dp_i);
-        if ( ! ok) nerr = 1;
+        if ( ! ok) nerr() = 1;
         kv.team_barrier();
         loop_ki(kv, nlev, nvec, [&] (const int k, const int i) {
           x(k,i) = -(w_np1(k,i) - (w_n0(k,i) + grav*dt2*(dpnh_dp_i(k,i) - 1))); // -residual
@@ -384,7 +400,7 @@ struct DirkFunctorImpl {
       if (it >= maxiter) {
         Kokkos::printf("[DIRK] WARNING! Newton reached max iteration count,"
                        " with deltaerr = %3.17f\n", deltaerr);
-        nerr = 1;
+        nerr() = 1;
       }
 
       // Update phi_np1.
@@ -395,9 +411,10 @@ struct DirkFunctorImpl {
       transpose(kv, nlev+1, w_np1,   subview(e_w_i    ,ie,np1,a,a,a));
     };
 
-    int nerr;
-    Kokkos::parallel_reduce(m_policy, toplevel, nerr);
-    if (nerr > 0) {
+    Kokkos::parallel_for(m_policy, toplevel);
+    Kokkos::fence();
+    if (m_nerr() > 0) {
+      m_nerr() = 0;
       const int nt[] = {nm1, n0, np1};
       const char* ntname[] = {"nm1", "n0", "np1"};
       for (int i = 0; i < 3; ++i)
