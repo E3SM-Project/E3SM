@@ -604,8 +604,9 @@ int testExportToCoupler(const CouplingLayout Layout) {
    if (!arraysEqual(DefCoupling->OcnToCpl.AvgSfcTemperatureH, ZeroTempArray))
       ResetErr++;
    // AvgSfcSalinityH holds Practical Salinity: a reset (Sa = 0) converts to the
-   // offset, which is zero outside the Baltic Sea and negative inside it, so
-   // the clamp at zero makes it zero everywhere
+   // offset, which is zero outside the Baltic Sea and negative inside it. This
+   // check therefore also tests the clamp of exported salinity at zero, in
+   // the Baltic Sea cells of the test mesh.
    if (!arraysEqual(DefCoupling->OcnToCpl.AvgSfcSalinityH, ZeroArray))
       ResetErr++;
    if (!arraysEqual(DefCoupling->OcnToCpl.AvgSfcVelocityZonalH, ZeroArray))
