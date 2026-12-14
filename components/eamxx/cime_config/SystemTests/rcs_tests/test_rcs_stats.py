@@ -279,8 +279,12 @@ def test_end_to_end_compensating_band_shift(tmp_path):
 # --------------------------------------------------------------------------------------------------
 # Regions in the monthly design
 # --------------------------------------------------------------------------------------------------
-def _write_monthly(directory, n_mem, seed, shift_fn=None, n_months=6):
-    """Write one monthly-mean file per member per month, legacy file naming."""
+def _write_monthly(directory, n_mem, seed, shift_fn=None, n_months=6, q_nan_below=None):
+    """
+    Write one monthly-mean file per member per month, legacy file naming.
+
+    With q_nan_below set, a second field Q is written that is NaN south of that latitude.
+    """
     os.makedirs(directory, exist_ok=True)
     lat, area = _grid()
     rng = np.random.default_rng(seed)
@@ -297,6 +301,10 @@ def _write_monthly(directory, n_mem, seed, shift_fn=None, n_months=6):
                 },
                 coords={"time": [30.0 * (month + 1)]},
             )
+            if q_nan_below is not None:
+                q = 1.0 + 0.1 * rng.normal(size=NCOL)
+                q[lat < q_nan_below] = np.nan
+                ds["Q"] = (("time", "ncol"), q[None, :])
             name = f"case.scream_{inst:04d}.h.AVERAGE.nmonths_x1.2010-{month + 1:02d}.nc"
             ds.to_netcdf(os.path.join(directory, name))
 
@@ -325,3 +333,24 @@ def test_monthly_design_regions_catch_cancelling_change(tmp_path, regions, expec
             failed = set(json.load(f)["failed_variables"])
         assert {"T|nh_midlat", "T|sh_midlat"} <= failed
         assert "T|tropics" not in failed
+
+
+@pytest.mark.parametrize("base_nan,expect", [(-90.0, "FAIL"), (-60.0, "PASS")])
+def test_monthly_regions_band_lost_in_run(tmp_path, base_nan, expect):
+    # Run Q is all NaN in sh_polar. That fails when the baseline band has data, and the band is
+    # left out when it is empty on both sides.
+    base, run = tmp_path / "base", tmp_path / "run"
+    _write_monthly(base, 8, seed=1, q_nan_below=base_nan)
+    _write_monthly(run, 8, seed=2, q_nan_below=-60.0)
+    pattern = "*.scream_????.h.AVERAGE.*.nc"
+    comments, status = rcs_stats.run_stats_comparison(
+        str(run), str(base), run_file_pattern=pattern, base_file_pattern=pattern,
+        regions=rcs_stats.DEFAULT_REGIONS,
+    )
+    assert status == expect, comments
+    with open(run / "ks_test_results.json", encoding="utf-8") as f:
+        out = json.load(f)
+    if expect == "FAIL":
+        assert "Q|sh_polar" in out["invalid_details"]
+    else:
+        assert out["empty_subtests"] == ["Q|sh_polar"] and not out["invalid_details"]

@@ -862,6 +862,26 @@ def run_stats_comparison(
             "",
         ])
 
+    # Sub-tests that cannot be compared (too few finite values on a side, a non-finite p-value,
+    # or a field missing or unreadable on one side) go to invalid and fail the test. Sub-tests
+    # with no finite values on either side (e.g. a field that is all fill in one band) go to
+    # empty and are left out. Neither enters the multiple-testing correction.
+    invalid, empty = {}, []
+
+    def _compare(key, a, b):
+        n_a = int(np.isfinite(np.asarray(a, dtype=float)).sum())
+        n_b = int(np.isfinite(np.asarray(b, dtype=float)).sum())
+        if n_a == 0 and n_b == 0:
+            empty.append(key)
+            return
+        res = test_obj.compare(a, b)
+        if n_a < 2 or n_b < 2 or not np.isfinite(res["pvalue"]):
+            res["hypothesis"] = "INVALID"
+            res["reason"] = f"Cannot compare: {n_a} finite run values, {n_b} baseline"
+            invalid[key] = res
+        else:
+            results[key] = res
+
     # Simplified test loop
     for var in test_vars:
         try:
@@ -869,17 +889,17 @@ def run_stats_comparison(
                 for reg, (a, b) in _extract_regional_data_for_var(
                     var, ensemble_1, ensemble_2, area, masks
                 ).items():
-                    results[f"{var}|{reg}"] = test_obj.compare(a, b)
+                    _compare(f"{var}|{reg}", a, b)
                 continue
             a, b = _extract_data_for_var(
                 var, ensemble_1, ensemble_2, analysis_type, area_weights
             )
-            results[var] = test_obj.compare(a, b)
+            _compare(var, a, b)
         except (ValueError, KeyError, OSError, IndexError, TypeError) as e:
-            # Log expected data- or IO-related errors and continue testing
-            # other variables; allow truly unexpected exceptions to propagate
-            # for visibility.
+            # Expected data- or IO-related errors (e.g. a field missing on one side) make the
+            # variable invalid; truly unexpected exceptions propagate for visibility.
             logger.warning("Error testing %s: %s", var, e)
+            invalid[var] = {"hypothesis": "INVALID", "reason": f"Error: {e}"}
 
     # Apply multiple testing correction if requested
     if CORRECTION_METHOD != "none":
@@ -894,9 +914,10 @@ def run_stats_comparison(
     comments.append("\n" + "=" * 70)
     comments.append("TEST RESULTS SUMMARY")
     comments.append("=" * 70)
+    n_results = max(len(results), 1)
     comments.append(
         f"Variables Passed: {len(passed)} "
-        f"({100.0 * len(passed) / len(results):.1f}%)"
+        f"({100.0 * len(passed) / n_results:.1f}%)"
     )
     comments.append(
         "  (Variables where null hypothesis was NOT rejected)"
@@ -904,7 +925,7 @@ def run_stats_comparison(
     comments.append("")
     comments.append(
         f"Variables Failed: {len(failed)} "
-        f"({100.0 * len(failed) / len(results):.1f}%)"
+        f"({100.0 * len(failed) / n_results:.1f}%)"
     )
     comments.append(
         "  (Variables where distributions are statistically different)"
@@ -964,7 +985,23 @@ def run_stats_comparison(
                 f"Δmean={diff.get('mean_diff_pct', np.nan):+.2f}%"
             )
 
-    test_status = "PASS" if len(failed) <= MAX_FAILED_VARS else "FAIL"
+    if invalid:
+        comments.append("\n" + "=" * 70)
+        comments.append(f"INVALID SUB-TESTS: {len(invalid)} (cannot compare, test fails)")
+        comments.append("=" * 70)
+        for key in list(invalid)[:25]:
+            comments.append(f"  {key}: {invalid[key]['reason']}")
+        if len(invalid) > 25:
+            comments.append(f"  ... and {len(invalid) - 25} more")
+    if empty:
+        comments.append(f"\nSub-tests with no finite values on either side (left out): "
+                        f"{len(empty)}")
+    if not results and not invalid:
+        comments.append("\nERROR: no sub-tests were run")
+
+    test_status = (
+        "PASS" if results and not invalid and len(failed) <= MAX_FAILED_VARS else "FAIL"
+    )
 
     output_file = os.path.join(run_dir, f"{test_type}_test_results.json")
     with open(output_file, "w", encoding="utf-8") as f:
@@ -981,11 +1018,15 @@ def run_stats_comparison(
                 "passed": len(passed),
                 "failed": len(failed),
                 "total": len(results),
+                "invalid": len(invalid),
+                "empty": len(empty),
                 "test_status": test_status,
             },
             "failed_variables": failed,
             "passed_variables": passed,
             "details": results,
+            "invalid_details": invalid,
+            "empty_subtests": empty,
         }
         if MAGNITUDE_THRESHOLD is not None:
             output_data["configuration"]["magnitude_threshold"] = MAGNITUDE_THRESHOLD
