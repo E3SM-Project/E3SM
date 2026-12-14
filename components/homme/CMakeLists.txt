@@ -40,6 +40,9 @@ IF (${HOMME_BUILD_EXECS})
     # For testing
     ENABLE_TESTING()
     SET (HOMME_TESTING_PROFILE "nightly" CACHE STRING "Determine how long/pervasive the testing is. Currently available options: 'dev', 'short', 'nightly'.")
+
+    # Testing setup (MPI launcher, ...) and utilities
+    INCLUDE (${CMAKE_CURRENT_SOURCE_DIR}/cmake/HommeTesting.cmake)
   ENDIF()
 ENDIF()
 
@@ -465,8 +468,10 @@ IF (HOMME_USE_KOKKOS)
 ENDIF ()
 
 # This folder contains the CMake macro used to build cxx unit tests
-# Add unit tests for C++ code
-ADD_SUBDIRECTORY(test/unit_tests)
+# (the unit tests are only built if testing is enabled)
+IF (HOMME_ENABLE_TESTING)
+  ADD_SUBDIRECTORY(test/unit_tests)
+ENDIF ()
 
 # Add libcompose, consisting of just C++ files, so we can build it just once for
 # all exes. It does not depend on compile-time sizes.
@@ -524,10 +529,6 @@ ENDIF()
 
 # Tests and execs only if this is a standalone build
 IF (${HOMME_BUILD_EXECS})
-  # Set a default value for USE_MPIEXEC.
-  # NOTE: if USE_MPIEXEC is already set, this line has no effect.
-  SET (USE_MPIEXEC "mpiexec" CACHE STRING "")
-
   ADD_SUBDIRECTORY(test_execs)
   ADD_SUBDIRECTORY(dcmip_tests)
 ENDIF()

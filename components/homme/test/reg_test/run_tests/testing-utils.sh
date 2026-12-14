@@ -3,36 +3,6 @@ skipBaselineCompare() {
   [ "${HOMME_SKIP_BASELINE_COMPARE}" = TRUE -o "${HOMME_SKIP_BASELINE_COMPARE}" = ON ]
 }
 
-parseHeader() {
-  cat $1 | \
-  sed -e "s/\${TEST_NAME}/${TEST_NAME}/g" \
-      -e "s;\${TEST_DIR};${outputDir};g" \
-      -e "s;\${NUM_CPUS};${NUM_CPUS};g" \
-      -e "s;\${HOMME_PROJID};${HOMME_ACCOUNT};g" > $2
-  echo ""  >> $2 # newline
-  echo "########################################"  >> $2
-  echo "# Above is header, below is run data"  >> $2
-  echo "########################################"  >> $2
-  echo ""  >> $2 # newline
-}
-
-submissionHeader() {
-  RUN_SCRIPT=$1
-
-  if [ "$HOMME_Submission_Type" != none ]; then 
-    # Use a provided or user defined header
-    if [ -n "$HOMME_Submission_Header" ]; then
-      parseHeader ${HOMME_Submission_Header} ${RUN_SCRIPT}
-    else
-      echo "Error: No queue subimission header supplied"
-      exit -19
-    fi
-  else
-    createStdHeader $RUN_SCRIPT
-  fi
-
-}
-
 createStdHeader() {
 
   RUN_SCRIPT=$1
@@ -41,178 +11,6 @@ createStdHeader() {
 
   echo "" >> $RUN_SCRIPT
 
-}
-
-printSubmissionSummary() {
-
-  # Output a summary of the test name along with the bsub job id for easy reference
-  echo "" # newline
-
-  if [ "${SUBMIT_ALL_AT_ONCE}" == true ] ; then
-    echo "############################################################################"
-    echo "Summary of submissions"
-  fi
-  echo "############################################################################"
-  for i in $(seq 0 $(( ${#SUBMIT_TEST[@]} - 1)))
-  do
-    echo "Test ${SUBMIT_TEST[$i]} has ID ${SUBMIT_JOB_ID[i]}"
-  done
-  echo "############################################################################"
-
-}
-
-examineJobStat() {
-  # submit the job to the queue
-  if [ "$HOMME_Submission_Type" = lsf ]; then
-    jobStat=`bjobs -a $jobID 2>&1 | tail -n 1 | awk '{print $3}'`
-    if [ -n "$jobStat" ] ; then
-      if [ "$jobStat" == "PEND" ] ; then
-        jobStat="pending" 
-      elif [ "$jobStat" == "RUN" ]; then
-        jobStat="running" 
-      fi
-    else
-      jobStat="completed" 
-    fi
-  elif [ "$HOMME_Submission_Type" = pbs ]; then
-    jobStat=`qstat $jobID 2>&1 | tail -n 1 | awk '{print $5}'`
-    if [ -n "$jobStat" ] ; then
-      if [ "$jobStat" == "Q" ] ; then
-        jobStat="pending" 
-      elif [ "$jobStat" == "R" ]; then
-        jobStat="running" 
-      fi
-    else
-      jobStat="completed" 
-    fi
-  elif [ "$HOMME_Submission_Type" = moab ] || [ "$HOMME_Submission_Type" = slurm ] ; then
-    jobStat=`squeue -j $jobID 2>&1 | tail -n 1 | awk '{print $5}'`
-    if [ -n "$jobStat" ] ; then
-      if [ "$jobStat" == "PD" ] ; then
-        jobStat="pending" 
-      elif [ "$jobStat" == "R" ]; then
-        jobStat="running" 
-      fi
-    else
-      jobStat="completed" 
-    fi
-  else
-    echo "Error: queue type not recognized"
-    exit -3
-  fi
-}
-
-queueWait() {
-
-  for i in $(seq 0 $(( ${#SUBMIT_TEST[@]} - 1)))
-  do
-    echo -n "Examining status of ${SUBMIT_TEST[$i]}..."
-    jobID=${SUBMIT_JOB_ID[i]}
-    jobFinished=false
-
-    while ! $jobFinished;
-    do
-      # Test if the job exists
-      examineJobStat
-      #jobStat=`bjobs -a $jobID | tail -n 1 | awk '{print $3}'`
-
-      # if the job is registered in the queue and the status is PEND or RUN then wait
-      if [ "$jobStat" == "pending" -o "$jobStat" == "running" ]; then
-        # Print the status of the job
-        echo -n "$jobStat..."
-
-        # Job still in queue or running
-        sleep 20 # sleep for 20s
-      else # if jobStat=DONE, EXIT or it is finished and no longer registered in the queue
-        jobFinished=true
-        echo "finished."
-      fi
-    done
-  done
-  echo "############################################################################"
-
-}
-
-submitToQueue() {
-  # submit the job to the queue
-  if [ "$HOMME_Submission_Type" = lsf ]; then
-    bsub < ${subFile} > $THIS_STDOUT 2> $THIS_STDERR
-  elif [ "$HOMME_Submission_Type" = pbs ]; then
-    qsub ${subFile} > $THIS_STDOUT 2> $THIS_STDERR
-  elif [ "$HOMME_Submission_Type" = moab ]; then
-    msub ${subFile} > $THIS_STDOUT 2> $THIS_STDERR
-  elif [ "$HOMME_Submission_Type" = slurm ]; then
-    sbatch ${subFile} > $THIS_STDOUT 2> $THIS_STDERR
-  else
-    echo "Error: queue type not recognized"
-    exit -4
-  fi
-}
-
-getJobID() {
-  # submit the job to the queue
-  if [ "$HOMME_Submission_Type" = lsf ]; then
-    SUB_ID=`cat $THIS_STDOUT | awk '{print $2}' | sed  's/<//' | sed -e 's/>//'`
-  elif [ "$HOMME_Submission_Type" = pbs ]; then
-    SUB_ID=`cat $THIS_STDOUT | awk '{print $1}'`
-  elif [ "$HOMME_Submission_Type" = moab ]; then
-    SUB_ID=`cat $THIS_STDOUT | awk '{print $1}'`
-  elif [ "$HOMME_Submission_Type" = slurm ]; then
-    SUB_ID=`cat $THIS_STDOUT | tail -n 1 | awk '{print $4}'`
-  else
-    echo "Error: queue type not recognized"
-    exit -5
-  fi
-}
-
-submitTestsToQueue() {
-
-  if [ "${CREATE_BASELINE}" == true ] ; then
-    cd ${HOMME_DEFAULT_BASELINE_DIR}
-  else
-    cd ${HOMME_TESTING_DIR}
-  fi
-
-  if [ "${SUBMIT_ALL_AT_ONCE}" == true ] ; then
-    echo "Submitting ${num_submissions} jobs to queue"
-  fi
-
-  SUBMIT_TEST=()
-  SUBMIT_JOB_ID=()
-  SUBMIT_TEST=()
-
-  # Loop through all of the tests
-  for subNum in $(seq 1 ${num_submissions})
-  do
-
-    subFile=subFile${subNum}
-    subFile=${!subFile}
-    subJobName=`basename ${subFile} .sh`
-
-    # setup file for stdout and stderr redirection
-    THIS_STDOUT=${subJobName}.out
-    THIS_STDERR=${subJobName}.err
-
-    # Run the command
-    echo -n "Submitting test ${subJobName} to the queue... "
-    submitToQueue ${subFile} $THIS_STDOUT $THIS_STDERR
-
-    SUB_STAT=$?
-
-    # Do some error checking
-    if [ $SUB_STAT == 0 ]; then # the command was succesful
-      # Get the queue job ID
-      getJobID 
-
-      echo "successful job id = $SUB_ID"
-      SUBMIT_TEST+=( "${subJobName}" )
-      SUBMIT_JOB_ID+=( "$SUB_ID" )
-    else 
-      echo "failed with message:"
-      cat $THIS_STDERR
-      exit -6
-    fi
-  done
 }
 
 runTestsStd() {
@@ -371,7 +169,7 @@ createAllRunScriptsGeneric() {
     rm -f ${thisRunScript}
 
     # Set up header
-    submissionHeader $thisRunScript
+    createStdHeader $thisRunScript
 
     # cd into the correct dir
     echo "cd $outputDir" >> $RUN_SCRIPT
@@ -529,7 +327,7 @@ createRunScript() {
   outputDir=`dirname ${THIS_TEST_FILE}`
 
   # Set up header
-  submissionHeader $thisRunScript
+  createStdHeader $thisRunScript
 
   for testNum in $(seq 1 ${NUM_TESTS})
   do
@@ -572,32 +370,19 @@ execLine() {
   # stop the script (with its exit code) if it fails, regardless of whether we compare against baselines.
   OPT="$OPT || exit \$?"
 
-  if [ -n "${MPI_RUN_SCRIPT}" ]; then
-    echo "${MPI_RUN_SCRIPT} ${NUM_MPI_PROCS} $EXEC $OPT" >> $RUN_SCRIPT
-  elif [ -n "${MPI_EXEC}" ]; then
-    # mpirun.lsf is a special case
-    if [ "${MPI_EXEC}" = "mpirun.lsf" ] ; then
-      echo "mpirun.lsf -pam \"-n ${NUM_MPI_PROCS}\" ${MPI_OPTIONS} $EXEC $OPT" >> $RUN_SCRIPT
-    elif [ "${MPI_EXEC}" = "runjob" ]; then
-      echo "runjob -n ${NUM_MPI_PROCS} ${MPI_OPTIONS} --block \$COBALT_PARTNAME --verbose=INFO : $EXEC $OPT" >> $RUN_SCRIPT
-    elif [ "${MPI_EXEC}" = "aprun" ] ; then
-      if [[ $4 == *"_OMP"* ]]; then
-        echo "aprun -n ${NUM_MPI_PROCS} -d ${OMP_NUMBER_THREADS} ${MPI_OPTIONS} $EXEC $OPT" >> $RUN_SCRIPT
-      else
-        echo "aprun -n ${NUM_MPI_PROCS} ${MPI_OPTIONS} $EXEC $OPT" >> $RUN_SCRIPT
-      fi
+  # mpirun.lsf is a special case
+  if [ "${MPI_EXEC}" = "mpirun.lsf" ] ; then
+    echo "mpirun.lsf -pam \"-n ${NUM_MPI_PROCS}\" ${MPI_OPTIONS} $EXEC $OPT" >> $RUN_SCRIPT
+  elif [ "${MPI_EXEC}" = "runjob" ]; then
+    echo "runjob -n ${NUM_MPI_PROCS} ${MPI_OPTIONS} --block \$COBALT_PARTNAME --verbose=INFO : $EXEC $OPT" >> $RUN_SCRIPT
+  elif [ "${MPI_EXEC}" = "aprun" ] ; then
+    if [[ $4 == *"_OMP"* ]]; then
+      echo "aprun -n ${NUM_MPI_PROCS} -d ${OMP_NUMBER_THREADS} ${MPI_OPTIONS} $EXEC $OPT" >> $RUN_SCRIPT
     else
-      echo "${MPI_EXEC} -n ${NUM_MPI_PROCS} ${MPI_OPTIONS} $EXEC $OPT" >> $RUN_SCRIPT
+      echo "aprun -n ${NUM_MPI_PROCS} ${MPI_OPTIONS} $EXEC $OPT" >> $RUN_SCRIPT
     fi
   else
-    if [ "$HOMME_Submission_Type" = lsf ]; then
-      echo "mpirun.lsf -pam \"-n ${NUM_MPI_PROCS}\" ${MPI_OPTIONS} $EXEC $OPT" >> $RUN_SCRIPT
-    elif [ "$HOMME_Submission_Type" = pbs ]; then
-        echo "aprun -n ${NUM_MPI_PROCS} ${MPI_OPTIONS} $EXEC $OPT" >> $RUN_SCRIPT
-    else
-      echo "mpiexec -n ${NUM_MPI_PROCS} ${MPI_OPTIONS} $EXEC $OPT" >> $RUN_SCRIPT
-
-    fi
+    echo "${MPI_EXEC} ${MPI_NUMPROC_FLAG} ${NUM_MPI_PROCS} ${MPI_OPTIONS} $EXEC ${MPI_POSTFLAGS} $OPT" >> $RUN_SCRIPT
   fi
 }
 
@@ -605,26 +390,13 @@ serExecLine() {
   RUN_SCRIPT=$1
   EXEC=$2
 
-  if [ -n "${MPI_RUN_SCRIPT}" ]; then
-    echo "${MPI_RUN_SCRIPT} 1 $EXEC" >> $RUN_SCRIPT
-  elif [ -n "${MPI_EXEC}" ]; then
-    # mpirun.lsf is a special case
-    if [ "${MPI_EXEC}" = "mpirun.lsf" ] ; then
-      echo "$EXEC" >> $RUN_SCRIPT
-    elif [ "${MPI_EXEC}" = "runjob" ]; then
-      echo "runjob -n 1 ${MPI_OPTIONS} --block \$COBALT_PARTNAME --verbose=INFO : $EXEC" >> $RUN_SCRIPT
-    else
-      echo "${MPI_EXEC} -n 1 ${MPI_OPTIONS} $EXEC" >> $RUN_SCRIPT
-    fi
-
+  # mpirun.lsf is a special case
+  if [ "${MPI_EXEC}" = "mpirun.lsf" ] ; then
+    echo "$EXEC" >> $RUN_SCRIPT
+  elif [ "${MPI_EXEC}" = "runjob" ]; then
+    echo "runjob -n 1 ${MPI_OPTIONS} --block \$COBALT_PARTNAME --verbose=INFO : $EXEC" >> $RUN_SCRIPT
   else
-    if [ "$HOMME_Submission_Type" = lsf ]; then
-      echo "$EXEC" >> $RUN_SCRIPT
-    elif [ "$HOMME_Submission_Type" = pbs ]; then
-      echo "aprun -n 1 ${MPI_OPTIONS} $EXEC" >> $RUN_SCRIPT
-    else
-      echo "mpiexec -n 1 ${MPI_OPTIONS} $EXEC" >> $RUN_SCRIPT
-    fi
+    echo "${MPI_EXEC} ${MPI_NUMPROC_FLAG} 1 ${MPI_OPTIONS} $EXEC ${MPI_POSTFLAGS}" >> $RUN_SCRIPT
   fi
 }
 
