@@ -354,3 +354,62 @@ def test_monthly_regions_band_lost_in_run(tmp_path, base_nan, expect):
         assert "Q|sh_polar" in out["invalid_details"]
     else:
         assert out["empty_subtests"] == ["Q|sh_polar"] and not out["invalid_details"]
+
+
+def _drop_var_from_member(directory, inst, var):
+    """Rewrite every file of one member without var, as if the member stopped writing it."""
+    for name in os.listdir(directory):
+        if f"_{inst}.h." in name:
+            path = os.path.join(directory, name)
+            with xr.open_dataset(path) as ds:
+                ds = ds.drop_vars(var).load()
+            ds.to_netcdf(path)
+
+
+def test_seasonal_member_missing_field_fails(tmp_path):
+    base, run = tmp_path / "base", tmp_path / "run"
+    for k, tag in enumerate(("m01", "m07")):
+        _write_ensemble(base, tag, 12, seed=100 + k)
+        _write_ensemble(run, tag, 12, seed=200 + k)
+    _drop_var_from_member(run, "0002", "Q")
+    comments, status = rcs_stats.run_seasonal_comparison(
+        str(run), str(base), ["m01", "m07"], n_discard=1
+    )
+    assert status == "FAIL", comments
+    assert "run m01 Q: members 0002" in comments
+
+
+def test_monthly_member_missing_field_fails(tmp_path):
+    base, run = tmp_path / "base", tmp_path / "run"
+    _write_monthly(base, 8, seed=1, q_nan_below=-90.0)
+    _write_monthly(run, 8, seed=2, q_nan_below=-90.0)
+    _drop_var_from_member(run, "0002", "Q")
+    pattern = "*.scream_????.h.AVERAGE.*.nc"
+    comments, status = rcs_stats.run_stats_comparison(
+        str(run), str(base), run_file_pattern=pattern, base_file_pattern=pattern,
+        regions=[("global", -90.0, 90.0)],
+    )
+    assert status == "FAIL", comments
+    with open(run / "ks_test_results.json", encoding="utf-8") as f:
+        assert "Q" in json.load(f)["invalid_details"]
+
+
+def test_monthly_regions_ignore_time_bnds(tmp_path):
+    # EAMxx averaged output carries time_bnds(time, dim2), which has no columns to average
+    base, run = tmp_path / "base", tmp_path / "run"
+    _write_monthly(base, 8, seed=1)
+    _write_monthly(run, 8, seed=2)
+    for directory in (base, run):
+        for name in os.listdir(directory):
+            path = os.path.join(directory, name)
+            with xr.open_dataset(path) as ds:
+                ds = ds.load()
+            t = float(ds["time"][0])
+            ds["time_bnds"] = (("time", "dim2"), [[t - 30.0, t]])
+            ds.to_netcdf(path)
+    pattern = "*.scream_????.h.AVERAGE.*.nc"
+    comments, status = rcs_stats.run_stats_comparison(
+        str(run), str(base), run_file_pattern=pattern, base_file_pattern=pattern,
+        regions=[("global", -90.0, 90.0)],
+    )
+    assert status == "PASS", comments

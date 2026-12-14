@@ -852,6 +852,8 @@ def run_stats_comparison(
             raise KeyError("Output files need 'area' and 'lat' for regional means")
         area = _strip_time(sample_ds["area"]).values
         masks = region_masks(_strip_time(sample_ds["lat"]).values, regions)
+        # Regional means need a column field; this drops e.g. time_bnds(time, dim2)
+        test_vars = [v for v in test_vars if "ncol" in sample_ds[v].dims]
         skip = region_skip_suffixes(regions)
         if skip:
             test_vars = [v for v in test_vars if not v.endswith(skip)]
@@ -1129,7 +1131,8 @@ def _extract_data_for_var(var, ensemble_1, ensemble_2, analysis_type, area_weigh
     for ens, coll in ((ensemble_1, data1), (ensemble_2, data2)):
         for ds in coll_from_dict(ens):
             if var not in ds:
-                continue
+                # A member that stopped writing the field would otherwise shrink the sample
+                raise ValueError(f"{var} is missing from a member")
             v = _prepare_variable_data(ds[var])
 
             if analysis_type in ["spatiotemporal", "allmean"]:
@@ -1205,7 +1208,8 @@ def _extract_regional_data_for_var(var, ensemble_1, ensemble_2, area, masks):
     for side, ens in enumerate((ensemble_1, ensemble_2)):
         for ds in coll_from_dict(ens):
             if var not in ds:
-                continue
+                # A member that stopped writing the field would otherwise shrink the sample
+                raise ValueError(f"{var} is missing from a member")
             vals = np.atleast_2d(np.asarray(_prepare_variable_data(ds[var]).values, dtype=float))
             finite = np.isfinite(vals)
             filled = np.where(finite, vals, 0.0)
@@ -1498,7 +1502,9 @@ def build_samples(directory, pattern, n_discard, regions=DEFAULT_REGIONS, var_na
     """
     Build {var: {region: array over members}} for one ensemble and one season.
 
-    Returns (samples, instances, n_kept_by_member).
+    Returns (samples, instances, n_kept_by_member, incomplete), where incomplete maps a variable
+    that some members did not write to the list of those members. Present fields keep NaN for
+    masked regions; a missing field is reported instead of being treated as masked.
     """
     groups = group_files_by_member(directory, pattern)
     if not groups:
@@ -1511,6 +1517,11 @@ def build_samples(directory, pattern, n_discard, regions=DEFAULT_REGIONS, var_na
 
     instances = sorted(per_member)
     all_vars = sorted(set().union(*(set(r) for r in per_member.values())))
+    incomplete = {
+        var: [i for i in instances if var not in per_member[i]]
+        for var in all_vars
+        if any(var not in per_member[i] for i in instances)
+    }
     samples = {}
     for var in all_vars:
         samples[var] = {}
@@ -1518,7 +1529,7 @@ def build_samples(directory, pattern, n_discard, regions=DEFAULT_REGIONS, var_na
             samples[var][name] = np.array(
                 [per_member[i].get(var, {}).get(name, np.nan) for i in instances]
             )
-    return samples, instances, n_kept
+    return samples, instances, n_kept, incomplete
 
 
 # ------------------------------------------------------------------------------
@@ -1583,8 +1594,8 @@ def family_decision(records, max_failed=0, n_one_sided=0):
 
     A family with no sub-tests, or with any invalid sub-test (too few finite members on a side,
     or a non-finite p-value), is a FAIL, so the test cannot pass without actually comparing.
-    n_one_sided counts samples present in only one of run and baseline. Any is a FAIL, so a field
-    that disappears from the run (or appears without a baseline) cannot shrink the family.
+    n_one_sided counts samples present in only one of run and baseline, plus fields missing from
+    some members. Any is a FAIL, so missing output cannot shrink the family.
     """
     if not records or n_one_sided or not all(r.get("valid", True) for r in records):
         return "FAIL", sum(1 for r in records if r["reject"])
@@ -1627,11 +1638,14 @@ def run_seasonal_comparison(
     correction = correction.lower()
     regions = tuple(tuple(r) for r in regions)
     run_samples, base_samples, ens_info = {}, {}, {}
+    incomplete = []
 
     for tag in season_tags:
         pattern = file_pattern.replace("{tag}", tag)
-        r_s, r_inst, r_kept = build_samples(run_dir, pattern, n_discard, regions)
-        b_s, b_inst, b_kept = build_samples(base_dir, pattern, n_discard, regions)
+        r_s, r_inst, r_kept, r_inc = build_samples(run_dir, pattern, n_discard, regions)
+        b_s, b_inst, b_kept, b_inc = build_samples(base_dir, pattern, n_discard, regions)
+        incomplete += [("run", tag, v, m) for v, m in r_inc.items()]
+        incomplete += [("baseline", tag, v, m) for v, m in b_inc.items()]
         ens_info[tag] = {
             "run_members": len(r_inst),
             "base_members": len(b_inst),
@@ -1648,7 +1662,7 @@ def run_seasonal_comparison(
     records, missing, empty = run_family_tests(
         run_samples, base_samples, tests=tests, alpha=alpha, correction=correction
     )
-    status, n_fail = family_decision(records, max_failed, len(missing))
+    status, n_fail = family_decision(records, max_failed, len(missing) + len(incomplete))
     n_vars = len({k[1] for k in run_samples if k in base_samples})
 
     # --------------------------------------------------------------------------
@@ -1694,6 +1708,10 @@ def run_seasonal_comparison(
             comments.append(f"  {side}: {key}")
         if len(missing) > 10:
             comments.append(f"  ... and {len(missing) - 10} more")
+    if incomplete:
+        comments.append(f"ERROR: fields missing from some members (test fails): {len(incomplete)}")
+        for side, tag, var, members in incomplete[:10]:
+            comments.append(f"  {side} {tag} {var}: members {', '.join(members)}")
     if empty:
         comments.append(f"Samples with no finite values on either side (not tested): {len(empty)}")
         for key in empty[:10]:
@@ -1780,6 +1798,7 @@ def run_seasonal_comparison(
                 ],
                 "missing": [[side, list(key)] for side, key in missing],
                 "empty": [list(key) for key in empty],
+                "incomplete": [list(x) for x in incomplete],
             },
             f,
             indent=1,
