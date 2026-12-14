@@ -235,6 +235,14 @@ class RCS(SystemTestsCommon):
             self.run_indv()
             return
 
+        # A rerun with a shorter run_days or other start_months would otherwise pick up
+        # history chunks left in RUNDIR by an earlier run, in the comparison and the baseline
+        stale = sorted(glob.glob(str(run_dir / self.SEASONAL_FILE_PATTERN.replace("{tag}", "m??"))))
+        for old in stale:
+            Path(old).unlink()
+        if stale:
+            logger.info("RCS: removed %d seasonal history files from an earlier run", len(stale))
+
         orig_start = self._case.get_value("RUN_STARTDATE")
         year = orig_start.split("-")[0]
         n_chunks = cfg["run_days"] // cfg["avg_chunk_days"]
