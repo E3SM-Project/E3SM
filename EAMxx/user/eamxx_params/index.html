@@ -5697,6 +5697,56 @@
 <li>type: real</li>
 </ul>
 </li>
+<li>zm::use_rh_scaling_c0:<ul>
+<li>description: ZM flag to scale c0 by column saturation fraction (linear between c0_rh_min at c0_sf_lo and 1 at c0_sf_hi)</li>
+<li>type: logical</li>
+</ul>
+</li>
+<li>zm::use_temp_scaling_c0:<ul>
+<li>description: ZM flag to scale c0 by environmental temperature (linear between c0_t_min_frac at c0_t_lo and 1 at c0_t_hi)</li>
+<li>type: logical</li>
+</ul>
+</li>
+<li>zm::c0_rh_min:<ul>
+<li>description: c0 humidity scaling: factor applied at or below c0_sf_lo</li>
+<li>type: real</li>
+</ul>
+</li>
+<li>zm::c0_sf_lo:<ul>
+<li>description: c0 humidity scaling: column saturation fraction where the ramp starts</li>
+<li>type: real</li>
+</ul>
+</li>
+<li>zm::c0_sf_hi:<ul>
+<li>description: c0 humidity scaling: column saturation fraction where the ramp ends</li>
+<li>type: real</li>
+</ul>
+</li>
+<li>zm::c0_sf_p_bot:<ul>
+<li>description: c0 humidity scaling: bottom (high pressure) bound of the saturation fraction layer [Pa]</li>
+<li>type: real</li>
+</ul>
+</li>
+<li>zm::c0_sf_p_top:<ul>
+<li>description: c0 humidity scaling: top (low pressure) bound of the saturation fraction layer [Pa]</li>
+<li>type: real</li>
+</ul>
+</li>
+<li>zm::c0_t_lo:<ul>
+<li>description: c0 temperature scaling: temperature at or below which c0_t_min_frac is used [K]</li>
+<li>type: real</li>
+</ul>
+</li>
+<li>zm::c0_t_hi:<ul>
+<li>description: c0 temperature scaling: temperature at or above which the factor is 1 [K]</li>
+<li>type: real</li>
+</ul>
+</li>
+<li>zm::c0_t_min_frac:<ul>
+<li>description: c0 temperature scaling: factor applied at or below c0_t_lo</li>
+<li>type: real</li>
+</ul>
+</li>
 <li>zm::number_of_subcycles:<ul>
 <li>description: how many times to subcycle this atm process</li>
 <li>type: <strong>MISSING</strong></li>
