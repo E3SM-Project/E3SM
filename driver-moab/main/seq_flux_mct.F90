@@ -1588,12 +1588,12 @@ contains
        ! stress method are active.
        if (flux_convergence == -1.0_r8) then
           flux_convergence = 0.0_r8
-          if (use_ocn_atm_flux_reg) flux_convergence = 3.0e-3_r8
+          if (use_ocn_atm_flux_reg) flux_convergence = 1.0e-2_r8
        end if
 
        if (flux_max_iteration == -1) then
          if (use_ocn_atm_flux_reg) then
-            flux_max_iteration = 20000000
+            flux_max_iteration = 20000
          else
             select case (atm_flux_method)
             case ('implicit_stress')

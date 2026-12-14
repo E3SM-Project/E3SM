@@ -240,10 +240,17 @@ SUBROUTINE shr_flux_atmOcn(nMax  ,zbot  ,ubot  ,vbot  ,thbot ,   &
    real(R8),parameter :: tstar_tiny = 1.0e-5_R8
    real(R8),parameter :: qstar_tiny = 1.0e-8_R8
    real(R8),parameter :: u10n_tiny  = 1.0e-3_R8
+   real(R8),parameter :: flux_coeff_tiny = 2.0e-3_R8
    !--- local variables --------------------------------
    integer(IN) :: n      ! vector loop index
    integer(IN) :: iter
-   logical     :: use_stability_limiter ! apply the stability limiter during iteration
+   integer(IN) :: flux_con_max_iter_tmp    ! temporary maximum number of flux convergence iterations
+   logical     :: use_stability_limiter    ! apply the stability limiter during iteration
+   logical     :: use_full_residual        ! use full residual in iteration
+   logical     :: use_ocn_atm_flux_reg_tmp ! use ocean-atmosphere flux regularization temporary flag
+   logical     :: abort_on_nonconvergence  ! diagnose and abort when the iteration limit is reached
+   logical     :: converged                ! iteration convergence flag
+   logical     :: near_zero                ! flag indicating near-zero fluxes
    real(R8)    :: vmag   ! surface wind magnitude   (m/s)
    real(R8)    :: ssq    ! sea surface humidity     (kg/kg)
    real(R8)    :: delt   ! potential T difference   (K)
@@ -377,40 +384,126 @@ SUBROUTINE shr_flux_atmOcn(nMax  ,zbot  ,ubot  ,vbot  ,thbot ,   &
 
         if (.not. use_ocn_atm_flux_reg) then
             use_stability_limiter = .true.
+            use_full_residual = .false.
+            abort_on_nonconvergence = .false.
             call flux_iteration_with_stability_atmocn(use_stability_limiter, &
+                                                      use_full_residual, &
+                                                      use_ocn_atm_flux_reg, &
+                                                      abort_on_nonconvergence, &
+                                                      flux_con_max_iter, &
                                                       n, vmag, delt, delq, &
                                                       ustar, tstar, qstar, u10n, &
                                                       rd, rh, re, rdn, rhn, ren, &
-                                                      hol, psixh, stable, iter, wind_adj)
+                                                      hol, psixh, stable, iter, wind_adj, &
+                                                      converged, near_zero)
          else ! flux scheme with regularization and adjusted stability limiter
-            ! first pass of the iteration WITHOUT stability limiter
-            ! This is sufficient for almost all cases to converge to a non-trivial flux.
+            ! first pass of the iteration WITHOUT stability limiter and WITHOUT regularization,
+            ! tried with only a small number of iterations. This is sufficient for almost all
+            ! cases to converge to a non-trivial flux.
             !------------------------------------------------------------
             use_stability_limiter = .false.
+            use_full_residual = .true.
+            use_ocn_atm_flux_reg_tmp = .false.
+            abort_on_nonconvergence = .false.
+            converged = .false.
+            near_zero = .false.
+            flux_con_max_iter_tmp = 10
             call flux_iteration_with_stability_atmocn(use_stability_limiter, &
+                                                      use_full_residual, &
+                                                      use_ocn_atm_flux_reg_tmp, &
+                                                      abort_on_nonconvergence, &
+                                                      flux_con_max_iter_tmp, &
                                                       n, vmag, delt, delq, &
                                                       ustar, tstar, qstar, u10n, &
                                                       rd, rh, re, rdn, rhn, ren, &
-                                                      hol, psixh, stable, iter, wind_adj)
+                                                      hol, psixh, stable, iter, wind_adj, &
+                                                      converged, near_zero)
 
-            ! next, check if the computed scaling parameters are close to 0. If they are, the system of equations
-            ! likely has no solution. We need the stability limiter to restore well-posedness. With the limiter, the
-            ! system has a solution, but this solution likely does not have any physical meaning as it is induced by
-            ! the limiter.
-            !
-            ! Note: if implicit stress modification is used, may need to preserve original value of vmag for use in this step.
-            ! check if computed scaling parameters are close to 0
-            if (abs(ustar) < ustar_tiny .or. abs(tstar) < tstar_tiny .or. &
-                abs(qstar) < qstar_tiny .or. abs(u10n) < u10n_tiny) then
-               ! second pass WITH stability limiter
-               !------------------------------------------------------------
-               use_stability_limiter = .true.
+            ! Next, check if the computed scaling parameters are not converged. At the default
+            ! tolerance of 1e-2 for the regularized scheme, this typically means oscillations are
+            ! present in the iteration. Thus, take a second pass with just regularization enabled.
+            if (.not. converged) then
+               use_stability_limiter = .false.
+               use_ocn_atm_flux_reg_tmp = .true.
+               use_full_residual = .true.
+               abort_on_nonconvergence = .false.
+               converged = .false.
+               near_zero = .false.
                call flux_iteration_with_stability_atmocn(use_stability_limiter, &
+                                                         use_full_residual, &
+                                                         use_ocn_atm_flux_reg_tmp, &
+                                                         abort_on_nonconvergence, &
+                                                         flux_con_max_iter, &
                                                          n, vmag, delt, delq, &
                                                          ustar, tstar, qstar, u10n, &
                                                          rd, rh, re, rdn, rhn, ren, &
-                                                         hol, psixh, stable, iter, wind_adj)
+                                                         hol, psixh, stable, iter, wind_adj, &
+                                                         converged, near_zero)
+               if (.not. converged .and. .not. near_zero) then
+                  write(s_logunit,*) 'wind speed: ', vmag
+                  write(s_logunit,*) 'temperature difference: ', delt
+                  write(s_logunit,*) 'humidity difference: ', delq
+                  write(s_logunit,*) 'ustar, tstar, qstar, u10n: ', ustar, tstar, qstar, u10n
+                  write(s_logunit,*) 'convergence tolerance: ', flux_con_tol
+                  write(s_logunit,*) 'max iterations: ', flux_con_max_iter
+                  write(s_logunit,*) 'damping factor: ', ocn_atm_flux_damping
+                  call shr_sys_abort('SECOND OCN-ATM FLUX PASS DID NOT CONVERGE ' // errMsg(sourcefile, __LINE__))
+               end if
+               ! Finally, check if the regularized solution is near zero while forcing inputs are
+               ! non-zero. If so, do one final pass because the system of equations likely has no
+               ! non-trivial solution.
+               !
+               ! The convergence and near-zero checks must be done in separate steps because oscillations
+               ! in the iteration can mask near-zero behavior until resolved. Conversely, the stability limiter
+               ! only be applied when absolutely necessary because its use when the solution is not near-zero can
+               ! introduce spurious solutions.
+               if (near_zero) then
+                  use_stability_limiter = .true.
+                  use_ocn_atm_flux_reg_tmp = .true.
+                  use_full_residual = .true.
+                  abort_on_nonconvergence = .true.
+                  converged = .false.
+                  near_zero = .false.
+                  call flux_iteration_with_stability_atmocn(use_stability_limiter, &
+                                                            use_full_residual, &
+                                                            use_ocn_atm_flux_reg_tmp, &
+                                                            abort_on_nonconvergence, &
+                                                            flux_con_max_iter, &
+                                                            n, vmag, delt, delq, &
+                                                            ustar, tstar, qstar, u10n, &
+                                                            rd, rh, re, rdn, rhn, ren, &
+                                                            hol, psixh, stable, iter, wind_adj, &
+                                                            converged, near_zero)
+               end if
+            ! If the first pass is near zero, try stability limiter without regularization.
+            else if (near_zero) then
+               use_stability_limiter = .true.
+               use_ocn_atm_flux_reg_tmp = .false.
+               use_full_residual = .true.
+               abort_on_nonconvergence = .true.
+               converged = .false.
+               near_zero = .false.
+               call flux_iteration_with_stability_atmocn(use_stability_limiter, &
+                                                         use_full_residual, &
+                                                         use_ocn_atm_flux_reg_tmp, &
+                                                         abort_on_nonconvergence, &
+                                                         flux_con_max_iter, &
+                                                         n, vmag, delt, delq, &
+                                                         ustar, tstar, qstar, u10n, &
+                                                         rd, rh, re, rdn, rhn, ren, &
+                                                         hol, psixh, stable, iter, wind_adj, &
+                                                         converged, near_zero)
             end if
+
+            ! Abort if the final pass is near-zero with non-zero forcing.
+            if (converged .and. near_zero) then
+               write(s_logunit,*) 'wind speed: ', vmag
+               write(s_logunit,*) 'temperature difference: ', delt
+               write(s_logunit,*) 'humidity difference: ', delq
+               write(s_logunit,*) 'ustar, tstar, qstar, u10n: ', ustar, tstar, qstar, u10n
+               write(s_logunit,*) 'rd, rh, re: ', rd, rh, re
+               call shr_sys_abort('NEAR-ZERO OCN-ATM FLUX RESPONSE AFTER FINAL PASS ' // errMsg(sourcefile, __LINE__))
+            endif
          end if ! end of revised flux scheme
         
         if (wav_atm_coup .eq. 'twoway') then
@@ -618,18 +711,25 @@ SUBROUTINE shr_flux_atmOcn(nMax  ,zbot  ,ubot  ,vbot  ,thbot ,   &
 
 !=======================================================================
 
-   subroutine flux_iteration_with_stability_atmocn(use_stability_limiter, &
+   subroutine flux_iteration_with_stability_atmocn(use_stability_limiter, use_full_residual, &
+                                                   use_ocn_atm_flux_reg_tmp, &
+                                                   abort_on_nonconvergence, &
+                                                   flux_con_max_iter_tmp, &
                                                     n, vmag_inout, delt, delq, &
                                                     ustar, tstar, qstar, u10n, &
                                                     rd, rh, re, rdn, rhn, ren, &
-                                                    hol_out, psixh_out, stable_out, iter_count, wind_adj_out)
+                                                    hol_out, psixh_out, stable_out, &
+                                                    iter_count, wind_adj_out, converged, &
+                                                    near_zero)
 
       ! Perform fixed point iteration to solve for atmospheric flux scaling parameters.
       ! This subroutine implements the fixed point iteration with optional stability limiter
       ! and optional rhn regularization controlled by use_ocn_atm_flux_reg.
 
-      logical, intent(in) :: use_stability_limiter
-      integer(IN), intent(in) :: n
+      logical, intent(in) :: use_stability_limiter, use_full_residual, use_ocn_atm_flux_reg_tmp
+      logical, intent(in) :: abort_on_nonconvergence
+      logical, intent(inout) :: converged, near_zero
+      integer(IN), intent(in) :: n, flux_con_max_iter_tmp
       real(R8), intent(inout) :: vmag_inout
       real(R8), intent(in) :: delt, delq
       real(R8), intent(inout) :: ustar, tstar, qstar, u10n
@@ -687,7 +787,7 @@ SUBROUTINE shr_flux_atmOcn(nMax  ,zbot  ,ubot  ,vbot  ,thbot ,   &
       else
          rdn    = sqrt(cdn(vmag))
       endif
-      if (use_ocn_atm_flux_reg) then
+      if (use_ocn_atm_flux_reg_tmp) then
          if (delt > ocn_atm_flux_eps) then
             rhn = 0.018_R8
          else if (delt > -ocn_atm_flux_eps) then
@@ -713,7 +813,7 @@ SUBROUTINE shr_flux_atmOcn(nMax  ,zbot  ,ubot  ,vbot  ,thbot ,   &
       endif
       tstar = rhn * delt
       qstar = ren * delq
-      if (use_ocn_atm_flux_reg) then
+      if (use_full_residual) then
          u10n = vmag
          ! Additional variables for tracking previous and next iterates for convergence
          ! check.
@@ -746,7 +846,7 @@ SUBROUTINE shr_flux_atmOcn(nMax  ,zbot  ,ubot  ,vbot  ,thbot ,   &
       else
          tau_diff = 0._R8
       end if
-      if (use_ocn_atm_flux_reg .and. present(wsresp) .and. present(tau_est)) then
+      if (use_full_residual .and. present(wsresp) .and. present(tau_est)) then
          wind_adj_next = wind_adj*2.0_R8
          wind_adj_prev = wind_adj
       end if
@@ -756,7 +856,7 @@ SUBROUTINE shr_flux_atmOcn(nMax  ,zbot  ,ubot  ,vbot  ,thbot ,   &
       !------------------------------------------------------------
       iter = 0
       do
-         if (use_ocn_atm_flux_reg) then
+         if (use_full_residual) then
             ! Regularized scheme checks the residual of the entire system of equations. This
             ! requires storing the previous iteration x_n (i.e. _prev) as well as the function
             ! evaluation f(x_n) (i.e. _next) for the convergence check. When implicit stress is
@@ -767,55 +867,66 @@ SUBROUTINE shr_flux_atmOcn(nMax  ,zbot  ,ubot  ,vbot  ,thbot ,   &
                               ((qstar_next - qstar_prev)/(abs(qstar_prev) + qstar_tiny))**2 + &
                               ((u10n_next - u10n_prev)/(abs(u10n_prev) + u10n_tiny))**2 + &
                               ((wind_adj_next - wind_adj_prev)/(abs(wind_adj_prev) + u10n_tiny))**2) &
-                              > flux_con_tol)) exit
+                              > flux_con_tol)) then
+                  converged = .true.
+                  exit
+               endif
             else
                if (.not. (sqrt(((ustar_next - ustar_prev)/(abs(ustar_prev) + ustar_tiny))**2 + &
                               ((tstar_next - tstar_prev)/(abs(tstar_prev) + tstar_tiny))**2 + &
                               ((qstar_next - qstar_prev)/(abs(qstar_prev) + qstar_tiny))**2 + &
-                              ((u10n_next - u10n_prev)/(abs(u10n_prev) + u10n_tiny))**2) > flux_con_tol)) exit
+                              ((u10n_next - u10n_prev)/(abs(u10n_prev) + u10n_tiny))**2) > flux_con_tol)) then
+                  converged = .true.
+                  exit
+               endif
             end if
-            if (iter > flux_con_max_iter) then
-               write(s_logunit,*) 'wind speed: ', vmag
-               write(s_logunit,*) 'air temp: ', thbot(n)
-               write(s_logunit,*) 'surface temp: ', ts(n)
-               write(s_logunit,*) 'level height: ', zbot(n)
-               write(s_logunit,*) 'air humidity: ', qbot(n)
-               write(s_logunit,*) 'surface humidity: ', ssq
-               write(s_logunit,*) 'ustar: ', ustar
-               write(s_logunit,*) 'tstar: ', tstar
-               write(s_logunit,*) 'qstar: ', qstar
-               write(s_logunit,*) 'u10n: ', u10n
-               write(s_logunit,*) 'ustar residual: ', &
-                  (ustar_next - ustar_prev)/(abs(ustar_prev) + ustar_tiny)
-               write(s_logunit,*) 'tstar residual: ', &
-                  (tstar_next - tstar_prev)/(abs(tstar_prev) + tstar_tiny)
-               write(s_logunit,*) 'qstar residual: ', &
-                  (qstar_next - qstar_prev)/(abs(qstar_prev) + qstar_tiny)
-               write(s_logunit,*) 'u10n residual: ', &
-                  (u10n_next - u10n_prev)/(abs(u10n_prev) + u10n_tiny)
-               if (present(wsresp) .and. present(tau_est)) then
-                  write(s_logunit,*) 'adjusted wind: ', wind_adj
-                  write(s_logunit,*) 'adjusted wind residual: ', &
-                     (wind_adj_next - wind_adj_prev)/(abs(wind_adj_prev) + u10n_tiny)
+            ! Diagnose convergence failures only when requested by the caller.
+            if (iter > flux_con_max_iter_tmp) then
+               if (abort_on_nonconvergence) then
+                  write(s_logunit,*) 'wind speed: ', vmag
+                  write(s_logunit,*) 'air temp: ', thbot(n)
+                  write(s_logunit,*) 'surface temp: ', ts(n)
+                  write(s_logunit,*) 'level height: ', zbot(n)
+                  write(s_logunit,*) 'air humidity: ', qbot(n)
+                  write(s_logunit,*) 'surface humidity: ', ssq
+                  write(s_logunit,*) 'ustar: ', ustar
+                  write(s_logunit,*) 'tstar: ', tstar
+                  write(s_logunit,*) 'qstar: ', qstar
+                  write(s_logunit,*) 'u10n: ', u10n
+                  write(s_logunit,*) 'ustar residual: ', &
+                     (ustar_next - ustar_prev)/(abs(ustar_prev) + ustar_tiny)
+                  write(s_logunit,*) 'tstar residual: ', &
+                     (tstar_next - tstar_prev)/(abs(tstar_prev) + tstar_tiny)
+                  write(s_logunit,*) 'qstar residual: ', &
+                     (qstar_next - qstar_prev)/(abs(qstar_prev) + qstar_tiny)
+                  write(s_logunit,*) 'u10n residual: ', &
+                     (u10n_next - u10n_prev)/(abs(u10n_prev) + u10n_tiny)
+                  if (present(wsresp) .and. present(tau_est)) then
+                     write(s_logunit,*) 'adjusted wind: ', wind_adj
+                     write(s_logunit,*) 'adjusted wind residual: ', &
+                        (wind_adj_next - wind_adj_prev)/(abs(wind_adj_prev) + u10n_tiny)
+                  end if
+                  write(s_logunit,*) 'convergence tolerance: ', flux_con_tol
+                  write(s_logunit,*) 'max iterations: ', flux_con_max_iter_tmp
+                  write(s_logunit,*) 'regularization enabled: ', use_ocn_atm_flux_reg_tmp
+                  write(s_logunit,*) 'regularization width: ', ocn_atm_flux_eps
+                  write(s_logunit,*) 'damping factor: ', ocn_atm_flux_damping
+                  call shr_sys_abort('MAX ITERS REACHED WITHOUT OCN-ATM ITERATION CONVERGING ' // errMsg(sourcefile, __LINE__))
+                  exit
+               else
+                  exit
                end if
-               write(s_logunit,*) 'convergence tolerance: ', flux_con_tol
-               write(s_logunit,*) 'max iterations: ', flux_con_max_iter
-               write(s_logunit,*) 'regularization enabled: ', use_ocn_atm_flux_reg
-               write(s_logunit,*) 'regularization width: ', ocn_atm_flux_eps
-               write(s_logunit,*) 'damping factor: ', ocn_atm_flux_damping
-               call shr_sys_abort('MAX ITERS REACHED WITHOUT OCN-ATM ITERATION CONVERGING ' // errMsg(sourcefile, __LINE__))
-               exit
             end if
          else
             ! Original convergence check from v3. We omit print statement diagnostics since
             ! the v3 scheme is never convergent under the default settings.
             if (.not. (abs((ustar - ustar_prev)/ustar) > flux_con_tol .or. &
                        abs(tau_diff) > dtaumin)) exit
-            if (iter >= flux_con_max_iter) exit
+            if (iter >= flux_con_max_iter_tmp) exit
          end if
          iter = iter + 1
          ustar_prev = ustar
-         if (use_ocn_atm_flux_reg) then
+         if (use_full_residual) then
             tstar_prev = tstar
             qstar_prev = qstar
             u10n_prev = u10n
@@ -831,23 +942,30 @@ SUBROUTINE shr_flux_atmOcn(nMax  ,zbot  ,ubot  ,vbot  ,thbot ,   &
          stable = 0.5_R8 + sign(0.5_R8 , hol)
          xsq    = max(sqrt(abs(1.0_R8 - 16.0_R8*hol)) , 1.0_R8)
          xqq    = sqrt(xsq)
-         psimh  = -5.0_R8*hol*stable + (1.0_R8-stable)*psimhu(xqq)
-         psixh  = -5.0_R8*hol*stable + (1.0_R8-stable)*psixhu(xqq)
+         if (stable == 1.0_R8) then
+            psimh = -5.0_R8*hol
+            psixh = -5.0_R8*hol
+         else
+            psimh = psimhu(xqq)
+            psixh = psixhu(xqq)
+         end if
 
          if (wav_atm_coup .ne. 'twoway') then
             !--- shift wind speed using old coefficient ---
             rd   = rdn / max(1.0_R8 + rdn/loc_karman*(alz-psimh), 1.e-3_r8)
-            if (use_ocn_atm_flux_reg) then
+            if (use_ocn_atm_flux_reg_tmp) then
                u10n = ocn_atm_flux_damping * (vmag * rd / rdn) + (1.0_R8 - ocn_atm_flux_damping) * u10n_prev
                u10n_next = vmag * rd / rdn
             else
                u10n = vmag * rd / rdn
             end if
 
+            if (use_full_residual) u10n_next = vmag * rd / rdn
+
             !--- update transfer coeffs at 10m and neutral stability ---
             rdn = sqrt(cdn(u10n))
             ren = 0.0346_R8 !cexcd
-            if (use_ocn_atm_flux_reg) then
+            if (use_ocn_atm_flux_reg_tmp) then
                if (hol > ocn_atm_flux_eps) then
                   rhn = 0.018_R8
                else if (hol > -ocn_atm_flux_eps) then
@@ -859,7 +977,7 @@ SUBROUTINE shr_flux_atmOcn(nMax  ,zbot  ,ubot  ,vbot  ,thbot ,   &
             else
                rhn = (1.0_R8-stable)*0.0327_R8 + stable * 0.018_R8
             end if
-         else if (use_ocn_atm_flux_reg) then
+         else if (use_full_residual) then
             u10n_next = u10n
             ! artificially set u10_next = u10n so that corresponding residual is always 0, i.e. ignore u10n in
             ! convergence criteria for twoway coupling since u10n is not used in the flux calculation
@@ -871,7 +989,7 @@ SUBROUTINE shr_flux_atmOcn(nMax  ,zbot  ,ubot  ,vbot  ,thbot ,   &
          re = ren / (1.0_R8 + ren/loc_karman*(alz-psixh))
 
          !--- update ustar, tstar, qstar using updated, shifted coeffs --
-         if (use_ocn_atm_flux_reg) then
+         if (use_ocn_atm_flux_reg_tmp) then
             ! Update scaling parameters with damping (required for convergence).
             ustar = ocn_atm_flux_damping * (rd * vmag) + (1.0_R8 - ocn_atm_flux_damping) * ustar_prev
             tstar = ocn_atm_flux_damping * (rh * delt) + (1.0_R8 - ocn_atm_flux_damping) * tstar_prev
@@ -886,12 +1004,18 @@ SUBROUTINE shr_flux_atmOcn(nMax  ,zbot  ,ubot  ,vbot  ,thbot ,   &
             ustar = rd * vmag
             tstar = rh * delt
             qstar = re * delq
+
+            if (use_full_residual) then
+               ustar_next = ustar
+               tstar_next = tstar
+               qstar_next = qstar
+            end if
          end if
 
          if (present(wsresp) .and. present(tau_est)) then
             ! Update stress and magnitude of mean wind.
             tau = rbot(n) * ustar * rd * wind_adj
-            if (use_ocn_atm_flux_reg) then
+            if (use_ocn_atm_flux_reg_tmp) then
                ! When regularization is active, wind_adj needs to be updated with damping to be
                ! consistent with the other unknowns.
                call shr_flux_update_stress(wind0, wsresp(n), tau_est(n), &
@@ -901,6 +1025,7 @@ SUBROUTINE shr_flux_atmOcn(nMax  ,zbot  ,ubot  ,vbot  ,thbot ,   &
             else
                call shr_flux_update_stress(wind0, wsresp(n), tau_est(n), &
                      tau, prev_tau, tau_diff, prev_tau_diff, wind_adj)
+               if (use_full_residual) wind_adj_next = wind_adj
             end if
             vmag = wind_adj
             if (present(ugust)) then
@@ -908,7 +1033,25 @@ SUBROUTINE shr_flux_atmOcn(nMax  ,zbot  ,ubot  ,vbot  ,thbot ,   &
             end if
             vmag = max(seq_flux_atmocn_minwind, vmag)
          end if
+
+         if (use_ocn_atm_flux_reg_tmp .and. .not. use_stability_limiter .and. &
+             (abs(rd) < flux_coeff_tiny .or. &
+              (abs(delt) > tstar_tiny/flux_coeff_tiny .and. abs(rh) < flux_coeff_tiny) .or. &
+              (abs(delq) > qstar_tiny/flux_coeff_tiny .and. abs(re) < flux_coeff_tiny))) then
+            near_zero = .true.
+            exit
+         end if
       enddo
+
+      ! Check the undamped response per unit forcing so small forcing alone
+      ! does not trigger the stability-limiter pass.
+      if (use_ocn_atm_flux_reg) then
+         if (abs(rd) < flux_coeff_tiny .or. &
+             (abs(delt) > tstar_tiny/flux_coeff_tiny .and. abs(rh) < flux_coeff_tiny) .or. &
+             (abs(delq) > qstar_tiny/flux_coeff_tiny .and. abs(re) < flux_coeff_tiny)) then
+            near_zero = .true.
+         end if
+      end if
 
       if (iter < 1) then
          write(s_logunit,*) ustar,ustar_prev,flux_con_tol,flux_con_max_iter

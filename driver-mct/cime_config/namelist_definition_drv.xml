@@ -950,7 +950,7 @@
     <desc>
       Iterate atmocn flux calculation to this relative difference.
       Set to -1 to choose 0.0 without ocean-atmosphere flux regularization
-      or 3.0e-3 with regularization. An explicit value must be nonnegative.
+      or 1.0e-2 with regularization. An explicit value must be nonnegative.
     </desc>
     <values>
       <value>-1.0</value>
@@ -963,7 +963,7 @@
     <group>seq_infodata_inparm</group>
     <desc>
       Maximum number of iterations in atmosphere-ocean flux calculation.
-      Set to -1 to choose 20000000 with ocean-atmosphere flux regularization,
+      Set to -1 to choose 20000 with ocean-atmosphere flux regularization,
       30 with implicit_stress (without regularization), or 2 otherwise.
       An explicit value must be positive.
     </desc>
