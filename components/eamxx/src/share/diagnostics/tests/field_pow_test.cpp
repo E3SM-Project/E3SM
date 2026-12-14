@@ -22,12 +22,12 @@ namespace {
 using namespace ShortFieldTagsNames;
 
 ekat::ParameterList make_params (const std::string& grid_name,
-                                 const std::string& field_name,
+                                 const std::string& base,
                                  const std::string& exponent)
 {
   ekat::ParameterList params;
   params.set<std::string>("grid_name",grid_name);
-  params.set<std::string>("field_name",field_name);
+  params.set<std::string>("base",base);
   params.set<std::string>("exponent",exponent);
   return params;
 }
@@ -91,8 +91,8 @@ TEST_CASE("field_pow") {
 
     ekat::ParameterList params;
     params.set<std::string>("grid_name",gn);
-    REQUIRE_THROWS (factory.create("FieldPow",comm,params,grid)); // No field_name
-    params.set<std::string>("field_name","q");
+    REQUIRE_THROWS (factory.create("FieldPow",comm,params,grid)); // No base
+    params.set<std::string>("base","q");
     REQUIRE_THROWS (factory.create("FieldPow",comm,params,grid)); // No exponent
 
     // Numbers and fractions are fine...
@@ -101,7 +101,7 @@ TEST_CASE("field_pow") {
     }
     // ...and anything else is not. Note that 0 is not a valid exponent: 0^0 is not defined.
     std::vector<std::string> bad_exps = {"", "two", "2x", "nan", "inf", "0", "0.0",
-                            " 2", "2 ", "+2", "+1/2", "1/ 2", "1 /2",   // no whitespace, no '+'
+                            "2 ", "+1/2", "1/ 2", "1 /2",   // no whitespace, no '+' in a fraction
                             "0/3", "1/0", "1/", "/2", "1/2/3", "0.5/2", "1.5/2",
                             "1/-2",   // the sign goes on the numerator
                             // Out of range: strtoll would saturate these, which would be a different exponent
@@ -152,8 +152,14 @@ TEST_CASE("field_pow") {
     REQUIRE (units_of("-5/17")==pow(Pa,ekat::RationalConstant(-5,17)));
     REQUIRE (units_of("143/500")==pow(Pa,ekat::RationalConstant(143,500)));
     // A decimal that is not an integer is not guessed to be a fraction: write it as one
-    for (std::string bad : {"0.5","-1.5","0.2857","1e-3","1e20","2.0000001"}) {
+    for (std::string bad : {"0.5","-1.5","0.2857","1e-3","1e20"}) {
       REQUIRE_THROWS (units_of(bad));
+    }
+    // The exponent is a Real: in single precision, 2.0000001 is 2
+    if (sizeof(Real)>4) {
+      REQUIRE_THROWS (units_of("2.0000001"));
+    } else {
+      REQUIRE (units_of("2.0000001")==pow(Pa,ekat::RationalConstant(2)));
     }
 
     // A dimensionless, unscaled input stays so, for any exponent, however it is written
@@ -195,22 +201,22 @@ TEST_CASE("field_pow") {
     constexpr auto fv = constants::fill_value<Real>;
 
     // Integer exponents and others. The last one is not an integer, but rounds to 2 in a float:
-    // it must not be seen as one. Then what a negative x^p gives with invalid='nan' depends on
-    // the precision.
+    // there, it is one (the exponent is a Real), and then what a negative x^p gives with
+    // invalid='nan' depends on the precision.
     struct Expo {
       std::string s;
       double      p;
-      bool        is_int;
       bool        nan_is_not_finite;
     };
     const std::vector<Expo> expos = {
-      {"2",2,true,true}, {"3",3,true,true}, {"-1",-1,true,true}, {"-2",-2,true,true},
-      {"4",4,true,true}, {"0.5",0.5,false,true}, {"1.5",1.5,false,true}, {"-1.5",-1.5,false,true},
-      {"1/3",1.0/3,false,true}, {"-2/3",-2.0/3,false,true}, {"1",1,true,true},
-      {"4/2",2,true,true}, {"33554433/16777216",2.0+1.0/16777216,false,false},
+      {"2",2,true}, {"3",3,true}, {"-1",-1,true}, {"-2",-2,true},
+      {"4",4,true}, {"0.5",0.5,true}, {"1.5",1.5,true}, {"-1.5",-1.5,true},
+      {"1/3",1.0/3,true}, {"-2/3",-2.0/3,true}, {"1",1,true},
+      {"4/2",2,true}, {"33554433/16777216",2.0+1.0/16777216,false},
     };
     for (const auto& e : expos) {
       const Real p = static_cast<Real>(e.p);
+      const bool is_int = p==std::round(p);
       for (auto x : {q,v}) {
         const auto n = x.get_header().get_identifier().get_layout().size();
         const auto x_h = host_data(x);
@@ -219,7 +225,7 @@ TEST_CASE("field_pow") {
           if (invalid=="nan" and trap) {
             bool any_invalid = false;
             for (int i=0; i<n; ++i) {
-              any_invalid |= not in_domain(x_h[i],e.p,e.is_int);
+              any_invalid |= not in_domain(x_h[i],e.p,is_int);
             }
             if (any_invalid) {
               continue;
@@ -243,7 +249,7 @@ TEST_CASE("field_pow") {
           }
 
           for (int i=0; i<n; ++i) {
-            const bool valid = in_domain(x_h[i],e.p,e.is_int);
+            const bool valid = in_domain(x_h[i],e.p,is_int);
             if (masked) {
               REQUIRE (m_h[i]==(valid ? 1 : 0));
             }
@@ -273,7 +279,7 @@ TEST_CASE("field_pow") {
     auto make = [&](const Field& x, const Field& c, const std::string& invalid) {
       ekat::ParameterList p;
       p.set<std::string>("grid_name",gn);
-      p.set<std::string>("field_name",x.name());
+      p.set<std::string>("base",x.name());
       p.set<std::string>("exponent",c.name());
       p.set<std::string>("invalid",invalid);
       auto d = factory.create("FieldPow",comm,p,grid);
@@ -335,7 +341,7 @@ TEST_CASE("field_pow") {
     // A named constant is read when the diag is initialized. These have units
     ekat::ParameterList params;
     params.set<std::string>("grid_name",gn);
-    params.set<std::string>("field_name","q");
+    params.set<std::string>("base","q");
     ekat::ParameterList none_given = params;
     params.set<std::string>("exponent","Rgas");
     REQUIRE_THROWS (make_diag(params,q,grid));
@@ -405,6 +411,116 @@ TEST_CASE("field_pow") {
         REQUIRE (d_h[i]==Approx(std::sqrt(x_h[i])));
       } else {
         REQUIRE (d_h[i]==fv);
+      }
+    }
+  }
+
+  SECTION ("constant_base") {
+    // a^X, for a constant a, and X in kg/kg (dimensionless). X takes both signs
+    const auto n   = q.get_header().get_identifier().get_layout().size();
+    const auto q_h = host_data(q);
+    {
+      auto diag = make_diag(make_params(gn,"10","q"),q,grid);
+      diag->compute(t0);
+      auto d = diag->get();
+      d.sync_to_host();
+      const auto d_h = host_data(d);
+      for (int i=0; i<n; ++i) {
+        REQUIRE (d_h[i]==Approx(std::pow(Real(10),q_h[i])));
+      }
+      REQUIRE (d.get_header().get_identifier().get_units()==ekat::units::none);
+      REQUIRE_FALSE (d.has_valid_mask());
+    }
+
+    // The base can be a physical constant, if it is dimensionless
+    REQUIRE_NOTHROW (make_diag(make_params(gn,"o2mmr","q"),q,grid));
+    REQUIRE_THROWS (make_diag(make_params(gn,"Rgas","q"),q,grid));
+
+    // The base must be positive, so that the result is always real
+    for (const std::string a : {"0","-2"}) {
+      REQUIRE_THROWS (make_diag(make_params(gn,a,"q"),q,grid));
+    }
+    // ...and the field, dimensionless
+    REQUIRE_THROWS (make_diag(make_params(gn,"10","pm"),pm,grid));
+    // 'invalid' has nothing to do here
+    auto p_inv = make_params(gn,"10","q");
+    p_inv.set<std::string>("invalid","mask");
+    REQUIRE_THROWS (make_diag(p_inv,q,grid));
+    // A constant to a constant is a constant (a rank-0 field, as BinaryOp makes), computed on initialization.
+    // A number alone stays one, with no units, and a physical constant keeps its units
+    auto make_cc = [&](const std::string& a, const std::string& p) {
+      auto diag = factory.create("FieldPow",comm,make_params(gn,a,p),grid);
+      diag->initialize();
+      diag->compute(t0);
+      return diag->get();
+    };
+    {
+      auto d = make_cc("2","3");
+      REQUIRE (d.rank()==0);
+      REQUIRE (d.get_header().is_constant());
+      REQUIRE (d.get_view<const Real,Host>()()==Approx(8));
+      REQUIRE (d.get_header().get_identifier().get_units()==ekat::units::Units::invalid());
+      REQUIRE (make_cc("2","1/3").get_view<const Real,Host>()()==Approx(std::cbrt(Real(2))));
+      REQUIRE (make_cc("-8","3").get_view<const Real,Host>()()==Approx(-512));
+      auto r = make_cc("Rair","2");
+      REQUIRE (r.get_header().get_identifier().get_units()==(J/kg/K)*(J/kg/K));
+      REQUIRE (r.get_view<const Real,Host>()()==Approx(physics::Constants<Real>::Rair.value*physics::Constants<Real>::Rair.value));
+      // A base that is a rank-0 field of constants, like the one an expression such as Rair/Cpair makes
+      Field k(FieldIdentifier("k",FieldLayout({},{}),none,gn),true);
+      k.deep_copy(Real(3));
+      k.set_constant();
+      k.get_header().get_tracking().update_time_stamp(t0);
+      auto diag = factory.create("FieldPow",comm,make_params(gn,"k","2"),grid);
+      diag->set_input_field(k);
+      diag->initialize();
+      diag->compute(t0);
+      REQUIRE (diag->get().get_view<const Real,Host>()()==Approx(9));
+      REQUIRE (diag->get().get_header().is_constant());
+      REQUIRE (diag->get().get_header().get_identifier().get_units()==none);
+      // A power to a constant that is not defined, or has units that are not
+      REQUIRE_THROWS (make_cc("-8","1/3"));
+      REQUIRE_THROWS (make_cc("Rair","0.5"));
+      REQUIRE_THROWS (make_cc("Rair","Cpair"));
+    }
+    // A field to a field is not supported
+    {
+      auto diag = factory.create("FieldPow",comm,make_params(gn,"q","pm"),grid);
+      diag->set_input_field(q);
+      diag->set_input_field(pm);
+      REQUIRE_THROWS (diag->initialize());
+    }
+
+    // Masked entries of X are not computed, so they may hold anything, e.g. the fill value,
+    // which 10 cannot be raised to
+    Field x = q.clone("x",CloneFlags::CopyData);
+    x.get_header().get_tracking().update_time_stamp(t0);
+    x.create_valid_mask();
+    randomize_uniform(x.get_valid_mask(),seed++);
+    x.get_valid_mask().sync_to_host();
+    constexpr auto fv = constants::fill_value<Real>;
+    const auto xm_h = host_mask(x.get_valid_mask());
+    {
+      auto data = x.get_internal_view_data<Real,Host>();
+      for (int i=0; i<n; ++i) {
+        if (xm_h[i]==0) {
+          data[i] = fv;
+        }
+      }
+      x.sync_to_dev();
+    }
+    const auto x_h = host_data(x);
+    auto diag = make_diag(make_params(gn,"10","x"),x,grid);
+    diag->compute(t0);
+    auto d = diag->get();
+    REQUIRE (d.has_valid_mask());
+    d.sync_to_host();
+    d.get_valid_mask().sync_to_host();
+    const auto d_h = host_data(d);
+    const auto m_h = host_mask(d.get_valid_mask());
+    for (int i=0; i<n; ++i) {
+      REQUIRE (m_h[i]==xm_h[i]);
+      if (xm_h[i]) {
+        REQUIRE (d_h[i]==Approx(std::pow(Real(10),x_h[i])));
       }
     }
   }

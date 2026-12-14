@@ -165,6 +165,9 @@ TEST_CASE ("io_with_expressions")
         "T_mid_atm_backtend := T_mid.tend()",
         // A negative literal is a number, on either side of the operator
         "neg_l := -2*T_mid",
+        // Exponentiation, either side a field (qv is in kg/kg: dimensionless)
+        "pz := 10**(qv/100)",
+        "qs := qv**0.5",
         "neg_r := T_mid*(-2)",
         // ...and a legal threshold
         "T_pos := T_mid.where(T_mid>-1)",
@@ -218,6 +221,8 @@ TEST_CASE ("io_with_expressions")
   REQUIRE (scorpio::has_var(filename,"col_qv_3d"));
   REQUIRE (scorpio::has_var(filename,"T_mid_atm_backtend"));
   REQUIRE (scorpio::has_var(filename,"neg_l"));
+  REQUIRE (scorpio::has_var(filename,"pz"));
+  REQUIRE (scorpio::has_var(filename,"qs"));
   REQUIRE (scorpio::has_var(filename,"neg_r"));
   REQUIRE (scorpio::has_var(filename,"T_pos"));
   REQUIRE (scorpio::has_var(filename,"kap"));
@@ -242,12 +247,14 @@ TEST_CASE ("io_with_expressions")
   Field col_qv_3d (FieldIdentifier("col_qv_3d", layout3d, kg/kg, gname));
   Field backtend(FieldIdentifier("T_mid_atm_backtend",layout3d, K/s, gname));
   Field neg_l   (FieldIdentifier("neg_l",  layout3d, K, gname));
+  Field pz      (FieldIdentifier("pz",     layout3d, none, gname));
+  Field qs      (FieldIdentifier("qs",     layout3d, none, gname));
   Field neg_r   (FieldIdentifier("neg_r",  layout3d, K, gname));
   Field T_pos   (FieldIdentifier("T_pos",  layout3d, K, gname));
   Field kap     (FieldIdentifier("kap",    layout3d, K, gname));
   Field kap_alias (FieldIdentifier("kap_alias", layout3d, K, gname));
   Field T_plus5 (FieldIdentifier("T_plus5",layout3d, K, gname));
-  for (auto* f : {&prod,&shifted,&half,&col_qv,&col_qv_3d,&backtend,&neg_l,&neg_r,&T_pos,&kap,&kap_alias,&T_plus5}) {
+  for (auto* f : {&prod,&shifted,&half,&col_qv,&col_qv_3d,&backtend,&neg_l,&pz,&qs,&neg_r,&T_pos,&kap,&kap_alias,&T_plus5}) {
     f->allocate_view();
     f->get_header().get_tracking().update_time_stamp(t0);
   }
@@ -255,7 +262,7 @@ TEST_CASE ("io_with_expressions")
   FieldReader reader;
   reader.set_file_specs(filename);
   reader.set_dim_decomp(grid->get_partitioned_dim_gids(),comm);
-  reader.set_fields({prod,shifted,half,col_qv,col_qv_3d,backtend,neg_l,neg_r,T_pos,kap,kap_alias,T_plus5});
+  reader.set_fields({prod,shifted,half,col_qv,col_qv_3d,backtend,neg_l,pz,qs,neg_r,T_pos,kap,kap_alias,T_plus5});
 
   const int nlocal = grid->get_num_local_dofs();
   for (int n=1; n<=nsteps; ++n) {
@@ -267,12 +274,16 @@ TEST_CASE ("io_with_expressions")
     col_qv_3d.sync_to_host();
     backtend.sync_to_host();
     neg_l.sync_to_host();
+    pz.sync_to_host();
+    qs.sync_to_host();
     neg_r.sync_to_host();
     T_pos.sync_to_host();
     kap.sync_to_host();
     kap_alias.sync_to_host();
     T_plus5.sync_to_host();
     auto neg_l_h    = neg_l.get_view<const Real**,Host>();
+    auto pz_h       = pz.get_view<const Real**,Host>();
+    auto qs_h       = qs.get_view<const Real**,Host>();
     auto neg_r_h    = neg_r.get_view<const Real**,Host>();
     auto T_pos_h    = T_pos.get_view<const Real**,Host>();
     auto kap_h      = kap.get_view<const Real**,Host>();
@@ -299,6 +310,8 @@ TEST_CASE ("io_with_expressions")
         // T_mid gains exactly -i*(k+1)+... i.e. 1 per step, over dt=1
         REQUIRE (backtend_h(i,k)==1);
         REQUIRE (neg_l_h(i,k)==-2*T_v);
+        REQUIRE (pz_h(i,k)==Approx(std::pow(Real(10),qv_v/100)));
+        REQUIRE (qs_h(i,k)==Approx(std::sqrt(qv_v)));
         REQUIRE (neg_r_h(i,k)==-2*T_v);
         // Kept where T_mid>-1, missing elsewhere; T_v takes both signs
         if (T_v>-1) {

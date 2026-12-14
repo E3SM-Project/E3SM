@@ -522,11 +522,11 @@ TEST_CASE("create_diag")
     // (or a constant: see below)
     auto p1 = create_diagnostic("pow(T_mid,2)",grid);
     REQUIRE (std::dynamic_pointer_cast<FieldPow>(p1)!=nullptr);
-    REQUIRE (get(p1,"field_name")=="T_mid");
+    REQUIRE (get(p1,"base")=="T_mid");
     REQUIRE (get(p1,"exponent")=="2");
     auto p2 = create_diagnostic("T_mid**2",grid);
     REQUIRE (std::dynamic_pointer_cast<FieldPow>(p2)!=nullptr);
-    REQUIRE (get(p2,"field_name")=="T_mid");
+    REQUIRE (get(p2,"base")=="T_mid");
     REQUIRE (get(p2,"exponent")=="2");
     REQUIRE (get(create_diagnostic("pow(qv,-0.5,invalid='mask')",grid),"invalid")=="mask");
     REQUIRE (get(create_diagnostic("pow(qv,-0.5,invalid='mask')",grid),"exponent")=="-0.5");
@@ -549,7 +549,7 @@ TEST_CASE("create_diag")
     // or an expression of them and numbers). A constant goes down by name
     auto k1 = create_diagnostic("pow(p_mid/P0,Rair/Cpair)",grid);
     REQUIRE (std::dynamic_pointer_cast<FieldPow>(k1)!=nullptr);
-    REQUIRE (get(k1,"field_name")=="(p_mid/P0)");
+    REQUIRE (get(k1,"base")=="(p_mid/P0)");
     REQUIRE (get(k1,"exponent")=="(Rair/Cpair)");
     REQUIRE (get(create_diagnostic("qv**(Rair/Cpair)",grid),"exponent")=="(Rair/Cpair)");
     REQUIRE (std::dynamic_pointer_cast<FieldPow>(create_diagnostic("pow(qv,1.5/2)",grid))!=nullptr);
@@ -557,6 +557,25 @@ TEST_CASE("create_diag")
     // Negated constants are constants
     REQUIRE (std::dynamic_pointer_cast<FieldPow>(create_diagnostic("pow(qv,-Rair/Cpair)",grid))!=nullptr);
     REQUIRE (std::dynamic_pointer_cast<FieldPow>(create_diagnostic("qv**(-(Rair/Cpair))",grid))!=nullptr);
+    // A constant can be raised to a field, e.g. dBZ to linear reflectivity
+    auto b1 = create_diagnostic("10**(qv/10)",grid);
+    REQUIRE (std::dynamic_pointer_cast<FieldPow>(b1)!=nullptr);
+    REQUIRE (get(b1,"base")=="10");
+    REQUIRE (get(b1,"exponent")=="(qv/10)");
+    REQUIRE (std::dynamic_pointer_cast<FieldPow>(create_diagnostic("pow(Rair/Cpair,qv)",grid))!=nullptr);
+    // ...and a constant to a constant is a constant (a FieldPow too)
+    auto b2 = create_diagnostic("pow(2,1/3)",grid);
+    REQUIRE (std::dynamic_pointer_cast<FieldPow>(b2)!=nullptr);
+    REQUIRE (get(b2,"base")=="2");
+    REQUIRE (get(b2,"exponent")=="1/3");
+    REQUIRE (std::dynamic_pointer_cast<FieldPow>(create_diagnostic("2**3",grid))!=nullptr);
+    REQUIRE (std::dynamic_pointer_cast<FieldPow>(create_diagnostic("pow(Rair,2)",grid))!=nullptr);
+    // ...also if it is made of physical constants, as a normalization constant would be. It goes down by name
+    auto b3 = create_diagnostic("pow(Rair/Cpair,2)",grid);
+    REQUIRE (std::dynamic_pointer_cast<FieldPow>(b3)!=nullptr);
+    REQUIRE (get(b3,"base")=="(Rair/Cpair)");
+    // ...and it is an operand like any other
+    REQUIRE (std::dynamic_pointer_cast<BinaryOp>(create_diagnostic("T_mid/pow(Rair*Tmelt,2)",grid))!=nullptr);
     // Anything else is not a constant
     REQUIRE_THROWS (create_diagnostic("pow(qv,-T_mid)",grid));
     REQUIRE_THROWS (create_diagnostic("pow(qv,T_mid)",grid));
@@ -576,7 +595,7 @@ TEST_CASE("create_diag")
     REQUIRE (get(c2,"field_name")=="(p_mid/P0)");
     auto c2b = create_diagnostic("pow(p_mid/P0,0.25)",grid);
     REQUIRE (std::dynamic_pointer_cast<FieldPow>(c2b)!=nullptr);
-    REQUIRE (get(c2b,"field_name")=="(p_mid/P0)");
+    REQUIRE (get(c2b,"base")=="(p_mid/P0)");
     // ...and compose with methods, either way around
     auto c3 = create_diagnostic("log(qv).mean('lev')",grid);
     REQUIRE (std::dynamic_pointer_cast<VertContract>(c3)!=nullptr);
