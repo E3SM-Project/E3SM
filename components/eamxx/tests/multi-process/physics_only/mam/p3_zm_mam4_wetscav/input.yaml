@@ -69,6 +69,14 @@ initial_conditions:
       wetdep_dust_bin3: 1e-5 # wet deposition of dust (bin3) [kg/m2/s]
       wetdep_dust_bin4: 1e-5 # wet deposition of dust (bin4) [kg/m2/s]
 
+      # MAM gas tracers: constant initial condition [kg/kg]
+      O3: 1.0e-9
+      H2O2: 1.0e-9
+      H2SO4: 1.0e-9
+      SO2: 1.0e-9
+      DMS: 1.0e-9
+      SOAG: 1.0e-9
+
       # Variables required by p3
       precip_ice_surf_mass: 0.0
       precip_liq_surf_mass: 0.0
