@@ -94,8 +94,17 @@ void P3Microphysics::create_requests()
   add_field<Required>("inv_qc_relvar",      scalar3d_layout_mid, pow(kg/kg,2), grid_name, ps);
   add_field<Required>("pseudo_density",     scalar3d_layout_mid, Pa,           grid_name, ps);
   add_field<Required>("pseudo_density_dry", scalar3d_layout_mid, Pa,           grid_name, ps);
-  add_field<Updated> ("qv_prev_micro_step", scalar3d_layout_mid, kg/kg,        grid_name, ps);
-  add_field<Updated> ("T_prev_micro_step",  scalar3d_layout_mid, K,            grid_name, ps);
+
+  // State carried across steps, only used by P3: keep it internal (not in the IC file, not shared
+  // with other processes), but restarted. Initial runs set them in initialize_impl.
+  for (const auto& [name,units] : {std::make_pair("qv_prev_micro_step",kg/kg),
+                                   std::make_pair("T_prev_micro_step",K)}) {
+    FieldIdentifier fid(name,scalar3d_layout_mid,units,grid_name);
+    Field f(fid);
+    f.get_header().get_alloc_properties().request_allocation(ps);
+    f.allocate_view();
+    add_internal_field(f,{"RESTART"});
+  }
 
   // Input from MAM4xx-ACI for heterogeneous freezing calculations
   if (runtime_options.use_hetfrz_classnuc){
@@ -277,7 +286,7 @@ void P3Microphysics::init_buffers(const ATMBufferManager &buffer_manager)
 }
 
 // =========================================================================================
-void P3Microphysics::initialize_impl (const RunType /* run_type */)
+void P3Microphysics::initialize_impl (const RunType run_type)
 {
   using TPF = ekat::TeamPolicyFactory<KT::ExeSpace>;
 
@@ -337,7 +346,15 @@ void P3Microphysics::initialize_impl (const RunType /* run_type */)
   const  auto& qm             = get_field_out("qm").get_view<Pack**>();
   const  auto& ni             = get_field_out("ni").get_view<Pack**>();
   const  auto& bm             = get_field_out("bm").get_view<Pack**>();
-  auto qv_prev                = get_field_out("qv_prev_micro_step").get_view<Pack**>();
+  auto qv_prev_f = get_internal_field("qv_prev_micro_step");
+  auto T_prev_f  = get_internal_field("T_prev_micro_step");
+  if (run_type==RunType::Initial) {
+    // At the end of each step, P3 sets the prev fields to the current T/qv, so that's the
+    // consistent state at the start of the 1st step. (On restart, they are read from file.)
+    qv_prev_f.deep_copy(get_field_out("qv"));
+    T_prev_f.deep_copy(get_field_out("T_mid"));
+  }
+  auto qv_prev                = qv_prev_f.get_view<Pack**>();
   const auto& precip_liq_surf_mass = get_field_out("precip_liq_surf_mass").get_view<Real*>();
   const auto& precip_ice_surf_mass = get_field_out("precip_ice_surf_mass").get_view<Real*>();
   auto cld_frac_r             = get_field_out("rainfrac").get_view<Pack**>();
@@ -379,7 +396,7 @@ void P3Microphysics::initialize_impl (const RunType /* run_type */)
   diag_inputs.pres            = get_field_in("p_dry_mid").get_view<const Pack**>();
   diag_inputs.dpres           = p3_preproc.pseudo_density_dry; //give dry density as input
   diag_inputs.qv_prev         = p3_preproc.qv_prev;
-  auto t_prev                 = get_field_out("T_prev_micro_step").get_view<Pack**>();
+  auto t_prev                 = T_prev_f.get_view<Pack**>();
   diag_inputs.t_prev          = t_prev;
   diag_inputs.cld_frac_l      = p3_preproc.cld_frac_l;
   diag_inputs.cld_frac_i      = p3_preproc.cld_frac_i;
