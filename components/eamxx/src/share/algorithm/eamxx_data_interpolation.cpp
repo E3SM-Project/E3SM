@@ -147,10 +147,8 @@ void DataInterpolation::run ()
 
   register_fields_in_remappers ();
 
-  auto reader_grid = m_horiz_remapper_beg->get_src_grid();
-  auto gids = reader_grid->get_partitioned_dim_gids();
   m_reader = std::make_shared<FieldReader>();
-  m_reader->set_dim_decomp(gids,reader_grid->get_comm());
+  set_reader_decomp ();
 
   // Assemble the list of fields the reader must load (src fields of hremap_beg)
   std::vector<Field> fields;
@@ -188,6 +186,18 @@ void DataInterpolation::run ()
   m_vert_remapper->remap_fwd();
 
   m_data_initialized = true;
+}
+
+void DataInterpolation::set_reader_decomp ()
+{
+  // Fields w/o COL dim (e.g., 0d global-mean time series) are read on all ranks,
+  // and the input file may not even have a 'ncol' dim
+  if (not m_fields_have_col_dim and m_vr_type!=Dynamic3D and m_vr_type!=Dynamic3DRef) {
+    return;
+  }
+  auto reader_grid = m_horiz_remapper_beg->get_src_grid();
+  auto gids = reader_grid->get_partitioned_dim_gids();
+  m_reader->set_dim_decomp(gids,reader_grid->get_comm());
 }
 
 void DataInterpolation::shift_data_interval ()
@@ -236,10 +246,8 @@ init_time_interpolation (const util::TimeStamp& t0,
 {
   register_fields_in_remappers ();
 
-  auto reader_grid = m_horiz_remapper_beg->get_src_grid();
-  auto gids = reader_grid->get_partitioned_dim_gids();
   m_reader = std::make_shared<FieldReader>();
-  m_reader->set_dim_decomp(gids,reader_grid->get_comm());
+  set_reader_decomp ();
 
   // Loop over all stored time slices to find an interval that contains t0
   auto t0_interval = m_time_database.find_interval(t0);

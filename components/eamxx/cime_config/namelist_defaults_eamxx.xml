@@ -641,23 +641,27 @@ be lost if SCREAM_HACK_XML is not enabled.
 
     <!-- Simple Prescribed Chemistry (SPC) -->
     <spc inherit="atm_proc_base">
-      <spc_remap_file type="file" doc="File containing mapping data from the grid of spc_data_file to the model grid. Unused if the grid is the same.">none</spc_remap_file>
-      <spc_remap_file hgrid="ne120np4">${DIN_LOC_ROOT}/atm/scream/maps/map_ne30np4_to_ne120np4_mono_20220502.nc</spc_remap_file>
-      <spc_remap_file hgrid="ne120np4.pg2">${DIN_LOC_ROOT}/atm/scream/maps/map_ne30pg2_to_ne120pg2_20231201.nc</spc_remap_file>
-      <spc_remap_file hgrid="ne256np4.pg2">${DIN_LOC_ROOT}/atm/scream/maps/map_ne30pg2_to_ne256pg2_20231201.nc</spc_remap_file>
-      <spc_remap_file hgrid="ne512np4.pg2">${DIN_LOC_ROOT}/atm/scream/maps/map_ne30pg2_to_ne512pg2_20231201.nc</spc_remap_file>
-      <spc_remap_file hgrid="ne1024np4.pg2">${DIN_LOC_ROOT}/atm/scream/maps/map_ne30pg2_to_ne1024pg2_20231201.nc</spc_remap_file>
-      <spc_remap_file hgrid="ne0np4_CAx32v1">${DIN_LOC_ROOT}/atm/scream/maps/map_ne30np4_to_CAx32v1pg2_intbilin_se2fv_20230420.nc</spc_remap_file>
-      <spc_remap_file COMPSET=".*DP-EAMxx">none</spc_remap_file>
+      <spc_3d_remap_file type="file" doc="File containing mapping data from the grid of spc_3d_data_file to the model grid. Unused if the grid is the same.">none</spc_3d_remap_file>
+      <spc_3d_remap_file hgrid="ne120np4">${DIN_LOC_ROOT}/atm/scream/maps/map_ne30np4_to_ne120np4_mono_20220502.nc</spc_3d_remap_file>
+      <spc_3d_remap_file hgrid="ne120np4.pg2">${DIN_LOC_ROOT}/atm/scream/maps/map_ne30pg2_to_ne120pg2_20231201.nc</spc_3d_remap_file>
+      <spc_3d_remap_file hgrid="ne256np4.pg2">${DIN_LOC_ROOT}/atm/scream/maps/map_ne30pg2_to_ne256pg2_20231201.nc</spc_3d_remap_file>
+      <spc_3d_remap_file hgrid="ne512np4.pg2">${DIN_LOC_ROOT}/atm/scream/maps/map_ne30pg2_to_ne512pg2_20231201.nc</spc_3d_remap_file>
+      <spc_3d_remap_file hgrid="ne1024np4.pg2">${DIN_LOC_ROOT}/atm/scream/maps/map_ne30pg2_to_ne1024pg2_20231201.nc</spc_3d_remap_file>
+      <spc_3d_remap_file hgrid="ne0np4_CAx32v1">${DIN_LOC_ROOT}/atm/scream/maps/map_ne30np4_to_CAx32v1pg2_intbilin_se2fv_20230420.nc</spc_3d_remap_file>
+      <spc_3d_remap_file COMPSET=".*DP-EAMxx">none</spc_3d_remap_file>
 
-      <spc_data_file type="file" doc="File containing chemistry data. Must be on same grid as the atm, or a coarser one">none</spc_data_file>
-      <spc_data_file hgrid="ne.*np4.pg2">${DIN_LOC_ROOT}/atm/scream/init/spc_from_v3LRamip_2010_clim_ne30pg2_c20260206.nc</spc_data_file>
-      <spc_data_file hgrid="ne4np4.pg2">${DIN_LOC_ROOT}/atm/scream/init/spc_from_v3LRamip_2010_clim_ne4pg2_c20260211.nc</spc_data_file>
-      <spc_data_file hgrid="ne256np4.pg2" COMPSET="1850.*_SCREAM%BETA.*">${DIN_LOC_ROOT}/atm/scream/init/spc_from_v3LRhistorical_CMIP6_1850_clim_ne30pg2_c20261015.nc</spc_data_file>
+      <spc_3d_data_file type="file" doc="File containing 3d (time,ncol,lev) chemistry data. Must be on same grid as the atm, or a coarser one">none</spc_3d_data_file>
+      <spc_3d_data_file hgrid="ne.*np4.pg2">${DIN_LOC_ROOT}/atm/scream/init/spc_from_v3LRamip_2010_clim_ne30pg2_c20260206.nc</spc_3d_data_file>
+      <spc_3d_data_file hgrid="ne4np4.pg2">${DIN_LOC_ROOT}/atm/scream/init/spc_from_v3LRamip_2010_clim_ne4pg2_c20260211.nc</spc_3d_data_file>
+      <spc_3d_data_file hgrid="ne256np4.pg2" COMPSET="1850.*_SCREAM%BETA.*">${DIN_LOC_ROOT}/atm/scream/init/spc_from_v3LRhistorical_CMIP6_1850_clim_ne30pg2_c20261015.nc</spc_3d_data_file>
 
-      <gas_species type="array(string)" doc="List of gas species to read in and prescribe">o3</gas_species>
+      <spc_1d_data_file type="file" doc="File containing 1d (time only) global-mean gas vmr">${DIN_LOC_ROOT}/atm/scream/init/GHG_CMIP6_Global_2010_clim_c20261204.nc</spc_1d_data_file>
 
-      <time_interpolation_method type="string" doc="Method for interpolating SPC data in time">yearly_periodic</time_interpolation_method>
+      <spc_3d_gas_species type="array(string)" doc="List of gas species to read from spc_3d_data_file">o3</spc_3d_gas_species>
+      <spc_1d_gas_species type="array(string)" doc="List of gas species to read from spc_1d_data_file">co2,n2o,ch4,cfc11,cfc12</spc_1d_gas_species>
+
+      <spc_3d_time_interpolation_method type="string" valid_values="yearly_periodic,linear" doc="Method for interpolating 3d SPC data in time">yearly_periodic</spc_3d_time_interpolation_method>
+      <spc_1d_time_interpolation_method type="string" valid_values="yearly_periodic,linear" doc="Method for interpolating 1d SPC data in time">yearly_periodic</spc_1d_time_interpolation_method>
     </spc>
 
     <!-- Radiation -->
@@ -670,7 +674,7 @@ be lost if SCREAM_HACK_XML is not enabled.
       <!-- Radiatively active gases; surface values set to F2010 settings taken from EAM  -->
       <!-- Note that h2o concentrations are just taken from qv, o3 is prescribed for now, -->
       <!-- o2 is hard-coded as a constant, CFCs are ignored                               -->
-      <active_gases type="array(string)">h2o, co2, o3, n2o, co, ch4, o2, n2</active_gases>
+      <active_gases type="array(string)">h2o, co2, o3, n2o, ch4, cfc11, cfc12, o2, n2</active_gases>
       <ch4vmr      > 1807.851e-9  </ch4vmr>
       <co2vmr      > 388.717e-6   </co2vmr>
       <n2ovmr      > 323.141e-9   </n2ovmr>
@@ -805,11 +809,11 @@ be lost if SCREAM_HACK_XML is not enabled.
     </rayleigh_friction>
 
     <physics inherit="atm_proc_group">
-      <atm_procs_list>rayleigh_friction,mac_aero_mic,rrtmgp</atm_procs_list>
+      <atm_procs_list>rayleigh_friction,mac_aero_mic,spc,rrtmgp</atm_procs_list>
       <atm_procs_list COMPSET=".*SCREAM%BETA.*">rayleigh_friction,zm,gw,mac_aero_mic,spc,rrtmgp,cosp</atm_procs_list>
-      <atm_procs_list COMPSET=".*SCREAM%ZM.*">rayleigh_friction,zm,mac_aero_mic,rrtmgp</atm_procs_list>
+      <atm_procs_list COMPSET=".*SCREAM%ZM.*">rayleigh_friction,zm,mac_aero_mic,spc,rrtmgp</atm_procs_list>
       <atm_procs_list COMPSET=".*SCREAM%MAM4xx.*">rayleigh_friction,mam4_constituent_fluxes,mac_aero_mic,mam4_wetscav,mam4_optics,rrtmgp,mam4_srf_online_emiss,mam4_aero_microphys,mam4_drydep</atm_procs_list>
-      <atm_procs_list COMPSET=".*DP-EAMxx">rayleigh_friction,iop_forcing,mac_aero_mic,rrtmgp</atm_procs_list>
+      <atm_procs_list COMPSET=".*DP-EAMxx">rayleigh_friction,iop_forcing,mac_aero_mic,spc,rrtmgp</atm_procs_list>
     </physics>
   </atmosphere_processes_defaults>
 
