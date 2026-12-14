@@ -268,10 +268,6 @@ lnd/clm2/surfdata_map/surfdata_u03-oi240-lr240_simyr1850_c260829.nc</fsurdat>
 lnd/clm2/surfdata_map/surfdata_u03-oi240-lr240_simyr1950_c260829.nc</fsurdat>
  <fsurdat hgrid="u03-lr240"   sim_year="2010" use_crop=".false." >
 lnd/clm2/surfdata_map/surfdata_u03-oi240-lr240_simyr2010_c260829.nc</fsurdat>
-<!-- datasets for TOP solar radiation parameterization -->
-<!--  ***********  Resolution dependent:   *********** -->
-<!--ftopdat>same as fsurfdat </ftopdat-->
-<use_top_solar_rad>.false.</use_top_solar_rad>
 
  <!-- u04-lr12p5 -->
  <fsurdat hgrid="u04-lr12p5"   sim_year="1850" use_crop=".false." >
