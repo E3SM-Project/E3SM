@@ -1490,8 +1490,9 @@ def run_family_tests(run_samples, base_samples, tests=DEFAULT_FAMILY_TESTS,
 
     run_samples and base_samples map a key (any hashable, normally (season, var, region)) to a
     1-D array with one value per member. Keys present on only one side are reported as missing
-    and are not tested. A key with no finite values on either side (e.g. a field that is all
-    fill values in one band for every member) is left out as empty on both sides.
+    and are not tested (family_decision fails on them). A key with no finite values on either
+    side (e.g. a field that is all fill values in one band for every member) is left out as
+    empty on both sides.
 
     A record is valid when both sides have at least 2 finite values and the test returned a
     finite p-value. Only valid records enter the correction and can be rejected; the family
@@ -1535,15 +1536,16 @@ def run_family_tests(run_samples, base_samples, tests=DEFAULT_FAMILY_TESTS,
     return records, missing, empty
 
 
-def family_decision(records, max_failed=0, n_missing_run=0):
+def family_decision(records, max_failed=0, n_one_sided=0):
     """
     PASS when every sub-test is valid and the number of rejected ones is <= max_failed.
 
     A family with no sub-tests, or with any invalid sub-test (too few finite members on a side,
     or a non-finite p-value), is a FAIL, so the test cannot pass without actually comparing.
-    n_missing_run counts samples that exist in the baseline but not in the run; any is a FAIL.
+    n_one_sided counts samples present in only one of run and baseline. Any is a FAIL, so a field
+    that disappears from the run (or appears without a baseline) cannot shrink the family.
     """
-    if not records or n_missing_run or not all(r.get("valid", True) for r in records):
+    if not records or n_one_sided or not all(r.get("valid", True) for r in records):
         return "FAIL", sum(1 for r in records if r["reject"])
     n_fail = sum(1 for r in records if r["reject"])
     return ("PASS" if n_fail <= max_failed else "FAIL"), n_fail
@@ -1605,8 +1607,7 @@ def run_seasonal_comparison(
     records, missing, empty = run_family_tests(
         run_samples, base_samples, tests=tests, alpha=alpha, correction=correction
     )
-    n_missing_run = sum(1 for side, _ in missing if side == "baseline_only")
-    status, n_fail = family_decision(records, max_failed, n_missing_run)
+    status, n_fail = family_decision(records, max_failed, len(missing))
     n_vars = len({k[1] for k in run_samples if k in base_samples})
 
     # --------------------------------------------------------------------------
@@ -1647,11 +1648,11 @@ def run_seasonal_comparison(
         f"x {len(tests)} tests)",
     ]
     if missing:
-        comments.append(f"Samples present on one side only (not tested): {len(missing)}")
+        comments.append(f"ERROR: samples present on one side only (test fails): {len(missing)}")
         for side, key in missing[:10]:
             comments.append(f"  {side}: {key}")
-        if n_missing_run:
-            comments.append(f"ERROR: {n_missing_run} baseline samples are missing from the run")
+        if len(missing) > 10:
+            comments.append(f"  ... and {len(missing) - 10} more")
     if empty:
         comments.append(f"Samples with no finite values on either side (not tested): {len(empty)}")
         for key in empty[:10]:

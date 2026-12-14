@@ -96,8 +96,7 @@ def test_small_but_different_samples_are_tested():
 
 def _family(run, base):
     records, missing, empty = rcs_stats.run_family_tests(run, base, alpha=0.01)
-    n_missing_run = sum(1 for side, _ in missing if side == "baseline_only")
-    return rcs_stats.family_decision(records, 0, n_missing_run)[0], records, empty
+    return rcs_stats.family_decision(records, 0, len(missing))[0], records, empty
 
 
 def test_family_without_valid_comparisons_fails():
@@ -122,9 +121,10 @@ def test_family_without_valid_comparisons_fails():
     status, _, empty = _family(both, both_b)
     assert status == "PASS" and empty == [("m01", "Q", "sh_polar")]
 
-    # A baseline sample missing from the run
-    extra_b = {**good_b, ("m01", "Q", "global"): rng.standard_normal(8)}
-    assert _family(good, extra_b)[0] == "FAIL"
+    # A sample on one side only: the run stopped writing a field, or wrote one with no baseline
+    extra = {("m01", "Q", "global"): rng.standard_normal(8)}
+    assert _family(good, {**good_b, **extra})[0] == "FAIL"
+    assert _family({**good, **extra}, good_b)[0] == "FAIL"
 
 
 # --------------------------------------------------------------------------------------------------
