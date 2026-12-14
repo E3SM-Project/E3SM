@@ -4968,15 +4968,14 @@
 │   ├── python/
 │   ├── eamxx_config.h.in
 │   └── share/
-├── tests/
-│   ├── generic/
-│   ├── meta-tests/
-│   ├── multi-process/
-│   │   ├── dynamics_physics/
-│   │   └── physics_only/
-│   ├── python/
-│   └── single-process/
-└── tpls/
+└── tests/
+    ├── generic/
+    ├── meta-tests/
+    ├── multi-process/
+    │   ├── dynamics_physics/
+    │   └── physics_only/
+    ├── python/
+    └── single-process/
 </code></pre></div>
 </div>
 <!-- <div class="grid" markdown> -->
@@ -4998,7 +4997,6 @@ Here's how things are organized:</p>
   here. We describe the contents of this directory in greater detail below.</li>
 <li><code>tests</code>: Implements standalone, end-to-end tests for various EAMxx
   components (RRTMG, HOMME, P3, SHOC, etc).</li>
-<li><code>tpls</code>: Utilities for building EAMxx-specific third-party libraries.<sup id="fnref:arcane"><a class="footnote-ref" href="#fn:arcane">1</a></sup></li>
 </ul>
 <p>In addition, you'll notice the following files in <code>components/eamxx</code>:</p>
 <ul>
@@ -5027,7 +5025,7 @@ Broadly, here's where things are located:</p>
 <li><code>mct_coupling</code>: Glue code for embedding EAMxx within E3SM as an atmosphere
   component using the MCT coupler.</li>
 <li><code>physics</code>: Source code for physics-related atmospheric processes, including<ul>
-<li><code>cosp</code>: Diagnostic-only<sup id="fnref:diag"><a class="footnote-ref" href="#fn:diag">2</a></sup> package used for computing
+<li><code>cosp</code>: Diagnostic-only<sup id="fnref:diag"><a class="footnote-ref" href="#fn:diag">1</a></sup> package used for computing
 radiation-related quantities.</li>
 <li><code>iop_forcing</code>: "Intensive Observation Period" package that can be used
 in conjunction with the Doubly-Periodic (DP) configuration of SCREAM.</li>
@@ -5089,13 +5087,9 @@ unit and verification tests.</p>
 <div class="footnote">
 <hr />
 <ol>
-<li id="fn:arcane">
-<p><em>Here there be dragons...</em> These are some of the more arcane EAMxx
-features that even the bravest of developers may never lay eyes on.&#160;<a class="footnote-backref" href="#fnref:arcane" title="Jump back to footnote 1 in the text">&#8617;</a></p>
-</li>
 <li id="fn:diag">
 <p><strong><em>Diagnostic:</em></strong> Refers to quantities or variables that are not
-inputs to any part of the model but capture useful descriptive data.&#160;<a class="footnote-backref" href="#fnref:diag" title="Jump back to footnote 2 in the text">&#8617;</a></p>
+inputs to any part of the model but capture useful descriptive data.&#160;<a class="footnote-backref" href="#fnref:diag" title="Jump back to footnote 1 in the text">&#8617;</a></p>
 </li>
 </ol>
 </div>
