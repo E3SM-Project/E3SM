@@ -62,7 +62,7 @@ original host-thread track. For example, inspect the raw metadata without a
 viewer:
 
 ```bash
-python3 - /path/to/trace/RUN.driver1.rank0.jsonl <<'PY'
+python3 - /path/to/trace/RUN.driver1.rank000000.jsonl <<'PY'
 import json
 import sys
 with open(sys.argv[1]) as shard:
@@ -1539,7 +1539,12 @@ fails.
 
 Each enabled rank writes a manifest named
 `RUN.driverINSTANCE.rankWORLD.manifest.json`. Selected ranks also write the
-corresponding `.jsonl` shard. An excluded rank writes a manifest with
+corresponding `.jsonl` shard. `WORLD` is the world rank padded with leading zeros
+to six digits: rank 0 writes `RUN.driver1.rank000000.jsonl` and
+`RUN.driver1.rank000000.manifest.json`; rank 24575 uses `rank024575`.
+Ranks above 999999 retain all digits. The numeric `world_rank` metadata is
+unchanged, and the reader uses the manifest's `shard` field to locate the JSONL
+file. An excluded rank writes a manifest with
 `selected: false` and `shard: null`, recording the deliberate coverage exclusion.
 The manifest version is 1 and its schema name is `e3sm-resource-trace`.
 

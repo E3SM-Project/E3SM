@@ -221,12 +221,12 @@ int trace_writer_open(trace_collector *collector)
   int length;
   int status;
   length = snprintf(collector->manifest_path, sizeof(collector->manifest_path),
-                    "%s/%s.driver%d.rank%d.manifest.json", collector->config.output_dir,
+                    "%s/%s.driver%d.rank%06d.manifest.json", collector->config.output_dir,
                     collector->process.run_id, collector->process.driver_instance, collector->process.world_rank);
   if (length < 0 || (size_t)length >= sizeof(collector->manifest_path))
     return TRACE_IO;
   length = snprintf(collector->shard_path, sizeof(collector->shard_path),
-                    "%s/%s.driver%d.rank%d.jsonl", collector->config.output_dir,
+                    "%s/%s.driver%d.rank%06d.jsonl", collector->config.output_dir,
                     collector->process.run_id, collector->process.driver_instance, collector->process.world_rank);
   if (length < 0 || (size_t)length >= sizeof(collector->shard_path))
     return TRACE_IO;

@@ -103,7 +103,7 @@ int main(int argument_count, char **arguments)
     char contents[32] = {0};
     FILE *existing;
     REQUIRE(trace_initialize(&config, &process) == TRACE_IO);
-    REQUIRE(snprintf(path, sizeof(path), "%s/retry.driver1.rank0.jsonl", arguments[2]) > 0);
+    REQUIRE(snprintf(path, sizeof(path), "%s/retry.driver1.rank000000.jsonl", arguments[2]) > 0);
     existing = fopen(path, "r");
     REQUIRE(existing != NULL);
     REQUIRE(fgets(contents, sizeof(contents), existing) != NULL);

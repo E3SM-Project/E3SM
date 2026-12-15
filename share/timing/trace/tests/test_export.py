@@ -35,7 +35,7 @@ def calibration(local, offset, uncertainty=0):
 def manifest(rank, origin=ORIGIN, offset=0, selected=True, run="test", instance=1):
     return dict(schema="e3sm-resource-trace", version=1, run_id=run, world_rank=rank,
                 driver_rank=rank, driver_instance=instance, hostname="node", selected=selected,
-                finished=True, complete=True, shard=f"{run}.driver{instance}.rank{rank}.jsonl" if selected else None,
+                finished=True, complete=True, shard=f"{run}.driver{instance}.rank{rank:06d}.jsonl" if selected else None,
                 clock=dict(domain="host-monotonic", units="ns", origin_ns=origin, resolution_ns=1,
                            cross_rank_calibrated=True, method="identity" if rank == 0 else "root-roundtrip-midpoint",
                            reference_world_rank=0, driver_size=2, exchanges_per_peer=5,
@@ -83,7 +83,7 @@ class ExportTests(unittest.TestCase):
         if rows is not None:
             m["statistics"]["records"] = sum(r["kind"] in ("step", "span_begin", "span_end") for r in rows)
             (self.path / m["shard"]).write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
-        path = self.path / f"{m['run_id']}.driver{m['driver_instance']}.rank{m['world_rank']}.manifest.json"
+        path = self.path / f"{m['run_id']}.driver{m['driver_instance']}.rank{m['world_rank']:06d}.manifest.json"
         path.write_text(json.dumps(m), encoding="utf-8")
         return path
 

@@ -34,7 +34,7 @@ class CollectorTests(unittest.TestCase):
 
     def test_nested_spans_and_json_escaping(self):
         output = self.run_capture("basic")
-        manifest, records = self.read_capture(output, "basic.driver1.rank0")
+        manifest, records = self.read_capture(output, "basic.driver1.rank000000")
         self.assertTrue(manifest["complete"])
         self.assertTrue(manifest["finished"])
         self.assertEqual(manifest["version"], 1)
@@ -52,7 +52,7 @@ class CollectorTests(unittest.TestCase):
 
     def test_overflow_remains_visible(self):
         output = self.run_capture("overflow")
-        manifest, records = self.read_capture(output, "overflow.driver1.rank0")
+        manifest, records = self.read_capture(output, "overflow.driver1.rank000000")
         self.assertFalse(manifest["complete"])
         self.assertEqual(manifest["statistics"]["dropped_records"], 1)
         self.assertEqual(manifest["statistics"]["incomplete_spans"], 1)
@@ -62,7 +62,7 @@ class CollectorTests(unittest.TestCase):
 
     def test_threaded_nesting_and_unique_span_ids(self):
         output = self.run_capture("threaded")
-        manifest, records = self.read_capture(output, "threaded.driver1.rank0")
+        manifest, records = self.read_capture(output, "threaded.driver1.rank000000")
         self.assertTrue(manifest["complete"])
         begins = [record for record in records if record["kind"] == "span_begin"]
         self.assertEqual(len(begins), 320)
@@ -83,7 +83,7 @@ class CollectorTests(unittest.TestCase):
 
     def test_window_boundaries_are_flagged(self):
         output = self.run_capture("partial")
-        manifest, records = self.read_capture(output, "partial.driver1.rank0")
+        manifest, records = self.read_capture(output, "partial.driver1.rank000000")
         self.assertTrue(manifest["complete"])
         spans = [record for record in records if record["kind"].startswith("span_")]
         self.assertEqual(spans[0]["flags"], 1)
@@ -92,7 +92,7 @@ class CollectorTests(unittest.TestCase):
 
     def test_span_covering_entire_window_is_preserved(self):
         output = self.run_capture("whole_window")
-        manifest, records = self.read_capture(output, "whole_window.driver1.rank0")
+        manifest, records = self.read_capture(output, "whole_window.driver1.rank000000")
         self.assertTrue(manifest["complete"])
         spans = [record for record in records if record["kind"].startswith("span_")]
         self.assertEqual(len(spans), 2)
@@ -102,7 +102,7 @@ class CollectorTests(unittest.TestCase):
 
     def test_unclosed_span_overlapping_window_is_incomplete(self):
         output = self.run_capture("open_window")
-        manifest, records = self.read_capture(output, "open_window.driver1.rank0")
+        manifest, records = self.read_capture(output, "open_window.driver1.rank000000")
         self.assertFalse(manifest["complete"])
         self.assertEqual(manifest["statistics"]["incomplete_spans"], 1)
         self.assertEqual(sum(record["kind"] == "span_begin" for record in records), 1)
@@ -111,14 +111,14 @@ class CollectorTests(unittest.TestCase):
         for scenario in ("unclosed", "mismatch"):
             with self.subTest(scenario=scenario):
                 output = self.run_capture(scenario)
-                manifest, _ = self.read_capture(output, f"{scenario}.driver1.rank0")
+                manifest, _ = self.read_capture(output, f"{scenario}.driver1.rank000000")
                 self.assertFalse(manifest["complete"])
                 self.assertGreater(manifest["statistics"]["incomplete_spans"] +
                                    manifest["statistics"]["context_errors"], 0)
 
     def test_excluded_rank_has_metadata_without_event_storage(self):
         output = self.run_capture("excluded")
-        manifest, records = self.read_capture(output, "excluded.driver1.rank0")
+        manifest, records = self.read_capture(output, "excluded.driver1.rank000000")
         self.assertFalse(manifest["selected"])
         self.assertIsNone(manifest["shard"])
         self.assertEqual(records, [])
@@ -126,7 +126,7 @@ class CollectorTests(unittest.TestCase):
 
     def test_component_filter(self):
         output = self.run_capture("filtered")
-        manifest, records = self.read_capture(output, "filtered.driver1.rank0")
+        manifest, records = self.read_capture(output, "filtered.driver1.rank000000")
         self.assertTrue(manifest["complete"])
         self.assertFalse(any(record["kind"].startswith("span_") for record in records))
 
@@ -134,7 +134,7 @@ class CollectorTests(unittest.TestCase):
         for scenario in ("metadata", "metadata_excluded"):
             with self.subTest(scenario=scenario):
                 output = self.run_capture(scenario)
-                manifest, records = self.read_capture(output, f"{scenario}.driver1.rank0")
+                manifest, records = self.read_capture(output, f"{scenario}.driver1.rank000000")
                 self.assertTrue(manifest["complete"])
                 self.assertEqual(manifest["components"], [
                     {"component_id": 2, "slot": "atm", "implementation": "eamxx",
@@ -154,7 +154,7 @@ class CollectorTests(unittest.TestCase):
 
     def test_metadata_capacity_loss_is_visible(self):
         output = self.run_capture("metadata_limit")
-        manifest, _ = self.read_capture(output, "metadata_limit.driver1.rank0")
+        manifest, _ = self.read_capture(output, "metadata_limit.driver1.rank000000")
         self.assertFalse(manifest["complete"])
         self.assertEqual(manifest["statistics"]["metadata_limit_hits"], 2)
         self.assertEqual(len(manifest["components"]), 4096)
@@ -162,7 +162,7 @@ class CollectorTests(unittest.TestCase):
 
     def test_filtered_parent_is_identified(self):
         output = self.run_capture("filtered_parent")
-        manifest, records = self.read_capture(output, "filtered_parent.driver1.rank0")
+        manifest, records = self.read_capture(output, "filtered_parent.driver1.rank000000")
         self.assertTrue(manifest["complete"])
         spans = [record for record in records if record["kind"].startswith("span_")]
         self.assertEqual(len(spans), 2)
@@ -171,7 +171,7 @@ class CollectorTests(unittest.TestCase):
 
     def test_init_and_final_capture_without_run_steps(self):
         output = self.run_capture("init_final")
-        manifest, records = self.read_capture(output, "init_final.driver1.rank0")
+        manifest, records = self.read_capture(output, "init_final.driver1.rank000000")
         self.assertTrue(manifest["complete"])
         self.assertEqual([record["phase"] for record in records if record["kind"] == "span_begin"], [1, 3])
 
@@ -181,13 +181,13 @@ class CollectorTests(unittest.TestCase):
                                   ("context_limit", "context_errors")):
             with self.subTest(scenario=scenario):
                 output = self.run_capture(scenario)
-                manifest, _ = self.read_capture(output, f"{scenario}.driver1.rank0")
+                manifest, _ = self.read_capture(output, f"{scenario}.driver1.rank000000")
                 self.assertFalse(manifest["complete"])
                 self.assertEqual(manifest["statistics"][counter], 1)
 
     def test_interruption_keeps_unfinished_manifest(self):
         output = self.run_capture("interrupted")
-        manifest, records = self.read_capture(output, "interrupted.driver1.rank0")
+        manifest, records = self.read_capture(output, "interrupted.driver1.rank000000")
         self.assertFalse(manifest["finished"])
         self.assertFalse(manifest["complete"])
         self.assertEqual([record["kind"] for record in records], ["capture_start"])
@@ -202,21 +202,21 @@ class CollectorTests(unittest.TestCase):
     def test_failed_initialization_can_retry_without_overwriting(self):
         with tempfile.TemporaryDirectory() as temporary:
             output = Path(temporary)
-            (output / "retry.driver1.rank0.jsonl").write_text("existing shard")
+            (output / "retry.driver1.rank000000.jsonl").write_text("existing shard")
             subprocess.run([COLLECTOR, "retry", str(output)], check=True)
-            manifest, records = self.read_capture(output, "retry.driver1.rank0")
+            manifest, records = self.read_capture(output, "retry.driver1.rank000000")
             self.assertTrue(manifest["complete"])
             self.assertEqual(records[-1]["kind"], "capture_end")
 
     def test_utf8_names_remain_valid_json(self):
         output = self.run_capture("utf8")
-        manifest, records = self.read_capture(output, "utf8.driver1.rank0")
+        manifest, records = self.read_capture(output, "utf8.driver1.rank000000")
         self.assertTrue(manifest["complete"])
         self.assertIn("caf\u00e9", [record["value"] for record in records if record["kind"] == "name"])
 
     def test_reinitialization_resets_thread_context(self):
         output = self.run_capture("reinitialize")
-        manifest, records = self.read_capture(output, "reinitialized.driver1.rank0")
+        manifest, records = self.read_capture(output, "reinitialized.driver1.rank000000")
         self.assertTrue(manifest["complete"])
         spans = [record for record in records if record["kind"].startswith("span_")]
         self.assertEqual(len(spans), 2)
@@ -226,7 +226,7 @@ class CollectorTests(unittest.TestCase):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         subprocess.run([FORTRAN, temporary.name], check=True)
-        manifest, records = self.read_capture(Path(temporary.name), "fortran.driver2.rank3")
+        manifest, records = self.read_capture(Path(temporary.name), "fortran.driver2.rank000003")
         self.assertTrue(manifest["complete"])
         self.assertEqual(manifest["world_rank"], 3)
         self.assertEqual(manifest["driver_rank"], 1)

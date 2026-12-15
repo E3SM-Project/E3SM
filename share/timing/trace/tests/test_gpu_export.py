@@ -67,7 +67,7 @@ class GPUExportTests(unittest.TestCase):
     def test_shared_device_separate_rank_queues_and_overlapping_lanes(self):
         self.m["clock"]["driver_size"] = 2
         other = copy.deepcopy(self.m)
-        other.update(world_rank=1, driver_rank=1, shard="test.driver1.rank1.jsonl")
+        other.update(world_rank=1, driver_rank=1, shard="test.driver1.rank000001.jsonl")
         other["clock"] = manifest(1, origin=ORIGIN-50, offset=50)["clock"]
         rows = copy.deepcopy(self.rows)
         next(r for r in rows if r["kind"] == "gpu_activity")["device_uuid"] = "02"*16

@@ -20,7 +20,7 @@ class ContextTests(unittest.TestCase):
         if scenario == "disabled":
             self.assertFalse(output.exists())
             return None, []
-        manifest = json.loads((output / f"{stem or scenario}.driver1.rank0.manifest.json").read_text())
+        manifest = json.loads((output / f"{stem or scenario}.driver1.rank000000.manifest.json").read_text())
         records = [json.loads(line) for line in (output / manifest["shard"]).read_text().splitlines()]
         self.assertTrue(manifest["finished"])
         if manifest["complete"]:
