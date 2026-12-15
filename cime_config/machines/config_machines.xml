@@ -580,12 +580,15 @@
     </environment_variables>
     <environment_variables compiler="gnugpu" mpilib="mpich">
       <env name="MPICH_GPU_SUPPORT_ENABLED">1</env>
+      <env name="MPICH_GPU_MANAGED_MEMORY_SUPPORT_ENABLED">0</env>
     </environment_variables>
     <environment_variables compiler="nvidiagpu" mpilib="mpich">
       <env name="MPICH_GPU_SUPPORT_ENABLED">1</env>
+      <env name="MPICH_GPU_MANAGED_MEMORY_SUPPORT_ENABLED">0</env>
     </environment_variables>
     <environment_variables compiler="intelgpu" mpilib="mpich">
       <env name="MPICH_GPU_SUPPORT_ENABLED">1</env>
+      <env name="MPICH_GPU_MANAGED_MEMORY_SUPPORT_ENABLED">0</env>
     </environment_variables>
     <environment_variables compiler="gnugpu">
       <env name="MOAB_ROOT">$SHELL{if [ -z "$MOAB_ROOT" ]; then echo /global/cfs/cdirs/e3sm/software/moab/gnugpu; else echo "$MOAB_ROOT"; fi}</env>
@@ -1283,12 +1286,15 @@
     </environment_variables>
     <environment_variables compiler="gnugpu" mpilib="mpich">
       <env name="MPICH_GPU_SUPPORT_ENABLED">1</env>
+      <env name="MPICH_GPU_MANAGED_MEMORY_SUPPORT_ENABLED">0</env>
     </environment_variables>
     <environment_variables compiler="nvidiagpu" mpilib="mpich">
       <env name="MPICH_GPU_SUPPORT_ENABLED">1</env>
+      <env name="MPICH_GPU_MANAGED_MEMORY_SUPPORT_ENABLED">0</env>
     </environment_variables>
     <environment_variables compiler="intelgpu" mpilib="mpich">
       <env name="MPICH_GPU_SUPPORT_ENABLED">1</env>
+      <env name="MPICH_GPU_MANAGED_MEMORY_SUPPORT_ENABLED">0</env>
     </environment_variables>
     <environment_variables compiler="gnugpu">
       <env name="MOAB_ROOT">$SHELL{if [ -z "$MOAB_ROOT" ]; then echo /global/cfs/cdirs/e3sm/software/moab/gnugpu; else echo "$MOAB_ROOT"; fi}</env>
@@ -1757,12 +1763,15 @@
     </environment_variables>
     <environment_variables compiler="gnugpu" mpilib="mpich">
       <env name="MPICH_GPU_SUPPORT_ENABLED">1</env>
+      <env name="MPICH_GPU_MANAGED_MEMORY_SUPPORT_ENABLED">0</env>
     </environment_variables>
     <environment_variables compiler="nvidiagpu" mpilib="mpich">
       <env name="MPICH_GPU_SUPPORT_ENABLED">1</env>
+      <env name="MPICH_GPU_MANAGED_MEMORY_SUPPORT_ENABLED">0</env>
     </environment_variables>
     <environment_variables compiler="intelgpu" mpilib="mpich">
       <env name="MPICH_GPU_SUPPORT_ENABLED">1</env>
+      <env name="MPICH_GPU_MANAGED_MEMORY_SUPPORT_ENABLED">0</env>
     </environment_variables>
     <environment_variables compiler="gnugpu">
       <env name="MOAB_ROOT">$SHELL{if [ -z "$MOAB_ROOT" ]; then echo /global/cfs/cdirs/e3sm/software/moab/gnugpu; else echo "$MOAB_ROOT"; fi}</env>
