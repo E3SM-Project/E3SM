@@ -7,13 +7,14 @@
 #include <map>
 #include <memory>
 #include <string>
+#include <vector>
 
 namespace scream
 {
 
 // The EAMxx-side handle on the (one) live Homme instance in this process.
 //
-// It owns (shares) the EAMxx Fields that are aliased by Homme's own C++ data structures (the
+// It owns the EAMxx Fields that are aliased by Homme's own C++ data structures (the
 // dynamics-grid state, tracers, forcing, ...), and implements the steps of the init sequence
 // that only involve those, with no dependency on the AtmosphereProcess interface. This way,
 // different clients (e.g., the HommeDynamics atm process, and an initializer of the atm
@@ -29,19 +30,24 @@ public:
 
   ~HommeInstance () = default;
 
-  // Share a Field living on the dynamics grid with the instance.
-  // The field must be one of those that Homme's data structures alias (see init_views).
-  void add_dyn_field (const std::string& name, const Field& f);
+  // Create a Field living on the dynamics grid, and store it in the instance. The field must be
+  // one of those that Homme's data structures alias (see init_views). 3d fields are allocated
+  // with the pack size of Homme, and all fields are inited to NaN.
+  void create_dyn_field (const std::string& name,
+                         const std::vector<FieldTag>& tags,
+                         const std::vector<int>& dims);
 
   bool has_dyn_field (const std::string& name) const { return m_dyn_fields.count(name)>0; }
 
   // Fields are cheap handles to the same data, so we can return them by value
   Field get_dyn_field (const std::string& name) const;
 
-  // Share a Field living on the physics grid with the instance. The fields currently
-  // shared are FT_phys and FM_phys, the T and uv (COL,LEV)/(COL,CMP=2,LEV) at the end of
+  // Create a Field living on the physics grid (see set_phys_grid_name), and store it in the instance. The fields currently
+  // stored are FT_phys and FM_phys, the T and uv (COL,LEV)/(COL,CMP=2,LEV) at the end of
   // the last Homme step, needed to compute T and uv tendencies at the next step.
-  void add_phys_field (const std::string& name, const Field& f);
+  void create_phys_field (const std::string& name,
+                          const std::vector<FieldTag>& tags,
+                          const std::vector<int>& dims);
 
   bool has_phys_field (const std::string& name) const { return m_phys_fields.count(name)>0; }
 
