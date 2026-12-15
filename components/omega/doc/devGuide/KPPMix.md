@@ -13,7 +13,8 @@ Notably, by default it does not match diffusivity and viscosity from interior mi
 (below the ocean surface boundary layer) sources at the base of the boundary
 layer. Instead these separate sources are added directly to the KPP diagnosed
 diffusivity and viscosity.  Matching can be enabled via the `MatchTechnique` parameter to
-`MatchBoth` in the Omega yaml file.  Boundary layer depth is computed as the depth
+`MatchBoth` in the Omega yaml file.  Boundary layer depth, where depth is defined as zero
+at the sea surface and increases downward, is computed as the depth
 where the bulk Richardson number exceeds a critical value.  It is then smoothed horizontally.
 KPP diffusivity, viscosity, and non local fluxes are computed based on this boundary layer.  Unlike MPAS-Ocean, the boundary layer depth, vertical vicosity and vertical diffusivity are calculated at the beginning of a time step to ensure consistency of the nonlocal and local parts of the KPP scheme.
 
