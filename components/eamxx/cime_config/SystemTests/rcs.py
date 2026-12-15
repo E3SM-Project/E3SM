@@ -381,6 +381,7 @@ class RCS(SystemTestsCommon):
                 alpha=cfg["alpha"],
                 correction=cfg["correction"],
                 max_failed=cfg["max_failed"],
+                n_chunks=cfg["run_days"] // cfg["avg_chunk_days"],
             )
 
         comments = self._seed_overlap_note(run_dir, base_dir) + comments

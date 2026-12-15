@@ -1455,7 +1455,8 @@ def reduce_member(files, n_discard, regions=DEFAULT_REGIONS, var_names=None):
     remaining snapshots are averaged in time per column, any vertical dimension is averaged
     away, and the result is area-weighted over each region.
 
-    Returns (reduced, n_kept) where n_kept is the number of snapshots that went into the mean.
+    Returns (reduced, n_kept, times) where n_kept is the number of snapshots that went into the
+    mean and times holds every snapshot time of the member, sorted, spin-up included.
     """
     datasets = [xr.open_dataset(f, decode_times=False) for f in files]
     try:
@@ -1492,7 +1493,7 @@ def reduce_member(files, n_discard, regions=DEFAULT_REGIONS, var_names=None):
                 warnings.filterwarnings("ignore", "Mean of empty slice")
                 col_mean = np.nanmean(da.values, axis=0)
             reduced[var] = regional_means(col_mean, area, masks)
-        return reduced, int(keep.size)
+        return reduced, int(keep.size), times[order]
     finally:
         for ds in datasets:
             ds.close()
@@ -1502,7 +1503,8 @@ def build_samples(directory, pattern, n_discard, regions=DEFAULT_REGIONS, var_na
     """
     Build {var: {region: array over members}} for one ensemble and one season.
 
-    Returns (samples, instances, n_kept_by_member, incomplete), where incomplete maps a variable
+    Returns (samples, instances, n_kept_by_member, incomplete, times_by_member), where
+    times_by_member holds each member's sorted snapshot times and incomplete maps a variable
     that some members did not write to the list of those members. Present fields keep NaN for
     masked regions; a missing field is reported instead of being treated as masked.
     """
@@ -1511,9 +1513,11 @@ def build_samples(directory, pattern, n_discard, regions=DEFAULT_REGIONS, var_na
         raise FileNotFoundError(f"No files matching {pattern} in {directory}")
 
     per_member = {}
-    n_kept = {}
+    n_kept, times = {}, {}
     for inst, files in sorted(groups.items()):
-        per_member[inst], n_kept[inst] = reduce_member(files, n_discard, regions, var_names)
+        per_member[inst], n_kept[inst], times[inst] = reduce_member(
+            files, n_discard, regions, var_names
+        )
 
     instances = sorted(per_member)
     all_vars = sorted(set().union(*(set(r) for r in per_member.values())))
@@ -1529,7 +1533,38 @@ def build_samples(directory, pattern, n_discard, regions=DEFAULT_REGIONS, var_na
             samples[var][name] = np.array(
                 [per_member[i].get(var, {}).get(name, np.nan) for i in instances]
             )
-    return samples, instances, n_kept, incomplete
+    return samples, instances, n_kept, incomplete, times
+
+
+def check_windows(run_times, base_times, n_chunks=None):
+    """
+    Check that every member of both ensembles averaged over the same windows.
+
+    run_times and base_times map a member to its sorted snapshot times. Each member must have
+    n_chunks snapshots (when given) at an even spacing, and every member on both sides must
+    share the same times, so a missing chunk or a baseline made with another run length or
+    averaging cadence is caught. Returns a list of error strings, empty when all is well.
+    """
+    errors = []
+    ref_side, ref_inst, ref = None, None, None
+    for side, by_member in (("run", run_times), ("baseline", base_times)):
+        for inst, t in sorted(by_member.items()):
+            t = np.asarray(t, dtype=float)
+            if n_chunks is not None and t.size != n_chunks:
+                errors.append(f"{side} {inst}: {t.size} averaging snapshots, expected {n_chunks}")
+                continue
+            step = np.diff(t)
+            if step.size and not np.allclose(step, step[0], rtol=1e-6, atol=0.0):
+                errors.append(f"{side} {inst}: uneven snapshot spacing {step.tolist()}")
+                continue
+            if ref is None:
+                ref_side, ref_inst, ref = side, inst, t
+            elif t.shape != ref.shape or not np.allclose(t, ref, rtol=1e-9, atol=1e-6):
+                errors.append(
+                    f"{side} {inst}: snapshot times {t.tolist()} differ from "
+                    f"{ref_side} {ref_inst} {ref.tolist()}"
+                )
+    return errors
 
 
 # ------------------------------------------------------------------------------
@@ -1595,7 +1630,8 @@ def family_decision(records, max_failed=0, n_one_sided=0):
     A family with no sub-tests, or with any invalid sub-test (too few finite members on a side,
     or a non-finite p-value), is a FAIL, so the test cannot pass without actually comparing.
     n_one_sided counts samples present in only one of run and baseline, plus fields missing from
-    some members. Any is a FAIL, so missing output cannot shrink the family.
+    some members and mismatched averaging windows. Any is a FAIL, so missing or incompatible
+    output cannot shrink or skew the family.
     """
     if not records or n_one_sided or not all(r.get("valid", True) for r in records):
         return "FAIL", sum(1 for r in records if r["reject"])
@@ -1618,6 +1654,7 @@ def run_seasonal_comparison(
     alpha=0.01,
     correction="fdr",
     max_failed=0,
+    n_chunks=None,
 ):
     """
     Compare two ensembles using one iid sample per season and region.
@@ -1632,18 +1669,21 @@ def run_seasonal_comparison(
         alpha: family-wide significance level
         correction: 'fdr' (default), 'bonferroni', 'by' or 'none'
         max_failed: number of rejected sub-tests tolerated before the test fails
+        n_chunks: averaging snapshots each member must have, spin-up included (None skips the
+            count check; times must still match across members and sides)
 
     Returns (comments, status).
     """
     correction = correction.lower()
     regions = tuple(tuple(r) for r in regions)
     run_samples, base_samples, ens_info = {}, {}, {}
-    incomplete = []
+    incomplete, window_errors = [], []
 
     for tag in season_tags:
         pattern = file_pattern.replace("{tag}", tag)
-        r_s, r_inst, r_kept, r_inc = build_samples(run_dir, pattern, n_discard, regions)
-        b_s, b_inst, b_kept, b_inc = build_samples(base_dir, pattern, n_discard, regions)
+        r_s, r_inst, r_kept, r_inc, r_t = build_samples(run_dir, pattern, n_discard, regions)
+        b_s, b_inst, b_kept, b_inc, b_t = build_samples(base_dir, pattern, n_discard, regions)
+        window_errors += [f"{tag} {e}" for e in check_windows(r_t, b_t, n_chunks)]
         incomplete += [("run", tag, v, m) for v, m in r_inc.items()]
         incomplete += [("baseline", tag, v, m) for v, m in b_inc.items()]
         ens_info[tag] = {
@@ -1662,7 +1702,9 @@ def run_seasonal_comparison(
     records, missing, empty = run_family_tests(
         run_samples, base_samples, tests=tests, alpha=alpha, correction=correction
     )
-    status, n_fail = family_decision(records, max_failed, len(missing) + len(incomplete))
+    status, n_fail = family_decision(
+        records, max_failed, len(missing) + len(incomplete) + len(window_errors)
+    )
     n_vars = len({k[1] for k in run_samples if k in base_samples})
 
     # --------------------------------------------------------------------------
@@ -1708,6 +1750,11 @@ def run_seasonal_comparison(
             comments.append(f"  {side}: {key}")
         if len(missing) > 10:
             comments.append(f"  ... and {len(missing) - 10} more")
+    if window_errors:
+        comments.append(f"ERROR: averaging windows do not match (test fails): {len(window_errors)}")
+        comments += [f"  {e}" for e in window_errors[:10]]
+        if len(window_errors) > 10:
+            comments.append(f"  ... and {len(window_errors) - 10} more")
     if incomplete:
         comments.append(f"ERROR: fields missing from some members (test fails): {len(incomplete)}")
         for side, tag, var, members in incomplete[:10]:
@@ -1783,6 +1830,7 @@ def run_seasonal_comparison(
                     "alpha": alpha,
                     "correction": correction,
                     "max_failed": max_failed,
+                    "n_chunks": n_chunks,
                 },
                 "ensembles": ens_info,
                 "summary": {
@@ -1799,6 +1847,7 @@ def run_seasonal_comparison(
                 "missing": [[side, list(key)] for side, key in missing],
                 "empty": [list(key) for key in empty],
                 "incomplete": [list(x) for x in incomplete],
+                "window_errors": window_errors,
             },
             f,
             indent=1,
@@ -1974,6 +2023,12 @@ OR
         help="Averaging snapshots discarded as spin-up per run, seasonal design (default: 1)",
     )
     parser.add_argument(
+        "--n_chunks",
+        type=int,
+        default=None,
+        help="Averaging snapshots each member must have, seasonal design (default: not checked)",
+    )
+    parser.add_argument(
         "--tests",
         type=str,
         default="ks,ttest",
@@ -1996,6 +2051,7 @@ def _main_func(description):
     design = args.pop("design")
     season_tags = args.pop("season_tags").split(",")
     n_discard = args.pop("n_discard")
+    n_chunks = args.pop("n_chunks")
     tests = args.pop("tests").split(",")
     seasonal_pattern = args.pop("seasonal_file_pattern")
     regions = DEFAULT_REGIONS if args.pop("regions") == "bands" else (("global", -90.0, 90.0),)
@@ -2011,6 +2067,7 @@ def _main_func(description):
             alpha=args["alpha"] if args["alpha"] is not None else 0.01,
             correction=args["correction_method"] or "fdr",
             max_failed=args["max_failed_vars"],
+            n_chunks=n_chunks,
         )
     else:
         args["correction_method"] = args["correction_method"] or "bonferroni"

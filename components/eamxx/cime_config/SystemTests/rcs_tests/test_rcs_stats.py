@@ -413,3 +413,46 @@ def test_monthly_regions_ignore_time_bnds(tmp_path):
         regions=[("global", -90.0, 90.0)],
     )
     assert status == "PASS", comments
+
+
+def _seasonal_pair(tmp_path, n_mem=12):
+    base, run = tmp_path / "base", tmp_path / "run"
+    for k, tag in enumerate(("m01", "m07")):
+        _write_ensemble(base, tag, n_mem, seed=100 + k)
+        _write_ensemble(run, tag, n_mem, seed=200 + k)
+    return run, base
+
+
+def _compare_seasonal(run, base):
+    return rcs_stats.run_seasonal_comparison(
+        str(run), str(base), ["m01", "m07"], n_discard=1, n_chunks=N_CHUNKS
+    )
+
+
+def test_windows_complete_and_matching_pass(tmp_path):
+    run, base = _seasonal_pair(tmp_path)
+    comments, status = _compare_seasonal(run, base)
+    assert status == "PASS", comments
+
+
+def test_missing_final_chunk_fails(tmp_path):
+    # Without the last chunk the retained mean covers 20 days instead of 30
+    run, base = _seasonal_pair(tmp_path)
+    os.remove(run / f"case.scream_m07_0003.h.AVERAGE.ndays_x10.2010-{N_CHUNKS - 1:02d}.nc")
+    comments, status = _compare_seasonal(run, base)
+    assert status == "FAIL", comments
+    assert f"m07 run 0003: {N_CHUNKS - 1} averaging snapshots, expected {N_CHUNKS}" in comments
+
+
+def test_baseline_with_other_cadence_fails(tmp_path):
+    # Same number of chunks, but the baseline averaged over 5-day windows
+    run, base = _seasonal_pair(tmp_path)
+    for name in os.listdir(base):
+        path = os.path.join(base, name)
+        with xr.open_dataset(path, decode_times=False) as ds:
+            ds = ds.load()
+        ds = ds.assign_coords(time=ds["time"] / 2.0)
+        ds.to_netcdf(path)
+    comments, status = _compare_seasonal(run, base)
+    assert status == "FAIL", comments
+    assert "differ from" in comments
