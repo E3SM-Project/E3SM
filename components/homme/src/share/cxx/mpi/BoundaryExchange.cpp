@@ -360,6 +360,28 @@ void BoundaryExchange::exchange_min_max ()
 #endif
 }
 
+KOKKOS_FORCEINLINE_FUNCTION
+int corner_ip (const int corner) {
+  switch (corner) {
+    case etoi(ConnectionName::SWEST): // fallthrough
+    case etoi(ConnectionName::SEAST): return 0;
+    case etoi(ConnectionName::NWEST): // fallthrough
+    case etoi(ConnectionName::NEAST): return NP - 1;
+    default: assert(false && "corner_ip: invalid corner idx"); return -1;
+  }
+}
+
+KOKKOS_FORCEINLINE_FUNCTION
+int corner_jp (const int corner) {
+  switch (corner) {
+    case etoi(ConnectionName::SWEST): // fallthrough
+    case etoi(ConnectionName::NWEST): return 0;
+    case etoi(ConnectionName::SEAST): // fallthrough
+    case etoi(ConnectionName::NEAST): return NP - 1;
+    default: assert(false && "corner_jp: invalid corner idx"); return -1;
+  }
+}
+
 static void
 pack (const ExecViewUnmanaged<const HaloExchangeUnstructuredConnectionInfo*> ucon,
       const ExecViewUnmanaged<const int*> ucon_ptr,
@@ -430,8 +452,8 @@ pack (const ExecViewUnmanaged<const HaloExchangeUnstructuredConnectionInfo*> uco
               sb(k, ilev) = f3(bwd ? (NP - 1 - k) : k, fixed, ilev);
           }
         } else {
-          const int ip = (dir & 2) ? (NP - 1) : 0;
-          const int jp = (dir & 1) ? (NP - 1) : 0;
+          const int ip = corner_ip(dir);
+          const int jp = corner_jp(dir);
           sb(0, ilev) = f3(ip, jp, ilev);
         }
       });
@@ -634,8 +656,8 @@ unpack (const ExecViewUnmanaged<const HaloExchangeUnstructuredConnectionInfo*> u
         }
         for (int iconn = iconn_beg + 4; iconn < iconn_end; ++iconn) {
           const int dir = ucon(iconn).local_dir;
-          const int ip = (dir & 2) ? (NP - 1) : 0;
-          const int jp = (dir & 1) ? (NP - 1) : 0;
+          const int ip = corner_ip(dir);
+          const int jp = corner_jp(dir);
           const auto& r = recv_3d_buffers(ifield, iconn);
           f3(ip, jp, ilev) += r(0, ilev);
         }
