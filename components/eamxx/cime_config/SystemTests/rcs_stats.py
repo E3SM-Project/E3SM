@@ -693,8 +693,8 @@ def run_stats_comparison(
                           Use '????' as placeholder for instance number
                           (default: '*.scream_????.h.AVERAGE.*.nc')
         regions: Sequence of (name, lat_min, lat_max). With analysis_type
-                 'spatiotemporal', each variable is area-averaged over every
-                 region and each region is tested separately, keyed
+                 'allmean' or 'spatiotemporal', each variable is area-averaged
+                 over every region and each region is tested separately, keyed
                  'var|region'. None keeps the single global mean per variable.
 
     Note: Anderson-Darling is significantly more sensitive than K-S and will
@@ -845,7 +845,7 @@ def run_stats_comparison(
                         magnitude_threshold=MAGNITUDE_THRESHOLD)
     results = {}
 
-    use_regions = bool(regions) and analysis_type == "spatiotemporal"
+    use_regions = bool(regions) and analysis_type in ("spatiotemporal", "allmean")
     if use_regions:
         regions = tuple(tuple(r) for r in regions)
         if "area" not in sample_ds or "lat" not in sample_ds:
@@ -889,7 +889,8 @@ def run_stats_comparison(
         try:
             if use_regions:
                 for reg, (a, b) in _extract_regional_data_for_var(
-                    var, ensemble_1, ensemble_2, area, masks
+                    var, ensemble_1, ensemble_2, area, masks,
+                    time_mean=analysis_type == "allmean",
                 ).items():
                     _compare(f"{var}|{reg}", a, b)
                 continue
@@ -1197,12 +1198,13 @@ def _extract_data_for_var(var, ensemble_1, ensemble_2, analysis_type, area_weigh
         return np.concatenate(data1), np.concatenate(data2)
 
 
-def _extract_regional_data_for_var(var, ensemble_1, ensemble_2, area, masks):
+def _extract_regional_data_for_var(var, ensemble_1, ensemble_2, area, masks, time_mean=False):
     """
     Return {region: (run_values, base_values)} of area-weighted regional means.
 
-    Each member contributes one value per time snapshot. Columns where the field is NaN drop
-    out of both the numerator and the denominator of the weighted mean.
+    Each member contributes one value per time snapshot, or with time_mean (the 'allmean'
+    analysis) one value that averages its snapshots. Columns where the field is NaN drop out of
+    both the numerator and the denominator of the weighted mean.
     """
     out = {name: ([], []) for name in masks}
     for side, ens in enumerate((ensemble_1, ensemble_2)):
@@ -1218,6 +1220,10 @@ def _extract_regional_data_for_var(var, ensemble_1, ensemble_2, area, masks):
                 den = w.sum(axis=1)
                 with np.errstate(invalid="ignore", divide="ignore"):
                     mean = np.where(den > 0, (filled * w).sum(axis=1) / den, np.nan)
+                if time_mean:
+                    with warnings.catch_warnings():
+                        warnings.filterwarnings("ignore", "Mean of empty slice")
+                        mean = np.atleast_1d(np.nanmean(mean))
                 out[name][side].append(mean)
     result = {}
     for name, (run_list, base_list) in out.items():
@@ -1269,14 +1275,15 @@ def _prepare_variable_data(var):
 # separately, so a regional change that cancels in the global mean is still seen. Regions are
 # never pooled into one sample.
 #
-# Seasonal design: the monthly design above stacks every member-month into one sample, so a
-# single sample mixes twelve different seasonal distributions and the members are not
-# identically distributed. The seasonal design builds one value per member per season instead:
-# each member is run for a short window starting in a fixed month, the first averaging chunks
-# are discarded as spin-up, and the remaining chunks are averaged into a single number per
-# region. Across members those numbers are iid draws from one distribution, which is what K-S
-# and the t-test assume. Every (variable, season, region, test) combination is one sub-test, and
-# the PASS/FAIL decision is made on the whole family with one multiple-testing correction.
+# Seasonal design: the monthly design above either stacks every member-month into one sample
+# ('spatiotemporal'), which mixes twelve seasonal distributions, or averages each member over
+# a full year ('allmean'), which needs a 12-month run per member. The seasonal design builds
+# one value per member per season instead: each member is run for a short window starting in a
+# fixed month, the first averaging chunks are discarded as spin-up, and the remaining chunks
+# are averaged into a single number per region. Across members those numbers are iid draws
+# from one distribution, which is what K-S and the t-test assume. Every (variable, season,
+# region, test) combination is one sub-test, and the PASS/FAIL decision is made on the whole
+# family with one multiple-testing correction.
 # --------------------------------------------------------------------------------------------------
 
 # Default latitude bands. Each entry is (name, lat_min, lat_max). A band includes lat_min and
@@ -1999,7 +2006,7 @@ OR
         type=str,
         default="monthly",
         choices=["monthly", "seasonal"],
-        help="monthly: member x month samples from a 12-month run. seasonal: one iid "
+        help="monthly: 12-month runs, see --analysis_type. seasonal: one iid "
         "sample per member and season from 40-day runs (default: monthly)",
     )
     parser.add_argument(

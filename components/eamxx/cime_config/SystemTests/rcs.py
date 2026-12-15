@@ -15,8 +15,9 @@ CASEROOT):
   member and season. Each of those samples is iid across members. Every
   (variable, season, region, test) is one sub-test, and the overall
   decision applies one multiple-testing correction across the whole family.
-- monthly: the original design, a 12-month run of monthly means whose
-  member x month values are pooled into one sample per variable and region.
+- monthly: the original design, a 12-month run of monthly means. With the
+  default 'allmean' analysis each member's months are averaged into one
+  value per variable and region.
 
 Both designs compute area-weighted means over the regions in the 'regions'
 entry (global plus five latitude bands by default) and test each region
