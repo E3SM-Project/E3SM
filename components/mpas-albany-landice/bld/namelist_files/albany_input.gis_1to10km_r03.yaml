@@ -15,9 +15,9 @@ ANONYMOUS:
           Power Exponent: 0.33333333333333
           Mu Type: Field
           Effective Pressure Type: Hydrostatic
-          #Zero Beta On Floating Ice: true
           Use Pressurized Bed Above Sea Level: false
-
+          Zero Effective Pressure On Floating Ice At Nodes: false
+          
 # Discretization Description
   Discretization:
     #Exodus Output File Name: albany_output.exo

@@ -19,7 +19,7 @@
 <config_flowParamA_calculation>'PB1982'</config_flowParamA_calculation>
 <config_do_velocity_reconstruction_for_external_dycore>.false.</config_do_velocity_reconstruction_for_external_dycore>
 <config_simple_velocity_type>'uniform'</config_simple_velocity_type>
-<config_use_glp>.true.</config_use_glp>
+<config_use_glp>.false.</config_use_glp>
 <config_beta_thawed_only>.false.</config_beta_thawed_only>
 <config_unrealistic_velocity>0.01592356685</config_unrealistic_velocity>
 <config_nonconvergence_error>.true.</config_nonconvergence_error>
