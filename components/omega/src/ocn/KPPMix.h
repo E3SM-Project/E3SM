@@ -116,9 +116,8 @@ class KPPSurfaceForcingOnCell {
        const Array1DReal &EvaporationFlux,
        const Array1DReal &SeaIceFreshWaterFlux,
        const Array1DReal &IceRunoffFlux, const Array1DReal &RiverRunoffFlux,
-       const Array1DReal &SeaIceSaltFlux,
-       const Array1DReal &ExtinctionCoeffRed  = Array1DReal(),
-       const Array1DReal &ExtinctionCoeffBlue = Array1DReal()) const {
+       const Array1DReal &SeaIceSaltFlux, const Array1DReal &ExtinctionCoeffRed,
+       const Array1DReal &ExtinctionCoeffBlue) const {
       const I4 KTop = MinLayerCell(ICell);
       if (KTop < 0 || KTop >= NVertLayers)
          return;

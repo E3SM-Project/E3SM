@@ -1169,6 +1169,7 @@ void testConfiguredValues() {
    Real ExpectedLangmuirIce        = 0.0_Real;
    Real ExpectedMinimumOSBLIce     = 0.0_Real;
    Real ExpectedMinimumOSBL        = 0.0_Real;
+   Real ExpectedSfcBuoyDepth       = 0.0_Real;
    std::string ExpectedMatch;
    std::string ExpectedInterp;
    Err += KPPConfig.get("Enable", ExpectedEnabled);
@@ -1182,6 +1183,7 @@ void testConfiguredValues() {
    Err += KPPConfig.get("IceFractionThresholdForMinimumOSBL",
                         ExpectedMinimumOSBLIce);
    Err += KPPConfig.get("MinimumOSBLUnderSeaIce", ExpectedMinimumOSBL);
+   Err += KPPConfig.get("SurfaceBuoyancyDepth", ExpectedSfcBuoyDepth);
    Err += KPPConfig.get("MatchTechnique", ExpectedMatch);
    Err += KPPConfig.get("InterpType2", ExpectedInterp);
    CHECK_ERROR_ABORT(Err, "KPPMixTest: unable to read configured KPP values");
@@ -1208,9 +1210,24 @@ void testConfiguredValues() {
        !Math::isApprox(KPPInstance->IceFractionThresholdForMinimumOSBL,
                        ExpectedMinimumOSBLIce, RTol, ATol) ||
        !Math::isApprox(KPPInstance->MinimumOSBLUnderSeaIce, ExpectedMinimumOSBL,
+                       RTol, ATol) ||
+       !Math::isApprox(KPPInstance->SurfaceBuoyancyDepth, ExpectedSfcBuoyDepth,
                        RTol, ATol)) {
       ++NumErrors;
    }
+
+   // Default.yml matches KPP::SurfaceBuoyancyDepth, so also check that a
+   // non-default value propagates through KPPMix::init.
+   constexpr Real NonDefaultSfcBuoyDepth = 2.5_Real;
+   KPPConfig.set("SurfaceBuoyancyDepth", NonDefaultSfcBuoyDepth);
+   KPPMix::init();
+   if (!Math::isApprox(KPPInstance->SurfaceBuoyancyDepth,
+                       NonDefaultSfcBuoyDepth, RTol, ATol)) {
+      ++NumErrors;
+   }
+   KPPConfig.set("SurfaceBuoyancyDepth", ExpectedSfcBuoyDepth);
+   KPPMix::init();
+
    checkResult("configured values", NumErrors);
 }
 

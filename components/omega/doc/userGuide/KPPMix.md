@@ -89,11 +89,9 @@ VertMix:
 When `PenetratingShortwaveTendency.Enable` is true, the surface buoyancy flux
 and the non-local temperature flux both include only the shortwave absorbed
 above `SurfaceBuoyancyDepth`, as in MPAS-Ocean's
-`config_surface_buoyancy_depth`. Shortwave that penetrates deeper is still
-deposited by the penetrating shortwave term, but is treated as interior heating
-rather than surface forcing. In columns shallower than `SurfaceBuoyancyDepth`,
-all of the shortwave counts as surface forcing. When penetrating shortwave is
-disabled, the full shortwave flux contributes to KPP's surface forcing.
+`config_surface_buoyancy_depth`. The chosen depth does not impact the shortwave
+heating deposited at each depth.  It only specifies how much of the shortwave
+heating is included in the KPP diagnosed `SurfaceBuoyancyFlux`.
 
 Independent of those options, KPP keeps the diagnosed OSBL depth at least as deep
 as the bottom of the first active layer.
