@@ -209,17 +209,21 @@ bool is_constant_expr (const ast::Expression& e)
   return false;
 }
 
-// pow(X,p) and X**p. The exponent is a number ('-0.5'), a fraction of two
-// integers ('1/3'), which FieldPow takes exactly, or a constant: a physical constant, or an
-// expression of them ('Rair/Cpair'). The fraction of two integers is the only division
-// that is a fraction: 'X**(1/3)' works, while X**1/3 is (X**1)/3, as usual.
+// pow(X,p) and X**p, for FieldPow. Either the base is a field and the exponent is a constant, or
+// the other way around, or both are constants (e.g., pow(2,1/3)). A constant is a number ('-0.5'),
+// a fraction of two integers ('1/3', for the exponent), which FieldPow takes exactly, or a
+// physical constant, or an expression of them ('Rair/Cpair'). The fraction of two integers is the only division that is a fraction:
+// 'X**(1/3)' works, while X**1/3 is (X**1)/3, as usual.
 void translate_pow (const ast::Expression& base, const ast::Expression& exponent,
                     const ast::Expression& self, std::string& diag_name,
                     ekat::ParameterList& params)
 {
   std::string expo;
   const auto* frac = as<ast::BinaryExpression>(exponent);
-  if (is_number(exponent)) {
+  if (is_constant_expr(base) and not is_constant_expr(exponent)) {
+    // A constant raised to a field, e.g. 10**(diag_equiv_reflectivity/10)
+    expo = operand_name(exponent);
+  } else if (is_number(exponent)) {
     expo = operand_name(exponent);
   } else if (frac!=nullptr and frac->op==TokenTypes::Slash and
              is_integer(*frac->left) and is_integer(*frac->right)) {
@@ -228,11 +232,11 @@ void translate_pow (const ast::Expression& base, const ast::Expression& exponent
     // A constant goes down by name, like an operand
     expo = operand_name(exponent);
   } else {
-    unsupported("the exponent of a power must be a number, a fraction of two integers, "
+    unsupported("the exponent of a power of a field must be a number, a fraction of two integers, "
                 "or a constant (a physical constant, or an expression of them)",self);
   }
   diag_name = "FieldPow";
-  params.set<std::string>("field_name",operand_name(base));
+  params.set<std::string>("base",operand_name(base));
   params.set<std::string>("exponent",expo);
 }
 

@@ -7,37 +7,51 @@
 
 #include <ekat_rational_constant.hpp>
 
+#include <optional>
+
 namespace scream {
 
 /*
- * Raises a field X to a constant power p, elementwise.
+ * Raises a base to an exponent, elementwise. One of the two is a field, and the other a
+ * constant:
+ *  - X^p, a field X raised to a constant p
+ *  - a^X, a constant a raised to a field X
+ *  - a^p, a constant raised to a constant: the output is a constant too, as the ones BinaryOp
+ *    makes (e.g., pow(Rair,2))
+ * A field raised to a field is not supported (yet).
  *
  * Parameters:
- *  - field_name: the input field X (Real data type, any layout)
- *  - exponent:   p, as a string: an integer ('2', '-1'), a fraction 'n/d' of two
- *                integers ('1/3'), or a decimal number ('0.5', '1e-3'). It cannot be 0.
- *                If it is none of those, it is the name of a constant: a physical constant
- *                (see BinaryOp), or a rank-0 field made of constants alone, like the one an
- *                expression such as Rair/Cpair makes (it is then an input of the diagnostic).
- *                A constant must be dimensionless and unscaled. It acts as a decimal: its
- *                value is not a fraction (unless it is an integer), so the units rule below
- *                applies.
- *  - invalid:    what an entry outside the domain of X^p becomes:
- *                  nan   (default) whatever the math library returns (NaN or
- *                        inf). With floating point exceptions enabled, this
- *                        traps: use it when X is not expected to be invalid.
- *                  mask  the entry is masked out (and set to the fill value)
- *                The domain is X>0; X==0 if p>0; and X<0 if p is an integer (here, one
- *                that is at most INT_MAX in absolute value: a larger one overflows or
- *                underflows anyway).
+ *  - base:     the base, as a string: the name of the input field X (Real data type, any
+ *              layout), or a constant a (see below).
+ *  - exponent: the exponent, as a string: the name of the input field X, or a constant p.
+ *              A constant is an integer ('2', '-1'), a fraction 'n/d' of two integers ('1/3',
+ *              for p only), or a decimal number ('0.5', '1e-3'), or else the name of a constant:
+ *              a physical constant (see BinaryOp), or a rank-0 field made of constants alone,
+ *              like the one an expression such as Rair/Cpair makes (it is then an input of the
+ *              diagnostic).
+ *  - invalid:  for X^p only, what an entry outside the domain of X^p becomes:
+ *                nan   (default) whatever the math library returns (NaN or
+ *                      inf). With floating point exceptions enabled, this
+ *                      traps: use it when X is not expected to be invalid.
+ *                mask  the entry is masked out (and set to the fill value)
+ *              The domain is X>0; X==0 if p>0; and X<0 if p is an integer (here, one
+ *              that is at most INT_MAX in absolute value: a larger one overflows or
+ *              underflows anyway).
  *
- * The output has units u^p, with u the units of X. A unit is raised to a rational
+ * X^p: p cannot be 0, and a constant p must be dimensionless and unscaled. It acts as a
+ * decimal: its value is not a fraction (unless it is an integer), so the units rule below
+ * applies. The output has units u^p, with u the units of X. A unit is raised to a rational
  * power, so if X is not dimensionless and unscaled, p must be an integer or a
  * fraction 'n/d' (not a decimal like 0.5, which we do not guess a fraction for).
  * Both are exact, with n and d up to INT_MAX. A dimensionless, unscaled X (like
  * kg/kg) has no units to raise, so any p works, and the output is unitless.
- *
  * The data is always computed with the exponent as written ('0.5', or n/d as a double).
+ *
+ * a^p: as X^p, with a in place of X (and the domain of X^p an error instead of a NaN, since a
+ * constant of NaN is no use). A number alone (e.g., 2^3) stays a number, with no units.
+ *
+ * a^X: a must be positive, so that the result is always real, for any X. Both must be
+ * dimensionless and unscaled, and the output is unitless. 'invalid' does not apply.
  *
  * If X has a valid mask, the output has one too, and masked entries of X are
  * not computed (they may hold the fill value). With invalid=nan, the output
@@ -60,14 +74,13 @@ public:
 
   void initialize_impl() override;
 
-  std::string m_field_name;
+  std::string m_base_str;       // as written
   std::string m_exponent_str;   // as written
-  Real        m_exponent = 0;
 
-  // The exponent as a fraction, if it is an integer (up to INT_MAX) or was written as n/d.
-  // It is in lowest terms, so p is an integer if its den is 1. Since p=0 is not a valid
-  // exponent, 0 means that there is no fraction (a decimal that is not an integer).
-  ekat::RationalConstant m_rat_exp = ekat::RationalConstant::zero();
+  // The base and exponent, when they are constants (as in BinaryOp). At most one is not: the
+  // field to raise (X^p), or to raise to (a^X), which is then not in these.
+  std::optional<Quantity<Real>> m_base_scalar;
+  std::optional<Quantity<Real>> m_exp_scalar;
 
   bool        m_mask_invalid = false;
   bool        m_out_masked   = false;
