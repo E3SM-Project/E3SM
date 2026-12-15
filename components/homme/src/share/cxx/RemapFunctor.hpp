@@ -29,9 +29,6 @@
 namespace Homme {
 
 #if defined(HOMMEXX_CUDA_MIN_BLOCKS)
-# ifndef HOMMEXX_CUDA_MAX_THREADS
-#  define HOMMEXX_CUDA_MAX_THREADS 512
-# endif
 template<typename Tag>
 using TeamPolicyType = Kokkos::TeamPolicy<ExecSpace,Kokkos::LaunchBounds<HOMMEXX_CUDA_MAX_THREADS,HOMMEXX_CUDA_MIN_BLOCKS>,Tag>;
 #elif !defined(NDEBUG)
@@ -298,13 +295,7 @@ struct RemapFunctor : public Remapper {
   const HybridVCoord m_hvcoord;
   ExecViewManaged<Scalar*[Q_NUM_TIME_LEVELS][QSIZE_D][NP][NP][NUM_LEV]> m_qdp;
 
-#if defined(HOMMEXX_ENABLE_GPU) && defined(KOKKOS_ENABLE_CUDA)
-  using ErrorFlagView = Kokkos::View<int, Kokkos::CudaHostPinnedSpace>;
-#elif defined(HOMMEXX_ENABLE_GPU) && defined(KOKKOS_ENABLE_HIP)
-  using ErrorFlagView = Kokkos::View<int, Kokkos::HIPHostPinnedSpace>;
-#else
-  using ErrorFlagView = HostViewManaged<int>;
-#endif
+  using ErrorFlagView = Kokkos::View<int, Kokkos::SharedHostPinnedSpace>;
   ErrorFlagView m_invalid_thickness;
 
   RemapType m_remap;
@@ -337,7 +328,6 @@ struct RemapFunctor : public Remapper {
 
   void input_valid_assert() {
     if (m_invalid_thickness() != 0) {
-      m_invalid_thickness() = 0;
       check_print_abort_on_bad_elems(
         "Vertical remap: Negative (or nan) layer thickness detected, aborting!",
         m_data.np1, Errors::err_negative_layer_thickness);
@@ -651,7 +641,7 @@ private:
         },
         invalid);
     if (invalid) {
-      m_invalid_thickness() = 1;
+      Kokkos::atomic_store(&m_invalid_thickness(), 1);
     }
   }
 };

@@ -432,9 +432,6 @@ protected:
 
   // Policies
 #if defined(HOMMEXX_CUDA_MIN_BLOCKS)
-# ifndef HOMMEXX_CUDA_MAX_THREADS
-#  define HOMMEXX_CUDA_MAX_THREADS 512
-# endif
   template<typename Tag>
   using TeamPolicyType = Kokkos::TeamPolicy<ExecSpace,Kokkos::LaunchBounds<HOMMEXX_CUDA_MAX_THREADS,HOMMEXX_CUDA_MIN_BLOCKS>,Tag>;
 #elif !defined(NDEBUG)

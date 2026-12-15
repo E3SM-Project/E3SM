@@ -102,9 +102,6 @@ class EulerStepFunctorImpl {
   SphereOperators       m_sphere_ops;
 
 #if defined(HOMMEXX_CUDA_MIN_BLOCKS)
-# ifndef HOMMEXX_CUDA_MAX_THREADS
-#  define HOMMEXX_CUDA_MAX_THREADS 512
-# endif
   using TeamPolicyType = Kokkos::TeamPolicy<ExecSpace,Kokkos::LaunchBounds<HOMMEXX_CUDA_MAX_THREADS,HOMMEXX_CUDA_MIN_BLOCKS>>;
 #elif !defined(NDEBUG)
   using TeamPolicyType = Kokkos::TeamPolicy<ExecSpace,Kokkos::LaunchBounds<512,1>>;

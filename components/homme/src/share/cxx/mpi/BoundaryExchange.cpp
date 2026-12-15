@@ -398,24 +398,24 @@ pack (const ExecViewUnmanaged<const HaloExchangeUnstructuredConnectionInfo*> uco
   ExecViewUnmanaged<const int*> nlev_packs;
   if (partial_column) nlev_packs = *nlev_packs_;
   if constexpr (OnGpu<ExecSpace>::value) {
-    const int nconn = ucon.extent_int(0);
-    const unsigned int unfields = static_cast<unsigned int>(num_3d_fields);
+    const unsigned int nconn = ucon.extent_int(0);
+    const unsigned int unfields = num_3d_fields;
+    const unsigned int niters = unfields*nconn*NUM_LEV_PACKS;
     Kokkos::parallel_for(
-      Kokkos::RangePolicy<ExecSpace>(0, num_3d_fields*nconn*NUM_LEV_PACKS),
-      KOKKOS_LAMBDA(const int it) {
-        const unsigned int uit = static_cast<unsigned int>(it);
-        const int ilev = static_cast<int>(uit % NUM_LEV_PACKS);
-        const unsigned int q = uit / NUM_LEV_PACKS;
-        const int ifield = static_cast<int>(q % unfields);
+      Kokkos::RangePolicy<ExecSpace, Kokkos::IndexType<unsigned int>>(0, niters),
+      KOKKOS_LAMBDA(const unsigned int it) {
+        const auto ilev = it % NUM_LEV_PACKS;
+        const auto q = it / NUM_LEV_PACKS;
+        const auto ifield = q % unfields;
         if (partial_column) { // compile out if !partial_column
-          if (ilev >= nlev_packs(ifield))
+          if (static_cast<int>(ilev) >= nlev_packs(ifield))
             return;
         }
-        const int iconn = static_cast<int>(q / unfields);
+        const auto iconn = q / unfields;
         const auto info = ucon(iconn);
-        const int buffer_iconn = (info.sharing == etoi(ConnectionSharing::LOCAL) ?
-                                  info.sharing_local_remote_iconn :
-                                  iconn);
+        const auto buffer_iconn = (info.sharing == etoi(ConnectionSharing::LOCAL) ?
+                                   info.sharing_local_remote_iconn :
+                                   static_cast<int>(iconn));
         const auto& sb = send_3d_buffers(ifield, buffer_iconn);
         const auto& f3 = fields_3d(info.local_lid, ifield);
         const int dir = info.local_dir;
@@ -606,19 +606,19 @@ unpack (const ExecViewUnmanaged<const HaloExchangeUnstructuredConnectionInfo*> u
     const bool has_rspheremp = (rspheremp != nullptr);
     const ExecViewUnmanaged<const Real * [NP][NP]> rsmp =
       has_rspheremp ? *rspheremp : ExecViewUnmanaged<const Real * [NP][NP]>();
-    const unsigned int unfields = static_cast<unsigned int>(num_3d_fields);
+    const unsigned int unfields = num_3d_fields;
+    const unsigned int niters = num_elems*unfields*NUM_LEV_PACKS;
     Kokkos::parallel_for(
-      Kokkos::RangePolicy<ExecSpace>(0, num_elems*num_3d_fields*NUM_LEV_PACKS),
-      KOKKOS_LAMBDA(const int it) {
-        const unsigned int uit = static_cast<unsigned int>(it);
-        const int ilev = static_cast<int>(uit % NUM_LEV_PACKS);
-        const unsigned int q = uit / NUM_LEV_PACKS;
-        const int ifield = static_cast<int>(q % unfields);
+      Kokkos::RangePolicy<ExecSpace, Kokkos::IndexType<unsigned int>>(0, niters),
+      KOKKOS_LAMBDA(const unsigned int it) {
+        const auto ilev = it % NUM_LEV_PACKS;
+        const auto q = it / NUM_LEV_PACKS;
+        const auto ifield = q % unfields;
         if (partial_column) { // compile out if !partial_column
-          if (ilev >= nlev_packs(ifield))
+          if (static_cast<int>(ilev) >= nlev_packs(ifield))
             return;
         }
-        const int ie = static_cast<int>(q / unfields);
+        const auto ie = q / unfields;
         const int iconn_beg = ucon_ptr(ie);
         const int iconn_end = ucon_ptr(ie+1);
         const auto& f3 = fields_3d(ie, ifield);
@@ -797,20 +797,20 @@ static void pack_min_max (
   const int num_elems, const int num_1d_fields)
 {
   if constexpr (OnGpu<ExecSpace>::value) {
-    const int nconn = ucon.extent_int(0);
-    const unsigned int unfields = static_cast<unsigned int>(num_1d_fields);
+    const unsigned int nconn = ucon.extent_int(0);
+    const unsigned int unfields = num_1d_fields;
+    const unsigned int niters = unfields*nconn*NUM_LEV;
     Kokkos::parallel_for(
-      Kokkos::RangePolicy<ExecSpace>(0, num_1d_fields*nconn*NUM_LEV),
-      KOKKOS_LAMBDA(const int it) {
-        const unsigned int uit = static_cast<unsigned int>(it);
-        const int ilev = static_cast<int>(uit % NUM_LEV);
-        const unsigned int q = uit / NUM_LEV;
-        const int ifield = static_cast<int>(q % unfields);
-        const int iconn = static_cast<int>(q / unfields);
+      Kokkos::RangePolicy<ExecSpace, Kokkos::IndexType<unsigned int>>(0, niters),
+      KOKKOS_LAMBDA(const unsigned int it) {
+        const auto ilev = it % NUM_LEV;
+        const auto q = it / NUM_LEV;
+        const auto ifield = q % unfields;
+        const auto iconn = q / unfields;
         const auto info = ucon(iconn);
-        const int buffer_iconn = (info.sharing == etoi(ConnectionSharing::LOCAL) ?
-                                  info.sharing_local_remote_iconn :
-                                  iconn);
+        const auto buffer_iconn = (info.sharing == etoi(ConnectionSharing::LOCAL) ?
+                                   info.sharing_local_remote_iconn :
+                                   static_cast<int>(iconn));
         const auto& sb = send_1d_buffers(ifield, buffer_iconn);
         const auto& f1 = fields_1d(info.local_lid, ifield);
         for (int k = 0; k < 2; ++k)
@@ -906,15 +906,15 @@ static void unpack_min_max (
   const int num_elems, const int num_1d_fields)
 {
   if constexpr (OnGpu<ExecSpace>::value) {
-    const unsigned int unfields = static_cast<unsigned int>(num_1d_fields);
+    const unsigned int unfields = num_1d_fields;
+    const unsigned int niters = num_elems*unfields*NUM_LEV;
     Kokkos::parallel_for(
-      Kokkos::RangePolicy<ExecSpace>(0, num_elems*num_1d_fields*NUM_LEV),
-      KOKKOS_LAMBDA(const int it) {
-        const unsigned int uit = static_cast<unsigned int>(it);
-        const int ilev = static_cast<int>(uit % NUM_LEV);
-        const unsigned int q = uit / NUM_LEV;
-        const int ifield = static_cast<int>(q % unfields);
-        const int ie = static_cast<int>(q / unfields);
+      Kokkos::RangePolicy<ExecSpace, Kokkos::IndexType<unsigned int>>(0, niters),
+      KOKKOS_LAMBDA(const unsigned int it) {
+        const auto ilev = it % NUM_LEV;
+        const auto q = it / NUM_LEV;
+        const auto ifield = q % unfields;
+        const auto ie = q / unfields;
         const auto& f1 = fields_1d(ie, ifield);
         const auto iconn_beg = ucon_ptr(ie), iconn_end = ucon_ptr(ie+1);
         for (int iconn = iconn_beg; iconn < iconn_end; ++iconn) {

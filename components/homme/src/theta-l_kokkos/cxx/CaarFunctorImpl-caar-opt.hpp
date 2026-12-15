@@ -109,9 +109,6 @@ struct CaarFunctorImpl {
 
   // Policies
 #if defined(HOMMEXX_CUDA_MIN_BLOCKS)
-# ifndef HOMMEXX_CUDA_MAX_THREADS
-#  define HOMMEXX_CUDA_MAX_THREADS 512
-# endif
   template<typename Tag>
   using TeamPolicyType = Kokkos::TeamPolicy<ExecSpace,Kokkos::LaunchBounds<HOMMEXX_CUDA_MAX_THREADS,HOMMEXX_CUDA_MIN_BLOCKS>,Tag>;
 #elif defined(KOKKOS_ENABLE_CUDA) && !defined(NDEBUG)
@@ -130,13 +127,7 @@ struct CaarFunctorImpl {
 
   Kokkos::Array<std::shared_ptr<BoundaryExchange>, NUM_TIME_LEVELS> m_bes;
 
-#if defined(HOMMEXX_ENABLE_GPU) && defined(KOKKOS_ENABLE_CUDA)
-  using ErrorFlagView = Kokkos::View<int, Kokkos::CudaHostPinnedSpace>;
-#elif defined(HOMMEXX_ENABLE_GPU) && defined(KOKKOS_ENABLE_HIP)
-  using ErrorFlagView = Kokkos::View<int, Kokkos::HIPHostPinnedSpace>;
-#else
-  using ErrorFlagView = HostViewManaged<int>;
-#endif
+  using ErrorFlagView = Kokkos::View<int, Kokkos::SharedHostPinnedSpace>;
   ErrorFlagView m_nerr;
 
   template <bool HYDROSTATIC, AdvectionForm ADV_FORM> void epoch1_blockOps(const SphereOuter::Team &);
@@ -449,7 +440,7 @@ struct CaarFunctorImpl {
     int nerr = 0;
     (*this)(tag, team, nerr);
     if (nerr) {
-      m_nerr() = 1;
+      Kokkos::atomic_store(&m_nerr(), 1);
     }
   }
 

@@ -45,9 +45,6 @@ struct DirkFunctorImpl {
                 "We use wrk(0:2,:) and so need num_lev_aligned >= 3");
 
 #if defined(HOMMEXX_CUDA_MIN_BLOCKS)
-# ifndef HOMMEXX_CUDA_MAX_THREADS
-#  define HOMMEXX_CUDA_MAX_THREADS 512
-# endif
   using TeamPolicy = Kokkos::TeamPolicy<ExecSpace, Kokkos::LaunchBounds<HOMMEXX_CUDA_MAX_THREADS, HOMMEXX_CUDA_MIN_BLOCKS>>;
 #elif !defined(NDEBUG)
   using TeamPolicy = Kokkos::TeamPolicy<ExecSpace, Kokkos::LaunchBounds<512, 1>>;
@@ -97,13 +94,7 @@ struct DirkFunctorImpl {
   TeamPolicy m_policy, m_ig_policy;
   TeamUtils<ExecSpace> m_tu, m_tu_ig;
   int nslot;
-#if defined(HOMMEXX_ENABLE_GPU) && defined(KOKKOS_ENABLE_CUDA)
-  using ErrorFlagView = Kokkos::View<int, Kokkos::CudaHostPinnedSpace>;
-#elif defined(HOMMEXX_ENABLE_GPU) && defined(KOKKOS_ENABLE_HIP)
-  using ErrorFlagView = Kokkos::View<int, Kokkos::HIPHostPinnedSpace>;
-#else
-  using ErrorFlagView = HostViewManaged<int>;
-#endif
+  using ErrorFlagView = Kokkos::View<int, Kokkos::SharedHostPinnedSpace>;
   ErrorFlagView m_nerr;
 
   DirkFunctorImpl (const int nelem)
@@ -296,7 +287,7 @@ struct DirkFunctorImpl {
         kv.team_barrier();
         const bool ok = pnh_and_exner_from_eos(kv, hvcoord, vtheta_dp, dp3d,
                                                dphi, pnh, wrk, dpnh_dp_i);
-        if ( ! ok) nerr() = 1;
+        if ( ! ok) Kokkos::atomic_store(&nerr(), 1);
         kv.team_barrier();
         loop_ki(kv, nlev, nvec, [&] (const int k, const int i) {
           w_n0(k,i) += dt3*grav*(dpnh_dp_i(k,i) - 1);
@@ -360,7 +351,7 @@ struct DirkFunctorImpl {
       for (; it < maxiter; ++it) { // Newton iteration
         const bool ok = pnh_and_exner_from_eos(kv, hvcoord, vtheta_dp, dp3d,
                                                dphi, pnh, wrk, dpnh_dp_i);
-        if ( ! ok) nerr() = 1;
+        if ( ! ok) Kokkos::atomic_store(&nerr(), 1);
         kv.team_barrier();
         loop_ki(kv, nlev, nvec, [&] (const int k, const int i) {
           x(k,i) = -(w_np1(k,i) - (w_n0(k,i) + grav*dt2*(dpnh_dp_i(k,i) - 1))); // -residual
@@ -400,7 +391,7 @@ struct DirkFunctorImpl {
       if (it >= maxiter) {
         Kokkos::printf("[DIRK] WARNING! Newton reached max iteration count,"
                        " with deltaerr = %3.17f\n", deltaerr);
-        nerr() = 1;
+        Kokkos::atomic_store(&nerr(), 1);
       }
 
       // Update phi_np1.
