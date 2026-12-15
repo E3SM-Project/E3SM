@@ -50,8 +50,8 @@ for the CLM data in the CESM distribution
 <frivinp_rtm rof_grid="u01-lr6to10" >rof/mosart/MOSART_u01-oi6to18-lr6to10_20260925.nc</frivinp_rtm>
 <frivinp_rtm rof_grid="u02-lr10"    >rof/mosart/MOSART_u02-oi30-lr10_20260811.nc</frivinp_rtm>
 <frivinp_rtm rof_grid="u03-lr240"   >rof/mosart/MOSART_u03-oi240-lr240_20260811.nc</frivinp_rtm>
-<frivinp_rtm rof_grid="u04-lr12p5"  >rof/mosart/MOSART_u04-oi6to18-lr12p5.nc</frivinp_rtm>
-<frivinp_rtm rof_grid="u05-lr25"    >rof/mosart/MOSART_u05-oi6to18-lr25.nc</frivinp_rtm>
+<frivinp_rtm rof_grid="u04-lr12p5"  >rof/mosart/MOSART_u04-oi6to18-lr12p5_20261023.nc</frivinp_rtm>
+<frivinp_rtm rof_grid="u05-lr25"    >rof/mosart/MOSART_u05-oi6to18-lr25_20261023.nc</frivinp_rtm>
 
 <!-- River Transport Model mesh file (relative to DIN_LOC_ROOT) -->
 <frivinp_mesh rof_grid="r0125" >share/meshes/rof/MOSART_global_8th.scrip.20180211c.nc</frivinp_mesh>
