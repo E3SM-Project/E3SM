@@ -435,8 +435,11 @@ python3 share/timing/trace/trace_export.py /path/to/trace -o timeline.json
 The exporter shows progress automatically when stderr is a terminal. It reports
 capture loading, host/CPU/GPU track preparation, publication, and a progress bar
 for writing normalized timeline records. Percentages apply to the current phase,
-not the entire export; phases without a known total show elapsed time. Regular
-updates are limited to once per second, with immediate phase/rank changes.
+not the entire export; phases without a known total show elapsed time. Manifest
+discovery and reading also show the number read and the average rate in manifests
+per second, so a large capture's progress is visible before its total is known.
+Counts include every manifest inspected in the directory, including other runs.
+Regular updates are limited to once per second, with immediate phase/rank changes.
 Counts are collected during processing without an extra scan of the trace.
 Progress goes to stderr and does not change the JSON or capture-quality warnings.
 

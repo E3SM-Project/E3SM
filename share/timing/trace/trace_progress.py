@@ -15,11 +15,12 @@ class Progress:
         self.width = shutil.get_terminal_size().columns if self.enabled and self.terminal else 80
         self.previous_width = 0
 
-    def start(self, label, total=None):
+    def start(self, label, total=None, unit=None):
         if not self.enabled:
             return
         self.close()
         self.label, self.total, self.completed = label, total, 0
+        self.unit = unit
         self.detail = ""
         self.status = "working"
         self.started = time.monotonic()
@@ -46,6 +47,9 @@ class Progress:
         self.last_update = now
         if self.total is None:
             state = f"[{self.status}]"
+            if self.unit is not None:
+                rate = self.completed / max(0.001, now - self.started)
+                state += f" {self.completed:,} {self.unit}, {rate:.1f}/s"
         else:
             percent = 100 if self.total == 0 else self.completed * 100 // self.total
             filled = min(20, percent // 5)
@@ -72,6 +76,7 @@ class Progress:
         if label is not None:
             self.close()
             self.label, self.total, self.completed = label, None, 0
+            self.unit = None
             self.detail = ""
             self.started = time.monotonic()
             self.active = True

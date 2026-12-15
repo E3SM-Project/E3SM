@@ -242,7 +242,7 @@ class Capture:
         self.progress = progress if progress is not None and progress.enabled else None
         self.event_count = 0
         if self.progress:
-            self.progress.start("Discovering capture")
+            self.progress.start("Discovering capture", unit="manifests")
         self.temporary = tempfile.TemporaryDirectory(prefix="e3sm-trace-", dir=temporary_directory)
         self.db = sqlite3.connect(str(Path(self.temporary.name) / "capture.sqlite"))
         if self.progress:
@@ -270,17 +270,19 @@ class Capture:
             paths = Path(directory).glob("*.manifest.json")
             groups = set()
             # Discover identities first: selection must not mix clock domains.
-            for path in paths:
+            for index, path in enumerate(paths, 1):
                 m = decode(path.read_text(encoding="utf-8"))
                 groups.add((string(m, "run_id"), integer(m, "driver_instance")))
                 if self.progress:
-                    self.progress.pulse()
+                    self.progress.advance(index)
             choices = sorted(group for group in groups if
                              (run_id is None or group[0] == run_id) and
                              (driver_instance is None or group[1] == driver_instance))
             require(len(choices) == 1, "select one capture with --run-id and --driver-instance; available: "
                     + ", ".join(f"{run}/driver{instance}" for run, instance in sorted(groups)))
             self.run_id, self.driver_instance = choices[0]
+            if self.progress:
+                self.progress.finish()
             self.load(directory)
         except Exception:
             self.close()
@@ -317,14 +319,14 @@ class Capture:
 
     def load(self, directory):
         if self.progress:
-            self.progress.start("Reading manifests")
+            self.progress.start("Reading manifests", unit="manifests")
         reference = None
         origin = None
-        for path in Path(directory).glob("*.manifest.json"):
-            if self.progress:
-                self.progress.pulse()
+        for index, path in enumerate(Path(directory).glob("*.manifest.json"), 1):
             try:
                 m = decode(path.read_text(encoding="utf-8"))
+                if self.progress:
+                    self.progress.advance(index)
                 if (m["run_id"], m["driver_instance"]) != (self.run_id, self.driver_instance):
                     continue
                 validate_manifest(m)
@@ -344,6 +346,8 @@ class Capture:
         self.origin = origin
         self.reference_rank, self.driver_size = reference
         count = self.db.execute("SELECT count(*) FROM manifests").fetchone()[0]
+        if self.progress:
+            self.progress.finish()
         if count != self.driver_size:
             self.issue(self.reference_rank, f"missing rank manifests: {self.driver_size - count}")
         if self.progress:

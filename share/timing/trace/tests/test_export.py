@@ -466,6 +466,7 @@ class ExportTests(unittest.TestCase):
             outputs.append(destination.read_bytes())
             if flags == ["--progress"]:
                 self.assertIn("Reading and normalizing rank shards", result.stderr)
+                self.assertIn("2 manifests", result.stderr)
                 self.assertIn("Writing timeline records", result.stderr)
                 self.assertIn("100%", result.stderr)
                 self.assertIn("Export complete", result.stderr)
@@ -542,6 +543,14 @@ class ExportTests(unittest.TestCase):
             progress.finish()
             self.assertIn("100%", stream.getvalue())
             self.assertTrue(stream.getvalue().endswith("\n"))
+            clock.return_value = 20
+            progress.start("Discovering capture", unit="manifests")
+            clock.return_value = 30
+            progress.advance(100)
+            self.assertIn("100 manifests, 10.0/s", stream.getvalue())
+            progress.finish("Export complete")
+            final_line = stream.getvalue().split("\r")[-1]
+            self.assertNotIn("manifests", final_line)
 
     def test_streaming_large_shard_uses_bounded_python_memory(self):
         m = manifest(0)
