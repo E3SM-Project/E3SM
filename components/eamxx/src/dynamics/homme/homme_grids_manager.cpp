@@ -1,7 +1,7 @@
 #include "dynamics/homme/homme_grids_manager.hpp"
 #include "dynamics/homme/homme_dynamics_helpers.hpp"
 #include "dynamics/homme/interface/eamxx_homme_interface.hpp"
-#include "dynamics/homme/physics_dynamics_remapper.hpp"
+#include "dynamics/homme/homme_model_init.hpp"
 
 #include "share/algorithm/eamxx_fv_phys_rrtmgp_active_gases_workaround.hpp"
 
@@ -14,7 +14,6 @@
 #include "share/field/field_reader.hpp"
 #include "share/field/field_utils.hpp"
 #include "share/grid/point_grid.hpp"
-#include "share/remap/inverse_remapper.hpp"
 #include "share/grid/se_grid.hpp"
 #include "share/physics/physics_constants.hpp"
 
@@ -59,34 +58,14 @@ HommeGridsManager::~HommeGridsManager()
   HommeContextUser::singleton().remove_user();
 }
 
-HommeGridsManager::remapper_ptr_type
-HommeGridsManager::do_create_remapper(const grid_ptr_type from_grid,
-                                      const grid_ptr_type to_grid) const
+HommeGridsManager::model_init_ptr_type
+HommeGridsManager::do_create_model_init (const ekat::ParameterList& params) const
 {
-  const auto from = from_grid->name();
-  const auto to   = to_grid->name();
-
-  EKAT_REQUIRE_MSG ( from=="dynamics" || to=="dynamics",
-    "Error! Either source or target grid must be 'dynamics'.\n");
-
-  const bool p2d = to=="dynamics";
-
-  if (from=="physics_gll" || to=="physics_gll") {
-    using PDR = PhysicsDynamicsRemapper;
-
-    auto dyn_grid = get_grid("dynamics");
-    auto phys_grid = get_grid("physics_gll");
-
-    auto pd_remapper = std::make_shared<PDR>(phys_grid,dyn_grid);
-    if (p2d) {
-      return pd_remapper;
-    } else {
-      return std::make_shared<InverseRemapper>(pd_remapper);
-    }
-  } else {
-    EKAT_ERROR_MSG("Error! P-D remapping only implemented for 'physics_gll' phys grid.\n");
+  // NOTE: runs with the pg2 physics grid are not supported by HommeModelInit yet
+  if (fvphyshack) {
+    return GridsManager::do_create_model_init(params);
   }
-  return nullptr;
+  return std::make_shared<HommeModelInit>(params);
 }
 
 void HommeGridsManager::
@@ -299,6 +278,10 @@ build_physics_grid (const ci_string& type, const ci_string& rebalance)
     ilev_io_atts["formula_terms"] = "a: hyai b: hybi p0: P0 ps: ps" ;
     lev_io_atts["positive"] = "down";
     ilev_io_atts["positive"] = "down";
+    lev_io_atts["computed_standard_name"] = "air_pressure";
+    ilev_io_atts["computed_standard_name"] = "air_pressure";
+    lev_io_atts["axis"] = "Z";
+    ilev_io_atts["axis"] = "Z";
 
     // Build lev from hyam and hybm
     auto hyam_v = hyam.get_view<const Real*,Host>();
@@ -389,6 +372,10 @@ initialize_vertical_coordinates (const nonconstgrid_ptr_type& dyn_grid) {
   ilev_io_atts["formula_terms"] = "a: hyai b: hybi p0: P0 ps: ps" ;
   lev_io_atts["positive"] = "down";
   ilev_io_atts["positive"] = "down";
+  lev_io_atts["computed_standard_name"] = "air_pressure";
+  ilev_io_atts["computed_standard_name"] = "air_pressure";
+  lev_io_atts["axis"] = "Z";
+  ilev_io_atts["axis"] = "Z";
 
   // Build lev from hyam and hybm
   auto hyam_v = hyam.get_view<const Real*,Host>();

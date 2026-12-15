@@ -4,6 +4,7 @@
 #include "share/atm_process/atmosphere_process.hpp"
 #include "share/remap/abstract_remapper.hpp"
 #include "dynamics/homme/homme_dimensions.hpp"
+#include "dynamics/homme/homme_instance.hpp"
 
 #include <ekat_parameter_list.hpp>
 #include <ekat_pack.hpp>
@@ -60,14 +61,14 @@ public:
 protected:
 #endif
   void homme_pre_process (const double dt);
-  void homme_post_process (const double dt);
+  void homme_post_process ();
 
 #ifndef KOKKOS_ENABLE_CUDA
   // Cuda requires methods enclosing __device__ lambda's to be public
 protected:
 #endif
-  // Sets the scream-allocated views inside the Homme c++ structures
-  void init_homme_views ();
+  // Log some info about Homme's setup
+  void print_homme_info ();
 
   // Propagates initial conditions to homme
   void initialize_homme_state ();
@@ -76,9 +77,6 @@ protected:
 
   // Updates p_mid
   void update_pressure (const std::shared_ptr<const AbstractGrid>& grid);
-
-  // Copy initial states from n0 timelevel to other timelevels
-  void copy_dyn_states_to_all_timelevels ();
 
   void initialize_impl (const RunType run_type);
 
@@ -102,12 +100,8 @@ protected:
   void fv_phys_pre_process();
   void fv_phys_post_process();
   // See [rrtmgp active gases] in eamxx_homme_fv_phys.cpp.
-  void fv_phys_rrtmgp_active_gases_init(const std::shared_ptr<const GridsManager>& gm);
+  void fv_phys_rrtmgp_active_gases_init();
   void fv_phys_rrtmgp_active_gases_remap (const RunType run_type);
-
-  // Rayleigh friction functions
-  void rayleigh_friction_init ();
-  void rayleigh_friction_apply (const Real dt) const;
 
 public:
   // Fast boolean function returning whether physics PGN is being used.
@@ -142,26 +136,23 @@ protected:
   // Some helper fields.
   std::map<std::string,Field>  m_helper_fields;
 
-  // Remapper for inputs and outputs, plus a special one for initial
-  // conditions. These are used when the physics grid is the continuous GLL
-  // point grid.
-  std::shared_ptr<AbstractRemapper>   m_p2d_remapper;
-  std::shared_ptr<AbstractRemapper>   m_d2p_remapper;
+  // The handle to Homme's data. The dynamics-grid helper fields that Homme's
+  // structures alias are shared with it (see share_dyn_fields_with_instance).
+  std::shared_ptr<HommeInstance> m_instance;
+
+  // Share (some of) the dynamics-grid helper fields with the HommeInstance
+  void share_dyn_fields_with_instance (const std::vector<std::string>& names);
+
+  // Remappers for forcing (phys->dyn), states (dyn->phys), and initial conditions. Used if the physics
+  // grid is GLL. They are UniqueGridRemappers on the dyn grid, so dyn->phys is fwd, and phys->dyn is bwd.
+  std::shared_ptr<AbstractRemapper>   m_forcing_remapper;
+  std::shared_ptr<AbstractRemapper>   m_state_remapper;
   std::shared_ptr<AbstractRemapper>   m_ic_remapper;
 
   // The dynamics and reference grids
   std::shared_ptr<const AbstractGrid> m_dyn_grid;  // Dynamics DGLL
   std::shared_ptr<const AbstractGrid> m_phys_grid; // Column parameterizations grid
   std::shared_ptr<const AbstractGrid> m_cgll_grid; // Unique CGLL
-
-  // Rayleigh friction decay rate profile
-  view_1d<Pack> m_otau;
-
-  // Rayleigh friction paramaters
-  int m_rayk0;      // Vertical level at which rayleigh friction term is centered.
-  Real m_raykrange; // Range of rayleigh friction profile.
-  Real m_raytau0;   // Approximate value of decay time at model top (days)
-                    // if set to 0, no rayleigh friction is applied
 
   // Scratch reused by the 3D turbulence strain kernels when that feature is active.
   fixed_view_2d_phys m_w_mid_row_all;

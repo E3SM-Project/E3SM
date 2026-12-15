@@ -664,6 +664,12 @@ struct ZmDowndraftPropertiesData : public PhysicsTestData {
 struct ZmCloudPropertiesData : public PhysicsTestData {
   // Inputs
   Int pcols, ncol, pver, pverp, msg, limcnv;
+  // Test-control knobs for the turbulent entrainment/detrainment offsets.
+  // Not part of PTD_STD_DEF (so it is neither serialized to baselines nor
+  // copied by the assignment operator) - it defaults to 0 to keep the BFB
+  // baseline case bit-for-bit, and is set explicitly by property tests.
+  Real frac_turb_entr = 0;
+  Real frac_turb_detr = 0;
   Int *jb, *lel;
   Real *p_mid, *z_mid, *z_int, *t_mid, *s_mid, *s_int, *q_mid, *landfrac, *tpert_g;
 
@@ -875,7 +881,17 @@ std::vector<bool> zm_conv_main(ZmConvMainData& d);
 void zm_conv_evap(ZmConvEvapData& d);
 void zm_calc_fractional_entrainment(ZmCalcFractionalEntrainmentData& d);
 void zm_downdraft_properties(ZmDowndraftPropertiesData& d);
+// Optional autoconversion (c0) scaling settings for the zm_cloud_properties
+// wrapper. The defaults reproduce the legacy (scaling disabled) configuration.
+struct ZmC0ScalingTestOpts {
+  bool use_rh_scaling_c0   = false;
+  bool use_temp_scaling_c0 = false;
+  Real c0_rh_fac           = 1;   // column humidity factor passed to zm_cloud_properties
+  Real c0_t_min_frac       = -1;  // temperature factor floor, a negative value keeps the default
+};
+
 void zm_cloud_properties(ZmCloudPropertiesData& d);
+void zm_cloud_properties(ZmCloudPropertiesData& d, const ZmC0ScalingTestOpts& c0_opts);
 void zm_closure(ZmClosureData& d);
 void zm_calc_output_tend(ZmCalcOutputTendData& d);
 // End glue function decls

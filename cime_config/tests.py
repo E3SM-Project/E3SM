@@ -258,6 +258,7 @@ _TESTS = {
             "ERS_Ld5_PS.ne30pg2_r05_IcoswISC30E3r5.CRYO1850-DISMF.mpaso-scaled_dib_dismf",
             "SMS_PS.ne30pg2_r05_IcoswISC30E3r5.WCYCL1850.mpaso-frazil_ice_porosity",
             "SMS_PS.ne30pg2_r05_IcoswISC30E3r5.WCYCL1850.mpassi-frazil_omega_coupling",
+            "SMS_PS.ne30pg2_r05_IcoswISC30E3r5.CRYO1850.mpaso-frazil_porosity_omega_coupling",
             )
         },
 
@@ -799,6 +800,16 @@ _TESTS = {
             )
     },
 
+	# these tests include the temporary SCREAM%BETA configuration for v4 development
+	"e3sm_eamxx_v4_beta" : {
+        "time"  : "01:00:00",
+        "tests" : (
+            "ERS_Ld1.ne4pg2_oQU240.F2010xx-BETA.eamxx-output-preset-1",
+			"PET_Ld1.ne4pg2_oQU240.F2010xx-BETA",
+			"PEM_Ld1.ne4pg2_oQU240.F2010xx-BETA",
+            )
+    },
+
     "e3sm_moab_dev" : {
         "inherit" : ("e3sm_moab_ers",
                      "e3sm_moab_pem"),
@@ -1038,7 +1049,7 @@ _TESTS = {
             # --- B Cases (Fully coupled EAM/ELM/MOSART/MPASSI/OMEGA) ---
             "SMS_D_Ld1.ne4pg2_oQU240.WCYCLXX1850NS-OMEGA",
             "ERS_Ld3.ne4pg2_oQU240.WCYCLXX1850NS-OMEGA",
-            "PEM_D_Ld3.ne4pg2_oQU240.WCYCLXX1850NS-OMEGA",
+            "PEM_D_Ld1.ne4pg2_oQU240.WCYCLXX1850NS-OMEGA",
         )
     },
 

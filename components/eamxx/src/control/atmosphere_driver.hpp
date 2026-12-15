@@ -3,7 +3,7 @@
 
 #include "control/surface_coupling_utils.hpp"
 #include "share/data_managers/field_manager.hpp"
-#include "share/data_managers/grids_manager.hpp"
+#include "share/grid/grids_manager.hpp"
 #include "share/util/eamxx_time_stamp.hpp"
 #include "share/core/eamxx_types.hpp"
 #include "share/io/eamxx_output_manager.hpp"
@@ -178,6 +178,10 @@ protected:
   void report_res_dep_memory_footprint () const;
 
   void create_logger ();
+  // Init the fields with a ModelInit object (see share/data_managers/model_init.hpp)
+  void run_model_init ();
+
+  // Legacy init of the fields, still used for runs with the pg2 physics grid.
   void set_initial_conditions ();
   void restart_model ();
 
@@ -220,6 +224,9 @@ protected:
   util::TimeStamp                           m_case_t0;
   RunType                                   m_run_type;
   bool                                      m_branch_run = false;
+
+  // The name of the restart file (empty for initial runs), resolved by init_time_stamps
+  std::string                               m_restart_filename;
 
   // This is the comm containing all (and only) the processes assigned to the atmosphere
   ekat::Comm                                m_atm_comm;

@@ -28,6 +28,12 @@ MAMWetscav::MAMWetscav(const ekat::Comm &comm, const ekat::ParameterList &params
       m_params.get<Real>("activation_fraction_in_cloud_conv", 0.40);
   convproc_do_aer_ = m_params.get<bool>("convproc_do_aer", false);
   convproc_do_gas_ = m_params.get<bool>("convproc_do_gas", false);
+  convective_flags_.disable_convective_transport =
+      m_params.get<bool>("disable_convective_transport", false);
+  convective_flags_.disable_convective_incloud_wetdep =
+      m_params.get<bool>("disable_convective_incloud_wetdep", false);
+  convective_flags_.disable_convective_belowcloud_scav =
+      m_params.get<bool>("disable_convective_belowcloud_scav", false);
   do_convproc_ = convproc_do_aer_ || convproc_do_gas_;
 }
 
@@ -66,6 +72,10 @@ MAMWetscav::create_requests()
 
   // layout for 2D (ncol, pcnst)
   FieldLayout scalar2d_pcnst = grid_->get_2d_vector_layout(pcnst, "num_phys_constituents");
+
+  // layout for 3D (ncol, pcnst, nlevs)
+  FieldLayout scalar3d_mid_pcnst =
+      grid_->get_3d_vector_layout(LEV, pcnst, "num_phys_constituents");
 
   // --------------------------------------------------------------------------
   // These variables are "required" or pure inputs for the process
@@ -115,8 +125,6 @@ MAMWetscav::create_requests()
 
     //----------- Variables from ZM convection scheme -------------
     // Convective mass fluxes and entrainment/detrainment rates
-    add_field<Required>("zm_mflx_up", scalar3d_mid, kg / m2 / s, grid_name);  // Updraft mass flux
-    add_field<Required>("zm_mflx_dn", scalar3d_mid, kg / m2 / s, grid_name);  // Downdraft mass flux
     add_field<Required>("zm_entr_up", scalar3d_mid, 1 / s, grid_name);         // Updraft entrainment rate
     add_field<Required>("zm_detr_up", scalar3d_mid, 1 / s, grid_name);         // Updraft detrainment rate
     add_field<Required>("zm_entr_dn", scalar3d_mid, 1 / s, grid_name);         // Downdraft entrainment rate
@@ -203,6 +211,15 @@ MAMWetscav::create_requests()
 
   // Aerosol wet deposition from convective processing (interstitial) [kg/m2/s]
   add_field<Computed>("aerdepwetis_convproc", scalar2d_pcnst, kg / m2 / s, grid_name);
+
+  // Contributions to the interstitial tendency [kg/kg/s, or #/kg/s for number]
+  // (diagnostics for the disable_convective_* switches):
+  // convective transport (net flux) in convproc
+  add_field<Computed>("conv_transport_tend", scalar3d_mid_pcnst, kg / kg / s, grid_name);
+  // in-cloud (in-updraft) wet removal in convproc
+  add_field<Computed>("conv_incloud_wetdep_tend", scalar3d_mid_pcnst, kg / kg / s, grid_name);
+  // scavenging by convective rain in wetdep
+  add_field<Computed>("conv_belowcloud_scav_tend", scalar3d_mid_pcnst, kg / kg / s, grid_name);
 }
 
 // ================================================================
@@ -369,10 +386,6 @@ void MAMWetscav::initialize_impl(const RunType run_type) {
   // Temporary view for pressure thickness in mb (converted from Pa)
   dp_tmp_    = view_2d("dp_tmp", ncol_, nlev_);
   dpdry_tmp_ = view_2d("dpdry_tmp", ncol_, nlev_);
-
-  // Temporary views for ZM mass fluxes converted from kg/m2/s to mb/s
-  mflx_up_tmp_ = view_2d("mflx_up_tmp", ncol_, nlev_);
-  mflx_dn_tmp_ = view_2d("mflx_dn_tmp", ncol_, nlev_);
   
   calcsize_data_.initialize();
   // wetscav uses update_mmr=true;
@@ -556,6 +569,19 @@ void MAMWetscav::run_impl(const double dt) {
   const auto aerdepwetis = get_field_out("aerdepwetis").get_view<Real **>();
   const auto aerdepwetcw = get_field_out("aerdepwetcw").get_view<Real **>();
   const auto aerdepwetis_convproc = get_field_out("aerdepwetis_convproc").get_view<Real **>();
+  const auto conv_transport_tend =
+      get_field_out("conv_transport_tend").get_view<Real ***>();
+  const auto conv_incloud_wetdep_tend =
+      get_field_out("conv_incloud_wetdep_tend").get_view<Real ***>();
+  const auto conv_belowcloud_scav_tend =
+      get_field_out("conv_belowcloud_scav_tend").get_view<Real ***>();
+  // These contributions are only computed in columns where they apply (e.g.
+  // convproc runs only in ZM-active columns), so reset them to zero at the
+  // start of every time step to avoid carrying over values from the
+  // previous step.
+  Kokkos::deep_copy(conv_transport_tend, 0.0);
+  Kokkos::deep_copy(conv_incloud_wetdep_tend, 0.0);
+  Kokkos::deep_copy(conv_belowcloud_scav_tend, 0.0);
 
   const auto wet_geometric_mean_diameter_i =
       get_field_out("dgnumwet").get_view<Real ***>();
@@ -582,18 +608,17 @@ void MAMWetscav::run_impl(const double dt) {
   const auto &aero_config = aero_config_;
   const auto &dp_tmp = dp_tmp_;
   const auto &dpdry_tmp = dpdry_tmp_;
-  const auto &mflx_up_tmp = mflx_up_tmp_;
-  const auto &mflx_dn_tmp = mflx_dn_tmp_;
  
   // Check if convection processing is enabled
   const bool convproc_do_aer = convproc_do_aer_;
   const bool convproc_do_gas = convproc_do_gas_;
+  const mam4::ConvectiveFlags convective_flags = convective_flags_;
   const bool do_convproc = do_convproc_;
   
   // Convection processing variables - only retrieve if enabled
   // These are passed to aero_model_wetdep but only used when do_convproc is true
   const_view_1d zm_cldtop_klev_in, zm_msemax_klev_in, zm_activity_in;
-  const_view_2d zm_mflx_up, zm_mflx_dn, zm_entr_up, zm_detr_up, zm_entr_dn;
+  const_view_2d zm_entr_up, zm_detr_up, zm_entr_dn;
   const_view_1d_int species_class;
   const_view_1d_int mmtoo_prevap_resusp;
   
@@ -605,9 +630,7 @@ void MAMWetscav::run_impl(const double dt) {
     // Get convection activity flag
     zm_activity_in = get_field_in("zm_activity").get_view<const Real *>();
     
-    // Convection mass fluxes and rates from ZM scheme
-    zm_mflx_up = get_field_in("zm_mflx_up").get_view<const Real **>();
-    zm_mflx_dn = get_field_in("zm_mflx_dn").get_view<const Real **>();
+    // Convection rates from ZM scheme
     zm_entr_up = get_field_in("zm_entr_up").get_view<const Real **>();
     zm_detr_up = get_field_in("zm_detr_up").get_view<const Real **>();
     zm_entr_dn = get_field_in("zm_entr_dn").get_view<const Real **>();
@@ -656,6 +679,11 @@ void MAMWetscav::run_impl(const double dt) {
         auto aerdepwetis_icol = ekat::subview(aerdepwetis, icol);
         auto aerdepwetcw_icol = ekat::subview(aerdepwetcw, icol);
         auto aerdepwetis_convproc_icol = ekat::subview(aerdepwetis_convproc, icol);
+        auto conv_transport_tend_icol = ekat::subview(conv_transport_tend, icol);
+        auto conv_incloud_wetdep_tend_icol =
+            ekat::subview(conv_incloud_wetdep_tend, icol);
+        auto conv_belowcloud_scav_tend_icol =
+            ekat::subview(conv_belowcloud_scav_tend, icol);
         auto work_icol        = ekat::subview(work, icol);
         auto wet_diameter_icol =
             ekat::subview(wet_geometric_mean_diameter_i, icol);
@@ -688,29 +716,17 @@ void MAMWetscav::run_impl(const double dt) {
           // Get pressure thickness and remaining convproc variables
           // These are always needed, but some are only meaningful when do_convproc is true
           constexpr Real pa_to_mb = 0.01;
-          // mam4 convproc expects the updraft/downdraft mass fluxes in [mb/s],
-          // but ZM provides them in [kg/m2/s]; convert back via mb/s = kg/m2/s * g/100.
-          constexpr Real kgm2s_to_mbs = mam4::Constants::gravity * pa_to_mb; // = g/100
           const auto p_del_icol = ekat::subview(dry_atm.p_del, icol);
           auto dp_tmp_icol = ekat::subview(dp_tmp, icol);
           auto dpdry_tmp_icol = ekat::subview(dpdry_tmp, icol);
-          auto mflx_up_tmp_icol = ekat::subview(mflx_up_tmp, icol);
-          auto mflx_dn_tmp_icol = ekat::subview(mflx_dn_tmp, icol);
-          const auto zm_mflx_up_icol = ekat::subview(zm_mflx_up, icol);
-          const auto zm_mflx_dn_icol = ekat::subview(zm_mflx_dn, icol);
           const auto pseudo_density_dry_icol = ekat::subview(pseudo_density_dry, icol);
           Kokkos::parallel_for(Kokkos::TeamVectorRange(team, nlev), [&](int kk) {
             dpdry_tmp_icol(kk) = pseudo_density_dry_icol(kk) * pa_to_mb;
             dp_tmp_icol(kk) = p_del_icol(kk) * pa_to_mb;
-            mflx_up_tmp_icol(kk) = zm_mflx_up_icol(kk) * kgm2s_to_mbs;
-            mflx_dn_tmp_icol(kk) = zm_mflx_dn_icol(kk) * kgm2s_to_mbs;
           });
           team.team_barrier();
           dp_icol = dp_tmp_icol;
           p_del_dry_icol = dpdry_tmp_icol;
-          // Convection mass flux fields from ZM scheme, converted to [mb/s]
-          mu_icol = mflx_up_tmp_icol;
-          md_icol = mflx_dn_tmp_icol;
           ktop = Kokkos::round(zm_cldtop_klev_in(icol));
           kbot = Kokkos::round(zm_msemax_klev_in(icol))+1;
           // Get deep convection activity flag (1 = active, 0 = inactive)
@@ -733,12 +749,16 @@ void MAMWetscav::run_impl(const double dt) {
             aerdepwetis_icol, aerdepwetcw_icol, work_icol, isprx_icol,
            // output: convective aerosol wet deposition (interstitial)
            aerdepwetis_convproc_icol,
-           // Convection mass flux parameters
+           // output: contributions to the interstitial tendency
+           conv_transport_tend_icol, conv_incloud_wetdep_tend_icol,
+           conv_belowcloud_scav_tend_icol,
+           // Convection parameters
            scratch1Dviews,
-           mu_icol, md_icol, du_icol, eu_icol, ed_icol,
+           du_icol, eu_icol, ed_icol,
            dp_icol, p_del_dry_icol,
            ktop, kbot,
            convproc_do_aer, convproc_do_gas,
+           convective_flags,
            zm_activity_icol,
            species_class.data(), mmtoo_prevap_resusp.data(),
            aero_config);

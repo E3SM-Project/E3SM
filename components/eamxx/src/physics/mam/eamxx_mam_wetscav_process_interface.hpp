@@ -115,11 +115,6 @@ private:
   view_2d dp_tmp_;
   view_2d dpdry_tmp_;
 
-  // Temporary views for ZM up/downdraft mass flux in mb/s (converted from the
-  // kg/m2/s fields produced by ZM) as expected by mam4 convproc
-  view_2d mflx_up_tmp_;
-  view_2d mflx_dn_tmp_;
-
   int num_2d_scratch_ = 39;
   //
   view_2d scavimptblnum_;
@@ -160,6 +155,16 @@ private:
 
   // convproc_do_gas: Enable gas processing in convection
   bool convproc_do_gas_ = false;
+
+  // Switches to turn off parts of convective aerosol processing (sensitivity
+  // tests); all default to false:
+  //   disable_convective_transport: zero the convective transport (net flux)
+  //     term in convproc; activation and in-cloud wet removal still apply
+  //   disable_convective_incloud_wetdep: turn off in-updraft (in-cloud) wet
+  //     removal in convproc
+  //   disable_convective_belowcloud_scav: turn off scavenging by convective
+  //     rain in wetdep (srcc = finc = 0) and its resuspension (resusp_c = 0)
+  mam4::ConvectiveFlags convective_flags_;
 
   // do_convproc: Combined flag for any convection processing
   bool do_convproc_ = false;

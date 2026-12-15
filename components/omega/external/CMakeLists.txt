@@ -16,9 +16,11 @@ ExternalProject_Add(
 		${OMEGA_BUILD_DIR}/external/GSW-C/gsw_check
 )
 
-add_library(gswteos-10 SHARED IMPORTED)
+add_library(gswteos-10 SHARED IMPORTED GLOBAL)
+add_dependencies(gswteos-10 gswteos)
 set_target_properties(gswteos-10 PROPERTIES
     IMPORTED_LOCATION ${OMEGA_BUILD_DIR}/external/GSW-C/libgswteos-10.so
+    IMPORTED_NO_SONAME TRUE
 )
 
 # Add the spdlog library
@@ -77,6 +79,12 @@ endif()
 # Omega links the namespaced name (src/CMakeLists.txt).
 if (NOT TARGET Kokkos::kokkos)
 	add_library(Kokkos::kokkos ALIAS kokkos)
+endif()
+
+# E3SM does not support Kokkos being compiled as a cmake language (CUDA/HIP sources are compiled as CXX)
+if (Kokkos_ENABLE_COMPILE_AS_CMAKE_LANGUAGE OR Kokkos_ENABLE_MULTIPLE_CMAKE_LANGUAGES)
+  message (FATAL_ERROR "Kokkos_ENABLE_COMPILE_AS_CMAKE_LANGUAGE and Kokkos_ENABLE_MULTIPLE_CMAKE_LANGUAGES "
+                       "must be OFF: E3SM only supports Kokkos' default compile mode.")
 endif()
 
 # Link the case's own Scorpio and GPTL in a coupled build.

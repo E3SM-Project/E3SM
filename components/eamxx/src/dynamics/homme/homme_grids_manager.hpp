@@ -1,7 +1,7 @@
 #ifndef SCREAM_HOMME_GRIDS_MANAGER_HPP
 #define SCREAM_HOMME_GRIDS_MANAGER_HPP
 
-#include "share/data_managers/grids_manager.hpp"
+#include "share/grid/grids_manager.hpp"
 
 namespace scream
 {
@@ -33,9 +33,8 @@ protected:
 
 protected:
 
-  remapper_ptr_type
-  do_create_remapper (const grid_ptr_type from_grid,
-                      const grid_ptr_type to_grid) const;
+  model_init_ptr_type
+  do_create_model_init (const ekat::ParameterList& params) const;
 
   void build_pg_codes ();
 

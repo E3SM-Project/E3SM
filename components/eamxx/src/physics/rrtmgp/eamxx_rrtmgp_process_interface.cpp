@@ -178,6 +178,14 @@ void RRTMGPRadiation::create_requests() {
   m_extra_clnclrsky_diag = m_params.get<bool>("extra_clnclrsky_diag", false);
   m_extra_clnsky_diag    = m_params.get<bool>("extra_clnsky_diag", false);
 
+  // Partitioning of the SW band that straddles the visible/near-IR transition
+  // (0.7 micron) between the VIS and NIR surface albedos/fluxes. By default,
+  // use the asymmetric 55.5/44.5 VIS/NIR split from Tolento et al. (2025,
+  // doi:10.1029/2025JD043796), consistent with EAM's rad_asym_splt option.
+  // Setting do_asym_vis_nir_split=false recovers the legacy 50/50 split.
+  const bool do_asym_vis_nir_split = m_params.get<bool>("do_asym_vis_nir_split", true);
+  m_sw_split_band_vis_frac = do_asym_vis_nir_split ? 0.555 : 0.5;
+
   // Set computed (output) fields
   add_field<Updated >("T_mid"     , scalar3d_mid, K  , grid_name);
   add_field<Computed>("SW_flux_dn", scalar3d_int, W/m2, grid_name);
@@ -238,6 +246,19 @@ void RRTMGPRadiation::create_requests() {
   add_field<Computed>("sfc_flux_dif_vis", scalar2d, W/m2, grid_name);
   add_field<Computed>("sfc_flux_sw_net" , scalar2d, W/m2, grid_name);
   add_field<Computed>("sfc_flux_lw_dn"  , scalar2d, W/m2, grid_name);
+
+  // Sums (and number of samples) of the surface fluxes above over the current
+  // coupling interval. The driver resets ACCUMULATED fields at the start of
+  // each coupling step, so when radiation is subcycled within the coupling
+  // step, the surface coupling exporter can export the interval mean rather
+  // than the instantaneous flux from the last subcycle.
+  add_field<Computed>("sfc_flux_dir_nir_cpl_accum", scalar2d, W/m2, grid_name, "ACCUMULATED");
+  add_field<Computed>("sfc_flux_dir_vis_cpl_accum", scalar2d, W/m2, grid_name, "ACCUMULATED");
+  add_field<Computed>("sfc_flux_dif_nir_cpl_accum", scalar2d, W/m2, grid_name, "ACCUMULATED");
+  add_field<Computed>("sfc_flux_dif_vis_cpl_accum", scalar2d, W/m2, grid_name, "ACCUMULATED");
+  add_field<Computed>("sfc_flux_sw_net_cpl_accum" , scalar2d, W/m2, grid_name, "ACCUMULATED");
+  add_field<Computed>("sfc_flux_lw_dn_cpl_accum"  , scalar2d, W/m2, grid_name, "ACCUMULATED");
+  add_field<Computed>("sfc_flux_cpl_accum_count"  , scalar2d, none, grid_name, "ACCUMULATED");
 
   // Boundary flux fields for energy and mass conservation checks
   if (has_column_conservation_check()) {
@@ -1004,7 +1025,8 @@ void RRTMGPRadiation::run_impl (const double dt) {
         ncol, nswbands,
         sfc_alb_dir_vis_k, sfc_alb_dir_nir_k,
         sfc_alb_dif_vis_k, sfc_alb_dif_nir_k,
-        sfc_alb_dir_k, sfc_alb_dif_k);
+        sfc_alb_dir_k, sfc_alb_dif_k,
+        m_sw_split_band_vis_frac);
                    );
       // Compute cloud optical properties here?
 
@@ -1073,7 +1095,8 @@ void RRTMGPRadiation::run_impl (const double dt) {
           ncol, kbot_k, nswbands,
           sw_bnd_flux_dir_k, sw_bnd_flux_dif_k,
           sfc_flux_dir_vis_k, sfc_flux_dir_nir_k,
-          sfc_flux_dif_vis_k, sfc_flux_dif_nir_k
+          sfc_flux_dif_vis_k, sfc_flux_dif_nir_k,
+          m_sw_split_band_vis_frac
       );
                    );
 
@@ -1213,6 +1236,14 @@ void RRTMGPRadiation::run_impl (const double dt) {
     });
   }
 
+  // Accumulate the surface fluxes over the coupling interval. This is done every
+  // step (not only when update_rad is true), since on non-radiation steps the
+  // fluxes from the last radiation call are still the ones applied.
+  for (const std::string fname : {"sfc_flux_dir_nir","sfc_flux_dir_vis","sfc_flux_dif_nir",
+                                  "sfc_flux_dif_vis","sfc_flux_sw_net","sfc_flux_lw_dn"}) {
+    get_field_out(fname+"_cpl_accum").update(get_field_out(fname),1,1);
+  }
+  get_field_out("sfc_flux_cpl_accum_count").add_scalar(1);
 }
 // =========================================================================================
 

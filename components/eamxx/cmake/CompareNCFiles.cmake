@@ -1,3 +1,6 @@
+# The tests created by these utils run cprnc, so make sure it's available
+include (EnsureCprnc)
+
 # Utility to create a test that compares two nc files
 # Mandatory keyword arguments
 #  - TEST_NAME: the name to be given to the test
@@ -98,10 +101,6 @@ function (CompareNCFilesFamily)
     message (" FILE_META_NAME: ${PARSE_FILE_META_NAME}")
     message (FATAL_ERROR "Aborting...")
   endif()
-
-  # Ensure cprnc is built
-  include (BuildCprnc)
-  BuildCprnc()
 
   # Remove first entry of magic values. Compare all other entries against this
   list (POP_FRONT PARSE_MAGIC_VALUES first)

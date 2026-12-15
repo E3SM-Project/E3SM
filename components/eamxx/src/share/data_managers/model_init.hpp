@@ -5,6 +5,7 @@
 #include "share/core/eamxx_types.hpp"
 #include "share/util/eamxx_time_stamp.hpp"
 
+#include <ekat_logger.hpp>
 #include <ekat_parameter_list.hpp>
 
 #include <any>
@@ -82,6 +83,11 @@ public:
   ModelInit (const ekat::ParameterList& params);
 
   virtual ~ModelInit () = default;
+
+  // Optional logger. If set, ModelInit logs the files it reads fields from.
+  void set_logger (const std::shared_ptr<ekat::logger::LoggerBase>& logger) {
+    m_logger = logger;
+  }
 
   // Data (other than fields) that must be loaded from the restart file, in the
   // form of GLOBAL attributes of the same name. Each any must hold a
@@ -196,6 +202,8 @@ protected:
   restart_extra_data_t  m_restart_extra_data;
 
   std::shared_ptr<IOPDataManager> m_iop_data_manager;
+
+  std::shared_ptr<ekat::logger::LoggerBase> m_logger;
 
   // Grids for which the IOP data manager has already set up its io info
   std::set<std::string> m_iop_io_grids;

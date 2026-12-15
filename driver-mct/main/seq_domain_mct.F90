@@ -841,7 +841,7 @@ contains
           endif
        end if
     end do
-150 format('seq_domain_check_grid - n:',I3,' d1:',F12.6,' d2:',F12.6,' diff:',F18.14,' eps:',F18.14)
+150 format('seq_domain_check_grid - n:',I8,' d1:',F12.6,' d2:',F12.6,' diff:',F18.14,' eps:',F18.14)
 
     call mpi_reduce(max_diff,tot_diff,1,MPI_REAL8,MPI_MAX,0,mpicom,ier)
     if (iamroot) then
@@ -931,6 +931,11 @@ contains
                 call shr_sys_flush(logunit)
                 call shr_sys_abort()
              endif
+          elseif (rarea * raream /= 0.0_R8) then
+             ! a masked cell can still exchange fluxes with some components (e.g.
+             ! ocean cells under ice shelves with glc), so correct it too
+             mdl2drv(n) = rarea/raream
+             drv2mdl(n) = 1.0_R8/mdl2drv(n)
           endif
        enddo
     end if

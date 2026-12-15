@@ -1,5 +1,7 @@
 #include "share/io/eamxx_dexpr_diags.hpp"
 
+#include "share/physics/physics_constants.hpp"
+
 #include <dexpr/ast.hpp>
 #include <dexpr/lexer.hpp>
 #include <dexpr/parser.hpp>
@@ -45,33 +47,38 @@ const Node* as (const ast::Expression& e) {
   throw std::logic_error("unreachable"); // EKAT_ERROR_MSG already threw
 }
 
-// A method call parses as a FuncExpression whose 'function' is a Dot binary
-// expression, so the receiver and method name have to be dug back out.
+// A call is a FuncExpression. Its 'function' is an Identifier for 'f(..)',
+// and a Dot binary expression for a method call 'X.f(..)', in which case the
+// receiver and method name have to be dug back out.
 struct Call {
-  const ast::Expression* receiver = nullptr;
+  const ast::Expression* receiver = nullptr; // nullptr for 'f(..)'
   std::string name;
   std::vector<const ast::Expression*> positional;
   std::map<std::string,const ast::Expression*> keywords;
 };
 
-// Returns false if 'e' is not a method call at all.
-bool as_method_call (const ast::Expression& e, Call& call)
+// Returns false if 'e' is not a call (of either form) at all.
+bool as_call (const ast::Expression& e, Call& call)
 {
   const auto* fn = as<ast::FuncExpression>(e);
   if (fn==nullptr) {
     return false;
   }
-  const auto* dot = as<ast::BinaryExpression>(*fn->function);
-  if (dot==nullptr or dot->op!=TokenTypes::Dot) {
-    return false;
-  }
-  const auto* name = as<ast::Identifier>(*dot->right);
-  if (name==nullptr) {
-    return false;
+  if (const auto* name = as<ast::Identifier>(*fn->function)) {
+    call.name = name->value;
+  } else {
+    const auto* dot = as<ast::BinaryExpression>(*fn->function);
+    if (dot==nullptr or dot->op!=TokenTypes::Dot) {
+      return false;
+    }
+    const auto* method = as<ast::Identifier>(*dot->right);
+    if (method==nullptr) {
+      return false;
+    }
+    call.receiver = dot->left.get();
+    call.name     = method->value;
   }
 
-  call.receiver = dot->left.get();
-  call.name     = name->value;
   for (const auto& arg : fn->args) {
     // A keyword argument is an Assign whose lhs is a name. Anything else is
     // positional, including 'f(1=2)', which validate_calls() rejects on arity.
@@ -157,6 +164,78 @@ const ast::Expression* keyword (const Call& call, const std::string& name)
   return it==call.keywords.end() ? nullptr : it->second;
 }
 
+// A quoted string among a fixed set of choices
+std::string choice_arg (const ast::Expression& e, const std::string& ctx,
+                        const std::vector<std::string>& choices)
+{
+  const auto value = string_arg(e,ctx);
+  std::string valid;
+  for (const auto& c : choices) {
+    if (c==value) {
+      return value;
+    }
+    valid += (valid.empty() ? "'" : ", '") + c + "'";
+  }
+  unsupported(ctx + " must be one of " + valid,e);
+}
+
+// An integer literal, possibly negated
+bool is_integer (const ast::Expression& e) {
+  const auto* u = as<ast::UnaryExpression>(e);
+  const auto& n = (u!=nullptr and u->op==TokenTypes::Minus) ? *u->right : e;
+  return as<ast::IntegerLiteral>(n)!=nullptr;
+}
+
+// Whether e only has numbers and named physical constants (Rair, P0, ...), and + - * /
+// (and negation) between them: it is a constant, whose value is known without any data
+bool is_constant_expr (const ast::Expression& e)
+{
+  if (is_number(e)) {
+    return true;
+  }
+  if (const auto* id = as<ast::Identifier>(e)) {
+    return physics::parse_constant<Real>(id->value).has_value();
+  }
+  if (const auto* u = as<ast::UnaryExpression>(e)) {
+    // Negation (a negated literal is a number, handled above)
+    return u->op==TokenTypes::Minus and is_constant_expr(*u->right);
+  }
+  if (const auto* b = as<ast::BinaryExpression>(e)) {
+    const auto op = b->op;
+    return (op==TokenTypes::Plus or op==TokenTypes::Minus or
+            op==TokenTypes::Asterisk or op==TokenTypes::Slash) and
+           is_constant_expr(*b->left) and is_constant_expr(*b->right);
+  }
+  return false;
+}
+
+// pow(X,p) and X**p. The exponent is a number ('-0.5'), a fraction of two
+// integers ('1/3'), which FieldPow takes exactly, or a constant: a physical constant, or an
+// expression of them ('Rair/Cpair'). The fraction of two integers is the only division
+// that is a fraction: 'X**(1/3)' works, while X**1/3 is (X**1)/3, as usual.
+void translate_pow (const ast::Expression& base, const ast::Expression& exponent,
+                    const ast::Expression& self, std::string& diag_name,
+                    ekat::ParameterList& params)
+{
+  std::string expo;
+  const auto* frac = as<ast::BinaryExpression>(exponent);
+  if (is_number(exponent)) {
+    expo = operand_name(exponent);
+  } else if (frac!=nullptr and frac->op==TokenTypes::Slash and
+             is_integer(*frac->left) and is_integer(*frac->right)) {
+    expo = operand_name(*frac->left) + "/" + operand_name(*frac->right);
+  } else if (is_constant_expr(exponent)) {
+    // A constant goes down by name, like an operand
+    expo = operand_name(exponent);
+  } else {
+    unsupported("the exponent of a power must be a number, a fraction of two integers, "
+                "or a constant (a physical constant, or an expression of them)",self);
+  }
+  diag_name = "FieldPow";
+  params.set<std::string>("field_name",operand_name(base));
+  params.set<std::string>("exponent",expo);
+}
+
 // ---------------------------------------------------------------------------
 // Translation: one AST node -> one diagnostic
 // ---------------------------------------------------------------------------
@@ -219,9 +298,14 @@ void translate_binary (const ast::BinaryExpression& e, const ast::Expression& se
   //   field_names: [T_mid<273]      -> root is BinaryExpression{LessThan}
   //   field_names: [T_mid.mean]     -> root is BinaryExpression{Dot}
   // Both parse; neither names something we can compute. Note a comparison
-  // written where it belongs, inside where(..), is consumed by translate_call
+  // written where it belongs, inside where(..), is consumed by translate_method
   // and never reaches this function -- which is why the error below can safely
   // say the comparison is in the wrong place.
+  if (e.op==TokenTypes::Exp) {
+    translate_pow(*e.left,*e.right,self,diag_name,params);
+    return;
+  }
+
   const auto op = binary_op_to_diag_op(e.op);
   if (op=="") {
     if (comparison_to_cmp(e.op)!="") {
@@ -248,23 +332,26 @@ void translate_binary (const ast::BinaryExpression& e, const ast::Expression& se
 // Named after xarray where there is an honest analogue. Lives here, not in
 // share/dexpr: dexpr owns the grammar, we own the vocabulary.
 //
-// Sits above translate_call() because the two are a pair -- every entry here
+// Sits above translate_function/method() because the two are a pair -- every entry here
 // needs a case there. Nothing enforces that, so an entry added without its case
 // is caught only when a user first writes that function, as the "registered but
-// not translated" error at the end of translate_call().
+// not translated" error at the end of translate_function/method().
 //
 // Each entry is a dexpr::FunctionSpec, whose fields are:
-//   name            the method name, as written in 'X.name(..)'
+//   name            the name, as written in 'X.name(..)' or 'name(..)'
 //   desc            one line, shown in error messages and by the dexpr tool
-//   min/max_positional  how many POSITIONAL args the call takes. The receiver
-//                   X is not one of them, so 'X.mean("lev")' has one.
+//   min/max_positional  how many POSITIONAL args the call takes. A method's
+//                   receiver X is not one of them, so 'X.mean("lev")' has one,
+//                   while 'log(X)' has one too.
 //   keywords        the accepted 'kw=value' arguments, as {name,required}
 //                   pairs. 'true' means the call is invalid without it;
 //                   'false' means optional. A keyword not listed here is
 //                   rejected, so this doubles as the spell-checker.
 //   example         a call that must parse and match this spec.
 //                   validate_registry() runs it, so a spec cannot lie about
-//                   its own arity or keywords.
+//                   its own form, arity or keywords.
+//   form            Method ('X.f(..)', the default) or Function ('f(..)').
+//                   Each name takes one form only, and the other is rejected.
 // TODO: Let's rethink how a vocab shall be introduced and maintained ... below is fugly
 const dexpr::FunctionRegistry& eamxx_registry ()
 {
@@ -282,15 +369,15 @@ const dexpr::FunctionRegistry& eamxx_registry ()
            .keywords = {{"p_mid",false},{"z_mid",false},{"units",false},{"reference",false}},
            .example = "T_mid.interp(p_mid=500,units='hPa')"});
     r.add({.name = "mean",
-           .desc = "average over a dimension ('col' or 'lev')",
+           .desc = "average over 'col' (area weighted) or 'lev'; over 'lev', optionally weighted by a field",
            .min_positional = 1, .max_positional = 1,
            .keywords = {{"weights",false}},
-           .example = "T_mid.mean('lev',weights='dp')"});
+           .example = "T_mid.mean('lev',weights=pseudo_density)"});
     r.add({.name = "sum",
-           .desc = "sum over a dimension ('lev')",
+           .desc = "sum over 'lev', optionally weighted by a field",
            .min_positional = 1, .max_positional = 1,
            .keywords = {{"weights",false}},
-           .example = "T_mid.sum('lev',weights='dz')"});
+           .example = "T_mid.sum('lev',weights=dz)"});
     r.add({.name = "broadcast_like",
            .desc = "value repeated along the dims of another field that it lacks",
            .min_positional = 1, .max_positional = 1,
@@ -326,6 +413,11 @@ const dexpr::FunctionRegistry& eamxx_registry ()
            .min_positional = 1, .max_positional = 1,
            .keywords = {{"units",false}},
            .example = "p_mid.searchsorted(500,units='hPa')"});
+    r.add({.name = "aerocom_weights",
+           .desc = "per level, the AeroCom cloud-top ('top') or cloud-bottom ('bot') weights, for a 'phase' if given",
+           .min_positional = 1, .max_positional = 1,
+           .keywords = {{"phase",false}},
+           .example = "cldfrac_tot.aerocom_weights('top')"});
     r.add({.name = "over_dt",
            .desc = "value divided by the time step",
            .min_positional = 0, .max_positional = 0,
@@ -337,6 +429,41 @@ const dexpr::FunctionRegistry& eamxx_registry ()
            .keywords = {},
            .example = "T_mid.tend()"});
 
+    // Elementwise math, written as functions: f(X), not X.f().
+    // 'invalid' and 'units' are documented in UnaryMath's header.
+    using dexpr::CallForm;
+    r.add({.name = "log",
+           .desc = "natural logarithm of a dimensionless field",
+           .min_positional = 1, .max_positional = 1,
+           .keywords = {{"invalid",false},{"units",false}},
+           .example = "log(qv,invalid='mask')",
+           .form = CallForm::Function});
+    r.add({.name = "exp",
+           .desc = "exponential of a dimensionless field",
+           .min_positional = 1, .max_positional = 1,
+           .keywords = {{"units",false}},
+           .example = "exp(-qv)",
+           .form = CallForm::Function});
+    r.add({.name = "sqrt",
+           .desc = "square root",
+           .min_positional = 1, .max_positional = 1,
+           .keywords = {{"invalid",false}},
+           .example = "sqrt(qv)",
+           .form = CallForm::Function});
+    r.add({.name = "abs",
+           .desc = "absolute value",
+           .min_positional = 1, .max_positional = 1,
+           .keywords = {},
+           .example = "abs(omega)",
+           .form = CallForm::Function});
+
+    r.add({.name = "pow",
+           .desc = "field to a constant power: a number, a fraction n/d, or a constant like Rair/Cpair; same as X**p",
+           .min_positional = 2, .max_positional = 2,
+           .keywords = {{"invalid",false}},
+           .example = "pow(p_mid/P0,1/3)",
+           .form = CallForm::Function});
+
     // Each example must parse, match the spec that declared it, and call it.
     // A wrong arity or keyword fails here, not when a user first writes it.
     dexpr::validate_registry(r);
@@ -345,8 +472,38 @@ const dexpr::FunctionRegistry& eamxx_registry ()
   return reg;
 }
 
-void translate_call (const Call& call, const ast::Expression& self,
-                     std::string& diag_name, ekat::ParameterList& params)
+// A call written 'f(..)'. validate_calls() checked the form, arity and keywords.
+void translate_function (const Call& call, const ast::Expression& self,
+                         std::string& diag_name, ekat::ParameterList& params)
+{
+  if (call.name=="log" or call.name=="exp" or call.name=="sqrt" or
+      call.name=="abs" or call.name=="pow") {
+    if (call.name=="pow") {
+      translate_pow(*call.positional[0],*call.positional[1],self,diag_name,params);
+    } else {
+      diag_name = "UnaryMath";
+      params.set<std::string>("op",call.name);
+      params.set<std::string>("field_name",operand_name(*call.positional[0]));
+    }
+    if (const auto* invalid = keyword(call,"invalid")) {
+      params.set<std::string>("invalid",choice_arg(*invalid,"'invalid'",{"nan","mask"}));
+    }
+    if (const auto* units = keyword(call,"units")) {
+      params.set<std::string>("units",choice_arg(*units,"'units'",{"check","ignore"}));
+    }
+    return;
+  }
+
+  // validate_calls() rejects unknown names, so this means the registry and the
+  // cases above have drifted apart.
+  EKAT_ERROR_MSG (
+      "Error! Internal error: '" + call.name + "' is registered but not translated.\n"
+      " - expression: " + ast::to_string(self) + "\n");
+}
+
+// A call written 'X.f(..)'. validate_calls() checked the form, arity and keywords.
+void translate_method (const Call& call, const ast::Expression& self,
+                       std::string& diag_name, ekat::ParameterList& params)
 {
   const auto operand = name_of(*call.receiver);
   params.set<std::string>("field_name",operand);
@@ -379,24 +536,28 @@ void translate_call (const Call& call, const ast::Expression& self,
         "Error! interp() takes exactly one of 'p_mid' or 'z_mid'.\n"
         " - expression: " + ast::to_string(self) + "\n");
 
+    diag_name = "FieldVerticalInterp";
+    const auto* units = keyword(call,"units");
     if (plev!=nullptr) {
-      const auto* units = keyword(call,"units");
       EKAT_REQUIRE_MSG (keyword(call,"reference")==nullptr,
           "Error! 'reference' applies to interp(z_mid=..), not interp(p_mid=..).\n"
           " - expression: " + ast::to_string(self) + "\n");
-      diag_name = "FieldAtPressureLevel";
-      params.set<std::string>("pressure_value",literal_str(*plev));
-      params.set<std::string>("pressure_units",
+      params.set<std::string>("vertical_coordinate","p");
+      params.set<std::string>("value",literal_str(*plev));
+      params.set<std::string>("units",
           units==nullptr ? std::string("Pa") : string_arg(*units,"'units'"));
     } else {
-      const auto* units = keyword(call,"units");
-      const auto* ref   = keyword(call,"reference");
-      diag_name = "FieldAtHeight";
-      params.set<std::string>("height_value",literal_str(*z));
-      params.set<std::string>("height_units",
+      const auto* ref = keyword(call,"reference");
+      const auto reference = ref==nullptr ? std::string("sealevel") : string_arg(*ref,"'reference'");
+      EKAT_REQUIRE_MSG (reference=="sealevel" or reference=="surface",
+          "Error! Invalid reference in interp(z_mid=..).\n"
+          " - expression: " + ast::to_string(self) + "\n"
+          " - reference: " + reference + "\n"
+          " - valid options: sealevel, surface\n");
+      params.set<std::string>("vertical_coordinate",reference=="sealevel" ? "z" : "height");
+      params.set<std::string>("value",literal_str(*z));
+      params.set<std::string>("units",
           units==nullptr ? std::string("m") : string_arg(*units,"'units'"));
-      params.set<std::string>("surface_reference",
-          ref==nullptr ? std::string("sealevel") : string_arg(*ref,"'reference'"));
     }
     return;
   }
@@ -425,7 +586,16 @@ void translate_call (const Call& call, const ast::Expression& self,
     diag_name = "VertContract";
     params.set<std::string>("contract_method",call.name=="mean" ? "avg" : "sum");
     if (weights!=nullptr) {
-      params.set<std::string>("weighting_method",string_arg(*weights,"'weights'"));
+      if (as<ast::StringLiteral>(*weights)!=nullptr) {
+        // 'dp' or 'dz': the layer's mass (dp/g) or thickness
+        params.set<std::string>("weighting_method",string_arg(*weights,"'weights'"));
+      } else {
+        // A field or expression. Like the receiver, it goes down by name.
+        EKAT_REQUIRE_MSG (not is_number(*weights),
+            "Error! 'weights' takes 'dp', 'dz', or a field, not a number.\n"
+            " - expression: " + ast::to_string(self) + "\n");
+        params.set<std::string>("weight_name",name_of(*weights));
+      }
     }
     return;
   }
@@ -477,6 +647,7 @@ void translate_call (const Call& call, const ast::Expression& self,
     EKAT_REQUIRE_MSG (bins!=nullptr and bins->elements.size()>=2,
         "Error! histogram() takes 'bins', an array of at least two edges.\n"
         " - expression: " + ast::to_string(self) + "\n");
+    // As in numpy and xhistogram, n edges make n-1 bins, the last one closed.
     // The diag splits the edges on '_' and reads each one as a number, so
     // signs and exponents are fine as dexpr renders them (e.g., -2, 1e-05)
     std::string config;
@@ -541,19 +712,27 @@ void translate_call (const Call& call, const ast::Expression& self,
         " - valid receivers: p_mid, p_int, z_mid, z_int, height_mid, height_int\n");
     const auto value = literal_str(*call.positional[0]);
     const auto* units = keyword(call,"units");
+    diag_name = "VerticalLevelIndex";
     params.set<std::string>("vertical_layer",layer);
-    if (coord=="p") {
-      diag_name = "PressureLevelIndex";
-      params.set<std::string>("pressure_value",value);
-      params.set<std::string>("pressure_units",
-          units==nullptr ? std::string("Pa") : string_arg(*units,"'units'"));
-    } else {
-      diag_name = "HeightLevelIndex";
-      params.set<std::string>("height_value",value);
-      params.set<std::string>("height_units",
-          units==nullptr ? std::string("m") : string_arg(*units,"'units'"));
-      params.set<std::string>("surface_reference",coord=="z" ? "sealevel" : "surface");
-    }
+    params.set<std::string>("vertical_coordinate",coord);
+    params.set<std::string>("value",value);
+    params.set<std::string>("units",
+        units==nullptr ? std::string(coord=="p" ? "Pa" : "m") : string_arg(*units,"'units'"));
+    return;
+  }
+
+  if (call.name=="aerocom_weights") {
+    // AeroCom cloud-top/bottom weights. A field is sampled at cloud top as
+    // X.sum('lev',weights=cldfrac_tot.aerocom_weights('top')), so all fields
+    // sampled at the same position and phase share one weights diag.
+    const auto* phase = keyword(call,"phase");
+    params.set<std::string>("position",string_arg(*call.positional[0],"the position"));
+    params.set<std::string>("phase",
+        phase==nullptr ? std::string("none") : string_arg(*phase,"'phase'"));
+    EKAT_REQUIRE_MSG (operand=="cldfrac_tot",
+        "Error! aerocom_weights() needs cldfrac_tot as receiver.\n"
+        " - expression: " + ast::to_string(self) + "\n");
+    diag_name = "AeroComWeights";
     return;
   }
 
@@ -610,14 +789,16 @@ dexpr_create_diagnostic (const std::string& expr,
   ekat::ParameterList params(expr);
   params.set("grid_name",grid->name());
 
-  if (Call call; as_method_call(*root,call)) {
-    translate_call(call,*root,diag_name,params);
+  if (Call call; as_call(*root,call)) {
+    if (call.receiver==nullptr) {
+      translate_function(call,*root,diag_name,params);
+    } else {
+      translate_method(call,*root,diag_name,params);
+    }
   } else if (const auto* bin = as<ast::BinaryExpression>(*root)) {
     translate_binary(*bin,*root,diag_name,params);
   } else if (const auto* un = as<ast::UnaryExpression>(*root)) {
     translate_unary(*un,*root,diag_name,params);
-  } else if (as<ast::FuncExpression>(*root)) {
-    unsupported("EAMxx functions are written as methods, X.f(..), not f(X)",*root);
   } else {
     unsupported("this is neither a diagnostic name nor an operation on a field",*root);
   }

@@ -1,6 +1,6 @@
 # CMake initial cache file for pm-cpu using BFB settings
 #
-# This machine file works with either Intel or gnu
+# This machine file works with Intel, GNU, or NVIDIA (NVHPC)
 # (selected by which modules are loaded)
 #
 # Perlmutter generic MPI enabled compiler wrappers:
@@ -18,12 +18,13 @@ SET (CMAKE_CXX_COMPILER     CC    CACHE FILEPATH "")
 # Manually probe the compiler before project()
 execute_process(
     COMMAND ftn --version
-    OUTPUT_VARIABLE FTN_VERSION_RAW
-    ERROR_VARIABLE  FTN_VERSION_RAW
+    OUTPUT_VARIABLE FTN_VERSION_OUT
+    ERROR_VARIABLE  FTN_VERSION_ERR
     RESULT_VARIABLE FTN_PROBE_RESULT
 )
 
-# Extract the first line for parsing
+# Extract the first non-empty line for parsing
+string(STRIP "${FTN_VERSION_OUT}\n${FTN_VERSION_ERR}" FTN_VERSION_RAW)
 string(REGEX MATCH "^[^\n]*" FTN_VERSION_SUMMARY "${FTN_VERSION_RAW}")
 
 # 1. Detection Logic for the "Big Three" on NERSC
@@ -107,9 +108,12 @@ ELSEIF (MY_COMPILER_TYPE STREQUAL "GNU")
 
 ELSEIF (MY_COMPILER_TYPE MATCHES "NVHPC")
     # NVIDIA/PGI compilers
-    SET(ADD_Fortran_FLAGS "-traceback -O1" CACHE STRING "")
-    SET(ADD_C_FLAGS       "-traceback -O1" CACHE STRING "")
-    SET(ADD_CXX_FLAGS     "-traceback -O1" CACHE STRING "")
+    SET(OPT_FLAGS         "-O0" CACHE STRING "")
+    SET(ADD_Fortran_FLAGS "-traceback -noacc -Mnofma -Mnovect -O0 -Kieee" CACHE STRING "")
+    SET(ADD_C_FLAGS       "-traceback -noacc -Mnofma -Mnovect -O0 -Kieee" CACHE STRING "")
+    SET(ADD_CXX_FLAGS     "-traceback -noacc -Mnofma -Mnovect -O0 -Kieee" CACHE STRING "")
+    SET(ADD_LINKER_FLAGS  "-Wl,--allow-multiple-definition -lstdc++ -noacc -lacchost" CACHE STRING "")
+    SET(CMAKE_Fortran_FLAGS_DEBUG "-g -O0" CACHE STRING "")
 
 ELSE()
     MESSAGE(STATUS "Unknown compiler ID: ${MY_COMPILER_TYPE}. No specific flags set.")
@@ -117,7 +121,6 @@ ENDIF()
 
 SET(BUILD_HOMME_WITHOUT_PIOLIBRARY FALSE CACHE BOOL "")
 
-SET(USE_TRILINOS OFF CACHE BOOL "")
 
 SET(Kokkos_ENABLE_OPENMP OFF CACHE BOOL "")
 SET(Kokkos_ENABLE_CUDA OFF CACHE BOOL "")
@@ -125,6 +128,7 @@ SET(Kokkos_ENABLE_CUDA_LAMBDA OFF CACHE BOOL "")
 SET(Kokkos_ARCH_AMPERE80 OFF CACHE BOOL "")
 SET(Kokkos_ENABLE_EXPLICIT_INSTANTIATION OFF CACHE BOOL "")
 #SET(Kokkos_ENABLE_CUDA_ARCH_LINKING OFF CACHE BOOL "")
+SET(HOMMEXX_ENABLE_CAAR_OPT OFF CACHE BOOL "")
 
 SET(CXXLIB_SUPPORTED_CACHE FALSE CACHE BOOL "")
 

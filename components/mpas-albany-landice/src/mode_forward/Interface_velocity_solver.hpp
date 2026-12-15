@@ -76,7 +76,12 @@ void velocity_solver_set_parameters(double const* gravity_F, double const* ice_d
                         double const* clausius_clapeyron_coeff,
                         double const* thermal_thickness_limit_F,
                         int const* li_mask_ValueDynamicIce, int const* li_mask_ValueIce,
-                        bool const* use_GLP_F);
+                        int const* use_GLP_F, int const* fem_extension_method_code_F,
+                        double const* flat_cliff_slope_limit_F,
+                        int const* land_wall_velocity_code_F, double const* land_wall_slope_F,
+                        int const* flat_cliff_mixed_ramp_F,
+                        double const* flat_cliff_freeboard_ramp_start_F, double const* flat_cliff_freeboard_ramp_end_F,
+                        double const* land_downhill_slope_max_F);
 
 void velocity_solver_init_l1l2(double const* levelsRatio);
 
@@ -90,14 +95,21 @@ void velocity_solver_solve_l1l2(double const* lowerSurface_F,
 
 void velocity_solver_solve_fo(double const* bedTopography_F, double const* lowerSurface_F,
     double const* thickness_F, double * beta_F, double const* smb_F, double const* temperature_F, double const* stiffnessFactor_F,
-    double const* effecPress_F, double const* muFriction_F,
+    double* effecPress_F, double const* muFriction_F, double const* bedRoughnessRC_F, double const* bulkFriction_F, double const* basalDebris_F,
     double* const dirichletVelocityXValue = 0, double* const dirichletVelocitYValue = 0,
     double* u_normal_F = 0, double* bodyForce_F = 0, double* dissipation_heat_F = 0,
     double* xVelocityOnCell = 0, double* yVelocityOnCell = 0, double const * deltat = 0,
     int *error = 0 );
 
 
-void velocity_solver_compute_2d_grid(int const* verticesMask_F, int const* _cellsMask_F, int const* dirichletNodesMask_F);
+void velocity_solver_compute_2d_grid(int const* verticesMask_F, int const* _cellsMask_F, int const* dirichletNodesMask_F,
+    double const* bedTopography_F);
+
+// Called through a bind(C) interface (no name mangling), like velocity_solver_set_parameters.
+void velocity_solver_prune_unanchored(int const* verticesMask_in_F, int const* cellsMask_in_F,
+    int const* dirichletCellsMask_in_F, double const* thickness_F, double const* bedTopography_F,
+    double const* dynamicThickness_F, double const* seaLevel_F, int* prunedVerticesMask_F,
+    int* numPrunedGlobal_F, double* xPruned_F, double* yPruned_F, int* wallsChanged_F);
 
 void velocity_solver_set_grid_data(int const* _nCells_F, int const* _nEdges_F,
     int const* _nVertices_F, int const* _nLayers, int const* _nCellsSolve_F,
@@ -134,6 +146,7 @@ void write_ascii_mesh(int const* indexToCellID_F,
     double const* surfaceAirTemperature_F, double const* basalHeatFlux_F,
     double const* stiffnessFactor_F,
     double const* effecPress_F, double const* muFriction_F,
+    double const* bedRoughnessRC_F, double const* bulkFriction_F, double const* basalDebris_F, 
     double const* thickness_F, double const* thicknessUncertainty_F,
     double const* smb_F, double const* smbUncertainty_F,
     double const* bmb_F, double const* bmbUncertainty_F,
@@ -161,8 +174,11 @@ extern void velocity_solver_solve_fo__(int nLayers, int nGlobalVertices,
     const std::vector<double>& bedTopographyData,
     const std::vector<double>& smbData,
     const std::vector<double>& stiffnessFactorData,
-    const std::vector<double>& effecPressData,
+          std::vector<double>& effecPressData,
     const std::vector<double>& muFrictionData,
+    const std::vector<double>& bedRoughnessData,
+    const std::vector<double>& bulkFrictionData,
+    const std::vector<double>& basalDebrisData,
     const std::vector<double>& temperatureDataOnPrisms,
     std::vector<double>& bodyForceOnBasalCell,
     std::vector<double>& dissipationHeatOnPrisms,
@@ -207,7 +223,8 @@ void createReducedMPI(int nLocalEntities, MPI_Comm& reduced_comm_id);
 
 void importFields(std::vector<std::pair<int, int> >& marineBdyExtensionMap,
                 double const* bedTopography_F, double const* lowerSurface_F, double const* thickness_F,
-    double const* beta_F = 0, double const* stiffnessFactor_F = 0, double const* effecPress_F = 0, double const* muFriction_F = 0, double const* temperature_F = 0, double const* smb_F = 0, double eps = 0);
+    double const* beta_F = 0, double const* stiffnessFactor_F = 0, double const* effecPress_F = 0, double const* muFriction_F = 0, double const* bedRoughness_F = 0,
+    double const* bulkFriction_F = 0, double const* basalDebris_F = 0, double const* temperature_F = 0, double const* smb_F = 0, double eps = 0);
 
 void import2DFieldsObservations(std::vector<std::pair<int, int> >& marineBdyExtensionMap,
             double const * lowerSurface_F, 
@@ -231,6 +248,7 @@ std::vector<int> extendMaskByOneLayer(int const* verticesMask_F);
 void exportDissipationHeat(double * dissipationHeat_F);
 void exportBodyForce(double * bodyForce_F);
 void exportBeta(double * beta_F);
+void exportEffectivePressure(double * effecPress_F);
 
 void get_prism_velocity_on_FEdges(double* uNormal,
     const std::vector<double>& velocityOnCells,

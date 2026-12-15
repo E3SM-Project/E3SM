@@ -6,6 +6,15 @@ if ($MALI_USE_ALBANY eq 'TRUE') {
 ###################################
 
 add_default($nl, 'config_velocity_solver', 'mali_use_albany'=>"$MALI_USE_ALBANY");
+add_default($nl, 'config_fem_prune_unanchored_ice');
+add_default($nl, 'config_fem_extension_method');
+add_default($nl, 'config_fem_flat_cliff_slope_limit');
+add_default($nl, 'config_fem_flat_cliff_mixed_ramp');
+add_default($nl, 'config_fem_flat_cliff_freeboard_ramp_start');
+add_default($nl, 'config_fem_flat_cliff_freeboard_ramp_end');
+add_default($nl, 'config_fem_land_wall_velocity');
+add_default($nl, 'config_fem_land_wall_slope');
+add_default($nl, 'config_fem_land_downhill_slope_max');
 add_default($nl, 'config_sia_tangent_slope_calculation');
 add_default($nl, 'config_flowParamA_calculation');
 add_default($nl, 'config_do_velocity_reconstruction_for_external_dycore');
@@ -36,6 +45,12 @@ add_default($nl, 'config_uplift_method');
 add_default($nl, 'config_slm_coupling_interval');
 add_default($nl, 'config_MALI_to_SLM_weights_file');
 add_default($nl, 'config_SLM_to_MALI_weights_file');
+add_default($nl, 'config_fastisostasy_coupling_interval');
+add_default($nl, 'config_MALI_to_FASTISOSTASY_weights_file');
+add_default($nl, 'config_FASTISOSTASY_to_MALI_weights_file');
+add_default($nl, 'config_fastisostasy_parameter_file');
+add_default($nl, 'config_fastisostasy_restart_file');
+add_default($nl, 'config_fastisostasy_bsl_restart_file');
 
 ###########################
 # Namelist group: calving #
@@ -43,6 +58,8 @@ add_default($nl, 'config_SLM_to_MALI_weights_file');
 
 add_default($nl, 'config_calving');
 add_default($nl, 'config_apply_calving_mask');
+add_default($nl, 'config_require_extensional_stresses_for_mask_calving');
+add_default($nl, 'config_calving_fracture_toughness');
 add_default($nl, 'config_use_Albany_flowA_eqn_for_vM');
 add_default($nl, 'config_calving_topography');
 add_default($nl, 'config_calving_thickness');
@@ -56,6 +73,7 @@ add_default($nl, 'config_restore_calving_front');
 add_default($nl, 'config_restore_calving_front_prevent_retreat');
 add_default($nl, 'config_remove_icebergs');
 add_default($nl, 'config_remove_small_islands');
+add_default($nl, 'config_remove_stranded_nondynamic_marine_ice');
 add_default($nl, 'config_calving_speed_limit');
 add_default($nl, 'config_apply_facemelt_strainrate_enhancement');
 add_default($nl, 'config_calving_strainrate_scaling');
@@ -92,7 +110,6 @@ add_default($nl, 'config_temperature_init');
 add_default($nl, 'config_thermal_thickness');
 add_default($nl, 'config_surface_air_temperature_source');
 add_default($nl, 'config_surface_air_temperature_value');
-add_default($nl, 'config_surface_air_temperature_lapse_rate');
 add_default($nl, 'config_basal_heat_flux_source');
 add_default($nl, 'config_basal_heat_flux_value');
 add_default($nl, 'config_temp_diffusive_factor');
@@ -137,6 +154,8 @@ add_default($nl, 'config_TF_iceberg_depth');
 add_default($nl, 'config_ocean_data_extrap_ncells_extra');
 add_default($nl, 'config_invalid_value_TF');
 add_default($nl, 'config_weight_value_cell');
+add_default($nl, 'config_invalid_value_ocn_intr_temp');
+add_default($nl, 'config_min_floating_frac');
 
 #######################################
 # Namelist group: physical_parameters #
@@ -167,6 +186,7 @@ add_default($nl, 'config_adaptive_timestep_include_DCFL');
 add_default($nl, 'config_adaptive_timestep_include_calving');
 add_default($nl, 'config_adaptive_timestep_include_face_melting');
 add_default($nl, 'config_adaptive_timestep_force_interval');
+add_default($nl, 'config_timeaveraging_interval');
 
 ###################################
 # Namelist group: time_management #

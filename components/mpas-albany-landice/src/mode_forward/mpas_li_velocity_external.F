@@ -56,7 +56,18 @@ module li_velocity_external
              li_velocity_external_block_init, &
              li_velocity_external_solve, &
              li_velocity_external_finalize, &
-             li_velocity_external_write_albany_mesh
+             li_velocity_external_write_albany_mesh, &
+             li_velocity_external_prune_unanchored
+
+   ! Copy of vertexMask without the FE triangles of unanchored floating ice (config_fem_prune_unanchored_ice), set by
+   ! li_velocity_external_prune_unanchored.  When that option is on, the FE grid is built from this mask, and
+   ! li_velocity_solve compares it, rather than vertexMask, with the mask the current grid was built from.
+   integer, dimension(:), pointer, public :: femVertexMask => null()
+
+   ! Set by li_velocity_external_prune_unanchored: 1 if the pinned land walls (config_fem_land_wall_velocity = 'zero')
+   ! it counted as anchors differ, on this processor, from those of the current FE grid (the bed can change them while
+   ! the masks do not), so that li_velocity_solve rebuilds the grid with them; 0 otherwise.
+   integer, public :: femWallsChanged = 0
 
    interface
       ! Note: Could add all interface routines to this interface...
@@ -65,18 +76,50 @@ module li_velocity_external
          config_default_flowParamA, &
          config_flowLawExponent, config_dynamic_thickness, iceMeltingPointPressureDependence, &
          config_thermal_thickness, &
-         li_mask_ValueDynamicIce, li_mask_ValueIce, config_use_glp) &
+         li_mask_ValueDynamicIce, li_mask_ValueIce, config_use_glp, fem_extension_method_code, &
+         config_fem_flat_cliff_slope_limit, land_wall_velocity_code, config_fem_land_wall_slope, &
+         flat_cliff_mixed_ramp, config_fem_flat_cliff_freeboard_ramp_start, config_fem_flat_cliff_freeboard_ramp_end, &
+         config_fem_land_downhill_slope_max) &
          bind(C, name="velocity_solver_set_parameters")
 
-         use iso_c_binding, only: C_INT, C_DOUBLE, C_BOOL
+         use iso_c_binding, only: C_INT, C_DOUBLE
 
-         INTEGER(C_INT) :: li_mask_ValueDynamicIce, li_mask_ValueIce
+         ! config_use_glp is passed as 0 or 1, not as LOGICAL(C_BOOL): some
+         ! compilers (e.g. Intel's ifx) give .true. the value -1, which is not
+         ! a valid C++ bool.  fem_extension_method_code is an integer code for
+         ! femExtensionMethod (0 = 'ismip6-era', 1 = 'ismip7-era', 2 = 'flat-cliff',
+         ! 3 = 'ismip6-era-landcap'); the values
+         ! must match the FEM_EXT_* constants in Interface_velocity_solver.cpp.
+         ! land_wall_velocity_code is 0 = 'free', 1 = 'zero' for config_fem_land_wall_velocity,
+         ! matching the LAND_WALL_* constants there.
+         ! flat_cliff_mixed_ramp is config_fem_flat_cliff_mixed_ramp passed as 0 or 1.
+         INTEGER(C_INT) :: li_mask_ValueDynamicIce, li_mask_ValueIce, &
+                           config_use_glp, fem_extension_method_code, land_wall_velocity_code, &
+                           flat_cliff_mixed_ramp
          REAL(C_DOUBLE) :: config_ice_density, config_ocean_density, config_sea_level, config_default_flowParamA, &
                            config_flowLawExponent, config_dynamic_thickness, gravity, &
                            iceMeltingPointPressureDependence, &
-                           config_thermal_thickness
-         LOGICAL(C_BOOL) :: config_use_glp
+                           config_thermal_thickness, config_fem_flat_cliff_slope_limit, &
+                           config_fem_land_wall_slope, config_fem_flat_cliff_freeboard_ramp_start, &
+                           config_fem_flat_cliff_freeboard_ramp_end, &
+                           config_fem_land_downhill_slope_max
       end subroutine velocity_solver_set_parameters
+
+      subroutine velocity_solver_prune_unanchored(vertexMask, cellMask, dirichletVelocityMask, thickness, &
+         bedTopography, config_dynamic_thickness, config_sea_level, prunedVertexMask, &
+         numPruned, xPruned, yPruned, wallsChanged) &
+         bind(C, name="velocity_solver_prune_unanchored")
+
+         use iso_c_binding, only: C_INT, C_DOUBLE
+
+         INTEGER(C_INT), dimension(*), intent(in) :: vertexMask, cellMask, dirichletVelocityMask
+         REAL(C_DOUBLE), dimension(*), intent(in) :: thickness, bedTopography
+         REAL(C_DOUBLE), intent(in) :: config_dynamic_thickness, config_sea_level
+         INTEGER(C_INT), dimension(*), intent(out) :: prunedVertexMask
+         INTEGER(C_INT), intent(out) :: numPruned
+         REAL(C_DOUBLE), intent(out) :: xPruned, yPruned
+         INTEGER(C_INT), intent(out) :: wallsChanged
+      end subroutine velocity_solver_prune_unanchored
 
    end interface
 
@@ -225,6 +268,7 @@ contains
 
    subroutine li_velocity_external_block_init(block, err)
 
+      use iso_c_binding, only: C_INT
       use li_mask
 
       !-----------------------------------------------------------------
@@ -263,8 +307,15 @@ contains
       real (kind=RKIND), pointer :: radius
       type (field1DInteger), pointer :: indexToCellIDField, indexToEdgeIDField, indexToVertexIDField
       real (kind=RKIND), pointer :: config_ice_density, config_ocean_density,  config_sea_level, config_default_flowParamA, &
-                                    config_thermal_thickness, config_flowLawExponent, config_dynamic_thickness
-      logical, pointer :: config_use_glp
+                                    config_thermal_thickness, config_flowLawExponent, config_dynamic_thickness, &
+                                    config_fem_flat_cliff_slope_limit, config_fem_land_wall_slope, &
+                                    config_fem_flat_cliff_freeboard_ramp_start, config_fem_flat_cliff_freeboard_ramp_end, &
+                                    config_fem_land_downhill_slope_max
+      logical, pointer :: config_use_glp, config_fem_flat_cliff_mixed_ramp
+      character (len=StrKIND), pointer :: femExtensionMethod
+      integer(C_INT) :: fem_extension_method_code
+      character (len=StrKIND), pointer :: config_fem_land_wall_velocity
+      integer(C_INT) :: land_wall_velocity_code
 
       ! halo exchange arrays
       integer, dimension(:), pointer :: sendCellsArray, &
@@ -357,6 +408,72 @@ contains
       call mpas_pool_get_config(liConfigs, 'config_thermal_thickness', config_thermal_thickness)
       call mpas_pool_get_config(liConfigs, 'config_dynamic_thickness', config_dynamic_thickness)
       call mpas_pool_get_config(liConfigs, 'config_use_glp', config_use_glp)
+      call mpas_pool_get_config(liConfigs, 'config_fem_flat_cliff_slope_limit', config_fem_flat_cliff_slope_limit)
+      call mpas_pool_get_config(liConfigs, 'config_fem_land_wall_velocity', config_fem_land_wall_velocity)
+      call mpas_pool_get_config(liConfigs, 'config_fem_land_wall_slope', config_fem_land_wall_slope)
+      call mpas_pool_get_config(liConfigs, 'config_fem_flat_cliff_mixed_ramp', config_fem_flat_cliff_mixed_ramp)
+      call mpas_pool_get_config(liConfigs, 'config_fem_flat_cliff_freeboard_ramp_start', &
+         config_fem_flat_cliff_freeboard_ramp_start)
+      call mpas_pool_get_config(liConfigs, 'config_fem_flat_cliff_freeboard_ramp_end', &
+         config_fem_flat_cliff_freeboard_ramp_end)
+      call mpas_pool_get_config(liConfigs, 'config_fem_land_downhill_slope_max', config_fem_land_downhill_slope_max)
+      if (config_fem_land_downhill_slope_max < 0.0_RKIND) then
+         call mpas_log_write('config_fem_land_downhill_slope_max must be non-negative.', MPAS_LOG_ERR)
+         err = 1
+      end if
+      ! femExtensionMethod is resolved (never 'auto') by li_core_init before this routine
+      ! runs, and stored per-block in meshPool rather than read from configs directly.
+      call mpas_pool_get_array(meshPool, 'femExtensionMethod', femExtensionMethod)
+      select case (trim(femExtensionMethod))
+      case ('ismip6-era')
+         fem_extension_method_code = 0_C_INT
+      case ('ismip7-era')
+         fem_extension_method_code = 1_C_INT
+      case ('flat-cliff')
+         fem_extension_method_code = 2_C_INT
+         if (config_fem_flat_cliff_slope_limit < 0.0_RKIND) then
+            call mpas_log_write('config_fem_flat_cliff_slope_limit must be non-negative.', MPAS_LOG_ERR)
+            err = 1
+         end if
+         if ((config_fem_flat_cliff_freeboard_ramp_end > 0.0_RKIND) .and. &
+             ((config_fem_flat_cliff_freeboard_ramp_start < 0.0_RKIND) .or. &
+              (config_fem_flat_cliff_freeboard_ramp_start >= config_fem_flat_cliff_freeboard_ramp_end))) then
+            call mpas_log_write('config_fem_flat_cliff_freeboard_ramp_start must be >= 0 and less than ' // &
+               'config_fem_flat_cliff_freeboard_ramp_end.', MPAS_LOG_ERR)
+            err = 1
+         end if
+      case ('ismip6-era-landcap')
+         fem_extension_method_code = 3_C_INT
+      case default
+         call mpas_log_write(trim(femExtensionMethod) // ' is not a valid land ice fem extension method option.', &
+            MPAS_LOG_ERR)
+         err = 1
+         fem_extension_method_code = 0_C_INT
+      end select
+      ! The config_fem_flat_cliff_* options are used only by 'flat-cliff'; say so if one is set
+      ! away from its default under another method, rather than ignoring it silently.
+      if ((trim(femExtensionMethod) /= 'flat-cliff') .and. &
+          ((config_fem_flat_cliff_slope_limit /= 0.05_RKIND) .or. config_fem_flat_cliff_mixed_ramp .or. &
+           (config_fem_flat_cliff_freeboard_ramp_start /= 0.0_RKIND) .or. &
+           (config_fem_flat_cliff_freeboard_ramp_end /= 0.0_RKIND))) then
+         call mpas_log_write('config_fem_flat_cliff_* options are set but have no effect with ' // &
+            "config_fem_extension_method = '" // trim(femExtensionMethod) // "'.", MPAS_LOG_WARN)
+      end if
+      select case (trim(config_fem_land_wall_velocity))
+      case ('free')
+         land_wall_velocity_code = 0_C_INT
+      case ('zero')
+         land_wall_velocity_code = 1_C_INT
+         if (config_fem_land_wall_slope < 0.0_RKIND) then
+            call mpas_log_write('config_fem_land_wall_slope must be non-negative.', MPAS_LOG_ERR)
+            err = 1
+         end if
+      case default
+         call mpas_log_write(trim(config_fem_land_wall_velocity) // &
+            ' is not a valid option for config_fem_land_wall_velocity.', MPAS_LOG_ERR)
+         err = 1
+         land_wall_velocity_code = 0_C_INT
+      end select
 #if defined(USE_EXTERNAL_L1L2) || defined(USE_EXTERNAL_FIRSTORDER) || defined(USE_EXTERNAL_STOKES)
       call velocity_solver_set_parameters(gravity, config_ice_density, config_ocean_density, config_sea_level, &
          config_default_flowParamA, &
@@ -364,7 +481,13 @@ contains
          iceMeltingPointPressureDependence, &
          config_thermal_thickness, &
          li_mask_ValueAlbanyActive, li_mask_ValueIce, &
-         logical(config_use_glp, KIND=1) )
+         merge(1_C_INT, 0_C_INT, config_use_glp), &
+         fem_extension_method_code, &
+         config_fem_flat_cliff_slope_limit, &
+         land_wall_velocity_code, config_fem_land_wall_slope, &
+         merge(1_C_INT, 0_C_INT, config_fem_flat_cliff_mixed_ramp), &
+         config_fem_flat_cliff_freeboard_ramp_start, config_fem_flat_cliff_freeboard_ramp_end, &
+         config_fem_land_downhill_slope_max )
 
       call interface_reset_stdout()
 #endif
@@ -393,7 +516,8 @@ contains
 !
 !-----------------------------------------------------------------------
 
-   subroutine li_velocity_external_solve(meshPool, geometryPool, thermalPool, hydroPool, scratchPool, velocityPool, err)
+   subroutine li_velocity_external_solve(domain, meshPool, geometryPool, thermalPool, hydroPool, scratchPool, &
+         velocityPool, err)
 
        use li_mask
 
@@ -402,6 +526,8 @@ contains
       ! input variables
       !
       !-----------------------------------------------------------------
+
+      type (domain_type), intent(in) :: domain
 
       type (mpas_pool_type), intent(in) :: &
           meshPool !< Input: mesh information
@@ -452,11 +578,16 @@ contains
       real (kind=RKIND), dimension(:), pointer :: effectivePressure
       real (kind=RKIND), dimension(:), pointer :: effectivePressureLimited
       real (kind=RKIND), dimension(:), pointer :: muFriction
+      integer, pointer :: lastVelocitySolveFailed
+      real (kind=RKIND), dimension(:), pointer :: bedRoughnessRC
+      real (kind=RKIND), dimension(:), pointer :: bulkFriction
+      real (kind=RKIND), dimension(:), pointer :: basalDebrisFactor
       real (kind=RKIND), pointer :: deltat
       integer, dimension(:), pointer :: vertexMask, cellMask, edgeMask
       integer, dimension(:,:), pointer :: dirichletVelocityMask
       character (len=StrKIND), pointer :: config_velocity_solver
       logical, pointer :: config_always_compute_fem_grid
+      logical, pointer :: config_fem_prune_unanchored_ice
       logical, pointer :: config_output_external_velocity_solver_data
       logical, pointer :: config_nonconvergence_error
       real (kind=RKIND), pointer :: config_ice_density
@@ -472,6 +603,7 @@ contains
       integer :: iEdge
       integer :: iCell
       integer :: albanyVelocityErrorTmp
+      integer :: globalAlbanyVelocityErrorTmp
       real(kind=RKIND), parameter :: secondsInYear = 365.0_RKIND * 24.0_RKIND * 3600.0_RKIND
          !< The value of seconds in a year assumed by external dycores
       integer, pointer :: albanyVelocityError
@@ -481,6 +613,7 @@ contains
       ! configs
       call mpas_pool_get_config(liConfigs, 'config_velocity_solver', config_velocity_solver)
       call mpas_pool_get_config(liConfigs, 'config_always_compute_fem_grid', config_always_compute_fem_grid)
+      call mpas_pool_get_config(liConfigs, 'config_fem_prune_unanchored_ice', config_fem_prune_unanchored_ice)
       call mpas_pool_get_config(liConfigs, 'config_output_external_velocity_solver_data', &
          config_output_external_velocity_solver_data)
       call mpas_pool_get_config(liConfigs, 'config_nonconvergence_error', config_nonconvergence_error)
@@ -517,6 +650,10 @@ contains
       call mpas_pool_get_array(velocityPool, 'drivingStressVert', drivingStressVert)
       call mpas_pool_get_array(velocityPool, 'drivingStress', drivingStress)
       call mpas_pool_get_array(velocityPool, 'muFriction', muFriction)
+      call mpas_pool_get_array(velocityPool, 'lastVelocitySolveFailed', lastVelocitySolveFailed)
+      call mpas_pool_get_array(velocityPool, 'bedRoughnessRC', bedRoughnessRC)
+      call mpas_pool_get_array(velocityPool, 'bulkFriction', bulkFriction)
+      call mpas_pool_get_array(velocityPool, 'basalDebrisFactor', basalDebrisFactor)
       call mpas_pool_get_array(velocityPool, 'anyDynamicVertexMaskChanged', anyDynamicVertexMaskChanged)
       call mpas_pool_get_array(velocityPool, 'dirichletMaskChanged', dirichletMaskChanged)
       call mpas_pool_get_array(velocityPool, 'dirichletVelocityMask', dirichletVelocityMask, timeLevel = 1)
@@ -547,8 +684,16 @@ contains
       if ((anyDynamicVertexMaskChanged == 1) .or. (config_always_compute_fem_grid) .or. &
           (dirichletMaskChanged == 1) ) then
          call mpas_log_write("Generating new external velocity solver FEM grid.", flushNow=.true.)
-         call generate_fem_grid(config_velocity_solver, vertexMask, cellMask, dirichletVelocityMask, &
-              layerThicknessFractions, lowerSurface, thickness, err)
+         if (config_fem_prune_unanchored_ice) then
+            ! femVertexMask is normally set by li_velocity_external_prune_unanchored, called from li_velocity_solve
+            if (.not. associated(femVertexMask)) &
+               call li_velocity_external_prune_unanchored(domain, meshPool, geometryPool, velocityPool, err)
+            call generate_fem_grid(config_velocity_solver, femVertexMask, cellMask, dirichletVelocityMask, &
+                 layerThicknessFractions, lowerSurface, thickness, bedTopography, err)
+         else
+            call generate_fem_grid(config_velocity_solver, vertexMask, cellMask, dirichletVelocityMask, &
+                 layerThicknessFractions, lowerSurface, thickness, bedTopography, err)
+         endif
       endif
 
 
@@ -599,6 +744,7 @@ contains
           call velocity_solver_solve_FO(bedTopography, lowerSurface, thickness, &
                 betaSolve, sfcMassBal, temperature, stiffnessFactor, &
                 effectivePressureLimited, muFriction, &
+                bedRoughnessRC, bulkFriction, basalDebrisFactor, &
                 uReconstructX, uReconstructY,  &  ! Dirichlet boundary values to apply where dirichletVelocityMask=1
                 normalVelocity, drivingStressVert, dissipationVertexField % array, uReconstructX, uReconstructY, &  ! return values
                 deltat, albanyVelocityErrorTmp)  ! return values
@@ -619,6 +765,10 @@ contains
              endif
           endif
 
+
+          ! Flag whether the most recent solve failed (used to guard basal friction heating)
+          call mpas_dmpar_max_int(domain % dminfo, albanyVelocityErrorTmp, globalAlbanyVelocityErrorTmp)
+          lastVelocitySolveFailed = min(globalAlbanyVelocityErrorTmp, 1)
 
           ! Now interpolate from vertices to cell centers
           if (albanyVelocityErrorTmp == 0) then
@@ -690,6 +840,138 @@ contains
 
 !***********************************************************************
 !
+!  routine li_velocity_external_prune_unanchored
+!
+!> \brief   Removes unanchored floating ice from the mask the FE grid is built from
+!> \details
+!>  For config_fem_prune_unanchored_ice: sets femVertexMask to a copy of vertexMask in which the
+!>  FE triangles of floating ice not anchored to grounded ice, a Dirichlet node or a pinned land
+!>  wall have the dynamic bit cleared (see velocity_solver_prune_unanchored in
+!>  Interface_velocity_solver.cpp), and sets femWallsChanged.
+!>  It uses the current thickness and bed, so it must be called before every solve, after the
+!>  masks and their halos are up to date.  It does halo exchanges and reductions, so all
+!>  processors must call it.  When anything is pruned, it also reports, as a warning, the
+!>  Albany-active cells left with no FE triangle, which get zero velocity in that solve: their
+!>  number, area and ice volume.  This is so that a sizeable region held still this way (e.g. a
+!>  floating patch held by a single grounded cell, which iceberg removal treats as connected)
+!>  shows up in the log.
+!
+!-----------------------------------------------------------------------
+
+   subroutine li_velocity_external_prune_unanchored(domain, meshPool, geometryPool, velocityPool, err)
+
+      !-----------------------------------------------------------------
+      ! input variables
+      !-----------------------------------------------------------------
+
+      type (domain_type), intent(in) :: domain !< Input: domain (for global sums)
+
+      type (mpas_pool_type), intent(in) :: &
+          meshPool !< Input: mesh information
+
+      type (mpas_pool_type), intent(in) :: &
+          geometryPool !< Input: geometry information
+
+      type (mpas_pool_type), intent(in) :: &
+          velocityPool !< Input: velocity information
+
+      !-----------------------------------------------------------------
+      ! output variables
+      !-----------------------------------------------------------------
+
+      integer, intent(out) :: err !< Output: error flag
+
+      !-----------------------------------------------------------------
+      ! local variables
+      !-----------------------------------------------------------------
+
+      integer, dimension(:), pointer :: vertexMask, cellMask
+      integer, dimension(:,:), pointer :: dirichletVelocityMask
+      real (kind=RKIND), dimension(:), pointer :: thickness, bedTopography
+      real (kind=RKIND), pointer :: config_dynamic_thickness, config_sea_level
+      integer :: numPruned, wallsChanged
+      real (kind=RKIND) :: xPruned, yPruned
+      integer, dimension(:), pointer :: nEdgesOnCell
+      integer, dimension(:,:), pointer :: verticesOnCell
+      real (kind=RKIND), dimension(:), pointer :: areaCell
+      integer, pointer :: nCellsSolve
+      integer :: iCell, iV, numFrozenLocal, numFrozen
+      logical :: inFEGrid
+      real (kind=RKIND) :: localSums(2), globalSums(2)  ! area, volume of the cells left out
+
+      err = 0
+
+      call mpas_pool_get_config(liConfigs, 'config_dynamic_thickness', config_dynamic_thickness)
+      call mpas_pool_get_config(liConfigs, 'config_sea_level', config_sea_level)
+
+      call mpas_pool_get_array(geometryPool, 'vertexMask', vertexMask, timeLevel = 1)
+      call mpas_pool_get_array(geometryPool, 'cellMask', cellMask)
+      call mpas_pool_get_array(geometryPool, 'thickness', thickness)
+      call mpas_pool_get_array(geometryPool, 'bedTopography', bedTopography)
+      call mpas_pool_get_array(velocityPool, 'dirichletVelocityMask', dirichletVelocityMask, timeLevel = 1)
+
+      if (associated(femVertexMask)) then
+         if (size(femVertexMask) /= size(vertexMask)) deallocate(femVertexMask)
+      endif
+      if (.not. associated(femVertexMask)) allocate(femVertexMask(size(vertexMask)))
+
+      ! Start from vertexMask: this also sets the extra (garbage) entry beyond nVertices,
+      ! which the interface does not touch.
+      femVertexMask(:) = vertexMask(:)
+      femWallsChanged = 0
+
+#if defined(USE_EXTERNAL_L1L2) || defined(USE_EXTERNAL_FIRSTORDER) || defined(USE_EXTERNAL_STOKES)
+      call mpas_timer_start("velocity_solver_prune_unanchored")
+      call velocity_solver_prune_unanchored(vertexMask, cellMask, dirichletVelocityMask, thickness, &
+           bedTopography, config_dynamic_thickness, config_sea_level, femVertexMask, &
+           numPruned, xPruned, yPruned, wallsChanged)
+      call mpas_timer_stop("velocity_solver_prune_unanchored")
+      femWallsChanged = wallsChanged
+
+      if (numPruned > 0) then
+         call mpas_log_write("Left $i FE triangles of unanchored floating ice out of the FE grid " // &
+              "(config_fem_prune_unanchored_ice); the one with the lowest ID is at x=$r, y=$r.", &
+              intArgs=(/numPruned/), realArgs=(/xPruned, yPruned/))
+
+         ! Albany-active cells with no FE triangle left: they get zero velocity in this solve
+         call mpas_pool_get_dimension(meshPool, 'nCellsSolve', nCellsSolve)
+         call mpas_pool_get_array(meshPool, 'nEdgesOnCell', nEdgesOnCell)
+         call mpas_pool_get_array(meshPool, 'verticesOnCell', verticesOnCell)
+         call mpas_pool_get_array(meshPool, 'areaCell', areaCell)
+         numFrozenLocal = 0
+         localSums(:) = 0.0_RKIND
+         do iCell = 1, nCellsSolve
+            if (.not. li_mask_is_albany_active(cellMask(iCell))) cycle
+            inFEGrid = .false.
+            do iV = 1, nEdgesOnCell(iCell)
+               if (li_mask_is_albany_active(femVertexMask(verticesOnCell(iV, iCell)))) then
+                  inFEGrid = .true.
+                  exit
+               endif
+            enddo
+            if (.not. inFEGrid) then
+               numFrozenLocal = numFrozenLocal + 1
+               localSums(1) = localSums(1) + areaCell(iCell)
+               localSums(2) = localSums(2) + areaCell(iCell) * thickness(iCell)
+            endif
+         enddo
+         call mpas_dmpar_sum_int(domain % dminfo, numFrozenLocal, numFrozen)
+         call mpas_dmpar_sum_real_array(domain % dminfo, 2, localSums, globalSums)
+         if (numFrozen > 0) then
+            call mpas_log_write("$i Albany-active cells (area $r km^2, ice volume $r km^3) have no FE triangle " // &
+                 "left after pruning unanchored ice and get zero velocity in this solve.", MPAS_LOG_WARN, &
+                 intArgs=(/numFrozen/), realArgs=(/globalSums(1) / 1.0e6_RKIND, globalSums(2) / 1.0e9_RKIND/))
+         endif
+      endif
+#endif
+
+   !--------------------------------------------------------------------
+   end subroutine li_velocity_external_prune_unanchored
+
+
+
+!***********************************************************************
+!
 !  routine li_velocity_external_finalize
 !
 !> \brief   Finalizes external velocity solvers
@@ -730,6 +1012,8 @@ contains
       !-----------------------------------------------------------------
 
       err = 0
+
+      if (associated(femVertexMask)) deallocate(femVertexMask)
 
 #if defined(USE_EXTERNAL_L1L2) || defined(USE_EXTERNAL_FIRSTORDER) || defined(USE_EXTERNAL_STOKES)
       ! This call is needed for using any of the external velocity solvers
@@ -776,6 +1060,7 @@ subroutine li_velocity_external_write_albany_mesh(domain)
       ! local variables
       !-----------------------------------------------------------------
       logical, pointer :: config_write_albany_ascii_mesh
+      logical, pointer :: config_fem_prune_unanchored_ice
       character (len=StrKIND), pointer :: config_velocity_solver
       real (kind=RKIND), dimension(:), pointer :: &
          bedTopography, lowerSurface, upperSurface, layerThicknessFractions, beta
@@ -792,6 +1077,9 @@ subroutine li_velocity_external_write_albany_mesh(domain)
       real (kind=RKIND), dimension(:), pointer :: stiffnessFactor
       real (kind=RKIND), dimension(:), pointer :: effectivePressure
       real (kind=RKIND), dimension(:), pointer :: muFriction
+      real (kind=RKIND), dimension(:), pointer :: bedRoughnessRC
+      real (kind=RKIND), dimension(:), pointer :: bulkFriction
+      real (kind=RKIND), dimension(:), pointer :: basalDebrisFactor
       integer, dimension(:,:), pointer :: dirichletVelocityMask
       type (mpas_pool_type), pointer :: meshPool, geometryPool, thermalPool, observationsPool, velocityPool, scratchPool, hydroPool
       real (kind=RKIND), pointer :: config_sea_level, config_ice_density, config_ocean_density
@@ -812,6 +1100,7 @@ subroutine li_velocity_external_write_albany_mesh(domain)
       ! ---
 
       call mpas_pool_get_config(liConfigs, 'config_velocity_solver', config_velocity_solver)
+      call mpas_pool_get_config(liConfigs, 'config_fem_prune_unanchored_ice', config_fem_prune_unanchored_ice)
       call mpas_pool_get_config(liConfigs, 'config_sea_level', config_sea_level)
       call mpas_pool_get_config(liConfigs, 'config_ice_density', config_ice_density)
       call mpas_pool_get_config(liConfigs, 'config_ocean_density', config_ocean_density)
@@ -853,6 +1142,9 @@ subroutine li_velocity_external_write_albany_mesh(domain)
       ! Velocity variables
       call mpas_pool_get_array(velocityPool, 'beta', beta)
       call mpas_pool_get_array(velocityPool, 'muFriction', muFriction)
+      call mpas_pool_get_array(velocityPool, 'bedRoughnessRC', bedRoughnessRC)
+      call mpas_pool_get_array(velocityPool, 'bulkFriction', bulkFriction)
+      call mpas_pool_get_array(velocityPool, 'basalDebrisFactor', basalDebrisFactor)
       call mpas_pool_get_array(velocityPool, 'dirichletVelocityMask', dirichletVelocityMask, timeLevel = 1)
       call mpas_pool_get_array(velocityPool, 'stiffnessFactor', stiffnessFactor)
 
@@ -894,10 +1186,16 @@ subroutine li_velocity_external_write_albany_mesh(domain)
          floatingBasalMassBalUncertainty = 0.0_RKIND
       end where
 
-      ! Create FEM mesh
+      ! Create FEM mesh (without unanchored floating ice, as for a solve, if config_fem_prune_unanchored_ice)
       call mpas_log_write("Generating new external velocity solver FEM grid.", flushNow=.true.)
-      call generate_fem_grid(config_velocity_solver, vertexMask, cellMask, dirichletVelocityMask, &
-              layerThicknessFractions, lowerSurface, thickness, err)
+      if (config_fem_prune_unanchored_ice) then
+         call li_velocity_external_prune_unanchored(domain, meshPool, geometryPool, velocityPool, err)
+         call generate_fem_grid(config_velocity_solver, femVertexMask, cellMask, dirichletVelocityMask, &
+                 layerThicknessFractions, lowerSurface, thickness, bedTopography, err)
+      else
+         call generate_fem_grid(config_velocity_solver, vertexMask, cellMask, dirichletVelocityMask, &
+                 layerThicknessFractions, lowerSurface, thickness, bedTopography, err)
+      endif
 
       ! call the C++ routine to write the mesh
       call mpas_log_write("Writing Albany ASCII mesh.", flushNow=.true.)
@@ -906,6 +1204,7 @@ subroutine li_velocity_external_write_albany_mesh(domain)
               surfaceAirTemperature, basalHeatFlux, &
               stiffnessFactor, &
               effectivePressure, muFriction, &
+              bedRoughnessRC, bulkFriction, basalDebrisFactor, &
               thickness, thicknessUncertainty, &
               sfcMassBal, sfcMassBalUncertainty, &
               floatingBasalMassBal, floatingBasalMassBalUncertainty, &
@@ -1010,7 +1309,7 @@ subroutine li_velocity_external_write_albany_mesh(domain)
 !-----------------------------------------------------------------------
 
    subroutine generate_fem_grid(config_velocity_solver, vertexMask, cellMask, dirichletVelocityMask, &
-              layerThicknessFractions, lowerSurface, thickness, err)
+              layerThicknessFractions, lowerSurface, thickness, bedTopography, err)
 
       !-----------------------------------------------------------------
       ! input variables
@@ -1020,6 +1319,7 @@ subroutine li_velocity_external_write_albany_mesh(domain)
       integer, pointer, dimension(:,:), intent(in) :: dirichletVelocityMask
       real(kind=RKIND), pointer, dimension(:), intent(in) :: layerThicknessFractions, &
              lowerSurface, thickness
+      real(kind=RKIND), pointer, dimension(:), intent(in) :: bedTopography !< used to find land walls
 
       !-----------------------------------------------------------------
       ! input/output variables
@@ -1039,7 +1339,7 @@ subroutine li_velocity_external_write_albany_mesh(domain)
 
 #if defined(USE_EXTERNAL_L1L2) || defined(USE_EXTERNAL_FIRSTORDER) || defined(USE_EXTERNAL_STOKES)
           call mpas_timer_start("velocity_solver_compute_2d_grid")
-          call velocity_solver_compute_2d_grid(vertexMask, cellMask, dirichletVelocityMask)
+          call velocity_solver_compute_2d_grid(vertexMask, cellMask, dirichletVelocityMask, bedTopography)
           call mpas_timer_stop("velocity_solver_compute_2d_grid")
 #else
           call mpas_log_write("To run with an external velocity solver you must compile MPAS with one.", MPAS_LOG_ERR)

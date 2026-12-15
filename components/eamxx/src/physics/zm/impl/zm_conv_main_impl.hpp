@@ -40,6 +40,7 @@ void Functions<S,D>::zm_conv_main(
   const uview_1d<const Real>& pbl_hgt,
   const uview_1d<const Real>& tpert,
   const uview_1d<const Real>& landfrac,
+  const uview_1d<const Real>& c0_rh_fac,
   const uview_2d<const Real>& t_star,
   const uview_2d<const Real>& q_star,
   // Outputs
@@ -131,9 +132,9 @@ void Functions<S,D>::zm_conv_main(
     j0             ("j0",              ncol),
     jd             ("jd",              ncol);
 
-  // Workspace for sub-functions (max 20 arrays for zm_cloud_properties + entrainment)
+  // Workspace for sub-functions (max 21 arrays for zm_cloud_properties + entrainment)
   const auto policy = ekat::TeamPolicyFactory<ExeSpace>::get_default_team_policy(ncol, pver);
-  WorkspaceManager wsm(pverp, 20, policy);
+  WorkspaceManager wsm(pverp, 21, policy);
   stop_timer("EAMxx::zm::main::allocation");
 
   //============================================================================
@@ -368,7 +369,7 @@ void Functions<S,D>::zm_conv_main(
                         ekat::subview(z_int, i),
                         ekat::subview(t_mid, i), ekat::subview(s_mid, i),
                         ekat::subview(s_int, i), ekat::subview(q_mid, i),
-                        landfrac(i), tpert(i),
+                        landfrac(i), c0_rh_fac(i), tpert(i),
                         msemax_klev(i), lel(i),
                         cldtop_klev(i), jlcl(i), j0(i), jd(i),
                         ekat::subview(mflx_up, i), ekat::subview(entr_up, i),

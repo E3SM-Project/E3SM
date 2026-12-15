@@ -5,6 +5,8 @@
 #include "share/io/eamxx_io_utils.hpp"
 #include "share/physics/physics_constants.hpp"
 #include "share/remap/horizontal_remapper.hpp"
+#include "share/remap/identity_remapper.hpp"
+#include "share/remap/unique_grid_remapper.hpp"
 #include "share/remap/vertical_remapper.hpp"
 #include "share/util/eamxx_timing.hpp"
 
@@ -12,6 +14,7 @@
 #include <ekat_string_utils.hpp>
 #include <ekat_units.hpp>
 
+#include <algorithm>
 #include <numeric>
 
 namespace
@@ -39,6 +42,20 @@ get_transposed_helper_name(const scream::FieldLayout& layout, const scream::Data
   return "transposed_" + layout.transpose().to_string() + "_" + e2str(data_type);
 }
 
+// Helper function to describe a diag in error messages: its class does not say which
+// field it computes (e.g., two BinaryOp diags may have the same deps)
+std::string
+describe(const scream::AbstractDiagnostic& diag)
+{
+  std::vector<std::string> names;
+  for (const auto& [n,f] : diag.get_outputs()) {
+    names.push_back(f.name());
+  }
+  return " - diag class: " + diag.name() + "\n"
+         " - diag field(s): " + (names.empty() ? std::string("(not initialized)")
+                                               : ekat::join(names,", ")) + "\n";
+}
+
 // Note: this is also declared in eamxx_scorpio_interface.cpp. Move it somewhere else?
 template <typename T>
 std::string
@@ -55,6 +72,13 @@ print_map_keys(const std::map<std::string, T> &map)
 
 namespace scream
 {
+
+// If a field is a broadcast of another one, return the original field
+static const Field& unbroadcast (const Field& f)
+{
+  return f.get_header().is_broadcast() ? f.get_header().get_extra_data<Field>("bcast_src") : f;
+}
+
 
 template <typename T>
 bool
@@ -106,8 +130,6 @@ AtmosphereOutput::AtmosphereOutput(const ekat::Comm &comm, const ekat::Parameter
   if (params.isParameter("transpose")) {
     m_transpose = params.get<bool>("transpose");
   }
-
-  auto gm = field_mgr->get_grids_manager();
 
   // Figure out what kind of averaging is requested
   auto avg_type = params.get<std::string>("averaging_type");
@@ -175,7 +197,7 @@ AtmosphereOutput::AtmosphereOutput(const ekat::Comm &comm, const ekat::Parameter
   // Note: We currently support three remappers
   //   - vertical remapping from file
   //   - horizontal remapping from file
-  //   - online remapping which is setup using the create_remapper function
+  //   - online remapping to the unique grid of the fm grid (e.g., Dyn->PhysGLL)
   const bool use_vertical_remap_from_file = params.isParameter("vertical_remap_file");
   const bool use_horiz_remap_from_file = params.isParameter("horiz_remap_file");
   if (change_data_layout) {
@@ -259,9 +281,8 @@ AtmosphereOutput::AtmosphereOutput(const ekat::Comm &comm, const ekat::Parameter
       }
       m_horiz_remapper = hr;
     } else {
-      // Construct a generic remapper to the unique grid (likely, Dyn->PhysicsGLL)
-      grid_after_hr = fm_grid->get_unique_grid();
-      m_horiz_remapper = gm->create_remapper(grid_after_vr,grid_after_hr);
+      // Construct a remapper to the unique grid (likely, Dyn->PhysicsGLL)
+      m_horiz_remapper = std::make_shared<UniqueGridRemapper>(grid_after_vr);
     }
     m_horiz_remapper->set_name(m_stream_name + " HorizRemap");
     if (params.isParameter("enable_fine_grain_timers")) {
@@ -296,8 +317,7 @@ AtmosphereOutput::
   //       to prevent two output streams creating the same diag. So when this
   //       destructor runs, it's fine to clean up this static var
   for (auto d : m_diagnostics) {
-    const auto& name = d->get().name();
-    m_diag_repo.erase(name);
+    m_diag_repo.erase(d->hash());
   }
 }
 
@@ -327,7 +347,17 @@ void AtmosphereOutput::init()
 {
   auto fm_after_hr = m_field_mgrs[AfterHorizRemap];
   m_io_grid  = fm_after_hr->get_grid();
-  m_latlon_output = m_io_grid->has_geometry_data("lat_idx");
+  // Structured grids (lat-lon or curvilinear) have their COL dim replaced by 2 dims in the file, (lat,lon),
+  // of length ny and nx. The remapper stores [ny,nx] in the geo data structured_dims.
+  m_structured_output = m_io_grid->has_geometry_data("structured_dims");
+
+  int ny = 0;
+  int nx = 0;
+  if (m_structured_output) {
+    auto dims_h = m_io_grid->get_geometry_data("structured_dims").get_view<const int*,Host>();
+    ny = dims_h(0);
+    nx = dims_h(1);
+  }
 
   // NOTE: we can't rely on the grids manager to have validated the gids (PointGrid does not).
   EKAT_REQUIRE_MSG (m_io_grid->is_unique(),
@@ -394,14 +424,10 @@ void AtmosphereOutput::init()
     const auto& tags = layout.tags();
     const auto& dims = layout.dims();
     for (int j=0; j<layout.rank(); ++j) {
-      if (tags[j]==FieldTag::Column and m_latlon_output) {
-        // We need to make sure we are registering lat and lon as dimensions
-        auto lat = m_io_grid->get_geometry_data("lat");
-        auto lon = m_io_grid->get_geometry_data("lon");
-
-        m_dims_len.emplace("lat",lat.get_header().get_identifier().get_layout().size());
-        m_dims_len.emplace("lon",lon.get_header().get_identifier().get_layout().size());
-
+      if (tags[j]==FieldTag::Column and m_structured_output) {
+        // We need to make sure we are registering the dims replacing COL (lat/lon)
+        m_dims_len.emplace("lat",ny);
+        m_dims_len.emplace("lon",nx);
         continue;
       }
       // check tag against m_dims_len map.  If not in there, then add it.
@@ -532,24 +558,24 @@ run (const std::string& filename, const util::TimeStamp& ts,
       //    set the mask as extra data. We DON'T want to compute it here
       // 2. Create count with same layout as the mask
       // 3. In avg=tally/count, count MAY have smaller layout, hence
-      //    be incompatible. E.g., mask came from FieldAtPressureLevel,
+      //    be incompatible. E.g., mask came from FieldVerticalInterp,
       //    and was (ncol), but the field is (ncol,2). In this case, we
       //    ASSUME same mask for all slices, so do scaling on all slices:
       //      avg.component(i).scale_inv(count)
-      // 4. In FieldAtPressureLevel, make ALL instances at same Plev share
+      // 4. In FieldVerticalInterp, make ALL instances at same Plev share
       //    the same mask field. How? Two ideas:
       //      - store a static map string->Field in class, and use a string
       //        key that encodes grid and press level. Only compute mask if
       //        timestamp of mask field is "old"
       //      - make another diag that computes the mask, make F@plev depend
       //        on that diag.
-      // 5. FieldAtPressureLevel (and vremap) should only fill the mask field
+      // 5. FieldVerticalInterp (and vremap) should only fill the mask field
       //    if we later need it. E.g, if no AvgCount AND no hremap, we don't need it.
       //////////////////////////////////////////////////////
       auto field = fm_after_hr->get_field(fname);
 
       // Only masked fields have a count
-      count.update(field.get_valid_mask(),1,1);
+      count.update(unbroadcast(field.get_valid_mask()),1,1);
 
       // Handle writing the valid count variables to file
       if (is_write_step) {
@@ -622,11 +648,7 @@ run (const std::string& filename, const util::TimeStamp& ts,
     start_timer("EAMxx::IO::accumulate");
     switch (m_avg_type) {
       case OutputAvgType::Instant:
-        f_out.deep_copy(f_in);  // Note: if f_in aliases f_out, this is a no-op
-        if (masked) {
-          f_out.get_valid_mask().deep_copy(f_in.get_valid_mask());
-        }
-        break;
+        f_out.deep_copy(f_in);  break; // Note: if f_in aliases f_out, this is a no-op. Otherwise, it also copies the mask
       case OutputAvgType::Max:
         masked ? f_out.max(f_in,f_in.get_valid_mask())
                : f_out.max(f_in);
@@ -649,6 +671,7 @@ run (const std::string& filename, const util::TimeStamp& ts,
     if (output_step) {
       // Mask telling where f_out is valid (nullptr if it's valid everywhere)
       const Field* fill_mask = nullptr;
+      Field bcast_mask;
       if (m_avg_type==OutputAvgType::Instant) {
         // f_out holds a copy of f_in, mask included
         if (f_out.has_valid_mask()) {
@@ -662,12 +685,15 @@ run (const std::string& filename, const util::TimeStamp& ts,
         if (count_it!=m_field_to_valid_count.end()) {
           const auto& count = count_it->second;
 
-          // The output is valid where the count is sufficient (see the count update above)
-          fill_mask = &count.get_header().get_extra_data<Field>("sufficient_count_mask");
+          // The output is valid where the count is sufficient (see the count update above).
+          // The count may have fewer dims than the field (the mask is a broadcast): view it with the field layout
+          const auto& f_layout = f_out.get_header().get_identifier().get_layout();
+          bcast_mask = count.get_header().get_extra_data<Field>("sufficient_count_mask").broadcast_to(f_layout);
+          fill_mask = &bcast_mask;
 
           // Divide by the count only where the average is valid
           if (m_avg_type==OutputAvgType::Average) {
-            f_out.scale_inv(count,*fill_mask);
+            f_out.scale_inv(count.broadcast_to(f_layout),*fill_mask);
           }
         } else if (m_avg_type==OutputAvgType::Average) {
           // Divide by steps count only when the summation is complete
@@ -752,11 +778,16 @@ void AtmosphereOutput::set_valid_count_tracking(const Field& f)
 {
   // The count tells how many valid samples went into a masked field, so fields that share
   // a mask share the count, which is named after the mask.
+  // If the mask is a broadcast of another mask (e.g., an (ncol) mask seen as (ncol,nlev)),
+  // the count is keyed on (and has the layout of) the ORIGINAL mask, so all the fields that
+  // broadcast it share one count.
   // NOTE: masks with the same name MUST hold the same values, hence have the same layout.
   const auto& fid = f.get_header().get_identifier();
   const std::string& name = fid.name();
-  const auto& layout = fid.get_layout();
-  const auto& mask_name = f.get_valid_mask().name();
+  const auto& mask = unbroadcast(f.get_valid_mask());
+  const auto& mask_id = mask.get_header().get_identifier();
+  const auto& mask_name = mask_id.name();
+  const auto& layout = mask_id.get_layout();
 
   const auto it = m_mask_to_count.find(mask_name);
   if (it!=m_mask_to_count.end()) {
@@ -765,7 +796,7 @@ void AtmosphereOutput::set_valid_count_tracking(const Field& f)
         "[AtmosphereOutput::set_valid_count_tracking] Error! Fields with the same valid mask name have different layouts.\n"
         " - mask name   : " + mask_name + "\n"
         " - field name  : " + name + "\n"
-        " - field layout: " + layout.to_string() + "\n"
+        " - mask layout : " + layout.to_string() + "\n"
         " - other layout: " + count_layout.to_string() + "\n"
         "Masks with the same name must hold the same values, so the name must tell them apart.\n");
     m_field_to_valid_count[name] = it->second;
@@ -790,7 +821,7 @@ void AtmosphereOutput::set_valid_count_tracking(const Field& f)
   }
   m_vars_dims[valid_count_name] = get_var_dimnames(m_transpose ? layout.transpose() : layout);
 
-  auto count_id = fid.clone(valid_count_name).reset_units(ekat::units::none).reset_dtype(DataType::IntType);
+  auto count_id = mask_id.clone(valid_count_name).reset_units(ekat::units::none).reset_dtype(DataType::IntType);
   Field count(count_id);
   count.allocate_view();
 
@@ -847,13 +878,16 @@ register_variables(const std::string& filename,
 
   // Cycle through all fields and register variables
   for (const auto& field_name : m_fields_names) {
-    const auto& f = m_field_mgrs[Scorpio]->get_field(field_name);
+    auto f = m_field_mgrs[Scorpio]->get_field(field_name);
     const auto& fid  = f.get_header().get_identifier();
     const auto& dimnames = m_vars_dims.at(field_name);
     std::string units = fid.get_units().to_string();
 
     // Auxiliary coordinates (lat, lon) should not list themselves in coordinates attribute
     const bool is_aux_coord = field_name=="lat" or field_name=="lon";
+
+    // ps is used to compute the pressure coordinate, so it is always written in model precision
+    const auto field_precision = field_name=="ps" ? "real" : fp_precision;
 
     // TODO  Need to change dtype to allow for other variables.
     // Currently the field_manager only stores Real variables so it is not an issue,
@@ -886,14 +920,14 @@ register_variables(const std::string& filename,
           "  - var time dep from file: " + (var.time_dep ? "yes" : "no") + "\n");
     } else {
       scorpio::define_var (filename, field_name, units, dimnames,
-                            "real",fp_precision, m_add_time_dim);
+                            "real",field_precision, m_add_time_dim);
 
       // CF compliance: Only add _FillValue for fields that may actually contain fill values
       // (e.g., pressure-interpolated fields). Coordinate variables and regular fields
       // without missing values should not have _FillValue (has_valid_mask() should return false).
       if (f.has_valid_mask()) {
-        if (fp_precision=="double" or
-            (fp_precision=="real" and std::is_same<Real,double>::value)) {
+        if (field_precision=="double" or
+            (field_precision=="real" and std::is_same<Real,double>::value)) {
           scorpio::set_attribute(filename, field_name, "_FillValue",constants::fill_value<double>);
         } else {
           scorpio::set_attribute(filename, field_name, "_FillValue",constants::fill_value<float>);
@@ -927,25 +961,23 @@ register_variables(const std::string& filename,
         scorpio::set_attribute(filename,field_name,"averaging_count_tracker",count.name());
       }
 
-      // Atm procs may have set some request for metadata.
+      // Add default metadata (if available) to what atm procs requested. If unavailable, skip the att.
       using stratts_t = std::map<std::string,std::string>;
-      const auto& str_atts = f.get_header().get_extra_data<stratts_t>("io: string attributes");
+      auto& str_atts = f.get_header().get_extra_data<stratts_t>("io: string attributes");
+
+      if (auto longname = m_default_metadata.get_longname(field_name)) {
+        str_atts.emplace("long_name",*longname);
+      }
+      if (auto standardname = m_default_metadata.get_standardname(field_name)) {
+        str_atts.emplace("standard_name",*standardname);
+      }
+
+      if (is_aux_coord) {
+        str_atts.emplace("axis",field_name=="lon" ? "X" : "Y");
+      }
+
       for (const auto& [att_name,att_val] : str_atts) {
         scorpio::set_attribute(filename,field_name,att_name,att_val);
-      }
-
-      // Gather longname (if not already in the io: string attributes)
-      if (str_atts.count("long_name")==0) {
-        auto longname = m_default_metadata.get_longname(field_name);
-        scorpio::set_attribute(filename, field_name, "long_name", longname);
-      }
-
-      // Gather standard name, CF-Compliant (if not already in the io: string attributes)
-      if (str_atts.count("standard_name")==0) {
-        // Get standard name from metadata registry
-        auto standardname = m_default_metadata.get_standardname(field_name);
-
-        scorpio::set_attribute(filename, field_name, "standard_name", standardname);
       }
 
       // CF compliance: Only add cell_methods to variables with time dimension.
@@ -1025,30 +1057,23 @@ register_variables(const std::string& filename,
 
 void AtmosphereOutput::set_decompositions(const std::string& filename)
 {
-  if (m_latlon_output) {
-    // We need to find out which (lat,lon) offsets we own
-    auto lat_idx_h = m_io_grid->get_geometry_data("lat_idx").get_view<const int*,Host>();
-    auto lon_idx_h = m_io_grid->get_geometry_data("lon_idx").get_view<const int*,Host>();
-    int ncols = m_io_grid->get_num_local_dofs();
-    int nlon = m_io_grid->get_geometry_data("lon").get_header().get_identifier().get_layout().size();
-    std::vector<scorpio::offset_t> offsets(ncols);
-    for (int i=0; i<ncols; ++i) {
-      offsets[i] = lat_idx_h(i)*nlon + lon_idx_h(i);
-    }
+  if (m_decomp_dimname=="" and not m_structured_output)
+    return;
+
+  // Set the decomposition for the partitioned dimension
+  const int local_dim = m_io_grid->get_partitioned_dim_local_size();
+  auto gids_f = m_io_grid->get_partitioned_dim_gids();
+  auto gids_h = gids_f.get_view<const AbstractGrid::gid_type*,Host>();
+  auto min_gid = m_io_grid->get_global_min_partitioned_dim_gid();
+  std::vector<scorpio::offset_t> offsets(local_dim);
+  for (int idof=0; idof<local_dim; ++idof) {
+    offsets[idof] = gids_h[idof] - min_gid;
+  }
+  if (m_structured_output) {
+    // The COL dim is replaced by (y,x), with x the fastest varying. The offset in the flattened
+    // (y,x) array is gid-min_gid=iy*nx+ix, so we can use the same offsets we would use for COL
     scorpio::set_dims_decomp(filename,{"lat","lon"},offsets);
   } else {
-    if (m_decomp_dimname=="")
-      return;
-
-    // Set the decomposition for the partitioned dimension
-    const int local_dim = m_io_grid->get_partitioned_dim_local_size();
-    auto gids_f = m_io_grid->get_partitioned_dim_gids();
-    auto gids_h = gids_f.get_view<const AbstractGrid::gid_type*,Host>();
-    auto min_gid = m_io_grid->get_global_min_partitioned_dim_gid();
-    std::vector<scorpio::offset_t> offsets(local_dim);
-    for (int idof=0; idof<local_dim; ++idof) {
-      offsets[idof] = gids_h[idof] - min_gid;
-    }
     scorpio::set_dim_decomp(filename,m_decomp_dimname,offsets);
   }
 }
@@ -1097,31 +1122,34 @@ computes(const util::TimeStamp& ts, const bool allow_invalid_fields)
 
       EKAT_REQUIRE_MSG (computable or allow_invalid_fields,
         "Error! Cannot compute a diagnostic. One dependency has an invalid timestamp.\n"
-        " - stream name: " + m_stream_name + "\n"
-        " - diag name: " + diag->get().name() + "\n"
+        " - stream name: " + m_stream_name + "\n" +
+        describe(*diag) +
         " - dep  name: " + f.name() + "\n");
     }
 
-    auto d = diag->get();
     if (computable) {
       diag->compute(ts);
     }
 
-    bool computed = d.get_header().get_tracking().get_time_stamp().is_valid();
+    for (auto& [n,d] : diag->get_outputs()) {
+      bool computed = d.get_header().get_tracking().get_time_stamp().is_valid();
 
-    EKAT_REQUIRE_MSG (computed or allow_invalid_fields,
-      "Error! Failed to compute diagnostic.\n"
-      " - diag name: " + diag->get().name() + "\n");
+      EKAT_REQUIRE_MSG (computed or allow_invalid_fields,
+        "Error! Failed to compute diagnostic.\n"
+        " - stream name: " + m_stream_name + "\n" +
+        describe(*diag) +
+        " - output: " + d.name() + "\n");
 
-    if (not computed) {
-      // The diag was either not computable or it may have failed to compute
-      // (e.g., t=0 output with a flux-like diag).
-      // If we're allowing invalid fields, then we should simply set diag=fill_value
-      // (of the right type, since the diag may be an int mask)
-      if (d.data_type()==DataType::IntType) {
-        d.deep_copy(constants::fill_value<int>);
-      } else {
-        d.deep_copy(constants::fill_value<float>);
+      if (not computed) {
+        // The diag was either not computable or it may have failed to compute
+        // (e.g., t=0 output with a flux-like diag).
+        // If we're allowing invalid fields, then we should simply set diag=fill_value
+        // (of the right type, since the diag may be an int mask)
+        if (d.data_type()==DataType::IntType) {
+          d.deep_copy(constants::fill_value<int>);
+        } else {
+          d.deep_copy(constants::fill_value<float>);
+        }
       }
     }
   }
@@ -1210,22 +1238,8 @@ process_requested_fields()
       " - stream name:  " + m_stream_name + "\n"
       " - fields names: " + ekat::join(m_fields_names,",") + "\n");
 
-  // Helper lambda that initializes a diagnostic
-  auto init_diag = [&](const std::shared_ptr<AbstractDiagnostic>& diag) {
-    // Set inputs in the diag
-    for (const auto& dep_name : diag->get_input_fields_names()) {
-      auto dep = fm_model->get_field(dep_name);
-      diag->set_input_field(dep);
-    }
-
-    // Initialize the diag
-    diag->initialize();
-  };
-
-  auto add_to_diag_group = [&](const std::shared_ptr<AbstractDiagnostic>& diag) {
-    // Set the diag field in the FM
-    auto diag_field = diag->get();
-
+  // Only the requested output of a diag goes in the group (see where it is called)
+  auto add_to_diag_group = [&](Field& diag_field) {
     // Add the field to the diag group
     diag_field.get_header().get_tracking().add_group("diagnostic");
   };
@@ -1254,6 +1268,18 @@ process_requested_fields()
     bool armed = true;
     ~RepoGuard () { if (armed) for (const auto& n : added) repo.erase(n); }
   } repo_guard{m_diag_repo,{}};
+
+  // Diags this stream created, until their deps are in the FM, and then, by the name of
+  // each of their outputs. A diag may come from another stream, but only if it is equivalent
+  // to the one we created (same hash), so these are the diags of THIS stream.
+  strmap_t<diag_ptr_type> pending, stream_diags;
+
+  // The loop below adds aliases and diags to fm_model, so keep the names of the
+  // model fields: only those can be shadowed by the output of a diag
+  std::set<ekat::CaseInsensitiveString> model_fields;
+  for (const auto& [n,f] : fm_model->get_repo()) {
+    model_fields.insert(n);
+  }
 
   std::set<std::string> remaining(m_fields_names.begin(),m_fields_names.end());
   // m_fields_names now holds exactly the variables that reach the nc file:
@@ -1287,12 +1313,14 @@ process_requested_fields()
           remove_these.insert(name);
         }
       } else {
-        // Reuse the diag if another stream built it, else create it.
-        // NOTE: cache it only after the checks below
-        auto it = m_diag_repo.find(name);
-        auto diag = it==m_diag_repo.end()
-                  ? create_diagnostic(name,fm_model->get_grid())
-                  : it->second;
+        // Create the diag, unless we did already (and were waiting for its deps).
+        // NOTE: we can only tell if another stream built an equivalent one once its
+        //       inputs are known: that is below, when all deps are in the FM.
+        auto diag = pending[name];
+        if (diag==nullptr) {
+          diag = create_diagnostic(name,fm_model->get_grid());
+          pending[name] = diag;
+        }
 
         // Field names go into the nc file verbatim, and '(qc+qv)*p_mid' is
         // not a usable variable name, so an expression we must WRITE needs one.
@@ -1318,7 +1346,7 @@ process_requested_fields()
           while (m_alias_to_orig.count(src)==1) {
             src = m_alias_to_orig.at(src);
           }
-          EKAT_REQUIRE_MSG (fm_model->has_field(src) and m_diag_repo.count(src)==0,
+          EKAT_REQUIRE_MSG (fm_model->has_field(src) and stream_diags.count(src)==0,
               "Error! shift(time=1) of a diagnostic is not available in an instant stream\n"
               "       that does not write every step.\n"
               " - stream name: " + m_stream_name + "\n"
@@ -1329,10 +1357,6 @@ process_requested_fields()
               "Use an averaged stream, which evaluates every step, or write every step.\n");
         }
 
-        if (m_diag_repo.count(name)==0) {
-          repo_guard.added.push_back(name);
-        }
-        m_diag_repo[name] = diag;
         // Add its deps to the list of fields to process (if not already in fm_model)
         bool deps_met = true;
         for (const auto& dep_name : diag->get_input_fields_names()) {
@@ -1345,14 +1369,51 @@ process_requested_fields()
         // If we are missing any dep, we DELAY adding this diag to m_diagnostics, so that
         // the order in which diags appear is compatible with the evaluation order
         if (deps_met) {
-          // Check if already inited (perhaps by another stream)
-          if (not diag->is_initialized()) {
-            init_diag(diag);
+          // Another stream may have built an equivalent diag (same class, params and input fields,
+          // whatever the names): if so, use it, so it is evaluated once. Else, ours is the one.
+          for (const auto& dep_name : diag->get_input_fields_names()) {
+            diag->set_input_field(fm_model->get_field(dep_name));
           }
-          add_to_diag_group (diag);
+          const auto hash = diag->hash();
+          if (auto it = m_diag_repo.find(hash); it!=m_diag_repo.end()) {
+            diag = it->second;
+          } else {
+            diag->initialize();
+            repo_guard.added.push_back(hash);
+            m_diag_repo[hash] = diag;
+          }
+          pending.erase(name);
+
+          // A diag with several outputs can be requested by any of them
+          const auto& outputs = diag->get_outputs();
+          for (const auto& [key,f] : outputs) {
+            const auto& n = f.name();
+            // NOTE: an alias of this stream may have the name of an output it does
+            //       not request: the alias is local to the stream, and wins in it
+            EKAT_REQUIRE_MSG (outputs.size()==1 or model_fields.count(n)==0,
+                "Error! An output of a diagnostic has the name of a model field.\n"
+                " - stream name: " + m_stream_name + "\n"
+                " - field name: " + n + "\n" +
+                describe(*diag));
+            auto other = stream_diags.find(n);
+            EKAT_REQUIRE_MSG (other==stream_diags.end() or other->second==diag,
+                "Error! Two diagnostics produce a field with the same name.\n"
+                " - stream name: " + m_stream_name + "\n"
+                " - field name: " + n + "\n" +
+                describe(*diag) +
+                describe(*other->second));
+            stream_diags[n] = diag;
+          }
+          // Only the requested output goes in the FM: an unrequested output
+          // must not affect the stream (e.g., trigger valid count tracking)
+          auto diag_field = diag->get(name);
+          add_to_diag_group (diag_field);
           remove_these.insert(name);
-          fm_model->add_field(diag->get());
-          m_diagnostics.push_back(diag);
+          fm_model->add_field(diag_field);
+          // Requests of other outputs of this diag reuse it: evaluate it once
+          if (not ekat::contains(m_diagnostics,diag)) {
+            m_diagnostics.push_back(diag);
+          }
         }
       }
     }
@@ -1389,8 +1450,8 @@ process_requested_fields()
     while (m_alias_to_orig.count(src)==1) {
       src = m_alias_to_orig.at(src);
     }
-    auto it = m_diag_repo.find(src);
-    EKAT_REQUIRE_MSG (it==m_diag_repo.end() or it->second->name()!="FieldPrev",
+    auto it = stream_diags.find(src);
+    EKAT_REQUIRE_MSG (it==stream_diags.end() or it->second->name()!="FieldPrev",
         "Error! shift(time=1) of a shift(time=1) is not available.\n"
         " - stream name: " + m_stream_name + "\n"
         " - request: " + diag->get().name() + "\n"
@@ -1446,9 +1507,9 @@ get_var_dimnames (const FieldLayout& layout) const
   strvec_t dims;
   for (int i=0; i<layout.rank(); ++i) {
     const auto t = layout.tag(i);
-    if (t==COL and m_latlon_output) {
-      // Lat-Lon remapping uses a PointGrid target grid, so we replace the
-      // single column dimension with separate latitude and longitude dimensions.
+    if (t==COL and m_structured_output) {
+      // Structured grids (e.g., from remap to lat-lon/curvilinear grids) are PointGrids, so we replace
+      // the single column dimension with 2 separate dimensions (lat/lon).
       dims.push_back("lat");
       dims.push_back("lon");
     } else {

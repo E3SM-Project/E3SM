@@ -51,10 +51,48 @@ double thermal_thickness_limit; //[km]
 const double minBeta = 1e-5;
 double rho_ice;
 double rho_ocean;
+// pruneStaleCell[iCell]: cell iCell is Albany-active in the mask but no longer solid in the current geometry, as found
+// by the last call of velocity_solver_prune_unanchored (empty if it has not been called).  A boundary edge of the FE
+// grid touching such a cell is a calving-front (ice-margin) edge; see velocity_solver_compute_2d_grid.
+std::vector<char> pruneStaleCell;
 //unsigned char dynamic_ice_bit_value;
 //unsigned char ice_present_bit_value;
 int dynamic_ice_bit_value;
 int ice_present_bit_value;
+// Selects the version of the margin (thickness/elevation) extension logic used in
+// importFields().  Set from the namelist option config_fem_extension_method via
+// velocity_solver_set_parameters(); the integer codes must match those passed from
+// li_velocity_external_block_init().
+const int FEM_EXT_ISMIP6_ERA = 0;  // 'ismip6-era' (pre-ismip7-era scheme)
+const int FEM_EXT_ISMIP7_ERA = 1;  // 'ismip7-era'
+const int FEM_EXT_FLAT_CLIFF = 2;  // 'flat-cliff'
+const int FEM_EXT_ISMIP6_ERA_LANDCAP = 3;  // 'ismip6-era-landcap': ismip6-era marine, ismip7-era terrestrial
+int femExtensionMethod = FEM_EXT_ISMIP6_ERA;
+// 'flat-cliff' only: maximum surface slope (dimensionless) by which an extension node may lie
+// below the mean surface of its dynamic neighbors (config_fem_flat_cliff_slope_limit).
+double flatCliffSlopeLimit = 0.05;
+// 'flat-cliff' only: also apply the 'ismip7-era' mixed grounded/floating ramp
+// (config_fem_flat_cliff_mixed_ramp).
+bool flatCliffMixedRamp = false;
+// 'flat-cliff' only: surface heights [km] over which a grounded extension column is blended
+// from the flat-cliff column toward a floating ramp (config_fem_flat_cliff_freeboard_ramp_start
+// and _end); the blend is off when the end height is not positive.
+double flatCliffFreeboardRampStart = 0.0;
+double flatCliffFreeboardRampEnd = 0.0;
+// Largest surface slope from a dynamic neighbor down to a land extension node (any method;
+// config_fem_land_downhill_slope_max); 0 turns the limit off.
+double landDownhillSlopeMax = 0.0;
+
+// Velocity condition at FE nodes on steep land walls (config_fem_land_wall_velocity), and the
+// bed slope above which a land extension node is a wall (config_fem_land_wall_slope).  The
+// codes must match those passed from li_velocity_external_block_init().
+const int LAND_WALL_FREE = 0;
+const int LAND_WALL_ZERO = 1;
+int landWallVelocity = LAND_WALL_FREE;
+double landWallSlope = 0.1;
+// isPinnedWallCell[iCell]: MPAS cell iCell is a land wall given a zero-velocity Dirichlet
+// condition.  Set each time the FE mesh is built.
+std::vector<bool> isPinnedWallCell;
 
 // global variables used for handling logging
 char albany_log_filename[128];
@@ -69,7 +107,7 @@ std::vector<int> indexToTriangleID,
 std::vector<int> indexToVertexID, vertexToFCell, vertexProcIDs, triangleToFVertex, indexToEdgeID, edgeToFEdge,
     fVertexToTriangleID, fCellToVertex, iceMarginEdgesLIds, dirichletNodesIDs;
 std::vector<double> dissipationHeatOnPrisms, velocityOnVertices, velocityOnCells,
-    elevationData, thicknessData, betaData, bedTopographyData, stiffnessFactorData, effecPressData, muFrictionData, temperatureDataOnPrisms, smbData, thicknessOnCells, bodyForceOnBasalCell;
+    elevationData, thicknessData, betaData, bedTopographyData, stiffnessFactorData, effecPressData, muFrictionData, bedRoughnessData, bulkFrictionData, basalDebrisData, temperatureDataOnPrisms, smbData, thicknessOnCells, bodyForceOnBasalCell;
 std::vector<bool> isVertexBoundary, isBoundaryEdge;
 
 // only needed for creating ASCII mesh
@@ -97,6 +135,76 @@ exchange::exchange(int _procID, int const* vec_first, int const* vec_last,
         fieldDim * (vec_last - vec_first)) {
 }
 
+
+// Is FE vertex `index` a pinned land wall?  False before the wall set has been computed.
+static bool isPinnedWallVertex(int index) {
+  if (isPinnedWallCell.empty())
+    return false;
+  return isPinnedWallCell[vertexToFCell[index]];
+}
+
+
+// Mark the land FE extension cells that sit on a steep wall (fjord wall, nunatak) and so get a
+// zero-velocity Dirichlet condition when config_fem_land_wall_velocity='zero'.  A wall cell is
+// non-dynamic, has no dirichletVelocityMask condition, has bed at or above sea level (0, as in
+// importFields), touches dynamic ice, and its bed rises by a slope greater than landWallSlope
+// from at least one edge-neighbor that is either dynamic or marine (bed below sea level).  Only the bed and the dynamic mask are used (not the evolving ice surface),
+// so the classification cannot flicker; it is redone whenever the FE mesh is rebuilt, which
+// happens whenever the dynamic cell mask changes.  All inputs are valid in the halo, so no
+// communication is needed.  velocity_solver_compute_2d_grid sets isPinnedWallCell with it;
+// velocity_solver_prune_unanchored calls it with the same masks and bed to count walls as fixed.
+static void findLandWallCells(int const* cellsMask, int const* dirichletCellsMask,
+    double const* bedTopography_F, std::vector<bool>& wallCell, bool logCount) {
+  wallCell.assign(nCells_F, false);
+  if (landWallVelocity == LAND_WALL_FREE)
+    return;
+  int numWallCells = 0;
+  for (int iCell = 0; iCell < nCells_F; iCell++) {
+    if ((cellsMask[iCell] & dynamic_ice_bit_value) || (dirichletCellsMask[(nLayers+1)*iCell] != 0) ||
+        (bedTopography_F[iCell] < 0.0))
+      continue;
+    // The bed rise is measured from two kinds of neighbor:
+    //  - dynamic neighbors (any bed), the glacier the wall bounds, e.g. a land-terminating
+    //    valley glacier; and
+    //  - marine neighbors (bed below sea level), dynamic or not: the fjord floor.
+    // Without the second kind, a node next to the fjord floor is judged only against its dynamic
+    // neighbors, which can be thin ice perched partway up the same wall; the wall then looks
+    // gentle and the node stays free (at Helheim such a 10 m node on a +401 m bed beside a
+    // -183 m fjord cell ran at the speed cap).  With it, the classification of such a node does
+    // not depend on which of its neighbors happen to be dynamic.  Only cells touching dynamic
+    // ice (i.e. FE nodes) are flagged.
+    bool hasDynamicNeighbor = false, isWall = false;
+    int nEdg = nEdgesOnCells_F[iCell];
+    for (int j = 0; j < nEdg; j++) {
+      int fEdge = edgesOnCell_F[maxNEdgesOnCell_F * iCell + j] - 1;
+      if ((fEdge < 0) || (fEdge >= nEdges_F))
+        continue;
+      int c0 = cellsOnEdge_F[2 * fEdge] - 1;
+      int c1 = cellsOnEdge_F[2 * fEdge + 1] - 1;
+      if ((c0 < 0) || (c1 < 0) || (c0 >= nCells_F) || (c1 >= nCells_F))
+        continue;
+      int c = (c0 == iCell) ? c1 : c0;
+      const bool dynamicNeighbor = (cellsMask[c] & dynamic_ice_bit_value);
+      hasDynamicNeighbor = hasDynamicNeighbor || dynamicNeighbor;
+      if (!dynamicNeighbor && (bedTopography_F[c] >= 0.0))
+        continue;
+      double dx = xCell_F[iCell] - xCell_F[c];
+      double dy = yCell_F[iCell] - yCell_F[c];
+      double dz = zCell_F[iCell] - zCell_F[c];
+      double dc = std::sqrt(dx * dx + dy * dy + dz * dz);
+      if ((dc > 0.0) && ((bedTopography_F[iCell] - bedTopography_F[c]) / dc > landWallSlope))
+        isWall = true;
+    }
+    if (isWall && hasDynamicNeighbor) {
+      wallCell[iCell] = true;
+      numWallCells++;
+    }
+  }
+  if (logCount)
+    std::cout << "Land wall cells with zero-velocity condition (this rank, incl. halo): "
+              << numWallCells << std::endl;
+}
+
 extern "C" {
 
 // ===================================================
@@ -117,15 +225,28 @@ void velocity_solver_set_parameters(double const* gravity_F, double const* ice_d
                          double const* clausius_clapeyron_coeff,
                          double const* thermal_thickness_limit_F,
                          int const* li_mask_ValueDynamicIce, int const* li_mask_ValueIce,
-                         bool const* use_GLP_F) {
+                         int const* use_GLP_F, int const* fem_extension_method_code_F,
+                         double const* flat_cliff_slope_limit_F,
+                         int const* land_wall_velocity_code_F, double const* land_wall_slope_F,
+                         int const* flat_cliff_mixed_ramp_F,
+                         double const* flat_cliff_freeboard_ramp_start_F, double const* flat_cliff_freeboard_ramp_end_F,
+                         double const* land_downhill_slope_max_F) {
   // This function sets parameter values used by MPAS on the C/C++ side
   rho_ice = *ice_density_F;
   rho_ocean = *ocean_density_F;
   thermal_thickness_limit = *thermal_thickness_limit_F / unit_length; // Import with Albany scaling
   dynamic_ice_bit_value = *li_mask_ValueDynamicIce;
   ice_present_bit_value = *li_mask_ValueIce;
+  femExtensionMethod = *fem_extension_method_code_F;
+  flatCliffSlopeLimit = *flat_cliff_slope_limit_F;
+  landWallVelocity = *land_wall_velocity_code_F;
+  landWallSlope = *land_wall_slope_F;
+  flatCliffMixedRamp = (*flat_cliff_mixed_ramp_F != 0);
+  flatCliffFreeboardRampStart = *flat_cliff_freeboard_ramp_start_F / unit_length;
+  flatCliffFreeboardRampEnd = *flat_cliff_freeboard_ramp_end_F / unit_length;
+  landDownhillSlopeMax = *land_downhill_slope_max_F;
   velocity_solver_set_physical_parameters__(*gravity_F, rho_ice, *ocean_density_F, *sea_level_F/unit_length, *flowParamA_F*std::pow(unit_length,4)*secondsInAYear, 
-                                            *flowLawExponent_F, *dynamic_thickness_F/unit_length, *use_GLP_F, *clausius_clapeyron_coeff);
+                                            *flowLawExponent_F, *dynamic_thickness_F/unit_length, (*use_GLP_F != 0), *clausius_clapeyron_coeff);
 }
 
 
@@ -240,7 +361,8 @@ void velocity_solver_init_fo(double const *levelsRatio_F) {
 void velocity_solver_solve_fo(double const* bedTopography_F, double const* lowerSurface_F,
     double const* thickness_F, double * beta_F,
     double const* smb_F, double const* temperature_F, double const* stiffnessFactor_F,
-    double const* effecPress_F, double const* muFriction_F,
+    double* effecPress_F, double const* muFriction_F,
+    double const* bedRoughnessRC_F, double const* bulkFriction_F, double const* basalDebris_F,
     double* const dirichletVelocityXValue, double* const dirichletVelocitYValue,
     double* u_normal_F, double* bodyForce_F, double* dissipation_heat_F,
     double* xVelocityOnCell, double* yVelocityOnCell, double const* deltat,
@@ -258,6 +380,11 @@ void velocity_solver_solve_fo(double const* bedTopography_F, double const* lower
         velocityOnCells[index] = dirichletVelocityXValue[indexReversed];
         velocityOnCells[index+sizeVelOnCell] = dirichletVelocitYValue[indexReversed];
       }
+      else if (!isPinnedWallCell.empty() && isPinnedWallCell[iCell]) {
+        // zero-velocity Dirichlet condition at land walls (see config_fem_land_wall_velocity)
+        velocityOnCells[index] = 0.0;
+        velocityOnCells[index+sizeVelOnCell] = 0.0;
+      }
       else {
         velocityOnCells[index] = xVelocityOnCell[indexReversed];
         velocityOnCells[index+sizeVelOnCell] = yVelocityOnCell[indexReversed];
@@ -269,7 +396,7 @@ void velocity_solver_solve_fo(double const* bedTopography_F, double const* lower
   if (!isDomainEmpty) {
 
     std::vector<std::pair<int, int> > marineBdyExtensionMap;
-    importFields(marineBdyExtensionMap, bedTopography_F, lowerSurface_F, thickness_F, beta_F, stiffnessFactor_F, effecPress_F, muFriction_F, temperature_F, smb_F,  minThickness);
+    importFields(marineBdyExtensionMap, bedTopography_F, lowerSurface_F, thickness_F, beta_F, stiffnessFactor_F, effecPress_F, muFriction_F, bedRoughnessRC_F, bulkFriction_F, basalDebris_F, temperature_F, smb_F,  minThickness);
 
     std::vector<double> regulThk(thicknessData);
     for (int index = 0; index < nVertices; index++)
@@ -286,7 +413,7 @@ void velocity_solver_solve_fo(double const* bedTopography_F, double const* lower
         Ordering, first_time_step, indexToVertexID, indexToTriangleID, minBeta,
         regulThk, levelsNormalizedThickness, elevationData, thicknessData,
         betaData, bedTopographyData, smbData,
-        stiffnessFactorData, effecPressData, muFrictionData,
+        stiffnessFactorData, effecPressData, muFrictionData, bedRoughnessData, bulkFrictionData, basalDebrisData,
         temperatureDataOnPrisms, bodyForceOnBasalCell, dissipationHeatOnPrisms, velocityOnVertices,
         albany_error, dt);
     *error=albany_error;
@@ -298,6 +425,8 @@ void velocity_solver_solve_fo(double const* bedTopography_F, double const* lower
     exportBodyForce(bodyForce_F);
   }
   exportBeta(beta_F);
+
+  exportEffectivePressure(effecPress_F);
 
   mapVerticesToCells(velocityOnVertices, &velocityOnCells[0], 2, nLayers,
       Ordering);
@@ -351,12 +480,235 @@ void velocity_solver_finalize() {
  *
  */
 
-void velocity_solver_compute_2d_grid(int const* _verticesMask_F, int const* _cellsMask_F, int const* _dirichletCellsMask_F) {
+// Find the FE triangles (dynamic MPAS vertices) that are not anchored, and return a copy of the vertex mask with the
+// dynamic bit cleared on them, so that the FE grid is built without them (config_fem_prune_unanchored_ice).
+//
+// Floating ice that is not held by grounded ice or a Dirichlet condition has no resistance to rigid-body motion (only
+// the ocean pressure acts on it), so the FE problem is singular and the velocity solve fails, typically with the
+// Newton update blowing up on its first step.  The MPAS masks and cleanup (iceberg removal etc.) normally prevent this,
+// but not always: e.g. a single floating dynamic cell left surrounded by non-dynamic ice, or, in the intermediate RK
+// stages, a floating region that is now joined to the rest only through cells the stage geometry has thinned to
+// (almost) nothing, while the masks are held at their start-of-step values.
+//
+// A triangle is anchored if at least two of its nodes are fixed, i.e. solid grounded ice, a Dirichlet node or a pinned
+// land wall (config_fem_land_wall_velocity = 'zero'), so that one of its edges is held.  One fixed node is not enough:
+// a floating patch joined to grounded ice at a single node (a "hinge"), or held by a single Dirichlet column, can
+// still rotate about it with no strain and no velocity at that
+// node.  (With interpolated basal friction, one grounded node holds the patch only very weakly rather than not at all,
+// which still makes the solve badly conditioned; requiring two is a deliberately conservative choice.)  Anchoring then
+// spreads through edges shared by two dynamic triangles, but only edges with at least one solid node and no "stale"
+// node: a dynamic (Albany-active) cell that is no longer solid, e.g. a cell the RK stage geometry has (nearly) melted
+// out while the masks are held at their start-of-step values, so that a path through such a neck does not count.  A
+// non-dynamic node (a margin extension node, whose FE thickness comes from the extension) is allowed, so a
+// one-cell-wide tongue edge-connected to grounded ice through its extension nodes stays anchored, while an isolated
+// cell that touches the rest only through shared extension nodes (i.e. at single nodes) does not.  "Solid" uses the
+// current geometry, not the masks: thickness greater than the dynamic thickness; "grounded" is the flotation test on
+// the current thickness and bed.  Finally, a triangle all of whose nodes belong to a reached triangle is kept too (a
+// backstop for margin triangles).  Triangles still not reached are not anchored.  This is evaluated before the FE grid
+// is built, so the caller can rebuild the grid whenever the result changes; cells left with no FE triangle get zero
+// velocity (see mapVerticesToCells).
+void velocity_solver_prune_unanchored(int const* verticesMask_in_F, int const* cellsMask_in_F,
+    int const* dirichletCellsMask_in_F, double const* thickness_F, double const* bedTopography_F,
+    double const* dynamicThickness_F, double const* seaLevel_F, int* prunedVerticesMask_F,
+    int* numPrunedGlobal_F, double* xPruned_F, double* yPruned_F, int* wallsChanged_F) {
+  const double dynamicThickness = *dynamicThickness_F;
+  const double seaLevel = *seaLevel_F;
+
+  // solid ice and solid grounded ice on cells, from the current geometry (halo cells included)
+  std::vector<char> solid(nCells_F, 0), solidGrounded(nCells_F, 0), stale(nCells_F, 0);
+  for (int iCell = 0; iCell < nCells_F; iCell++) {
+    const double H = thickness_F[iCell];
+    solid[iCell] = (cellsMask_in_F[iCell] & ice_present_bit_value) && (H > dynamicThickness);
+    // dynamic in the mask but no longer solid in the current geometry
+    stale[iCell] = (cellsMask_in_F[iCell] & dynamic_ice_bit_value) && !solid[iCell];
+    // grounded exactly as in li_calculate_mask, where ice at flotation counts as floating
+    solidGrounded[iCell] = solid[iCell] && ((rho_ice / rho_ocean * H) > (seaLevel - bedTopography_F[iCell]));
+  }
+  pruneStaleCell.assign(stale.begin(), stale.end());
+
+  // Pinned land walls (config_fem_land_wall_velocity = 'zero') are zero-velocity Dirichlet nodes at every level, so they
+  // are fixed like dirichletVelocityMask nodes.  They are set when the grid is built (velocity_solver_compute_2d_grid);
+  // this uses the same classification with the same masks and bed, so it gives the same set if the grid is built now.
+  // The classification also depends on the bed, which can evolve (e.g. GIA) while the masks do not, so the set can
+  // differ from the one the current grid was built with.  *wallsChanged_F reports that (on this rank), so that the
+  // caller rebuilds the grid: otherwise ice kept here because of a new wall would be solved without that wall's
+  // constraint.  Before the first grid build there is nothing to compare with (the grid is built then anyway).
+  std::vector<bool> pinnedWall;
+  findLandWallCells(cellsMask_in_F, dirichletCellsMask_in_F, bedTopography_F, pinnedWall, false);
+  *wallsChanged_F = (!isPinnedWallCell.empty() && (pinnedWall != isPinnedWallCell)) ? 1 : 0;
+
+  // seed: anchored triangles.  Only owned triangles are seeded; halo triangles get their owners' values in the exchange
+  // below, so the result does not depend on the partition.  All three cells of an owned triangle are local (at least
+  // one is owned and the others are its edge neighbors, in the first halo layer), and an Albany-active triangle has
+  // all three cells (li_calculate_mask sets that bit only on valid vertices), so the missing-cell check below is only
+  // a guard.
+  std::vector<int> reached(nVertices_F, 0);
+  for (int i = 0; i < nVerticesSolve_F; i++) {
+    if (!(verticesMask_in_F[i] & dynamic_ice_bit_value))
+      continue;
+    bool anchored = false;
+    int numFixed = 0;  // nodes that are solid grounded ice, Dirichlet or pinned land walls
+    for (int k = 0; k < 3; k++) {
+      int iCell = cellsOnVertex_F[3 * i + k] - 1;
+      if ((iCell < 0) || (iCell >= nCells_F)) {
+        anchored = true;  // guard only: not reached for Albany-active triangles (see above)
+        break;
+      }
+      // velocity_solver_compute_2d_grid sets a Dirichlet node at every level where the mask is set
+      bool isDirichlet = false;
+      for (int il = 0; il < nLayers + 1; il++)
+        isDirichlet = isDirichlet || (dirichletCellsMask_in_F[(nLayers + 1) * iCell + il] != 0);
+      if (isDirichlet || solidGrounded[iCell] || pinnedWall[iCell])
+        numFixed++;
+    }
+    reached[i] = (anchored || (numFixed >= 2)) ? 1 : 0;
+  }
+  allToAll(reached, sendVerticesList_F, recvVerticesList_F);
+
+  // Spread anchoring through edges (with a solid node and no stale node) shared by two dynamic triangles.  The local
+  // triangle adjacency through such edges is built once; each round exhausts local reachability with a work queue
+  // (also passing through halo triangles, which only shortens the paths), then refreshes the halo from the owners.  The
+  // number of rounds is set by how many partition boundaries the paths cross, not by their length.  A triangle found
+  // reachable through local edges is reachable globally, so marking it is always right; the halo exchange may reset a
+  // halo triangle until its owner reaches it too.  The rounds stop when no proc reaches a new owned triangle.
+  std::vector<int> adjOffset(nVertices_F + 1, 0), adjList;
+  {
+    std::vector<std::pair<int, int> > links;
+    links.reserve(nEdges_F);
+    for (int iEdge = 0; iEdge < nEdges_F; iEdge++) {
+      int v1 = verticesOnEdge_F[2 * iEdge] - 1;
+      int v2 = verticesOnEdge_F[2 * iEdge + 1] - 1;
+      int c1 = cellsOnEdge_F[2 * iEdge] - 1;
+      int c2 = cellsOnEdge_F[2 * iEdge + 1] - 1;
+      if ((v1 < 0) || (v2 < 0) || (v1 >= nVertices_F) || (v2 >= nVertices_F))
+        continue;
+      if ((c1 < 0) || (c2 < 0) || (c1 >= nCells_F) || (c2 >= nCells_F))
+        continue;
+      if (!(verticesMask_in_F[v1] & dynamic_ice_bit_value) || !(verticesMask_in_F[v2] & dynamic_ice_bit_value))
+        continue;
+      if (!(solid[c1] || solid[c2]) || stale[c1] || stale[c2])
+        continue;
+      links.push_back(std::make_pair(v1, v2));
+      adjOffset[v1 + 1]++;
+      adjOffset[v2 + 1]++;
+    }
+    for (int i = 0; i < nVertices_F; i++)
+      adjOffset[i + 1] += adjOffset[i];
+    adjList.resize(adjOffset[nVertices_F]);
+    std::vector<int> fill(adjOffset.begin(), adjOffset.end() - 1);
+    for (size_t l = 0; l < links.size(); l++) {
+      adjList[fill[links[l].first]++] = links[l].second;
+      adjList[fill[links[l].second]++] = links[l].first;
+    }
+  }
+  std::vector<int> queue;
+  queue.reserve(nVertices_F);
+  while (true) {
+    int changed = 0;
+    queue.clear();
+    for (int i = 0; i < nVertices_F; i++)
+      if (reached[i])
+        queue.push_back(i);
+    for (size_t q = 0; q < queue.size(); q++) {
+      int v = queue[q];
+      for (int a = adjOffset[v]; a < adjOffset[v + 1]; a++) {
+        int w = adjList[a];
+        if (!reached[w]) {
+          reached[w] = 1;
+          queue.push_back(w);
+          if (w < nVerticesSolve_F)
+            changed = 1;
+        }
+      }
+    }
+    allToAll(reached, sendVerticesList_F, recvVerticesList_F);
+    int globalChanged;
+    MPI_Allreduce(&changed, &globalChanged, 1, MPI_INT, MPI_MAX, comm);
+    if (!globalChanged)
+      break;
+  }
+
+  // Closure: also keep any triangle all of whose nodes already belong to a reached triangle.  The edge rule above
+  // normally reaches the outermost triangles at margins (e.g. G1-E0-E1 between G0-G1-E0 and G1-G2-E1, through the
+  // edges G1-E0 and G1-E1), but not, e.g., one next to a stale node; this keeps any such triangle among nodes that are
+  // already retained, as part of the normal FE boundary where the extension geometry and the calving-front condition
+  // apply.  It adds no new node to the retained mesh, so it cannot bring back detached ice, a hinge, or a region beyond
+  // a thin neck, and one pass is enough.
+  std::vector<int> inMesh(nCells_F, 0);
+  for (int i = 0; i < nVertices_F; i++) {
+    if (!reached[i] || !(verticesMask_in_F[i] & dynamic_ice_bit_value))
+      continue;
+    for (int k = 0; k < 3; k++) {
+      int iCell = cellsOnVertex_F[3 * i + k] - 1;
+      if ((iCell >= 0) && (iCell < nCells_F))
+        inMesh[iCell] = 1;
+    }
+  }
+  // owned cells see all their triangles locally; refresh the halo cells from their owners
+  allToAll(inMesh, sendCellsList_F, recvCellsList_F);
+  for (int i = 0; i < nVerticesSolve_F; i++) {
+    if (reached[i] || !(verticesMask_in_F[i] & dynamic_ice_bit_value))
+      continue;
+    bool allNodesInMesh = true;
+    for (int k = 0; k < 3; k++) {
+      int iCell = cellsOnVertex_F[3 * i + k] - 1;
+      if ((iCell < 0) || (iCell >= nCells_F) || !inMesh[iCell]) {
+        allNodesInMesh = false;
+        break;
+      }
+    }
+    if (allNodesInMesh)
+      reached[i] = 1;
+  }
+  allToAll(reached, sendVerticesList_F, recvVerticesList_F);
+
+  // pruned mask, count, and the location of the pruned triangle with the lowest global ID (for the log)
+  int numPruned = 0;
+  struct { int id; int rank; } localMin, globalMin;
+  int me;
+  MPI_Comm_rank(comm, &me);
+  localMin.id = std::numeric_limits<int>::max();
+  localMin.rank = me;
+  int minIndex = -1;
+  for (int i = 0; i < nVertices_F; i++) {
+    prunedVerticesMask_F[i] = verticesMask_in_F[i];
+    if ((verticesMask_in_F[i] & dynamic_ice_bit_value) && !reached[i]) {
+      prunedVerticesMask_F[i] &= ~dynamic_ice_bit_value;
+      if (i < nVerticesSolve_F) {
+        numPruned++;
+        if (indexToVertexID_F[i] < localMin.id) {
+          localMin.id = indexToVertexID_F[i];
+          minIndex = i;
+        }
+      }
+    }
+  }
+  MPI_Allreduce(&numPruned, numPrunedGlobal_F, 1, MPI_INT, MPI_SUM, comm);
+  *xPruned_F = 0.0;
+  *yPruned_F = 0.0;
+  if (*numPrunedGlobal_F > 0) {
+    MPI_Allreduce(&localMin, &globalMin, 1, MPI_2INT, MPI_MINLOC, comm);
+    double xy[2] = {0.0, 0.0};
+    if ((globalMin.rank == me) && (minIndex >= 0)) {
+      // the triangle itself: the MPAS vertex
+      xy[0] = xVertex_F[minIndex];
+      xy[1] = yVertex_F[minIndex];
+    }
+    MPI_Bcast(xy, 2, MPI_DOUBLE, globalMin.rank, comm);
+    *xPruned_F = xy[0];
+    *yPruned_F = xy[1];
+  }
+}
+
+void velocity_solver_compute_2d_grid(int const* _verticesMask_F, int const* _cellsMask_F, int const* _dirichletCellsMask_F,
+    double const* bedTopography_F) {
   int numProcs, me;
   verticesMask_F = _verticesMask_F;
   cellsMask_F = _cellsMask_F;
   verticesMask_F = _verticesMask_F;
   dirichletCellsMask_F = _dirichletCellsMask_F;
+
+  findLandWallCells(cellsMask_F, dirichletCellsMask_F, bedTopography_F, isPinnedWallCell, true);
 
   MPI_Comm_size(comm, &numProcs);
   MPI_Comm_rank(comm, &me);
@@ -578,10 +930,15 @@ void velocity_solver_compute_2d_grid(int const* _verticesMask_F, int const* _cel
       int fCell0 = cellsOnEdge_F[2 * fEdge] - 1;
       int fCell1 = cellsOnEdge_F[2 * fEdge + 1] - 1;
       assert((fCell0<nCells_F) && (fCell1<nCells_F));
-      bool isCell0OnMargin = !(cellsMask_F[fCell0] & dynamic_ice_bit_value) &&
-          (dirichletCellsMask_F[(nLayers+1)*fCell0] == 0);
-      bool isCell1OnMargin = !(cellsMask_F[fCell1] & dynamic_ice_bit_value) &&
-          (dirichletCellsMask_F[(nLayers+1)*fCell1] == 0);
+      // A cell that is still Albany-active but has (nearly) melted out (stale, see velocity_solver_prune_unanchored)
+      // also puts a boundary edge on the margin: such edges appear when pruning removes the triangles beyond them,
+      // e.g. in RK intermediate stages, where the masks are held at their start-of-step values.
+      bool isCell0Stale = !pruneStaleCell.empty() && pruneStaleCell[fCell0];
+      bool isCell1Stale = !pruneStaleCell.empty() && pruneStaleCell[fCell1];
+      bool isCell0OnMargin = (!(cellsMask_F[fCell0] & dynamic_ice_bit_value) || isCell0Stale) &&
+          (dirichletCellsMask_F[(nLayers+1)*fCell0] == 0) && !isPinnedWallCell[fCell0];
+      bool isCell1OnMargin = (!(cellsMask_F[fCell1] & dynamic_ice_bit_value) || isCell1Stale) &&
+          (dirichletCellsMask_F[(nLayers+1)*fCell1] == 0) && !isPinnedWallCell[fCell1];
       if(isCell0OnMargin || isCell1OnMargin)
         iceMarginEdgesLIds.push_back(index);
     }
@@ -664,7 +1021,7 @@ void velocity_solver_compute_2d_grid(int const* _verticesMask_F, int const* _cel
     for(int il=0; il< nLayers+1; ++il)
     {
       int imask_F = il+(nLayers+1)*fCell;
-      if(dirichletCellsMask_F[imask_F]!=0)
+      if((dirichletCellsMask_F[imask_F]!=0) || isPinnedWallCell[fCell])
         dirichletNodesIDs.push_back((nLayers-il)*vertexColumnShift+indexToVertexID[index]*vertexLayerShift);
     }
 
@@ -1115,8 +1472,101 @@ double signedTriangleAreaOnSphere(const double* x, const double* y,
 }
 
 
-void importFields(std::vector<std::pair<int, int> >& marineBdyExtensionMap,  double const* bedTopography_F, double const * lowerSurface_F, double const * thickness_F,
+
+// Statistics over the dynamic (Albany-active) edge-neighbors of MPAS cell fCell, used by the
+// 'flat-cliff' FEM extension.  Geometry is in Albany units (km).
+struct DynamicNeighborStats {
+  int count = 0;
+  double minElev = 1e10;   // lowest surface elevation
+  double meanElev = 0.0;   // mean surface elevation
+  double meanThick = 0.0;  // mean thickness
+  double meanDist = 0.0;   // mean distance between cell centers, km
+  double maxMarineCliffElev = -1e10;  // highest surface of a grounded neighbor whose bed is below sea level
+};
+
+// Distance [m] between the centers of MPAS cells c0 and c1 (used by the land downhill limit).
+static double cellDistance(int c0, int c1) {
+  const double dx = xCell_F[c1] - xCell_F[c0];
+  const double dy = yCell_F[c1] - yCell_F[c0];
+  const double dz = zCell_F[c1] - zCell_F[c0];
+  return std::sqrt(dx * dx + dy * dy + dz * dz);
+}
+
+static DynamicNeighborStats dynamicNeighborStats(int fCell,
+    double const* lowerSurface_F, double const* thickness_F, double const* bedTopography_F) {
+  DynamicNeighborStats stats;
+  int nEdg = nEdgesOnCells_F[fCell];
+  for (int j = 0; j < nEdg; j++) {
+    int fEdge = edgesOnCell_F[maxNEdgesOnCell_F * fCell + j] - 1;
+    if ((fEdge < 0) || (fEdge >= nEdges_F))
+      continue;
+    int c0 = cellsOnEdge_F[2 * fEdge] - 1;
+    int c1 = cellsOnEdge_F[2 * fEdge + 1] - 1;
+    if ((c0 < 0) || (c1 < 0) || (c0 >= nCells_F) || (c1 >= nCells_F))
+      continue;
+    int c = (c0 == fCell) ? c1 : c0;
+    if (!(cellsMask_F[c] & dynamic_ice_bit_value))
+      continue;
+    double elev = (lowerSurface_F[c] + thickness_F[c]) / unit_length;
+    double dx = xCell_F[c] - xCell_F[fCell];
+    double dy = yCell_F[c] - yCell_F[fCell];
+    double dz = zCell_F[c] - zCell_F[fCell];
+    stats.count++;
+    stats.minElev = std::min(stats.minElev, elev);
+    stats.meanElev += elev;
+    stats.meanThick += thickness_F[c] / unit_length;
+    stats.meanDist += std::sqrt(dx * dx + dy * dy + dz * dz) / unit_length;
+    // A marine cliff: grounded (by flotation) on a bed below sea level (0, as elsewhere here).
+    // Ice exactly at flotation counts as floating, as in li_calculate_mask.
+    if ((bedTopography_F[c] < 0.0) && (rho_ice * thickness_F[c] > -rho_ocean * bedTopography_F[c]))
+      stats.maxMarineCliffElev = std::max(stats.maxMarineCliffElev, elev);
+  }
+  if (stats.count > 0) {
+    stats.meanElev /= stats.count;
+    stats.meanThick /= stats.count;
+    stats.meanDist /= stats.count;
+  }
+  return stats;
+}
+
+// Mean of the MPAS cell field field_F over the dynamic edge-neighbors of cell fCell that are
+// grounded by flotation (sea level at 0; ice exactly at flotation counts as floating, as in
+// li_calculate_mask), or over all dynamic neighbors if none is grounded.
+// Used by 'flat-cliff' to give a grounded-cliff extension node the basal properties of the ice
+// it continues, rather than those of the ice-free ocean cell it occupies.
+static double groundedNeighborMean(int fCell, double const* field_F,
+    double const* thickness_F, double const* bedTopography_F) {
+  double sumGrounded = 0.0, sumAll = 0.0;
+  int nGrounded = 0, nAll = 0;
+  int nEdg = nEdgesOnCells_F[fCell];
+  for (int j = 0; j < nEdg; j++) {
+    int fEdge = edgesOnCell_F[maxNEdgesOnCell_F * fCell + j] - 1;
+    if ((fEdge < 0) || (fEdge >= nEdges_F))
+      continue;
+    int c0 = cellsOnEdge_F[2 * fEdge] - 1;
+    int c1 = cellsOnEdge_F[2 * fEdge + 1] - 1;
+    if ((c0 < 0) || (c1 < 0) || (c0 >= nCells_F) || (c1 >= nCells_F))
+      continue;
+    int c = (c0 == fCell) ? c1 : c0;
+    if (!(cellsMask_F[c] & dynamic_ice_bit_value))
+      continue;
+    sumAll += field_F[c];
+    nAll++;
+    if (rho_ice * thickness_F[c] > -rho_ocean * bedTopography_F[c]) {
+      sumGrounded += field_F[c];
+      nGrounded++;
+    }
+  }
+  if (nGrounded > 0)
+    return sumGrounded / nGrounded;
+  return (nAll > 0) ? sumAll / nAll : field_F[fCell];
+}
+
+
+void importFields(std::vector<std::pair<int, int> >& marineBdyExtensionMap,
+    double const* bedTopography_F, double const * lowerSurface_F, double const * thickness_F,
     double const * beta_F, double const* stiffnessFactor_F, double const* effecPress_F, double const* muFriction_F,
+    double const* bedRoughnessRC_F, double const* bulkFriction_F, double const* basalDebris_F,
     double const * temperature_F, double const * smb_F, double eps) {
 
   int vertexLayerShift = (Ordering == 0) ? 1 : nLayers + 1;
@@ -1131,6 +1581,12 @@ void importFields(std::vector<std::pair<int, int> >& marineBdyExtensionMap,  dou
     effecPressData.assign(nVertices, 1e10);
   if (muFriction_F!= 0)
     muFrictionData.assign(nVertices, 1e10);
+  if (bedRoughnessRC_F!= 0)
+    bedRoughnessData.assign(nVertices, 1e10);
+  if (bulkFriction_F != 0)
+    bulkFrictionData.assign(nVertices, 1e10);
+  if (basalDebris_F != 0)
+    basalDebrisData.assign(nVertices, 1e10);
   if(temperature_F != 0)
     temperatureDataOnPrisms.assign(nLayers * nTriangles, 1e10);
   if (smb_F != 0)
@@ -1153,6 +1609,12 @@ void importFields(std::vector<std::pair<int, int> >& marineBdyExtensionMap,  dou
       effecPressData[index] = effecPress_F[iCell] / unit_length;  
     if (muFriction_F != 0)
       muFrictionData[index] = muFriction_F[iCell];
+    if (bedRoughnessRC_F != 0)
+      bedRoughnessData[index] = bedRoughnessRC_F[iCell] / unit_length;
+    if (bulkFriction_F != 0)
+      bulkFrictionData[index] = bulkFriction_F[iCell];
+    if (basalDebris_F != 0)
+      basalDebrisData[index] = basalDebris_F[iCell];
   }
 
   int lElemColumnShift = (Ordering == 1) ? 1 : nTriangles;
@@ -1237,12 +1699,99 @@ void importFields(std::vector<std::pair<int, int> >& marineBdyExtensionMap,  dou
           elevationData[iV] = (1.0 - rho_ice / rho_ocean) * thicknessData[iV];  // floating surface
         }
       } else {
-        // -- nonmarine margin -- (extend to zero thickness)
+        // -- nonmarine (terrestrial) margin -- (extend to zero thickness)
 
+        // First assign standard values for terrestrial margin extension.
+        // Under 'ismip6-era' these are the final values; under every other method
+        // ('ismip7-era', 'flat-cliff', 'ismip6-era-landcap') they may be adjusted below.
         thicknessData[iV] = eps;
         elevationData[iV] = bedTopographyData[iV]+eps;
-      }
-    } // is on margin
+
+        if (femExtensionMethod != FEM_EXT_ISMIP6_ERA) {
+          // All methods but 'ismip6-era': we want to avoid smearing ice up a cliff if the ice-free
+          // neighbor has a higher elevation than the last cell with ice.  But we still need
+          // the thickness to ramp to zero to avoid an erroneous ice cliff.
+          // Instead, if necessary, adjust so the surface elevation cannot be higher than the
+          // last cell with ice, i.e., for the FEM mesh, remove the mountainside and have the
+          // topography not exceed the neighbor (because surface = topography where thickness
+          // goes to zero).
+          // In 2d, this first ice-free cell may have multiple neighbors with ice that have different
+          // surface elevations.  To avoid surface slope directing flow out of the glacier
+          // (which would really be uphill on the true topography), make sure the modified surface slope
+          // is zero for the *highest* of the neighbors with ice
+
+          // Check if all dynamic ice neighbors have lower surface elevation
+          double highestNeighboringElev = -1e10;
+          int nEdg = nEdgesOnCells_F[fCell];
+          int neighbor_cell = -1;
+          for (int j = 0; j < nEdg; j++) {
+            int fEdge = edgesOnCell_F[maxNEdgesOnCell_F * fCell + j] - 1;
+            //skip if edge is not valid
+            if(fEdge >= nEdges_F)
+              continue;
+
+            int c0 = cellsOnEdge_F[2 * fEdge] - 1;
+            int c1 = cellsOnEdge_F[2 * fEdge + 1] - 1;
+
+            // Skip boundary sentinels and out-of-range neighboring cells.
+            if ((c0 < 0) || (c1 < 0) || (c0 >= nCells_F) || (c1 >= nCells_F))
+              continue;
+
+            int c = (fCellToVertex[c0] == iV) ? c1 : c0;
+            if((cellsMask_F[c] & dynamic_ice_bit_value)) {
+              double elev = (thickness_F[c] + lowerSurface_F[c]) / unit_length;
+              if (elev > highestNeighboringElev) {
+                highestNeighboringElev = elev;
+                neighbor_cell = c;
+              }
+            }
+          }
+          if (neighbor_cell > -1) {
+            if (highestNeighboringElev < elevationData[iV]) {
+               bedTopographyData[iV] = highestNeighboringElev - thicknessData[iV];;
+               elevationData[iV] = bedTopographyData[iV] + thicknessData[iV];
+            }
+          }
+        } // femExtensionMethod != FEM_EXT_ISMIP6_ERA
+
+        // Optional downhill limit (any method; config_fem_land_downhill_slope_max), the counterpart of the cap above.
+        // Where the bed falls away from the ice, e.g. below thin ice on a mountain peak or ridge, the thin column on
+        // this node's own bed puts a steep surface drop onto a node with little basal resistance, which gives very fast
+        // velocities there and at the dynamic ice next to it.  So raise the FEM bed (not the MPAS bed) until the
+        // surface is no more than landDownhillSlopeMax times the distance below the surface of every dynamic neighbor,
+        // but never above the lowest dynamic-neighbor surface: where this node lies between high ice (e.g. on a peak)
+        // and much lower ice (e.g. an outlet glacier below it), raising it toward the high ice would build a cliff up
+        // from the low ice (in an AIS 4 km test, a FEM bed raised by 1 km beside an outlet glacier).  So the limit
+        // only raises a node that is below all of its dynamic neighbors, and never undoes the cap above.
+        if (landDownhillSlopeMax > 0.0) {
+          double lowestAllowedElev = -1e10;
+          double lowestNeighborElev = 1e10;
+          int nEdg = nEdgesOnCells_F[fCell];
+          for (int j = 0; j < nEdg; j++) {
+            int fEdge = edgesOnCell_F[maxNEdgesOnCell_F * fCell + j] - 1;
+            if (fEdge >= nEdges_F)
+              continue;
+            int c0 = cellsOnEdge_F[2 * fEdge] - 1;
+            int c1 = cellsOnEdge_F[2 * fEdge + 1] - 1;
+            if ((c0 < 0) || (c1 < 0) || (c0 >= nCells_F) || (c1 >= nCells_F))
+              continue;
+            int c = (fCellToVertex[c0] == iV) ? c1 : c0;
+            if (cellsMask_F[c] & dynamic_ice_bit_value) {
+              const double neighborElev = (thickness_F[c] + lowerSurface_F[c]) / unit_length;
+              const double dc = cellDistance(fCell, c) / unit_length;
+              lowestAllowedElev = std::max(lowestAllowedElev, neighborElev - landDownhillSlopeMax * dc);
+              lowestNeighborElev = std::min(lowestNeighborElev, neighborElev);
+            }
+          }
+          lowestAllowedElev = std::min(lowestAllowedElev, lowestNeighborElev);
+          if (lowestAllowedElev > elevationData[iV]) {
+            bedTopographyData[iV] = lowestAllowedElev - thicknessData[iV];
+            elevationData[iV] = lowestAllowedElev;
+          }
+        }
+
+      } // else (nonmarine)
+    } // is on margin (not dynamic vertex check)
   }  // vertex loop
 
   // Apply extension on marine margin
@@ -1251,13 +1800,145 @@ void importFields(std::vector<std::pair<int, int> >& marineBdyExtensionMap,  dou
     int iv = it->first;
     int ic = it->second;
 
-    double bed = bedTopographyData[iv];
-    double elev = (lowerSurface_F[ic]+thickness_F[ic]) / unit_length;
-    double thick = thickness_F[ic] / unit_length;
+    double bed = bedTopographyData[iv]; // bed here
+    double elev = -1e10;
+    double thick = eps;
 
-    //assume elevation as given and adjust thickness to avoid unphysical situations
-    thick = std::min(thick, elev - bed);
-    thick = std::min(thick, rho_ocean/(rho_ocean-rho_ice)*elev);
+    if (femExtensionMethod == FEM_EXT_FLAT_CLIFF) {
+      // 'flat-cliff' extension: continue the ice flat to the extension cell E and let
+      // Albany's calving-front boundary condition carry the cliff force, with no ramp (a
+      // ramp puts a large driving stress where there is little basal resistance).  Every
+      // quantity is a continuous function of the dynamic neighbors, so E's geometry
+      // does not jump when the ordering of the neighbors changes.
+      DynamicNeighborStats stats = dynamicNeighborStats(vertexToFCell[iv], lowerSurface_F, thickness_F, bedTopography_F);
+      if (stats.count == 0)  // cannot happen (ic is a dynamic neighbor), but don't use empty stats
+        stats = {1, (lowerSurface_F[ic] + thickness_F[ic]) / unit_length,
+                 (lowerSurface_F[ic] + thickness_F[ic]) / unit_length, thickness_F[ic] / unit_length, 0.0};
+
+      // Surface: the lowest neighbor surface, so no neighbor sees a reverse slope.  But
+      // where the neighbors differ a lot (e.g. steep grounded ice next to an ice shelf),
+      // that value makes the surface step between them point out through the open corner
+      // at E; so E may not lie more than flatCliffSlopeLimit * dc below the neighbors'
+      // mean surface.
+      elev = std::max(stats.minElev, stats.meanElev - flatCliffSlopeLimit * stats.meanDist);
+
+      // Thickness: the neighbors' mean thickness, limited so the column neither extends
+      // below the natural bed nor exceeds flotation at this surface (sea level at 0, as
+      // elsewhere here).
+      double floatThick = rho_ocean / (rho_ocean - rho_ice) * elev;
+      thick = std::min(std::min(stats.meanThick, elev - bed), floatThick);
+
+      // Whether a column is lighter than flotation at its surface, i.e. grounded if its base
+      // reaches the bed.  A column at flotation is not: E next to floating ice only, taking
+      // their mean surface and thickness (one floating neighbor, or identical ones), is exactly
+      // at flotation in exact arithmetic, and without a tolerance roundoff would decide whether
+      // it is a grounded cliff on a FEM bed raised to the shelf base (with 910/1028 kg/m^3 it
+      // always was).  The relative tolerance is far above roundoff and far below any real
+      // grounded cliff.
+      const double flotationTol = 1.0e-10;
+      auto lighterThanFlotation = [flotationTol](double h, double hFloat) {
+        return h < hFloat - flotationTol * std::abs(hFloat);
+      };
+      bool blendedColumn = false;
+
+      // Optional cliff-height limit.  A grounded column (lighter than flotation at its surface)
+      // presents a subaerial cliff of height elev at the edge of the FE mesh, and the calving-
+      // front force there grows with that height.  Grounded marine cliffs much more than about
+      // 100 m above the water are not generally stable (marine ice-cliff instability), and MALI
+      // has no parameterization for it, so between the start and end heights the column is
+      // blended linearly, in both surface and thickness, toward a floating ramp to (near) zero
+      // thickness; above the end height it is that ramp.  The height that sets the blend is the
+      // tallest *marine* cliff next to E: a grounded neighbor whose bed is below sea level.  Thin
+      // ice perched on a fjord wall (bed above sea level) can have a surface hundreds of meters
+      // up, but it is not a marine cliff, and ramping E next to it puts a steep drop onto a
+      // floating node (in a Helheim test this more than doubled the fast extension nodes
+      // there).  The blended column is then made consistent with the natural bed by the same
+      // rules as above, so it stays continuous as the cliff grows or shrinks.  Floating columns
+      // are left alone.
+      //
+      // A blended column is a grounded cliff by construction, including the ramp itself (w = 1):
+      // that is a near-zero column exactly at flotation, standing on a FEM bed raised to its
+      // base, with the grounded neighbors' basal fields (below).  So the grounding line is at E,
+      // the limit of the blend as w -> 1, rather than at a subgrid position anywhere in the
+      // element that would depend on the details of the natural bed there (and with the grounding
+      // line far from E the ramp would be nearly frictionless).  The flag makes this explicit:
+      // with the flotation test alone, the ramp's thickness and flotation thickness are equal in
+      // exact arithmetic and roundoff would decide.
+      //
+      // Known discontinuity: the blend is not continuous across flotation.  It applies only
+      // when E's column is lighter than flotation, and maxMarineCliffElev counts only
+      // grounded neighbors.  In deep water a column at flotation stands about 11% of its
+      // thickness above the water (90-170 m for 800-1500 m of ice), so when E's column, or the
+      // tallest marine neighbor, crosses flotation the weight w can jump between 0 and 1 and
+      // E's thickness between the flat-cliff column and the near-zero ramp.  A continuous
+      // version would taper w with each column's height above flotation.  It is not done here
+      // because this blend is the configuration used and tested in ISMIP7 GIS runs (and an
+      // AIS test where turning it off made fast near-flotation fronts far more frequent), and
+      // changing it would change those results; a taper should be a separate, optional change.
+      if ((flatCliffFreeboardRampEnd > 0.0) && lighterThanFlotation(thick, floatThick)) {
+        double w = (stats.maxMarineCliffElev - flatCliffFreeboardRampStart) / (flatCliffFreeboardRampEnd - flatCliffFreeboardRampStart);
+        w = std::min(1.0, std::max(0.0, w));
+        if (w > 0.0) {
+          const double hBlend = (1.0 - w) * thick + w * eps;
+          elev = (1.0 - w) * elev + w * (1.0 - rho_ice / rho_ocean) * eps;
+          floatThick = rho_ocean / (rho_ocean - rho_ice) * elev;
+          thick = std::min(std::min(hBlend, elev - bed), floatThick);
+          blendedColumn = true;
+        }
+      }
+
+      // If the thickness cap is what limits it, the column is lighter than flotation but its
+      // base lies above the natural bed.  That is a grounded cliff, so raise the FEM bed (not
+      // the MPAS bed) to the column base to make it consistent.  Otherwise the column is
+      // either grounded on the natural bed or floating, and the bed is unchanged.
+      if ((thick < elev - bed) && (blendedColumn || lighterThanFlotation(thick, floatThick))) {
+        bed = elev - thick;
+        bedTopographyData[iv] = bed;
+
+        // A grounded cliff at E would otherwise get the basal properties of the ice-free
+        // ocean cell (e.g. no friction), so use those of the grounded ice it continues.
+        // These are FEM inputs only; scaling matches the import loop above.
+        const int fCellE = vertexToFCell[iv];
+        if (beta_F != 0)
+          betaData[iv] = groundedNeighborMean(fCellE, beta_F, thickness_F, bedTopography_F) / unit_length;
+        if (effecPress_F != 0)
+          effecPressData[iv] = groundedNeighborMean(fCellE, effecPress_F, thickness_F, bedTopography_F) / unit_length;
+        if (muFriction_F != 0)
+          muFrictionData[iv] = groundedNeighborMean(fCellE, muFriction_F, thickness_F, bedTopography_F);
+        if (bedRoughnessRC_F != 0)
+          bedRoughnessData[iv] = groundedNeighborMean(fCellE, bedRoughnessRC_F, thickness_F, bedTopography_F) / unit_length;
+        if (bulkFriction_F != 0)
+          bulkFrictionData[iv] = groundedNeighborMean(fCellE, bulkFriction_F, thickness_F, bedTopography_F);
+        if (basalDebris_F != 0)
+          basalDebrisData[iv] = groundedNeighborMean(fCellE, basalDebris_F, thickness_F, bedTopography_F);
+      }
+    } else if (femExtensionMethod == FEM_EXT_ISMIP7_ERA) {
+      // check if loan cell bed is above sea level or not
+      // Note: ic is a raw MPAS cell index (not an FE vertex index), so use bedTopography_F here.
+      if (bedTopography_F[ic] / unit_length > 0.0) {
+         // loan cell bed above sea level: assume the extension terminates at a thin ice shelf;
+         //    this extension location would be where the glacier terminates at the ocean
+         thick = eps;
+         elev = std::max(bed+thick, (1.0 - rho_ice/rho_ocean)*thick);
+      } else {
+         // loan cell bed below sea level: assume this extension has the same elevation,
+         // like a flat ice shelf or tidewater glacier
+         elev = (lowerSurface_F[ic]+thickness_F[ic]) / unit_length; // elev from dynamic neighbor
+         // assume elevation as given and adjust thickness if bed is too shallow here
+         thick = std::min(rho_ocean/(rho_ocean-rho_ice)*elev, elev - bed);
+         // but don't let be thicker than the loan cell!
+         thick = std::min(thick, thickness_F[ic] / unit_length);
+         // recalculate elev in case we adjusted it
+         elev = std::max((1.0 - rho_ice / rho_ocean) * thick, bed + thick);
+      }
+    } else {
+      // 'ismip6-era' (and 'ismip6-era-landcap') extension: assume elevation as given and
+      // adjust thickness to avoid unphysical situations
+      elev = (lowerSurface_F[ic]+thickness_F[ic]) / unit_length;
+      thick = thickness_F[ic] / unit_length;
+      thick = std::min(thick, elev - bed);
+      thick = std::min(thick, rho_ocean/(rho_ocean-rho_ice)*elev);
+    }
 
     if(thick < eps) { //thickness needs to be greater than eps
       thicknessData[iv] = eps;
@@ -1266,9 +1947,79 @@ void importFields(std::vector<std::pair<int, int> >& marineBdyExtensionMap,  dou
       thicknessData[iv] = thick;
       elevationData[iv] = elev;
     }
+  } // map vector loop
 
-  }
+  // Under 'flat-cliff' this pass is optional (config_fem_flat_cliff_mixed_ramp).  In GIS tests
+  // the recurring 'flat-cliff' failure is a marine extension node whose only dynamic neighbor is
+  // a tall grounded cliff, while it also touches floating non-dynamic ice (partly filled or
+  // remnant front cells).  'flat-cliff' copies the cliff there, but this pass ramps the node to
+  // zero, and those nodes were about 2-3 times slower under 'ismip7-era'.
+  const bool applyMixedRamp = (femExtensionMethod == FEM_EXT_ISMIP7_ERA) ||
+                              ((femExtensionMethod == FEM_EXT_FLAT_CLIFF) && flatCliffMixedRamp);
+  if (applyMixedRamp) {
+    // Do another pass.  For any extended marine margin
+    // locations that are connected to any grounded neighbors but have at least one
+    // floating neighbor, create a ramp down to zero thickness instead of whatever they
+    // are currently doing.
+    // This is to eliminate steep slopes on thick ice adjacent to floating ice which is
+    // defenseless to protect itself from the longitudinal stress barrelling down at it.
+    std::vector<int> marineRevisionList;
+    marineRevisionList.clear();
+    marineRevisionList.reserve(nVertices);
+
+    for (std::vector<std::pair<int, int> >::iterator it = marineBdyExtensionMap.begin();
+        it != marineBdyExtensionMap.end(); ++it) {
+      int iv = it->first; // the extended cell
+      int fCell = vertexToFCell[iv]; // fortran index for extended cell of interest
+
+      // Check if this extended cell has any grounded neighbors and if it has any floating neighbors
+      bool hasGroundNeigh = false;
+      bool hasFloatNeigh = false;
+      int nEdg = nEdgesOnCells_F[fCell];
+      int neighbor_cell = -1;
+      for (int j = 0; j < nEdg; j++) {
+        int fEdge = edgesOnCell_F[maxNEdgesOnCell_F * fCell + j] - 1;
+        //skip if edge is not valid
+        if(fEdge >= nEdges_F)
+          continue;
+        int c0 = cellsOnEdge_F[2 * fEdge] - 1;
+        int c1 = cellsOnEdge_F[2 * fEdge + 1] - 1;
+        //skip if either of neighboring cells is zero
+        if ((c0 < 0) || (c1 < 0) || (c0 >= nCells_F) || (c1 >= nCells_F))
+          continue;
+        int c = (fCellToVertex[c0] == iv) ? c1 : c0; // index to neighbor
+        int cVertex = fCellToVertex[c];
+        if (cVertex == NotAnId)
+          continue;
+        hasGroundNeigh = hasGroundNeigh || ((thicknessData[cVertex] >= eps) && (rho_ice * thicknessData[cVertex] >= -rho_ocean * bedTopographyData[cVertex]));
+        hasFloatNeigh =  hasFloatNeigh  || ((thicknessData[cVertex] >= eps) && (rho_ice * thicknessData[cVertex] <  -rho_ocean * bedTopographyData[cVertex]));
+      } // loop over neighboring edges
+      if (hasGroundNeigh && hasFloatNeigh) {
+        marineRevisionList.push_back(iv);
+      }
+    } // map vector loop ("do another pass")
+    // Now loop through locations identified and apply the zero ramp
+    for (const int iv : marineRevisionList) {
+        // 'flat-cliff' may have raised the FEM bed of a grounded-cliff node and given it the
+        // grounded neighbors' basal fields; a ramp sits on the natural bed with the node's own
+        // basal fields, as imported (for 'ismip7-era' neither was ever changed).
+        if (femExtensionMethod == FEM_EXT_FLAT_CLIFF) {
+          const int fCellR = vertexToFCell[iv];
+          bedTopographyData[iv] = bedTopography_F[fCellR] / unit_length;
+          if (beta_F != 0) betaData[iv] = beta_F[fCellR] / unit_length;
+          if (effecPress_F != 0) effecPressData[iv] = effecPress_F[fCellR] / unit_length;
+          if (muFriction_F != 0) muFrictionData[iv] = muFriction_F[fCellR];
+          if (bedRoughnessRC_F != 0) bedRoughnessData[iv] = bedRoughnessRC_F[fCellR] / unit_length;
+          if (bulkFriction_F != 0) bulkFrictionData[iv] = bulkFriction_F[fCellR];
+          if (basalDebris_F != 0) basalDebrisData[iv] = basalDebris_F[fCellR];
+        }
+        // modify existing thk,elev to create ramp to 0
+        thicknessData[iv] = eps;
+        elevationData[iv] = std::max(bedTopographyData[iv] + eps, (1.0 - rho_ice/rho_ocean)*eps);
+    }
+  } // applyMixedRamp
 }
+
 
 void import2DFieldsObservations(std::vector<std::pair<int, int> >& marineBdyExtensionMap,
             double const * thicknessUncertainty_F,
@@ -1361,6 +2112,18 @@ void exportBeta(double * beta_F) {
   allToAll (beta_F,  sendCellsList_F, recvCellsList_F, 1);
 }
 
+void exportEffectivePressure(double * effecPress_F) {
+  std::fill(effecPress_F, effecPress_F + nCells_F, 0.);
+  for (int index = 0; index < nVertices; index++) {
+    int fCell = vertexToFCell[index];
+    effecPress_F[fCell] = effecPressData[index] * unit_length;
+  }
+#ifdef  changeTrianglesOwnership
+  allToAll (effecPress_F,  &sendCellsListReversed, &recvCellsListReversed, 1);
+#endif
+  allToAll (effecPress_F,  sendCellsList_F, recvCellsList_F, 1);
+}
+
 void createReducedMPI(int nLocalEntities, MPI_Comm& reduced_comm_id) {
   int numProcs, me;
   if (reduced_comm_id != MPI_COMM_NULL)
@@ -1381,8 +2144,10 @@ void createReducedMPI(int nLocalEntities, MPI_Comm& reduced_comm_id) {
   }
 
   MPI_Comm_group(comm, &world_group_id);
-  MPI_Group_incl(world_group_id, ranks.size(), &ranks[0], &reduced_group_id);
+  MPI_Group_incl(world_group_id, ranks.size(), ranks.data(), &reduced_group_id);
   MPI_Comm_create(comm, reduced_group_id, &reduced_comm_id);
+  MPI_Group_free(&reduced_group_id);
+  MPI_Group_free(&world_group_id);
 }
 
 void getProcIds(std::vector<int>& field, int const * recvArray) {
@@ -1630,6 +2395,7 @@ bool belongToTria(double const* x, double const* t, double bcoords[3], double ep
     double const* surfaceAirTemperature_F, double const* basalHeatFlux_F,
     double const* stiffnessFactor_F,
     double const* effecPress_F, double const* muFriction_F,
+    double const* bedRoughnessRC_F, double const* bulkFriction_F, double const* basalDebris_F,
     double const* thickness_F, double const* thicknessUncertainty_F,
     double const* smb_F, double const* smbUncertainty_F,
     double const* bmb_F, double const* bmbUncertainty_F,
@@ -1680,7 +2446,7 @@ bool belongToTria(double const* x, double const* t, double bcoords[3], double ep
        for (int index = 0; index < nVertices; index++) { //coordinates lines
           int iCell = vertexToFCell[index];
           //setting boundary vertices labels, 2 for dirichlet nodes, 1 otherwise
-          bool isDirichletVertex = dirichletCellsMask_F[(nLayers+1)*iCell] != 0;
+          bool isDirichletVertex = (dirichletCellsMask_F[(nLayers+1)*iCell] != 0) || isPinnedWallCell[iCell];
           int vertexLabel = (!isVertexBoundary[index]) ? 0 :
                             isDirichletVertex ? 3 : 1;
 
@@ -1715,7 +2481,8 @@ bool belongToTria(double const* x, double const* t, double bcoords[3], double ep
 
     std::vector<std::pair<int, int> > marineBdyExtensionMap;  // local map to be created by importFields
     importFields(marineBdyExtensionMap, bedTopography_F, lowerSurface_F, thickness_F, beta_F,
-                   stiffnessFactor_F, effecPress_F, muFriction_F, temperature_F, smb_F, minThickness);
+                   stiffnessFactor_F, effecPress_F, muFriction_F, bedRoughnessRC_F, bulkFriction_F, basalDebris_F,
+                   temperature_F, smb_F, minThickness);
 
     import2DFieldsObservations(marineBdyExtensionMap,
                     thicknessUncertainty_F,
@@ -1760,6 +2527,7 @@ bool belongToTria(double const* x, double const* t, double bcoords[3], double ep
     write_ascii_mesh_field(betaData, "beta");
     write_ascii_mesh_field(muFrictionData, "mu");
     write_ascii_mesh_field(muLogData, "mu_log");
+    write_ascii_mesh_field(bedRoughnessData, "bed_roughness");
     
     write_ascii_mesh_field(stiffnessFactorData, "stiffening_factor");
     write_ascii_mesh_field(stiffnessLogData, "stiffening_factor_log");
@@ -1779,6 +2547,7 @@ bool belongToTria(double const* x, double const* t, double bcoords[3], double ep
     write_ascii_mesh_field(observedVeloUncertaintyData, "surface_velocity_uncertainty");
 
     write_ascii_mesh_field(effecPressData, "effective_pressure");
+
 
     // These two fields are more complicated than the others so cannot use the function to write out
 
@@ -1828,7 +2597,11 @@ bool belongToTria(double const* x, double const* t, double bcoords[3], double ep
 
     //here we save the surface velocity as an extruded field,
     //having two levels at sigma coords 0 and 1
-    //this enables Albany to prescribe surface velocity as Dirichlet BC
+    //this enables Albany to prescribe surface velocity as Dirichlet BC.
+    //Pinned land walls (config_fem_land_wall_velocity = 'zero') are Dirichlet
+    //vertices too (label 3), but their prescribed velocity is zero, as in the
+    //forward solve, not the observations, so write zero there.  The
+    //observations are kept in surface_velocity.ascii.
     std::cout << "Writing extruded_surface_velocity.ascii." << std::endl;
     outfile.open ("extruded_surface_velocity.ascii", std::ios::out | std::ios::trunc);
     if (outfile.is_open()) {
@@ -1837,9 +2610,9 @@ bool belongToTria(double const* x, double const* t, double bcoords[3], double ep
        outfile << 1.0 << "\n";  // sigma coordinates for velocity
        for(int il=0; il<2; ++il) {
          for(int i = 0; i<nVertices; ++i)
-           outfile << observedVeloXData[i] << "\n";
+           outfile << (isPinnedWallVertex(i) ? 0.0 : observedVeloXData[i]) << "\n";
          for(int i = 0; i<nVertices; ++i)
-           outfile << observedVeloYData[i] << "\n";
+           outfile << (isPinnedWallVertex(i) ? 0.0 : observedVeloYData[i]) << "\n";
        }
        outfile.close();
     }

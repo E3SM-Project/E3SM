@@ -5,10 +5,13 @@
 #include "share/physics/eamxx_common_physics_functions.hpp"
 #include "share/property_checks/field_within_interval_check.hpp"
 #include "share/field/field_utils.hpp"
+#include "share/util/eamxx_timing.hpp"
 
 #include <ekat_team_policy_utils.hpp>
 #include <ekat_assert.hpp>
 #include <ekat_units.hpp>
+
+#include <cmath>
 
 namespace scream
 {
@@ -26,6 +29,14 @@ Cosp::Cosp (const ekat::Comm& comm, const ekat::ParameterList& params)
 
   // How many subcolumns to use for COSP
   m_num_subcols = m_params.get<Int>("cosp_subcolumns", 10);
+
+  // Which COSP implementation to use: the original Fortran library, or the C++/Kokkos port.
+  // The switch is temporary, and will be removed once the C++ port is validated.
+  m_cosp_impl = m_params.get<std::string>("cosp_impl", "fortran");
+  EKAT_REQUIRE_MSG(
+    (m_cosp_impl == "fortran") || (m_cosp_impl == "cxx"),
+    "cosp_impl " + m_cosp_impl + " not supported (valid values: fortran, cxx)"
+  );
 }
 
 // =========================================================================================
@@ -103,15 +114,21 @@ void Cosp::create_requests()
 // =========================================================================================
 void Cosp::initialize_impl (const RunType /* run_type */)
 {
-  // Set property checks for fields in this process
-  CospFunc::initialize(m_num_cols, m_num_subcols, m_num_levs);
+  // Set up the Fortran COSP, or the scratch space of the C++ one
+  if (m_cosp_impl == "fortran") {
+    CospFunc::initialize(m_num_cols, m_num_subcols, m_num_levs);
+  } else {
+    m_cxx_ws = cosp::Functions<Real,DefaultDevice>::Workspace(m_num_cols, m_num_subcols, m_num_levs);
+  }
 
   using namespace ShortFieldTagsNames;
   using namespace ekat::units;
 
-  // Create the masks for the cosp output fields. Each has its own mask, which is only updated
-  // when we run cosp (which may be less often than the sunlit mask is refreshed), so that the
-  // mask says where the data is valid. Initially, the masks are all invalid (cosp has not run yet)
+  // Create the masks for the cosp output fields. They are only updated when we run cosp
+  // (which may be less often than the sunlit mask is refreshed), so that the mask says where
+  // the data is valid. Initially, the mask is invalid (cosp has not run yet).
+  // All fields share ONE (ncol) mask; the 4d fields see it as a (read-only) broadcast, so that
+  // there is a single source of truth (and IO can keep a single count for all of them).
   FieldLayout scalar2d_cldtot ( {COL}, {m_num_cols}, {e2str(COL)});
   FieldLayout scalar4d_ctptau ( {COL,CMP,CMP},
                                 {m_num_cols,m_num_tau,m_num_ctp},
@@ -120,26 +137,18 @@ void Cosp::initialize_impl (const RunType /* run_type */)
                                 {m_num_cols,m_num_tau,m_num_cth},
                                 {e2str(COL), "cosp_tau", "cosp_cth"});
 
-  FieldIdentifier mcld_fid ("sunlit_mask_cldtot", scalar2d_cldtot, none, m_grid->name(), DataType::IntType);
-  FieldIdentifier mctp_fid ("sunlit_mask_ctptau", scalar4d_ctptau, none, m_grid->name(), DataType::IntType);
-  FieldIdentifier mcth_fid ("sunlit_mask_cthtau", scalar4d_cthtau, none, m_grid->name(), DataType::IntType);
-  Field mcld(mcld_fid,true);
-  Field mctp(mctp_fid,true);
-  Field mcth(mcth_fid,true);
+  FieldIdentifier mask_fid ("cosp_sunlit_mask", scalar2d_cldtot, none, m_grid->name(), DataType::IntType);
+  Field mask(mask_fid,true);
   std::map<std::string,Field> masks = {
-    {"isccp_cldtot", mcld},
-    {"isccp_ctptau", mctp},
-    {"modis_ctptau", mctp},
-    {"misr_cthtau",  mcth},
+    {"isccp_cldtot", mask},
+    {"isccp_ctptau", mask.broadcast_to(scalar4d_ctptau)},
+    {"modis_ctptau", mask.broadcast_to(scalar4d_ctptau)},
+    {"misr_cthtau",  mask.broadcast_to(scalar4d_cthtau)},
   };
   // Set the mask field for each of the cosp computed fields
-  std::list<std::string> vnames = {"isccp_cldtot", "isccp_ctptau", "modis_ctptau", "misr_cthtau"};
-  for (const auto& field_name : vnames) {
+  for (const auto& it : masks) {
     // the mask is the sunlit mask at the time cosp ran (night values are fill_value)
-    auto& f = get_field_out(field_name);
-
-    f.set_valid_mask(masks.at(field_name));
-    f.get_header().set_may_be_filled(true);
+    get_field_out(it.first).set_valid_mask(it.second);
   }
 
   using namespace ekat::units;
@@ -209,8 +218,16 @@ void Cosp::run_impl (const double dt)
   if (m_cosp_frequency_units == "steps") {
       cosp_freq_in_steps = m_cosp_frequency;
   } else if (m_cosp_frequency_units == "hours") {
-      EKAT_REQUIRE_MSG((3600 % int(dt)) == 0, "cosp_frequency_units is hours but dt does not evenly divide 1 hour");
-      cosp_freq_in_steps = 3600.0 * m_cosp_frequency / dt;
+      // dt may be fractional (e.g. 7.5 s) or below 1 s when physics is subcycled
+      // within the coupling step, so check divisibility in floating point
+      // rather than with an integer modulo on a truncated dt.
+      const double steps_per_hour = 3600.0 / dt;
+      const int steps_per_hour_int = std::lround(steps_per_hour);
+      EKAT_REQUIRE_MSG(steps_per_hour_int>0 &&
+                       std::abs(steps_per_hour-steps_per_hour_int) <= 1e-6*steps_per_hour,
+          "cosp_frequency_units is hours but dt does not evenly divide 1 hour\n"
+          "  - dt: " + std::to_string(dt) + "\n");
+      cosp_freq_in_steps = m_cosp_frequency * steps_per_hour_int;
   } else {
       EKAT_ERROR_MSG("cosp_frequency_units " + m_cosp_frequency_units + " not supported");
   }
@@ -222,28 +239,8 @@ void Cosp::run_impl (const double dt)
 
   // Call COSP wrapper routines
   if (update_cosp) {
-    // Get fields from field manager; note that we get host views because this
-    // interface serves primarily as a wrapper to a c++ to f90 bridge for the COSP
-    // all then need to be copied to layoutLeft views to permute the indices for
-    // F90.
-
-    // Ensure host data of input fields is up to date
-    get_field_in("qv").sync_to_host();
-    get_field_in("qc").sync_to_host();
-    get_field_in("qi").sync_to_host();
-    get_field_in("surf_radiative_T").sync_to_host();
-    get_field_in("T_mid").sync_to_host();
-    get_field_in("p_mid").sync_to_host();
-    get_field_in("p_int").sync_to_host();
-    get_field_in("cldfrac_rad").sync_to_host();
-    get_field_in("eff_radius_qc").sync_to_host();
-    get_field_in("eff_radius_qi").sync_to_host();
-    get_field_in("dtau067").sync_to_host();
-    get_field_in("dtau105").sync_to_host();
-
-    m_sunlit_real.deep_copy(get_field_in("sunlit_mask"));
-    m_sunlit_real.sync_to_host();
     // Compute z_mid
+    start_timer("EAMxx::cosp::z_mid");
     const auto T_mid_d = get_field_in("T_mid").get_view<const Real**>();
     const auto qv_d  = get_field_in("qv").get_view<const Real**>();
     const auto p_mid_d = get_field_in("p_mid").get_view<const Real**>();
@@ -285,88 +282,166 @@ void Cosp::run_impl (const double dt)
         team.team_barrier();
     });
     Kokkos::fence();
+    stop_timer("EAMxx::cosp::z_mid");
 
-    m_z_mid.sync_to_host();
-    const auto z_mid_h = m_z_mid.get_view<const Real**,Host>();
-    const auto T_mid_h   = get_field_in("T_mid").get_view<const Real**, Host>();
-    const auto qv_h      = get_field_in("qv").get_view<const Real**, Host>();
-    const auto p_mid_h   = get_field_in("p_mid").get_view<const Real**,Host>();
-    const auto qc_h      = get_field_in("qc").get_view<const Real**, Host>();
-    const auto qi_h      = get_field_in("qi").get_view<const Real**, Host>();
-    const auto sunlit_h  = m_sunlit_real.get_view<const Real*, Host>();
-    const auto skt_h     = get_field_in("surf_radiative_T").get_view<const Real*, Host>();
-    const auto p_int_h   = get_field_in("p_int").get_view<const Real**, Host>();
-    const auto cldfrac_h = get_field_in("cldfrac_rad").get_view<const Real**, Host>();
-    const auto reff_qc_h = get_field_in("eff_radius_qc").get_view<const Real**, Host>();
-    const auto reff_qi_h = get_field_in("eff_radius_qi").get_view<const Real**, Host>();
-    const auto dtau067_h = get_field_in("dtau067").get_view<const Real**, Host>();
-    const auto dtau105_h = get_field_in("dtau105").get_view<const Real**, Host>();
+    if (m_cosp_impl == "fortran") {
+      run_fortran();
+    } else {
+      run_cxx();
+    }
 
-    auto isccp_cldtot_h = get_field_out("isccp_cldtot").get_view<Real*, Host>();
-    auto isccp_ctptau_h = get_field_out("isccp_ctptau").get_view<Real***, Host>();
-    auto modis_ctptau_h = get_field_out("modis_ctptau").get_view<Real***, Host>();
-    auto misr_cthtau_h  = get_field_out("misr_cthtau"). get_view<Real***, Host>();
+    // Update the (shared) mask of the output fields with the sunlit mask. The masks of the
+    // 4d fields are broadcasts of this one, so they get updated automatically.
+    get_field_out("isccp_cldtot").get_valid_mask().deep_copy(get_field_in("sunlit_mask"));
+  }
+}
 
-    Real emsfc_lw = 0.99;
-    CospFunc::main(
-            m_num_cols, m_num_subcols, m_num_levs, m_num_tau, m_num_ctp, m_num_cth, emsfc_lw,
-            sunlit_h, skt_h, T_mid_h, p_mid_h, p_int_h, z_mid_h, qv_h, qc_h, qi_h,
-            cldfrac_h, reff_qc_h, reff_qi_h, dtau067_h, dtau105_h,
-            isccp_cldtot_h, isccp_ctptau_h, modis_ctptau_h, misr_cthtau_h
-    );
-    // Mask night values
-    constexpr auto fill_value = constants::fill_value<Real>;
-    for (int i = 0; i < m_num_cols; i++) {
-      if (sunlit_h(i) == 0) {
-        // if night, set to fill val
-        isccp_cldtot_h(i) = fill_value;
-        for (int j = 0; j < m_num_tau; j++) {
-          for (int k = 0; k < m_num_ctp; k++) {
-            isccp_ctptau_h(i,j,k) = fill_value;
-            modis_ctptau_h(i,j,k) = fill_value;
-          }
-          for (int k = 0; k < m_num_cth; k++) {
-            misr_cthtau_h (i,j,k) = fill_value;
-          }
+// =========================================================================================
+void Cosp::run_fortran ()
+{
+  // The Fortran COSP runs on host: get host views, which CospFunc::main then copies to
+  // layoutLeft views to permute the indices for F90.
+
+  // Ensure host data of input fields is up to date
+  start_timer("EAMxx::cosp::sync_to_host");
+  get_field_in("qv").sync_to_host();
+  get_field_in("qc").sync_to_host();
+  get_field_in("qi").sync_to_host();
+  get_field_in("surf_radiative_T").sync_to_host();
+  get_field_in("T_mid").sync_to_host();
+  get_field_in("p_mid").sync_to_host();
+  get_field_in("p_int").sync_to_host();
+  get_field_in("cldfrac_rad").sync_to_host();
+  get_field_in("eff_radius_qc").sync_to_host();
+  get_field_in("eff_radius_qi").sync_to_host();
+  get_field_in("dtau067").sync_to_host();
+  get_field_in("dtau105").sync_to_host();
+
+  m_sunlit_real.deep_copy(get_field_in("sunlit_mask"));
+  m_sunlit_real.sync_to_host();
+  m_z_mid.sync_to_host();
+  stop_timer("EAMxx::cosp::sync_to_host");
+
+  const auto z_mid_h = m_z_mid.get_view<const Real**,Host>();
+  const auto T_mid_h   = get_field_in("T_mid").get_view<const Real**, Host>();
+  const auto qv_h      = get_field_in("qv").get_view<const Real**, Host>();
+  const auto p_mid_h   = get_field_in("p_mid").get_view<const Real**,Host>();
+  const auto qc_h      = get_field_in("qc").get_view<const Real**, Host>();
+  const auto qi_h      = get_field_in("qi").get_view<const Real**, Host>();
+  const auto sunlit_h  = m_sunlit_real.get_view<const Real*, Host>();
+  const auto skt_h     = get_field_in("surf_radiative_T").get_view<const Real*, Host>();
+  const auto p_int_h   = get_field_in("p_int").get_view<const Real**, Host>();
+  const auto cldfrac_h = get_field_in("cldfrac_rad").get_view<const Real**, Host>();
+  const auto reff_qc_h = get_field_in("eff_radius_qc").get_view<const Real**, Host>();
+  const auto reff_qi_h = get_field_in("eff_radius_qi").get_view<const Real**, Host>();
+  const auto dtau067_h = get_field_in("dtau067").get_view<const Real**, Host>();
+  const auto dtau105_h = get_field_in("dtau105").get_view<const Real**, Host>();
+
+  auto isccp_cldtot_h = get_field_out("isccp_cldtot").get_view<Real*, Host>();
+  auto isccp_ctptau_h = get_field_out("isccp_ctptau").get_view<Real***, Host>();
+  auto modis_ctptau_h = get_field_out("modis_ctptau").get_view<Real***, Host>();
+  auto misr_cthtau_h  = get_field_out("misr_cthtau"). get_view<Real***, Host>();
+
+  Real emsfc_lw = 0.99;
+  start_timer("EAMxx::cosp::main");
+  CospFunc::main(
+          m_num_cols, m_num_subcols, m_num_levs, m_num_tau, m_num_ctp, m_num_cth, emsfc_lw,
+          sunlit_h, skt_h, T_mid_h, p_mid_h, p_int_h, z_mid_h, qv_h, qc_h, qi_h,
+          cldfrac_h, reff_qc_h, reff_qi_h, dtau067_h, dtau105_h,
+          isccp_cldtot_h, isccp_ctptau_h, modis_ctptau_h, misr_cthtau_h
+  );
+  stop_timer("EAMxx::cosp::main");
+
+  // Mask night values
+  start_timer("EAMxx::cosp::night_mask");
+  constexpr auto fill_value = constants::fill_value<Real>;
+  for (int i = 0; i < m_num_cols; i++) {
+    if (sunlit_h(i) == 0) {
+      // if night, set to fill val
+      isccp_cldtot_h(i) = fill_value;
+      for (int j = 0; j < m_num_tau; j++) {
+        for (int k = 0; k < m_num_ctp; k++) {
+          isccp_ctptau_h(i,j,k) = fill_value;
+          modis_ctptau_h(i,j,k) = fill_value;
+        }
+        for (int k = 0; k < m_num_cth; k++) {
+          misr_cthtau_h (i,j,k) = fill_value;
         }
       }
     }
-
-    // Make sure dev data is up to date
-    get_field_out("isccp_cldtot").sync_to_dev();
-    get_field_out("isccp_ctptau").sync_to_dev();
-    get_field_out("modis_ctptau").sync_to_dev();
-    get_field_out("misr_cthtau").sync_to_dev();
-
-    // Update the masks of the output fields with the sunlit mask (broadcasting it for the 4d fields)
-    const auto& sunlit = get_field_in("sunlit_mask");
-    get_field_out("isccp_cldtot").get_valid_mask().deep_copy(sunlit);
-    auto& ctptau = get_field_out("isccp_ctptau").get_valid_mask();
-    auto& cthtau = get_field_out("misr_cthtau").get_valid_mask();
-
-    auto sunlit_v = sunlit.get_view<const int*>();
-    auto ctptau_v = ctptau.get_view<int***>();
-    auto cthtau_v = cthtau.get_view<int***>();
-    auto do_ctp = KOKKOS_LAMBDA (int icol, int itau, int ictp) {
-      ctptau_v(icol,itau,ictp) = sunlit_v(icol);
-    };
-    auto do_cth = KOKKOS_LAMBDA (int icol, int itau, int icth) {
-      cthtau_v(icol,itau,icth) = sunlit_v(icol);
-    };
-    using exec_space = typename DefaultDevice::execution_space;
-    using policy_t = Kokkos::MDRangePolicy<exec_space,Kokkos::Rank<3>>;
-    policy_t policy_ctp({0,0,0},{m_num_cols,m_num_tau,m_num_ctp});
-    policy_t policy_cth({0,0,0},{m_num_cols,m_num_tau,m_num_cth});
-    Kokkos::parallel_for(policy_ctp,do_ctp);
-    Kokkos::parallel_for(policy_cth,do_cth);
   }
+  stop_timer("EAMxx::cosp::night_mask");
+
+  // Make sure dev data is up to date
+  start_timer("EAMxx::cosp::sync_to_dev");
+  get_field_out("isccp_cldtot").sync_to_dev();
+  get_field_out("isccp_ctptau").sync_to_dev();
+  get_field_out("modis_ctptau").sync_to_dev();
+  get_field_out("misr_cthtau").sync_to_dev();
+  stop_timer("EAMxx::cosp::sync_to_dev");
+}
+
+// =========================================================================================
+void Cosp::run_cxx ()
+{
+  // The C++ COSP runs on device, directly on the fields
+  using CF = cosp::Functions<Real,DefaultDevice>;
+
+  const auto sunlit = get_field_in("sunlit_mask").get_view<const int*>();
+  auto isccp_cldtot = get_field_out("isccp_cldtot").get_view<Real*>();
+  auto isccp_ctptau = get_field_out("isccp_ctptau").get_view<Real***>();
+  auto modis_ctptau = get_field_out("modis_ctptau").get_view<Real***>();
+  auto misr_cthtau  = get_field_out("misr_cthtau").get_view<Real***>();
+
+  const Real emsfc_lw = 0.99;
+  start_timer("EAMxx::cosp::main");
+  CF::cosp_main(m_num_cols, m_num_subcols, m_num_levs, emsfc_lw, sunlit,
+                get_field_in("surf_radiative_T").get_view<const Real*>(),
+                get_field_in("T_mid").get_view<const Real**>(),
+                get_field_in("p_mid").get_view<const Real**>(),
+                get_field_in("p_int").get_view<const Real**>(),
+                m_z_mid.get_view<const Real**>(),
+                get_field_in("qv").get_view<const Real**>(),
+                get_field_in("qc").get_view<const Real**>(),
+                get_field_in("qi").get_view<const Real**>(),
+                get_field_in("cldfrac_rad").get_view<const Real**>(),
+                get_field_in("eff_radius_qc").get_view<const Real**>(),
+                get_field_in("eff_radius_qi").get_view<const Real**>(),
+                get_field_in("dtau067").get_view<const Real**>(),
+                get_field_in("dtau105").get_view<const Real**>(),
+                isccp_cldtot, isccp_ctptau, modis_ctptau, misr_cthtau, m_cxx_ws);
+  Kokkos::fence();
+  stop_timer("EAMxx::cosp::main");
+
+  // Mask night values
+  start_timer("EAMxx::cosp::night_mask");
+  constexpr auto fill_value = constants::fill_value<Real>;
+  const int ntau = m_num_tau, nctp = m_num_ctp, ncth = m_num_cth;
+  using ExeSpace = typename KokkosTypes<DefaultDevice>::ExeSpace;
+  Kokkos::parallel_for(Kokkos::RangePolicy<ExeSpace>(0,m_num_cols), KOKKOS_LAMBDA (const int i) {
+    if (sunlit(i) != 0) return;
+    isccp_cldtot(i) = fill_value;
+    for (int j = 0; j < ntau; j++) {
+      for (int k = 0; k < nctp; k++) {
+        isccp_ctptau(i,j,k) = fill_value;
+        modis_ctptau(i,j,k) = fill_value;
+      }
+      for (int k = 0; k < ncth; k++) {
+        misr_cthtau(i,j,k) = fill_value;
+      }
+    }
+  });
+  Kokkos::fence();
+  stop_timer("EAMxx::cosp::night_mask");
 }
 
 // =========================================================================================
 void Cosp::finalize_impl()
 {
   // Finalize COSP wrappers
-  CospFunc::finalize();
+  if (m_cosp_impl == "fortran") {
+    CospFunc::finalize();
+  }
 }
 
 } // namespace scream

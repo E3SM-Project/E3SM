@@ -3,7 +3,8 @@
 
 #include "share/diagnostics/abstract_diagnostic.hpp"
 #include "share/data_managers/field_manager.hpp"
-#include "share/data_managers/grids_manager.hpp"
+#include "share/grid/grids_manager.hpp"
+#include "share/remap/abstract_remapper.hpp"
 #include "share/grid/abstract_grid.hpp"
 #include "share/io/eamxx_io_utils.hpp"
 #include "share/scorpio_interface/eamxx_scorpio_interface.hpp"
@@ -121,7 +122,6 @@ class AtmosphereOutput
 public:
   using fm_type       = FieldManager;
   using grid_type     = AbstractGrid;
-  using gm_type       = GridsManager;
   using remapper_type = AbstractRemapper;
   using diag_ptr_type = std::shared_ptr<AbstractDiagnostic>;
 
@@ -240,6 +240,7 @@ protected:
   strmap_t<int> m_dims_len;
   std::list<diag_ptr_type> m_diagnostics;
 
+  // The diags of all streams, by hash (see AbstractDiagnostic::hash), so that streams share equivalent ones
   static strmap_t<diag_ptr_type> m_diag_repo;
 
   // Field aliasing support
@@ -248,7 +249,10 @@ protected:
   DefaultMetadata m_default_metadata;
 
   bool m_add_time_dim;
-  bool m_latlon_output = false;
+  // If true, the io grid is structured (it has the geo data structured_dims=[ny,nx]), and the COL dim
+  // is replaced by 2 dims in the file, (lat,lon), of length ny and nx. For lat-lon grids, lat/lon
+  // are 1d coordinate variables, while for curvilinear grids they are 2d variables over (lat,lon).
+  bool m_structured_output = false;
   std::string m_decomp_dimname = "";
 
   std::shared_ptr<ekat::logger::LoggerBase> m_atm_logger =

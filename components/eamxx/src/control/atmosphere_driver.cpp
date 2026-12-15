@@ -6,6 +6,7 @@
 
 #include "share/atm_process/atmosphere_process_group.hpp"
 #include "share/atm_process/atmosphere_process_dag.hpp"
+#include "share/data_managers/model_init.hpp"
 #include "share/field/field_utils.hpp"
 #include "share/util/eamxx_time_stamp.hpp"
 #include "share/util/eamxx_timing.hpp"
@@ -90,7 +91,7 @@ namespace control {
  *  - for field groups         -> src/share/field/field_group.hpp
  *  - for field/group requests -> src/share/data_managers/field_request.hpp
  *  - for grid                 -> src/share/grid/abstract_grid.hpp
- *  - for grid manager         -> src/share/data_managers/grids_manager.hpp
+ *  - for grid manager         -> src/share/grid/grids_manager.hpp
  *  - for atm proc             -> src/share/atm_process/atmosphere_process.hpp
  *  - for atm proc group       -> src/share/atm_process/atmosphere_process_group.hpp
  *  - for scorpio input/output -> src/share/io/scorpio_[input|output].hpp
@@ -191,14 +192,35 @@ init_time_stamps (const util::TimeStamp& run_t0, const util::TimeStamp& case_t0,
   // If num_steps is left at default (0), it messes up output managers logic
   if (m_run_type==RunType::Restart) {
     // Figure out the name of the netcdf file containing the restart data
-    const auto& provenance = m_atm_params.sublist("provenance");
-    const auto& casename = provenance.get<std::string>("rest_caseid");
-    auto filename = find_filename_in_rpointer (casename+".scream",true,m_atm_comm,m_run_t0);
+    const auto& casename = m_atm_params.sublist("provenance").get<std::string>("rest_caseid");
+    m_restart_filename = find_filename_in_rpointer (casename+".scream",true,m_atm_comm,m_run_t0);
 
     // Restart the num steps counter in the atm time stamp
-    int nsteps = scorpio::get_attribute<int>(filename,"GLOBAL","nsteps");
+    int nsteps = scorpio::get_attribute<int>(m_restart_filename,"GLOBAL","nsteps");
     m_run_t0.set_num_steps(nsteps);
     m_current_ts.set_num_steps(nsteps);
+  }
+
+  // Now that we know the run type, store in the provenance list the files that this run
+  // depends on (if any), for later usage in output file metadata.
+  auto& provenance = m_atm_params.sublist("provenance");
+  if (m_run_type==RunType::Restart) {
+    // The restart file is the "initial conditions" of a restarted run. As for the topography
+    // file, nothing reads it during a restart, so the run's namelist may have a different one
+    // than the one the case started with. Hence, trust the restart file.
+    provenance.set("initial_conditions_file",m_restart_filename);
+    if (scorpio::has_attribute(m_restart_filename,"GLOBAL","topography_file")) {
+      provenance.set("topography_file",
+                     scorpio::get_attribute<std::string>(m_restart_filename,"GLOBAL","topography_file"));
+    }
+  } else {
+    const auto& ic_pl = m_atm_params.sublist("initial_conditions");
+    if (ic_pl.isParameter("filename")) {
+      provenance.set("initial_conditions_file",ic_pl.get<std::string>("filename"));
+    }
+    if (ic_pl.isParameter("topography_filename")) {
+      provenance.set("topography_file",ic_pl.get<std::string>("topography_filename"));
+    }
   }
 }
 
@@ -282,19 +304,10 @@ void AtmosphereDriver::create_grids()
   // The GridsManager might load some geometric data from IC file.
   // To avoid having to pass the same data twice in the input file,
   // we have the AD add the IC file name to the GM params
-  const auto& ic_pl = m_atm_params.sublist("initial_conditions");
-  if (m_run_type==RunType::Restart) {
-    // Restarted run -> read geo data from restart file
-    const auto& provenance = m_atm_params.sublist("provenance");
-    const auto& casename = provenance.get<std::string>("rest_caseid");
-    auto filename = find_filename_in_rpointer (casename+".scream",true,m_atm_comm,m_run_t0);
-    gm_params.set("ic_filename", filename);
-    m_atm_params.sublist("provenance").set("initial_conditions_file",filename);
-  } else if (ic_pl.isParameter("filename")) {
-    // Initial run, if an IC file is present, pass it.
-    auto filename = ic_pl.get<std::string>("filename");
-    gm_params.set("ic_filename", filename);
-    m_atm_params.sublist("provenance").set("initial_conditions_file",filename);
+  // NOTE: for restarted runs, this is the restart file (from which geo data is read).
+  const auto& provenance = m_atm_params.sublist("provenance");
+  if (provenance.isParameter("initial_conditions_file")) {
+    gm_params.set("ic_filename", provenance.get<std::string>("initial_conditions_file"));
   }
 
   m_atm_logger->debug("  [EAMxx] Creating grid manager '" + gm_type + "' ...");
@@ -721,7 +734,9 @@ void AtmosphereDriver::create_fields()
 
       pl.set("units",fid.get_units().to_string());
       pl.set("layout",fid.get_layout().names());
-      pl.set("standard_name",std_names.get_standardname(fid.name()));
+      if (auto std_name = std_names.get_standardname(fid.name())) {
+        pl.set("standard_name",*std_name);
+      }
       const auto& track = it.second->get_header().get_tracking();
       const auto& p = track.get_providers();
       const auto& c = track.get_customers();
@@ -919,7 +934,10 @@ initialize_fields ()
   }
 
   // Initialize fields
-  if (m_run_type==RunType::Restart) {
+  // NOTE: the pg2 physics grid still needs the legacy init path
+  if (not fvphyshack) {
+    run_model_init ();
+  } else if (m_run_type==RunType::Restart) {
     restart_model ();
   } else {
     set_initial_conditions ();
@@ -937,14 +955,60 @@ initialize_fields ()
   m_atm_logger->info("[EAMxx] initialize_fields ... done!");
 }
 
+void AtmosphereDriver::run_model_init ()
+{
+  m_atm_logger->info("  [EAMxx] run_model_init ...");
+  m_atm_logger->flush(); // During init, flush often (to help debug crashes)
+
+  const bool restart = m_run_type==RunType::Restart;
+
+  // ModelInit works on a copy of the 'initial_conditions' parameters
+  ekat::ParameterList params = m_atm_params.sublist("initial_conditions");
+
+  if (restart) {
+    // ModelInit cannot figure out the name of the restart file, since that
+    // requires the case's rpointer file (which init_time_stamps used), so we pass it as 'filename'.
+    params.set<std::string>("filename",m_restart_filename);
+  }
+
+  // Let the grids manager decide which ModelInit to use (e.g., if the grids come with a
+  // dynamics package that needs to be initialized too), so the driver stays agnostic of that.
+  auto model_init = m_grids_manager->create_model_init(params);
+  if (model_init==nullptr) {
+    model_init = std::make_shared<ModelInit>(params);
+  }
+  model_init->set_logger(m_atm_logger);
+  if (restart) {
+    model_init->set_restart_extra_data(m_atm_process_group->get_restart_extra_data());
+  } else if (m_iop_data_manager) {
+    model_init->set_iop_data_manager(m_iop_data_manager);
+  }
+  model_init->run(m_field_mgr,m_current_ts,m_run_type);
+
+  // Keep track of the fields that were inited
+  const auto group_name = restart ? "RESTART" : "STARTUP";
+  for (const auto& gn : m_grids_manager->get_grid_names()) {
+    if (not m_field_mgr->has_group(group_name,gn)) {
+      continue;
+    }
+    auto group = m_field_mgr->get_field_group(group_name,gn);
+    for (const auto& f : std::views::values(group.individual_fields())) {
+      if (f.get_header().get_tracking().get_time_stamp().is_valid()) {
+        m_fields_inited[gn].insert(f.name());
+      }
+    }
+  }
+
+  m_atm_logger->info("  [EAMxx] run_model_init ... done!");
+  m_atm_logger->flush(); // During init, flush often (to help debug crashes)
+}
+
 void AtmosphereDriver::restart_model ()
 {
   m_atm_logger->info("  [EAMxx] restart_model ...");
 
-  // First, figure out the name of the netcdf file containing the restart data
-  const auto& provenance = m_atm_params.sublist("provenance");
-  const auto& casename = provenance.get<std::string>("rest_caseid");
-  auto filename = find_filename_in_rpointer (casename+".scream",true,m_atm_comm,m_run_t0);
+  // The name of the netcdf file containing the restart data was figured out in init_time_stamps
+  const auto& filename = m_restart_filename;
 
   m_atm_logger->info("    [EAMxx] Restart filename: " + filename);
 
@@ -1302,8 +1366,6 @@ void AtmosphereDriver::set_initial_conditions ()
         m_iop_data_manager->read_fields_from_file_for_iop(file_name,topo_fields,grid);
       }
     }
-    // Store in provenance list, for later usage in output file metadata
-    m_atm_params.sublist("provenance").set("topography_file",file_name);
     m_atm_logger->debug("    [EAMxx] Processing topography from file ... done!");
   } else {
     // Ensure that, if no topography_filename is given, no
@@ -1315,8 +1377,6 @@ void AtmosphereDriver::set_initial_conditions ()
                       "topography_filename or entry matching the field name "
                       "was given in IC parameters.\n");
     }
-
-    m_atm_params.sublist("provenance").set<std::string>("topography_file","NONE");
   }
 
   if (m_iop_data_manager) {

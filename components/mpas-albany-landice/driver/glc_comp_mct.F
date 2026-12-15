@@ -100,6 +100,7 @@ module glc_comp_mct
   integer :: glcLogUnit ! unit number for glc log
 
   logical  :: ocn_c2_glctf           ! .true.  => ocn to glc thermal forcing coupling on
+  logical  :: shelfMaskUngrounded    ! .true.  => ice-shelf geometry sent to ocn excludes grounded ice
 
   ! MPAS Datatypes
   !type (dm_info), pointer :: dminfo
@@ -108,6 +109,7 @@ module glc_comp_mct
   integer :: itimestep, &  ! time step number for MPAS
              glc_cpl_dt    ! length of coupling interval in seconds - set by coupler/ESMF
   character (len=*), parameter :: coupleAlarmID = 'coupling'  ! the MPAS alarm for coupling intervals
+  character (len=*), parameter :: dataModeStreamName = 'data-mode-input'  ! the thickness stream buildnml writes in data mode
 
 !=======================================================================
 
@@ -199,6 +201,7 @@ contains
     integer (kind=I8KIND) :: numDivs
     character(len=StrKIND) :: start_timestamp
     character(len=StrKIND) :: iotype
+    character(len=StrKIND) :: glc2ocn_shelf_mask ! mask for the ice-shelf geometry sent to ocn
     logical :: streamsExists
     integer :: mesh_iotype
 
@@ -562,6 +565,18 @@ contains
 
     ! Determine if ocn to glc thermal forcing coupling is on
     call seq_infodata_GetData(infodata, ocn_c2_glctf=ocn_c2_glctf)
+
+    ! Determine the mask applied to the ice-shelf geometry sent to the ocean
+    call seq_infodata_GetData(infodata, glc2ocn_shelf_mask=glc2ocn_shelf_mask)
+    select case (trim(glc2ocn_shelf_mask))
+    case ('below_sea_level')
+       shelfMaskUngrounded = .false.
+    case ('ungrounded')
+       shelfMaskUngrounded = .true.
+    case default
+       call mpas_log_write('glc_comp_mct ERROR: unknown glc2ocn_shelf_mask: ' // &
+                           trim(glc2ocn_shelf_mask), MPAS_LOG_CRIT)
+    end select
 
     ! Initialize the MALI core
     ierr = domain % core % core_init(domain, timeStamp)
@@ -932,7 +947,7 @@ contains
       type (MPAS_Time_Type) :: currTime
       character(len=StrKIND) :: timeStamp, streamName
       integer :: err, err_tmp, globalErr, streamDirection, iam
-      logical :: solveVelo, streamActive
+      logical :: solveVelo, streamActive, readDataMode
 #ifdef HAVE_MOAB
       integer :: ierrmb, ent_type
       character(CXX) :: tagname
@@ -1038,12 +1053,27 @@ contains
          ! Could add, e.g., linear interpolation later.
 
          ! NOTE: If any input ("forcing") files here contain fields that the coupler also passes, 
-         ! the input file versions here will clobber the fields passed from the coupler. 
-         
+         ! the input file versions here will clobber the fields passed from the coupler.
+
+         ! In data mode, a new thickness record replaces the thickness after li_timestep has
+         ! computed the masks and surfaces from it, so these need updating before they are
+         ! written or exported.
+         readDataMode = .false.
+         if (mpas_stream_mgr_stream_exists(domain % streamManager, dataModeStreamName)) then
+            readDataMode = mpas_stream_mgr_ringing_alarms(domain % streamManager, streamID=dataModeStreamName, &
+                                                          direction=MPAS_STREAM_INPUT, ierr=err_tmp)
+            err = ior(err, err_tmp)
+         end if
+
          call mpas_stream_mgr_read(domain % streamManager, whence=MPAS_STREAM_LATEST_BEFORE, saveActualWhen = .true., ierr=err_tmp)
          err = ior(err, err_tmp)
          call mpas_stream_mgr_reset_alarms(domain % streamManager, direction=MPAS_STREAM_INPUT, ierr=err_tmp)
          err = ior(err, err_tmp)
+
+         if (readDataMode) then
+            call update_masks_and_geometry(err_tmp)
+            err = ior(err, err_tmp)
+         end if
 
          ! call analysis driver compute, restart, write subroutines
          ! (note: alarms and timers are handled by the analysis member code)
@@ -1679,14 +1709,26 @@ contains
                                                OceanDensity
    real (kind=RKIND), dimension(:,:), pointer :: ismip6shelfMelt_3dThermalForcing
    integer, dimension(:,:), pointer :: orig3dOceanMask
+   real (kind=RKIND), dimension(:), pointer :: iceOceanInterfaceTemperature
    real(kind=RKIND), pointer :: config_invalid_value_TF
+   real(kind=RKIND), pointer :: config_min_floating_frac, config_invalid_value_ocn_intr_temp
    character(len=StrKIND), pointer :: config_smb_source
-   real(kind=RKIND) :: fractionalMaskVal
+   real(kind=RKIND) :: fractionalMaskVal, floatingFraction
+   logical, pointer :: ismip6ShelfMeltActive, extrapOceanDataActive
+   logical :: importTF, importTFMask
 
     errorCode = 0
 
+    ! the 3-D thermal forcing and its mask are fields of packages that are
+    ! inactive when no option uses them, even if the coupler sends them
+    call mpas_pool_get_package(domain % packages, 'ismip6ShelfMeltActive', ismip6ShelfMeltActive)
+    call mpas_pool_get_package(domain % packages, 'extrapOceanDataActive', extrapOceanDataActive)
+
     call mpas_pool_get_config(domain % configs, 'config_invalid_value_TF', config_invalid_value_TF)
     call mpas_pool_get_config(domain % configs, 'config_smb_source', config_smb_source)
+    call mpas_pool_get_config(domain % configs, 'config_min_floating_frac', config_min_floating_frac)
+    call mpas_pool_get_config(domain % configs, 'config_invalid_value_ocn_intr_temp', &
+                              config_invalid_value_ocn_intr_temp)
 
     n = 0
     block => domain % blocklist
@@ -1705,15 +1747,16 @@ contains
          call mpas_pool_get_array(geometryPool, 'sfcMassBal', sfcMassBal)
          call mpas_pool_get_array(geometryPool, 'floatingBasalMassBal',floatingBasalMassBal)
          call mpas_pool_get_array(thermalPool, 'surfaceTemperature',surfaceTemperature)
+         call mpas_pool_get_array(thermalPool, 'iceOceanInterfaceTemperature', iceOceanInterfaceTemperature)
          call mpas_pool_get_array(geometryPool, 'ismip6shelfMelt_3dThermalForcing', ismip6shelfMelt_3dThermalForcing)
          call mpas_pool_get_array(extrapOceanDataPool, 'orig3dOceanMask', orig3dOceanMask)
 !         call mpas_pool_get_array(thermalPool, 'basalOceanHeatflx',basalOceanHeatflx)
          !call mpas_pool_get_array(geometryPool, 'OceanDensity',OceanDensity)
 
-         if (nISMIP6OceanLayers > 0) then
-            orig3dOceanMask(:,:) = 0
-            ismip6shelfMelt_3dThermalForcing(:,:) = 0.0_RKIND
-         endif
+         importTF = (nISMIP6OceanLayers > 0) .and. ismip6ShelfMeltActive
+         importTFMask = (nISMIP6OceanLayers > 0) .and. extrapOceanDataActive
+         if (importTFMask) orig3dOceanMask(:,:) = 0
+         if (importTF) ismip6shelfMelt_3dThermalForcing(:,:) = 0.0_RKIND
          do i = 1, nCellsSolve
             n = n + 1
             if (trim(config_smb_source) == 'coupler') then
@@ -1724,25 +1767,45 @@ contains
                call mpas_log_write("Unknown value for 'config_smb_source'", MPAS_LOG_ERR)
                errorCode = ior(errorCode, 1)
             endif
-            floatingBasalMassBal(i) = x2g_g(index_x2g_Fogx_qiceli, n)
+            ! net ice-shelf melt from the ocean, already normalized by the floating
+            ! fraction; floatingBasalMassBal is positive for accretion
+            if (index_x2g_Foxo_ismf > 0) then
+               floatingBasalMassBal(i) = -x2g_g(index_x2g_Foxo_ismf, n)
+            else
+               floatingBasalMassBal(i) = 0.0_RKIND
+            endif
+
+            ! ice-ocean interface temperature from the ocean, weighted by the ocean
+            ! floating fraction; invalid where too little floating ice contributes
+            floatingFraction = 0.0_RKIND
+            if ((index_x2g_So_liflfrac > 0) .and. (index_x2g_So_tfrz_isf > 0)) then
+               floatingFraction = x2g_g(index_x2g_So_liflfrac, n)
+            endif
+            if (floatingFraction > config_min_floating_frac) then
+               iceOceanInterfaceTemperature(i) = x2g_g(index_x2g_So_tfrz_isf, n) / floatingFraction
+            else
+               iceOceanInterfaceTemperature(i) = config_invalid_value_ocn_intr_temp
+            endif
             if (nISMIP6OceanLayers > 0) then
+            if (importTF .or. importTFMask) then
                do iLev = 1, nISMIP6OceanLayers
                   fractionalMaskVal = x2g_g(index_x2g_So_tf3d_mask(iLev), n)
                   if (fractionalMaskVal > 0.5_RKIND) then
                      ! Only use MALI grid cells that have at least 50% overlap with MPAS-Ocean cells
                      ! if valid, mark our integer mask as 1 and scale the TF value by the fractional mask
-                     orig3dOceanMask(iLev,i) = 1
-                     ismip6shelfMelt_3dThermalForcing(iLev, i) = x2g_g(index_x2g_So_tf3d(iLev), n) / fractionalMaskVal
+                     if (importTFMask) orig3dOceanMask(iLev,i) = 1
+                     if (importTF) ismip6shelfMelt_3dThermalForcing(iLev, i) = &
+                        x2g_g(index_x2g_So_tf3d(iLev), n) / fractionalMaskVal
                   else
                      ! if not using, insert 0 in mask and bad val in TF field
-                     orig3dOceanMask(iLev,i) = 0
-                     ismip6shelfMelt_3dThermalForcing(iLev, i) = config_invalid_value_TF
+                     if (importTFMask) orig3dOceanMask(iLev,i) = 0
+                     if (importTF) ismip6shelfMelt_3dThermalForcing(iLev, i) = config_invalid_value_TF
                   endif
                enddo
             endif
+            endif
 !            surfaceTemperature(i) = x2g_g(index_x2g_Sl_tsrf, n)
 !JW            basalOceanHeatflx(i) = x2g_g(index_x2g_Fogo_qiceh, n)
-!            basalOceanHeatflx(i) = x2g_g(index_x2g_Fogx_qicehi, n)
             !OceanDensity (i) = x2g_g(, n)
          end do
 
@@ -1774,7 +1837,9 @@ contains
    type (block_type), pointer :: block
 
    real (kind=RKIND), pointer :: config_sea_level
+   real (kind=RKIND), pointer :: config_ice_density
    character(len=StrKIND), pointer :: config_basal_mass_bal_float
+   character(len=StrKIND), pointer :: config_thermal_solver
 
    type (mpas_pool_type), pointer :: meshPool
    type (mpas_pool_type), pointer :: geometryPool
@@ -1784,14 +1849,15 @@ contains
    integer, pointer :: nCellsSolve, nVertLevels
 
    real (kind=RKIND), dimension(:), pointer :: upperSurface
-   real (kind=RKIND), dimension(:), pointer :: layerThicknessFractions
    real (kind=RKIND), dimension(:), pointer :: thickness
    real (kind=RKIND), dimension(:), pointer :: avgBareIceAblationApplied
    real (kind=RKIND), dimension(:), pointer :: avgCalvingFlux
    real (kind=RKIND), dimension(:), pointer :: avgFaceMeltFlux
    real (kind=RKIND), dimension(:), pointer :: avgFloatingBMBFlux
-   real (kind=RKIND), dimension(:,:), pointer :: temperature
+   real (kind=RKIND), dimension(:), pointer :: bedTopography
+   real (kind=RKIND), dimension(:), pointer :: basalConductiveFlux
    integer, dimension(:), pointer :: cellMask
+   real (kind=RKIND) :: belowSeaLevelMask
    !-------------------------------------------------------------------
 
     errorCode = 0
@@ -1801,6 +1867,8 @@ contains
 
     call mpas_pool_get_config(domain % configs, 'config_sea_level', config_sea_level)
     call mpas_pool_get_config(domain % configs, 'config_basal_mass_bal_float', config_basal_mass_bal_float)
+    call mpas_pool_get_config(domain % configs, 'config_ice_density', config_ice_density)
+    call mpas_pool_get_config(domain % configs, 'config_thermal_solver', config_thermal_solver)
 
     do while (associated(block))
          call mpas_pool_get_subpool(block % structs, 'mesh', meshPool)
@@ -1813,9 +1881,7 @@ contains
          call mpas_pool_get_subpool(block % structs, 'timeAveraging', timeAveragingPool)
 
          call mpas_pool_get_array(geometryPool, 'upperSurface', upperSurface)
-         call mpas_pool_get_array(meshPool, 'layerThicknessFractions', layerThicknessFractions)
          call mpas_pool_get_array(geometryPool, 'thickness', Thickness, timeLevel = 1)
-         call mpas_pool_get_array(thermalPool, 'temperature', temperature)
 
          call mpas_pool_get_array(timeAveragingPool, 'avgBareIceAblationApplied', avgBareIceAblationApplied)
          call mpas_pool_get_array(timeAveragingPool, 'avgCalvingFlux', avgCalvingFlux)
@@ -1823,6 +1889,8 @@ contains
          call mpas_pool_get_array(timeAveragingPool, 'avgFloatingBMBFlux', avgFloatingBMBFlux)
 
          call mpas_pool_get_array(geometryPool, 'cellMask', cellMask)
+         call mpas_pool_get_array(geometryPool, 'bedTopography', bedTopography)
+         call mpas_pool_get_array(thermalPool, 'basalConductiveFlux', basalConductiveFlux)
 
          do i = 1, nCellsSolve
             n = n + 1
@@ -1842,10 +1910,6 @@ contains
             endif
 
             g2x_g(index_g2x_Sg_topo, n) = max(0.0, upperSurface(i)) !updated to avoid warning for values below sea level
-            g2x_g(index_g2x_Sg_tbot, n) = temperature(nVertlevels,i) - SHR_CONST_TKTRIP
-            ! layerThickness is not populated on init, so calculating like this instead:
-            g2x_g(index_g2x_Sg_dztbot, n) = layerThicknessFractions(nVertLevels) * thickness(i) / 2.0
-            g2x_g(index_g2x_Sg_lithop, n) = Thickness(i)*SHR_CONST_RHOICE*SHR_CONST_G
 
             !!!Mask configurations
             g2x_g(index_g2x_Sg_ice_covered, n) = li_mask_is_ice_int(cellMask(i))
@@ -1864,9 +1928,36 @@ contains
             ! (i.e., to ignore these fluxes) then this should be set to 0 everywhere.
             g2x_g(index_g2x_Sg_icemask_coupled_fluxes, n) = g2x_g(index_g2x_Sg_icemask, n)
 
-            ! Add masks used for ice shelf basal melt calculation
-            g2x_g(index_g2x_Sg_icemask_floating, n) = li_mask_is_floating_ice_int(cellMask(i))
-            g2x_g(index_g2x_Sg_icemask_grounded, n) = li_mask_is_grounded_ice_int(cellMask(i))
+            ! Fields for ice-shelf coupling with the ocean.  They are masked by
+            ! where the bed is below sea level (where ocean can be present) so the
+            ! ocean can renormalize them by the remapped mask.  With
+            ! glc2ocn_shelf_mask = 'ungrounded', grounded ice is excluded from the
+            ! mask, so the ocean sees only floating ice in partially grounded cells.
+            ! Floating ice is always in the mask, so the floating mask (and the
+            ! ice-shelf fluxes normalized by it) is the same either way.
+            if (bedTopography(i) <= config_sea_level) then
+               belowSeaLevelMask = 1.0_RKIND
+            else
+               belowSeaLevelMask = 0.0_RKIND
+            endif
+            if (shelfMaskUngrounded .and. li_mask_is_grounded_ice(cellMask(i))) then
+               belowSeaLevelMask = 0.0_RKIND
+            endif
+            g2x_g(index_g2x_Sg_below_sea_level_mask, n) = belowSeaLevelMask
+            g2x_g(index_g2x_Sg_lithop, n) = belowSeaLevelMask * thickness(i) * config_ice_density * SHR_CONST_G
+            g2x_g(index_g2x_Sg_icemask_floating, n) = belowSeaLevelMask * li_mask_is_floating_ice_int(cellMask(i))
+            g2x_g(index_g2x_Sg_icemask_grounded, n) = belowSeaLevelMask * li_mask_is_grounded_ice_int(cellMask(i))
+
+            ! conductive heat flux at the base of floating ice (positive down, into
+            ! the ocean); zero if the thermal solver is not computing it and for ice
+            ! too thin to be dynamically active, where the temperature gradient over
+            ! the bottom half-layer is too poorly resolved to be meaningful
+            if ((trim(config_thermal_solver) /= 'none') .and. li_mask_is_floating_ice(cellMask(i)) &
+                .and. li_mask_is_dynamic_ice(cellMask(i))) then
+               g2x_g(index_g2x_Fogg_hcond, n) = basalConductiveFlux(i)
+            else
+               g2x_g(index_g2x_Fogg_hcond, n) = 0.0_RKIND
+            endif
 
          end do
 
@@ -2072,6 +2163,55 @@ contains
 
     end subroutine datetime!}}}
 
+   !-----------------------------------------------------------------------
+   !  routine update_masks_and_geometry
+   !
+   !> \brief   Recompute masks and surfaces from the current thickness
+   !> \details
+   !>  Called after data mode reads a new thickness record, so that the masks
+   !>  and surfaces written to history files and exported to the coupler
+   !>  agree with the new thickness.
+   !-----------------------------------------------------------------------
+   subroutine update_masks_and_geometry(err)!{{{
+
+      use li_mask, only: li_calculate_mask
+      use li_advection, only: li_update_geometry
+
+      integer, intent(out) :: err
+
+      type (block_type), pointer :: block
+      type (mpas_pool_type), pointer :: meshPool, velocityPool, geometryPool
+      integer :: err_tmp
+
+      err = 0
+
+      block => domain % blocklist
+      do while (associated(block))
+         call mpas_pool_get_subpool(block % structs, 'mesh', meshPool)
+         call mpas_pool_get_subpool(block % structs, 'velocity', velocityPool)
+         call mpas_pool_get_subpool(block % structs, 'geometry', geometryPool)
+
+         call li_calculate_mask(meshPool, velocityPool, geometryPool, err_tmp)
+         err = ior(err, err_tmp)
+
+         block => block % next
+      end do
+
+      call mpas_dmpar_field_halo_exch(domain, 'cellMask')
+      call mpas_dmpar_field_halo_exch(domain, 'edgeMask')
+      call mpas_dmpar_field_halo_exch(domain, 'vertexMask')
+
+      block => domain % blocklist
+      do while (associated(block))
+         call mpas_pool_get_subpool(block % structs, 'geometry', geometryPool)
+
+         call li_update_geometry(geometryPool)
+
+         block => block % next
+      end do
+
+   end subroutine update_masks_and_geometry!}}}
+
     subroutine init_ocean_z_levels(domain, err)
        use glc_zocnclass_mod
 
@@ -2085,6 +2225,7 @@ contains
        integer, pointer :: nISMIP6OceanLayers
        real (kind=RKIND), dimension(:), pointer :: ismip6shelfMelt_zOcean
        real (kind=RKIND), dimension(:,:), pointer :: ismip6shelfMelt_zBndsOcean
+       logical, pointer :: ismip6ShelfMeltActive
        integer :: cpl_num_zocn, iLev
 
        err = 0
@@ -2103,6 +2244,15 @@ contains
           return
        endif
        call seq_infodata_PutData(infodata, glc_nzoc=cpl_num_zocn)
+
+       ! the z-levels are stored in fields of the ismip6ShelfMelt package, which is
+       ! inactive when no option uses 3-D ocean thermal forcing
+       call mpas_pool_get_package(domain % packages, 'ismip6ShelfMeltActive', ismip6ShelfMeltActive)
+       if ((nISMIP6OceanLayers > 0) .and. (.not. ismip6ShelfMeltActive)) then
+          call mpas_log_write("Not storing the coupler's $i ocean z-levels: no option uses " // &
+                              "3-D ocean thermal forcing", intArgs=(/nISMIP6OceanLayers/))
+          return
+       endif
 
        block_ptr => domain % blocklist
        do while(associated(block_ptr))
