@@ -655,13 +655,13 @@ be lost if SCREAM_HACK_XML is not enabled.
       <spc_3d_data_file hgrid="ne4np4.pg2">${DIN_LOC_ROOT}/atm/scream/init/spc_from_v3LRamip_2010_clim_ne4pg2_c20260211.nc</spc_3d_data_file>
       <spc_3d_data_file hgrid="ne256np4.pg2" COMPSET="1850.*_SCREAM%BETA.*">${DIN_LOC_ROOT}/atm/scream/init/spc_from_v3LRhistorical_CMIP6_1850_clim_ne30pg2_c20261015.nc</spc_3d_data_file>
 
-      <spc_1d_data_file type="file" doc="File containing 1d (time only) global-mean gas vmr">${DIN_LOC_ROOT}/atm/scream/init/GHG_CMIP6_Global_2010_clim_c20261204.nc</spc_1d_data_file>
+      <spc_0d_data_file type="file" doc="File containing 1d (time only) global-mean gas vmr">${DIN_LOC_ROOT}/atm/scream/init/GHG_CMIP6_Global_2010_clim_c20261204.nc</spc_0d_data_file>
 
       <spc_3d_gas_species type="array(string)" doc="List of gas species to read from spc_3d_data_file">o3</spc_3d_gas_species>
-      <spc_1d_gas_species type="array(string)" doc="List of gas species to read from spc_1d_data_file">co2,n2o,ch4,cfc11,cfc12</spc_1d_gas_species>
+      <spc_0d_gas_species type="array(string)" doc="List of gas species to read from spc_0d_data_file">co2,n2o,ch4,cfc11,cfc12</spc_0d_gas_species>
 
       <spc_3d_time_interpolation_method type="string" valid_values="yearly_periodic,linear" doc="Method for interpolating 3d SPC data in time">yearly_periodic</spc_3d_time_interpolation_method>
-      <spc_1d_time_interpolation_method type="string" valid_values="yearly_periodic,linear" doc="Method for interpolating 1d SPC data in time">yearly_periodic</spc_1d_time_interpolation_method>
+      <spc_0d_time_interpolation_method type="string" valid_values="yearly_periodic,linear" doc="Method for interpolating 0d SPC data in time">yearly_periodic</spc_0d_time_interpolation_method>
     </spc>
 
     <!-- Radiation -->
