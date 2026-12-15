@@ -282,8 +282,8 @@ void read (const std::string& avg_type, const std::string& freq_units,
   scorpio::read_var(filename,"gravit",&gravit_v);
 
   const auto& dict = physics::Constants<Real>::dictionary();
-  REQUIRE (Rgas_u==dict.at("Rgas").units.to_string());
-  REQUIRE (gravit_u==dict.at("gravit").units.to_string());
+  REQUIRE (Rgas_u==dict.at("Rgas").units->to_string());
+  REQUIRE (gravit_u==dict.at("gravit").units->to_string());
   REQUIRE (Rgas_v==dict.at("Rgas").value);
   REQUIRE (gravit_v==dict.at("gravit").value);
 }

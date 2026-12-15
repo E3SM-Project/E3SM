@@ -23,30 +23,29 @@ int get_binary_operator_code(const std::string& op) {
   if (op == "over") return OP_OVER; // division
   return -1; // invalid operator
 }
-// apply binary operation on two input units. A numeric literal has invalid units: in a sum it
-// takes the other's, in a product it is a pure number. A sum of literals alone is a literal.
-ekat::units::Units apply_binary_op(ekat::units::Units a, ekat::units::Units b, const int op_code) {
-  const auto invalid = ekat::units::Units::invalid();
-
-  if (a==invalid and b==invalid) {
-    return invalid;
+// apply binary operation on two input units. A numeric literal has no units: in a sum it takes
+// the other's, in a product it is a pure number. An operation on literals alone is a literal.
+std::optional<ekat::units::Units>
+apply_binary_op(std::optional<ekat::units::Units> a, std::optional<ekat::units::Units> b, const int op_code) {
+  EKAT_REQUIRE_MSG (op_code==OP_PLUS or op_code==OP_MINUS or op_code==OP_TIMES or op_code==OP_OVER,
+      "Error! Unrecognized/unsupported operation code (" + std::to_string(op_code) + ").\n");
+  if (not a.has_value() and not b.has_value()) {
+    return std::nullopt;
   }
 
-  if (op_code==OP_PLUS or op_code==OP_MINUS) {
-    if (a==invalid) return b;
-    if (b==invalid) return a;
-    EKAT_REQUIRE_MSG(a == b,
+  // Give units to the literal, if any
+  const bool sum = op_code==OP_PLUS or op_code==OP_MINUS;
+  if (not a.has_value()) a = sum ? b : std::optional(ekat::units::none);
+  if (not b.has_value()) b = sum ? a : std::optional(ekat::units::none);
+
+  if (sum) {
+    EKAT_REQUIRE_MSG(*a == *b,
         "Error! Addition/subtraction requires compatible units.\n"
-        " - lhs units: " + a.get_si_string() + "\n"
-        " - rhs units: " + b.get_si_string() + "\n");
+        " - lhs units: " + a->get_si_string() + "\n"
+        " - rhs units: " + b->get_si_string() + "\n");
     return a;
   }
-
-  EKAT_REQUIRE_MSG (op_code==OP_TIMES or op_code==OP_OVER,
-      "Error! Unrecognized/unsupported operation code (" + std::to_string(op_code) + ").\n");
-  if (a==invalid) a = ekat::units::none;
-  if (b==invalid) b = ekat::units::none;
-  return op_code==OP_TIMES ? a*b : a/b;
+  return op_code==OP_TIMES ? (*a)*(*b) : (*a)/(*b);
 }
 // apply binary operation on two input fields
 void apply_binary_op(const Field& d, const Field& a, const Real b, const int op_code){
@@ -211,14 +210,20 @@ void BinaryOp::initialize_impl()
   auto fid = [&](const std::string& name) -> const FieldIdentifier& {
     return m_fields_in.at(name).get_header().get_identifier();
   };
+  // The units of a field, as the units of a quantity: a field made of literals has invalid units,
+  // which is a quantity with no units
+  auto units_of = [&](const std::string& name) -> std::optional<ekat::units::Units> {
+    const auto u = fid(name).get_units();
+    return u==ekat::units::Units::invalid() ? std::nullopt : std::optional(u);
+  };
   // A rank-0 constant field has the value in its data (it is final once the field is allocated), and the
-  // units in its identifier. Those are invalid for a literal (see below), as they are for an operand.
+  // units in its identifier. Those are invalid for a literal (see below).
   // A constant field of any other rank is still a field.
   auto constant_of = [&](const std::string& name) {
     std::optional<Quantity<Real>> c;
     const auto& f = m_fields_in.at(name);
     if (f.get_header().is_constant() and f.rank()==0) {
-      c = Quantity<Real>(f.get_view<const Real,Host>()(),f.get_header().get_identifier().get_units());
+      c = Quantity<Real>(f.get_view<const Real,Host>()(),units_of(name));
     }
     return c;
   };
@@ -260,13 +265,13 @@ void BinaryOp::initialize_impl()
   // All good, create the diag output
   auto dl = m_arg1_scalar ? (m_arg2_scalar ? FieldLayout({},{}) : fid(m_arg2_name).get_layout())
                           : fid(m_arg1_name).get_layout();
-  auto u1 = m_arg1_scalar ? m_arg1_scalar->units : fid(m_arg1_name).get_units();
-  auto u2 = m_arg2_scalar ? m_arg2_scalar->units : fid(m_arg2_name).get_units();
-  // The units of an operation on literals alone are invalid: the result is a literal too
+  auto u1 = m_arg1_scalar ? m_arg1_scalar->units : units_of(m_arg1_name);
+  auto u2 = m_arg2_scalar ? m_arg2_scalar->units : units_of(m_arg2_name);
+  // An operation on literals alone has no units: the result is a literal too
   const auto diag_units = apply_binary_op(u1, u2, m_binary_op_code);
   auto gn = m_params.get<std::string>("grid_name");
   auto diag_name = m_arg1_name + "_" + m_binary_op_str + "_" + m_arg2_name;
-  FieldIdentifier d_fid(diag_name, dl, diag_units, gn);
+  FieldIdentifier d_fid(diag_name, dl, diag_units.value_or(ekat::units::Units::invalid()), gn);
   add_output(d_fid);
 
   if (m_arg1_scalar and m_arg2_scalar) {
