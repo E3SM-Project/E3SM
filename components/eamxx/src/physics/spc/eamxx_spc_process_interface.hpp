@@ -37,18 +37,18 @@ protected:
   std::shared_ptr<const AbstractGrid>   m_model_grid;
 
   std::shared_ptr<DataInterpolation>    m_3d_data_interpolation;
-  std::shared_ptr<DataInterpolation>    m_1d_data_interpolation;
+  std::shared_ptr<DataInterpolation>    m_0d_data_interpolation;
 
-  // Names of the gas species read from the 3d (time,ncol,lev) and 1d (time) input files
+  // Names of the gas species read from the 3d (time,ncol,lev) and 0d (time) input files
   std::vector<std::string> m_3d_gas_species;
-  std::vector<std::string> m_1d_gas_species;
+  std::vector<std::string> m_0d_gas_species;
 
   // number of vertical levels
   int m_nlev;
-  int m_1d_ngas;
+  int m_0d_ngas;
 
-  // 0d time-interpolated global-mean vmr for each 1d species
-  std::vector<Field>  m_1d_fields;
+  // 0d time-interpolated global-mean vmr for each 0d species
+  std::vector<Field>  m_0d_fields;
   Field               m_lat;
 }; // class SPC
 
