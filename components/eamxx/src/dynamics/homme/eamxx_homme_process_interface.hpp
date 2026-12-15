@@ -90,19 +90,12 @@ protected:
   //   For the finite volume (FV) physics grid, sometimes referred to as
   // "physgrid", we use the remapper that Homme provides. Store N in pgN; if the
   // grid is not FV, then this variable is set to -1.
-  int m_phys_grid_pgN;
-  void fv_phys_set_grids();
   void fv_phys_requested_buffer_size_in_bytes() const;
   void fv_phys_dyn_to_fv_phys(const util::TimeStamp& t);
   void fv_phys_pre_process();
   void fv_phys_post_process();
-  // See [rrtmgp active gases] in eamxx_homme_fv_phys.cpp.
-  void fv_phys_rrtmgp_active_gases_init();
-  void fv_phys_rrtmgp_active_gases_remap (const RunType run_type);
 
 public:
-  // Fast boolean function returning whether physics PGN is being used.
-  bool fv_phys_active() const;
   void remap_dyn_to_fv_phys() const;
   void remap_fv_phys_to_dyn() const;
 

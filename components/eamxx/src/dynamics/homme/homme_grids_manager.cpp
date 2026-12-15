@@ -3,8 +3,6 @@
 #include "dynamics/homme/interface/eamxx_homme_interface.hpp"
 #include "dynamics/homme/homme_model_init.hpp"
 
-#include "share/algorithm/eamxx_fv_phys_rrtmgp_active_gases_workaround.hpp"
-
 #ifndef NDEBUG
 #include "share/property_checks/field_lower_bound_check.hpp"
 #include "share/property_checks/field_nan_check.hpp"
@@ -51,6 +49,9 @@ HommeGridsManager::HommeGridsManager(const ekat::Comm &comm, const ekat::Paramet
 
 HommeGridsManager::~HommeGridsManager()
 {
+  // Release the instance (its fields must not outlive Kokkos)
+  m_instance = nullptr;
+
   // Cleanup the grids stuff
   finalize_geometry_f90();
 
@@ -102,6 +103,10 @@ build_grids ()
   }
 
   this->alias_grid(pg_name,"physics");
+
+  // Tell the Homme instance what the physics grid is (e.g., if it is a FV grid)
+  m_instance = HommeInstance::get();
+  m_instance->set_phys_grid_name(get_grid("physics")->name());
 
   // Clean up temporaries used during grid initialization
   cleanup_grid_init_data_f90 ();
@@ -188,10 +193,6 @@ build_physics_grid (const ci_string& type, const ci_string& rebalance)
   // Build only if not built yet
   if (has_grid(name)) {
     return;
-  }
-
-  if (type=="pg2") {
-    fvphyshack = true;
   }
 
   // Get the grid pg_type

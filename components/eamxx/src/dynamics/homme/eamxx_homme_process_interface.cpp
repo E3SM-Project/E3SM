@@ -47,7 +47,7 @@ namespace scream
 {
 
 HommeDynamics::HommeDynamics (const ekat::Comm& comm, const ekat::ParameterList& params)
-  : AtmosphereProcess(comm, params), m_phys_grid_pgN(-1)
+  : AtmosphereProcess(comm, params)
 {
   // This class needs Homme's context, so register as a user
   HommeContextUser::singleton().add_user();
@@ -84,8 +84,6 @@ void HommeDynamics::create_requests ()
   m_cgll_grid = m_grids_manager->get_grid("physics_gll");
 
   m_instance = HommeInstance::get();
-
-  fv_phys_set_grids();
 
   // Init prim structures
   // TODO: they should not be inited yet; should we error out if they are?
@@ -188,14 +186,6 @@ void HommeDynamics::create_requests ()
   add_tracer<Updated >("qv", m_phys_grid, kg/kg, N);
   add_group<Updated>("tracers",pgn,N, MonolithicAlloc::Required);
 
-  if (fv_phys_active()) {
-    // The atm input fields on the pg grid are initialized by HommeModelInit, using temporary
-    // copies on the GLL grid, so there is no need to request them here. The only exception
-    // are the trace gases (see [rrtmgp active gases] in eamxx_homme_fv_phys.cpp), which
-    // are still requested on the GLL grid.
-    fv_phys_rrtmgp_active_gases_init();
-  }
-
   // Dynamics grid states
   create_helper_field("v_dyn",        {EL,TL,CMP,GP,GP,LEV}, {nelem,NTL,2,NP,NP,nlev_mid}, dgn);
   create_helper_field("vtheta_dp_dyn",{EL,TL,    GP,GP,LEV}, {nelem,NTL,  NP,NP,nlev_mid}, dgn);
@@ -261,7 +251,7 @@ void HommeDynamics::create_requests ()
   add_internal_field (m_helper_fields.at("omega_dyn"));
   add_internal_field (m_helper_fields.at("phis_dyn"),{"RESTART"});
 
-  if (not fv_phys_active()) {
+  if (not m_instance->fv_phys_active()) {
     // Dynamics backs out tendencies from the states, and passes those to Homme.
     // After Homme completes, we remap the updated state to the ref grid.  Thus,
     // is more convenient to use two different remappers: the forcing remapper will
@@ -404,7 +394,7 @@ void HommeDynamics::initialize_impl (const RunType run_type)
   // Homme overwrites these diagnostic components after each dynamics step when 3D turbulence
   // is enabled, so start from a benign value (to avoid NaNs in an initial output).
   // NOTE: with the pg grid, HommeModelInit has already done this, before the first D->P remap.
-  if (not fv_phys_active() and params.do_3d_turbulence) {
+  if (not m_instance->fv_phys_active() and params.do_3d_turbulence) {
     m_helper_fields.at("shear_strain3d_components_dyn").deep_copy(0);
     get_field_out("tke_shear_strain3d_components").deep_copy(0);
   }
@@ -423,7 +413,7 @@ void HommeDynamics::initialize_impl (const RunType run_type)
       get_field_out("pseudo_density",pgn).get_header().get_tracking().get_providers().size()==1,
       "Error! Someone other than dynamics is trying to update the pseudo_density.\n");
 
-  if (not fv_phys_active()) {
+  if (not m_instance->fv_phys_active()) {
     // Setup the forcing and state remappers
 
     // ftype==FORCING_0:
@@ -480,7 +470,7 @@ void HommeDynamics::initialize_impl (const RunType run_type)
   } else {
     // NOTE: for GLL physics, this also computes the pressure (it needs it for T_prev)
     restart_homme_state ();
-    if (fv_phys_active()) {
+    if (m_instance->fv_phys_active()) {
       update_pressure (m_phys_grid);
     }
   }
@@ -490,10 +480,6 @@ void HommeDynamics::initialize_impl (const RunType run_type)
   get_field_out("p_mid")    .get_header().get_tracking().update_time_stamp(start_of_step_ts());
   get_field_out("p_dry_int").get_header().get_tracking().update_time_stamp(start_of_step_ts());
   get_field_out("p_dry_mid").get_header().get_tracking().update_time_stamp(start_of_step_ts());
-
-  if (fv_phys_active()) {
-    fv_phys_rrtmgp_active_gases_remap(run_type);
-  }
 
   // Set up field property checks
   // Note: We are seeing near epsilon negative values in a handful of places.
@@ -649,7 +635,7 @@ void HommeDynamics::homme_pre_process (const double dt) {
 
   const auto ftype = params.ftype;
 
-  if (fv_phys_active()) {
+  if (m_instance->fv_phys_active()) {
     fv_phys_pre_process();
   } else {
     // Remap FT, FM, and Q->FQ (bwd)
@@ -717,7 +703,7 @@ void HommeDynamics::homme_post_process () {
     get_internal_field("w_int_dyn").get_header().get_alloc_properties().reset_subview_idx(tl.n0);
   }
 
-  if (fv_phys_active()) {
+  if (m_instance->fv_phys_active()) {
     fv_phys_post_process();
     return;
   }
@@ -936,7 +922,7 @@ void HommeDynamics::restart_homme_state () {
 
   // NOTE: HommeModelInit has already restarted Homme's state. With the pg grid, it also
   //       already computed the T and uv at the end of the last Homme step.
-  if (fv_phys_active()) {
+  if (m_instance->fv_phys_active()) {
     return;
   }
 
