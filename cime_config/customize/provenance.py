@@ -71,7 +71,7 @@ def _record_git_provenance(srcroot, exeroot, lid):
     def _save_status():
         status_prov = os.path.join(exeroot, "GIT_STATUS.{}".format(lid))
         _run_git_cmd_recursively(
-            "status", srcroot, status_prov, root_args="--ignore-submodules=all"
+            "status", srcroot, status_prov, root_args="--ignore-submodules=dirty"
         )
 
     def _save_diff():

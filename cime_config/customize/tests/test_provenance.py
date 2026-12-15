@@ -190,7 +190,7 @@ class TestProvenance(unittest.TestCase):
             write.assert_any_call("data\n\n")
             write.assert_any_call("data\n")
 
-            run_cmd.assert_any_call("git status --ignore-submodules=all", from_dir=tempdir)
+            run_cmd.assert_any_call("git status --ignore-submodules=dirty", from_dir=tempdir)
             run_cmd.assert_any_call(
                 'git submodule foreach --recursive "git status; echo"', from_dir=tempdir
             )
