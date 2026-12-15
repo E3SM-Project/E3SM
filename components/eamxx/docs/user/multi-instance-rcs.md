@@ -130,9 +130,33 @@ These tests focus on differences in variability:
 
 ### Statistical Test Methodology
 
-RCS supports two complementary analysis modes for comprehensive climate validation:
+RCS supports three complementary analysis modes for comprehensive climate validation:
 
-#### Spatiotemporal Analysis (Default, Recommended)
+#### All-mean analysis (Default, Recommended)
+
+This mode computes area-weighted global spatial means at each timestep, then
+performs a mean over the dataset's time dimension. A single statistical test
+per variable comparing the distributions of these global means across all instances.
+
+**Procedure:**
+
+1. For each instance in each ensemble:
+   - Variables with vertical dimensions (lev/ilev) are averaged vertically
+   - Compute spatial mean at each timestep using grid cell areas as weights
+2. Average all timesteps for each instance
+3. Remove NaN values from both distributions
+4. Perform selected statistical test comparing the two distributions
+5. Variable fails if p-value < α (default: 0.01, or 0.001 for Anderson-Darling)
+
+**Characteristics:**
+
+- Sensitive to global systematic biases
+- Single test per variable (more conservative, reduces multiple testing issues)
+- Requires area weights for proper spatial averaging
+- Handles NaN values from land/ocean masks gracefully
+- **Recommended for most use cases**
+
+#### Spatiotemporal Analysis (Alternative)
 
 This mode computes area-weighted global spatial means at each timestep, then
 performs a single statistical test per variable comparing the distributions of
@@ -154,7 +178,6 @@ these global means across all instances and timesteps.
 - Single test per variable (more conservative, reduces multiple testing issues)
 - Requires area weights for proper spatial averaging
 - Handles NaN values from land/ocean masks gracefully
-- **Recommended for most use cases**
 
 #### Temporal Analysis (Alternative)
 
@@ -192,7 +215,7 @@ corrections, and failure thresholds.
 - Lower values make tests stricter (fewer false positives)
 - Higher values increase power (fewer false negatives)
 - Example: `--alpha 0.001` for very strict testing
-  
+
 ##### `--test_type` (default: `ks`)
 
 - Statistical test identifier
@@ -201,10 +224,11 @@ corrections, and failure thresholds.
 - Scale tests: `levene`, `ansari`, `mood`
 - Example: `--test_type ad` for high sensitivity
 
-##### `--analysis_type` (default: `spatiotemporal`)
+##### `--analysis_type` (default: `allmean`)
 
 - Analysis mode for data aggregation
-- `spatiotemporal`: Area-weighted global means (recommended)
+- `allmean`: Area-weighted global time means (recommended)
+- `spatiotemporal`: Area-weighted global means, all time steps, pooled
 - `temporal`: Per-column temporal means
 - Example: `--analysis_type temporal` for localized detection
 
@@ -246,7 +270,7 @@ Example: `--correction_method bonferroni`
 - Variable fails if more than this fraction of columns reject null hypothesis
 - Range: 0.0 to 1.0
 - Example: `--critical_fraction 0.01` allows 1% of columns to fail
-  
+
 ##### `--max_failed_vars` (default: 0)
 
 - Maximum number of variables allowed to fail before overall test fails
@@ -380,7 +404,7 @@ for custom analysis or debugging. This is useful for:
 **Basic Usage:**
 
 ```text
-# Default: Kolmogorov-Smirnov test with spatiotemporal analysis
+# Default: Kolmogorov-Smirnov test with "allmean" analysis
 rcs_stats.py /run/dir /base/dir
 ```
 
@@ -391,7 +415,7 @@ rcs_stats.py /run/dir /base/dir \
 ```
 
 ```text
-# Use temporal analysis instead of spatiotemporal
+# Use temporal analysis instead of allmean
 rcs_stats.py /run/dir /base/dir \
     --analysis_type temporal
 ```
@@ -421,9 +445,10 @@ rcs_stats.py /run/dir /base/dir \
 - Location tests: `mw`, `ttest`, `brunner`
 - Scale tests: `levene`, `ansari`, `mood`
 
-`--analysis_type`: Analysis mode (default: `spatiotemporal`)
+`--analysis_type`: Analysis mode (default: `allmean`)
 
-- `spatiotemporal`: Area-weighted global means
+- `allmean`: Area-weighted global, time means
+- `spatiotemporal`: Area-weighted global means, all time steps pooled
 - `temporal`: Per-column temporal means
 
 `--alpha`: Significance level (default: 0.01, or 0.001 for AD)
