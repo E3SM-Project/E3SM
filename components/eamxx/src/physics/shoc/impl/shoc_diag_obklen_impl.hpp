@@ -36,7 +36,7 @@ void Functions<S,D>::shoc_diag_obklen(
   // Local variables
   const Scalar th_sfc = thl_sfc + (lcond/cp)*cldliq_sfc;
   const Scalar thv_sfc = th_sfc*(1 + eps*qv_sfc - cldliq_sfc);
-  const Scalar ustar_val = std::sqrt(uw_sfc*uw_sfc + vw_sfc*vw_sfc);
+  const Scalar ustar_val = std::sqrt(std::sqrt(uw_sfc*uw_sfc + vw_sfc*vw_sfc));
 
   // Outputs
   ustar = ekat::impl::max(ustar_min, ustar_val);
