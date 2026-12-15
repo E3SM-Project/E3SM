@@ -87,6 +87,9 @@ def buildlib(bldroot, installpath, case):
     fc, cc, _, mfc, mcc, _, fflags, cflags, _, cppdefs, ldflags, ffree, config_args = \
         extract_from_macros(case, "mct", extra_vars=("CMAKE_Fortran_FORMAT_FREE_FLAG", "CONFIG_ARGS"))
 
+    if case.get_value("DEBUG") and "--enable-debugging" not in config_args:
+        config_args += " --enable-debugging"
+
     fflags += f" {ffree} -I{installpath}/include"
     cflags += f" -I{installpath}/include"
     if mpilib == "mpi-serial":
