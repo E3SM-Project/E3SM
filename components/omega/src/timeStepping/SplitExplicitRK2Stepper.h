@@ -123,8 +123,8 @@ class SplitExplicitRK2Stepper : public TimeStepper {
        const TimeInterval &StageTimeStep ///< [in] current stage time step
    ) const;
 
-   Decomp *BarotropicDecomp;
-   Halo *BarotropicHalo;
+   Decomp *BarotropicDecomp = nullptr;
+   Halo *BarotropicHalo     = nullptr;
    SplitExplicitConfig SEConfig;
    mutable SplitExplicitScratch SEScratch;
    SplitExplicitBarotropicPCStepper BarotropicPCStepper;
