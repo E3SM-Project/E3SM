@@ -51,7 +51,7 @@ void Functions<S,D>
     const Scalar a2 = sp(0.5)/c_diag_3rd_mom;
     const Scalar a3 = sp(0.6)/(c_diag_3rd_mom*(c_diag_3rd_mom-2));
     const Scalar a4 = sp(2.4)/(3*c_diag_3rd_mom+5);
-    const Scalar a5 = sp(0.6)/(c_diag_3rd_mom*(3+5*c_diag_3rd_mom));
+    const Scalar a5 = sp(0.6)/(c_diag_3rd_mom*(3*c_diag_3rd_mom+5));
 
     // Calculate shifts
     Pack
