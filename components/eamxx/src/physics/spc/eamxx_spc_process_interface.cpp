@@ -133,9 +133,9 @@ void SPC::initialize_impl (const RunType /* run_type */)
   for (const auto& species : m_3d_gas_species) {
     add_postcondition_check<FWI>(get_field_out(species + "_volume_mix_ratio"),m_model_grid,1e-36,1e-2,true);
   }
-  //for (const auto& species : m_1d_gas_species) {
-  //  add_postcondition_check<FWI>(get_field_out(species + "_volume_mix_ratio"),m_model_grid,1e-36,1e-2,true);
-  //}
+  for (const auto& species : m_0d_gas_species) {
+    add_postcondition_check<FWI>(get_field_out(species + "_volume_mix_ratio"),m_model_grid,0.0,1e-2,true);
+  }
 }
 
 // =========================================================================================
