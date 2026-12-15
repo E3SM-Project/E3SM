@@ -243,7 +243,6 @@ be lost if SCREAM_HACK_XML is not enabled.
       </tables>
       <autoconversion_prefactor type="real" doc="Autoconversion linear prefactor">1350.0</autoconversion_prefactor>
       <autoconversion_prefactor hgrid="ne256np4.pg2">2700.0</autoconversion_prefactor>
-      <autoconversion_prefactor hgrid="ne256np4.pg2" COMPSET="1850.*_SCREAM%BETA.*">2127.0</autoconversion_prefactor>
       <autoconversion_qc_exponent type="real" doc="Autoconversion qc exponent">2.47</autoconversion_qc_exponent>
       <autoconversion_nc_exponent type="real" doc="Autoconversion nc exponent">1.79</autoconversion_nc_exponent>
       <autoconversion_radius type="real" doc="Autoconversion droplet radius in meter">25.0e-6</autoconversion_radius>
@@ -256,7 +255,6 @@ be lost if SCREAM_HACK_XML is not enabled.
       <constant_mu_rain type="real" doc="Constant shape parameter (mu) in the rain droplet distribution">1.0</constant_mu_rain>
       <spa_ccn_to_nc_factor type="real" doc="Scaling factor for turning SPA ccn into P3 nc">2000.0</spa_ccn_to_nc_factor>
       <spa_ccn_to_nc_factor hgrid="ne256np4.pg2">1000.0</spa_ccn_to_nc_factor>
-      <spa_ccn_to_nc_factor hgrid="ne256np4.pg2" COMPSET="1850.*_SCREAM%BETA.*">500.0</spa_ccn_to_nc_factor>
       <spa_ccn_to_nc_exponent type="real" doc="Exponent for turning SPA ccn into P3 nc">0.55</spa_ccn_to_nc_exponent>
       <cldliq_to_ice_collection_factor type="real" doc="Cloud liquid to ice collection scaling factor">0.5</cldliq_to_ice_collection_factor>
       <rain_to_ice_collection_factor type="real" doc="Rain to ice collection scaling factor">1.0</rain_to_ice_collection_factor>
@@ -271,6 +269,10 @@ be lost if SCREAM_HACK_XML is not enabled.
       <set_cld_frac_i_to_one type="logical" doc="set P3 input ice cloud fraction to 1 everywhere">false</set_cld_frac_i_to_one>
       <use_separate_ice_liq_frac type="logical" doc="use separate ice and liquid cloud fractions from shoc">false</use_separate_ice_liq_frac>
       <extra_p3_diags type="logical" doc="Extra P3 diagnostics">false</extra_p3_diags>
+      <!-- update defaults for BETA config only (recipe 2+) -->
+      <spa_ccn_to_nc_factor       COMPSET="1850.*_SCREAM%BETA.*">750.0</spa_ccn_to_nc_factor>
+      <autoconversion_prefactor   COMPSET="1850.*_SCREAM%BETA.*">2960.0</autoconversion_prefactor>
+      <autoconversion_qc_exponent COMPSET="1850.*_SCREAM%BETA.*">2.47</autoconversion_qc_exponent>
     </p3>
 
     <!-- SHOC macrophysics -->
@@ -294,6 +296,8 @@ be lost if SCREAM_HACK_XML is not enabled.
       <coeff_km_horiz type="real" doc="Horizontal eddy diffusivity coefficient for momentum">0.1</coeff_km_horiz>
       <extra_shoc_diags type="logical" doc="Extra SHOC diagnostics">false</extra_shoc_diags>
       <shoc_1p5tke type="logical" doc="turn off SGS variability in SHOC, effectively reducing it to a 1.5 TKE closure">false</shoc_1p5tke>
+      <!-- update defaults for BETA config only (recipe 2+) -->
+      <length_fac COMPSET="1850.*_SCREAM%BETA.*">0.51</length_fac>
     </shoc>
 
     <!-- ZM deep convection -->
@@ -346,6 +350,11 @@ be lost if SCREAM_HACK_XML is not enabled.
       <c0_t_lo             type="real" doc="c0 temperature scaling: temperature at or below which c0_t_min_frac is used [K]">253.15</c0_t_lo>
       <c0_t_hi             type="real" doc="c0 temperature scaling: temperature at or above which the factor is 1 [K]">273.15</c0_t_hi>
       <c0_t_min_frac       type="real" doc="c0 temperature scaling: factor applied at or below c0_t_lo">0.4</c0_t_min_frac>
+      <!-- update defaults for BETA config only -->
+      <clos_dyn_adj        COMPSET=".*SCREAM%BETA.*" >false</clos_dyn_adj>
+      <mcsp_use_full_shear COMPSET=".*SCREAM%BETA.*" >true</mcsp_use_full_shear>
+      <mcsp_t_coeff        COMPSET=".*SCREAM%BETA.*" >0.3</mcsp_t_coeff>
+      <mcsp_q_coeff        COMPSET=".*SCREAM%BETA.*" >0.3</mcsp_q_coeff>
     </zm>
 
     <!-- Water tracers -->
@@ -384,6 +393,11 @@ be lost if SCREAM_HACK_XML is not enabled.
       <gw_convect_storm_speed_min type="real" doc="Minimum convective storm speed for convective GWD [m/s]">10.0</gw_convect_storm_speed_min>
       <gw_convect_plev_src_wind type="real" doc="Reference pressure level for source wind for convective GWD [Pa]">70000</gw_convect_plev_src_wind>
       <use_gw_convect_old type="logical" doc="Switch to enable legacy behavior">false</use_gw_convect_old>
+      <!-- update defaults for BETA config only -->
+      <gw_convect_eff          COMPSET=".*SCREAM%BETA.*" >0.20</gw_convect_eff>
+      <gw_convect_hdepth_scale COMPSET=".*SCREAM%BETA.*" >1.00</gw_convect_hdepth_scale>
+      <gw_convect_hdepth_min   COMPSET=".*SCREAM%BETA.*" >4.0</gw_convect_hdepth_min>
+
     </gw>
 
     <!-- Basic options for each mam4 atm process -->
@@ -765,6 +779,8 @@ be lost if SCREAM_HACK_XML is not enabled.
       <cosp_frequency>1</cosp_frequency>
       <cosp_frequency_units valid_values="steps,hours">hours</cosp_frequency_units>
       <cosp_impl valid_values="fortran,cxx" doc="COSP implementation: original Fortran library, or the C++/Kokkos port (in progress)">fortran</cosp_impl>
+      <!-- update defaults for BETA config only -->
+      <cosp_impl COMPSET=".*SCREAM%BETA.*" >cxx</cosp_impl>
     </cosp>
 
     <!-- Turbulent Mountain Stress -->
@@ -775,6 +791,7 @@ be lost if SCREAM_HACK_XML is not enabled.
       <roughness_length_max    type="real" doc="Maximum effective roughness length">100.0</roughness_length_max>
       <ri_shear_sqr_min        type="real" doc="Minimum squared wind shear between the lowest two levels for TMS Richardson number [m2/s2]">0.01</ri_shear_sqr_min>
       <drag_scaling_factor     type="real" doc="Scaling factor for TMS drag coefficient and stress">1.0</drag_scaling_factor>
+      <!-- update defaults for BETA config only -->
       <drag_scaling_factor COMPSET=".*SCREAM%BETA.*">0.1</drag_scaling_factor>
     </tms>
 
@@ -783,6 +800,8 @@ be lost if SCREAM_HACK_XML is not enabled.
       <rayleigh_friction_vertical_level type="integer" doc="Vertical level (1-based, 1=model top) at which the Rayleigh friction profile is centered">4</rayleigh_friction_vertical_level>
       <rayleigh_friction_range type="real" doc="Width of the Rayleigh friction profile in levels. If 0, set to (rayleigh_friction_vertical_level-1)/2">0.0</rayleigh_friction_range>
       <rayleigh_friction_decay_time type="real" doc="Approximate Rayleigh friction decay time at model top [days]. If 0, no Rayleigh friction is applied">2.0</rayleigh_friction_decay_time>
+      <!-- update defaults for BETA config only -->
+      <rayleigh_friction_decay_time COMPSET=".*SCREAM%BETA.*" >5.0</rayleigh_friction_decay_time>
     </rayleigh_friction>
 
     <physics inherit="atm_proc_group">
