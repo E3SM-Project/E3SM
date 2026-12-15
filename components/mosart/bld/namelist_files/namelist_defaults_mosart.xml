@@ -47,7 +47,7 @@ for the CLM data in the CESM distribution
 <frivinp_rtm rof_grid="r05" >rof/mosart/MOSART_global_half_20180721a.nc</frivinp_rtm>
 <frivinp_rtm rof_grid="r2" >rof/mosart/MOSART_Global_2deg_antarctica_flowing_to_north_c09162020.nc</frivinp_rtm>
 <frivinp_rtm rof_grid="NLDAS" >rof/mosart/MOSART_NLDAS_8th_20160426.nc</frivinp_rtm>
-<frivinp_rtm rof_grid="u01-lr6to10" >rof/mosart/MOSART_u01-oi6to18-lr6to10_20260811.nc</frivinp_rtm>
+<frivinp_rtm rof_grid="u01-lr6to10" >rof/mosart/MOSART_u01-oi6to18-lr6to10_20260925.nc</frivinp_rtm>
 <frivinp_rtm rof_grid="u02-lr10"    >rof/mosart/MOSART_u02-oi30-lr10_20260811.nc</frivinp_rtm>
 <frivinp_rtm rof_grid="u03-lr240"   >rof/mosart/MOSART_u03-oi240-lr240_20260811.nc</frivinp_rtm>
 <frivinp_rtm rof_grid="u04-lr12p5"  >rof/mosart/MOSART_u04-oi6to18-lr12p5.nc</frivinp_rtm>
