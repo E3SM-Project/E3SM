@@ -26,8 +26,9 @@ sfcSeaIceLiqEnthalpy(I4 ICell, Real SaTop, Real PTop, EosType EosChoice,
    // Salt released without meltwater (e.g. brine drainage) can make this
    // ratio arbitrarily large, so cap the meltwater salinity at SaTop
    const Real SaSeaIce =
-       SeaIceFreshWater > 0.0_Real && SeaIceSalt > 0.0_Real
-           ? Math::min(SeaIceSalt / SeaIceFreshWater * Salt2PPt, SaTop)
+       (SeaIceFreshWater > 0.0_Real && SeaIceSalt > 0.0_Real &&
+        SeaIceSalt * Salt2PPt < SaTop * SeaIceFreshWater)
+           ? SeaIceSalt / SeaIceFreshWater * Salt2PPt
            : SaTop;
    return SeaIceFreshWater * Cp0Sw *
           Eos::calcCtFreezing(EosChoice, SaSeaIce, PTop, 0.0_Real);
