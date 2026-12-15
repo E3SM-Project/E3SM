@@ -5,7 +5,8 @@ module harness_handle_mod
    implicit none
    private
 
-   public :: EMULATOR_REAL64, EMULATOR_INT32
+   public :: EMULATOR_REAL64, EMULATOR_INT32, &
+             harness_handle, dimension_desc, grid_desc, process_run_opts
 
    enum, bind(C)
       enumerator :: EMULATOR_REAL64 = 0
@@ -37,8 +38,8 @@ module harness_handle_mod
    end type
 
    type :: external_bindings
-     type(external_field), dimension(:), allocatable :: to_external
-     type(external_field), dimension(:), allocatable :: from_external
+     type(external_field), dimension(:), pointer :: to_external
+     type(external_field), dimension(:), pointer :: from_external
    end type
 
    type :: dimension_desc
@@ -142,27 +143,27 @@ contains
             ymd = run_opts%ymd,                             &
             tod = run_opts%tod                              &
          ),                                                 &
-         grid = grid_desc(                                  &
+         grid = grid_desc_c(                                &
             grid_type = grid%grid_type,                     &
             use_moab = grid%use_moab,                       &
             nx = grid%nx,                                   &
             ny = grid%ny,                                   &
-            num_global_columns = grid%num_global_columns    &
-            num_local_columns  = grid%num_local_columns     &
-            mpi_comm           = grid%mpi_comm              &
-            id                 = grid%id                    &
-            num_dimensions     = size(grid%dimensions)      &
-            dimensions         = c_loc(grid%dimensions)     &
-            col_gids           = c_loc(grid%col_gids)       &
-            lat                = c_loc(grid%lat)            &
-            lon                = c_loc(grid%lon)            &
+            num_global_columns = grid%num_global_columns,   &
+            num_local_columns  = grid%num_local_columns,    &
+            mpi_comm           = grid%mpi_comm,             &
+            id                 = grid%id,                   &
+            num_dimensions     = size(grid%dimensions),     &
+            dimensions         = c_loc(grid%dimensions),    &
+            col_gids           = c_loc(grid%col_gids),      &
+            lat                = c_loc(grid%lat),           &
+            lon                = c_loc(grid%lon),           &
             area               = c_loc(grid%area)           &
          ),                                                 &
          emulator_config_path = c_loc(emulator_config_path) &
       )
 
       call c_harness_add_process(self%handle, desc_c)
-   end subroutine harness_add_process
+   end subroutine
 
    subroutine initialize(self, coupling_plan_path)
       class(harness_handle), intent(in) :: self

@@ -30,27 +30,23 @@
 !> which stay the emulator's staging buffers, around every step.
 module @COMP@_comp_mct
 
-   use api_functions_mod,only: dimension_desc, grid_desc, process_run_opts, &
-                               harness, harness_create, harness_destroy, &
-                               harness_initialize, harness_add_process, &
-                               harness_import_to_external, harness_export_from_external, &
-                               harness_run_process, harness_register_field
-   use esmf              only: esmf_clock
-   use mct_mod,          only: mct_avect, mct_gsmap, mct_ggrid
-   use seq_cdata_mod,    only: seq_cdata, seq_cdata_setptrs
-   use seq_infodata_mod, only: seq_infodata_type, seq_infodata_getdata, seq_infodata_putdata
-   use seq_timemgr_mod,  only: seq_timemgr_eclockgetdata, seq_timemgr_restartalarmison
-   use seq_flds_mod,     only: seq_flds_@C@2x_fields, seq_flds_x2@C@_fields
-   use seq_comm_mct,     only: seq_comm_suffix
-   use shr_kind_mod,     only: r8=>shr_kind_r8, cl=>shr_kind_cl, cxx=>shr_kind_cxx
-   use shr_file_mod,     only: shr_file_getunit, shr_file_freeunit, shr_file_setio, &
-                               shr_file_getlogunit, shr_file_setlogunit
-   use shr_sys_mod,      only: shr_sys_flush, shr_sys_abort
-   use shr_mpi_mod,      only: shr_mpi_bcast, shr_mpi_commrank
-   use shr_dmodel_mod,   only: shr_dmodel_readgrid
+   use harness_handle_mod, only: dimension_desc, grid_desc, process_run_opts, harness_handle
+   use esmf,               only: esmf_clock
+   use mct_mod,            only: mct_avect, mct_gsmap, mct_ggrid
+   use seq_cdata_mod,      only: seq_cdata, seq_cdata_setptrs
+   use seq_infodata_mod,   only: seq_infodata_type, seq_infodata_getdata, seq_infodata_putdata
+   use seq_timemgr_mod,    only: seq_timemgr_eclockgetdata, seq_timemgr_restartalarmison
+   use seq_flds_mod,       only: seq_flds_@C@2x_fields, seq_flds_x2@C@_fields
+   use seq_comm_mct,       only: seq_comm_suffix
+   use shr_kind_mod,       only: r8=>shr_kind_r8, cl=>shr_kind_cl, cxx=>shr_kind_cxx
+   use shr_file_mod,       only: shr_file_getunit, shr_file_freeunit, shr_file_setio, &
+                                 shr_file_getlogunit, shr_file_setlogunit
+   use shr_sys_mod,        only: shr_sys_flush, shr_sys_abort
+   use shr_mpi_mod,        only: shr_mpi_bcast, shr_mpi_commrank
+   use shr_dmodel_mod,     only: shr_dmodel_readgrid
 #ifdef HAVE_MOAB
-   use iso_c_binding,    only: C_NULL_CHAR
-   use seq_comm_mct,     only: @MOAB_APPID@
+   use iso_c_binding,      only: C_NULL_CHAR
+   use seq_comm_mct,       only: @MOAB_APPID@
 #endif
 
    implicit none

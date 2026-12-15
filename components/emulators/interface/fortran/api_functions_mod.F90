@@ -60,7 +60,7 @@ module api_functions_mod
       end subroutine
 
       subroutine c_harness_initialize(handle, config_coupling_path) bind(C, name="harness_initialize")
-         import :: c_ptr
+         import :: c_char, c_ptr
          type(c_ptr), value :: handle
          character(kind=c_char), intent(in) :: config_coupling_path(*)
       end subroutine

@@ -7,7 +7,7 @@ if(EMULATOR_ENABLE_LIBTORCH)
 endif()
 
 # The CPL7 cap's C API, from Fortran, with MCT-shaped buffers on 1-3 ranks
-if(EMULATOR_ENABLE_PYTHON)
+if(NOT STANDALONE_MODE AND EMULATOR_ENABLE_PYTHON)
   set(CPL7_FIXTURE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/cpl7_fixtures--MOVE") # FIXME: temporary location
   find_package(MPI COMPONENTS C Fortran REQUIRED)
   add_executable(test_cpl7_cap test_cpl7_cap.F90)
