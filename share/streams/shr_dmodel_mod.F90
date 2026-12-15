@@ -1339,6 +1339,11 @@ CONTAINS
              endif
           enddo
 
+          ! KGML_Fire fix: a lon-rotated match (e.g. 0..360 stream vs -180..180 model, same nx,ny) is NOT the
+          ! same grid for shr_strdata, whose no-map path rearranges by global index and ignores the offset
+          ! (shifted the GSWP3/GFDL-w5e5 forcing by 180 deg); force a remap instead.
+          if (ni1 > 0) ni1 = -1
+
           if (ni1 < 0) then        ! no match for grid point 1, so fails without going further
              compare = .false.
           elseif (ni1 == 0) then   ! no offset, set nx to anything > 0
