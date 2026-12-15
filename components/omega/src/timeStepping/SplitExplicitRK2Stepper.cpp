@@ -483,6 +483,8 @@ void SplitExplicitRK2Stepper::initializeNextState(
    const bool RecomputeSplit = ReinitSplitVelocity && SplitFactor != 0._Real;
    if (RecomputeSplit) {
       SplitExplicitInit::computeVelocitySplit(State, Mesh, VCoord, CurLevel);
+      Array1DReal BtrVelCur = State->getNormalBarotropicVelocity(CurLevel);
+      BarotropicHalo->exchangeFullArrayHalo(BtrVelCur, OnEdge);
    }
 
    Array2DReal PseudoThickCur   = State->getPseudoThickness(CurLevel);
