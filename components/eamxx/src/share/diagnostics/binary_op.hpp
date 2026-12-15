@@ -39,7 +39,7 @@ class BinaryOp : public AbstractDiagnostic {
   std::string m_binary_op_str;
   int         m_binary_op_code;
 
-  // Value and units (invalid for a literal) of an operand that is not a field. Empty for a field.
+  // Value and units (none for a literal) of an operand that is not a field. Empty for a field.
   std::optional<Quantity<Real>> m_arg1_scalar;
   std::optional<Quantity<Real>> m_arg2_scalar;
 
