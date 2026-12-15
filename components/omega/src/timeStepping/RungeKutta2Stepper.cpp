@@ -54,13 +54,12 @@ void RungeKutta2Stepper::doStep(OceanState *State,   // model state
 
    // q^{n+0.5} = q^{n} + 0.5*dt*R_q^{n}
    updateStateByTend(State, NextLevel, State, CurLevel, 0.5 * TimeStep);
+   prescribeState(State, NextLevel, State, CurLevel, SimTime + 0.5 * TimeStep);
    updateTracersByTend(NextTracerArray, CurTracerArray, State, NextLevel, State,
                        CurLevel, 0.5 * TimeStep);
 
    State->exchangeHalo(NextLevel);
    MeshHalo->exchangeFullArrayHalo(NextTracerArray, OnCell);
-
-   prescribeState(State, NextLevel, State, CurLevel, SimTime + 0.5 * TimeStep);
 
    // R_q^{n+0.5} = RHS_q(u^{n+0.5}, h^{n+0.5}, phi^{n+0.5}, t^{n+0.5})
    Tend->computeAllTendencies(State, AuxState, NextTracerArray, NextLevel,
@@ -69,6 +68,7 @@ void RungeKutta2Stepper::doStep(OceanState *State,   // model state
 
    // q^{n+1} = q^{n} + dt*R_q^{n+0.5}
    updateStateByTend(State, NextLevel, State, CurLevel, TimeStep);
+   prescribeState(State, NextLevel, State, CurLevel, SimTime + TimeStep);
    updateTracersByTend(NextTracerArray, CurTracerArray, State, NextLevel, State,
                        CurLevel, TimeStep);
 

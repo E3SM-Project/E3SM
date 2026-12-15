@@ -117,7 +117,7 @@ void RungeKutta4Stepper::doStep(OceanState *State,   // model state
          updateStateByTend(ProvisState, CurLevel, State, CurLevel,
                            RKA[Stage] * TimeStep);
          ForcingStageTime += RKA[Stage] * TimeStep;
-         prescribeState(ProvisState, CurLevel, ProvisState, CurLevel,
+         prescribeState(ProvisState, CurLevel, State, CurLevel,
                         ForcingStageTime);
          updateTracersByTend(ProvisTracers, CurTracerArray, ProvisState,
                              CurLevel, State, CurLevel, RKA[Stage] * TimeStep);
@@ -136,6 +136,8 @@ void RungeKutta4Stepper::doStep(OceanState *State,   // model state
          accumulateTracersUpdate(NextTracerArray, RKB[Stage] * TimeStep);
       }
    }
+
+   prescribeState(State, NextLevel, State, CurLevel, SimTime + TimeStep);
 
    finalizeTracersUpdate(NextTracerArray, State, NextLevel);
 
