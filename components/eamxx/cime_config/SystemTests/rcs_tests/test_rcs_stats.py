@@ -456,3 +456,48 @@ def test_baseline_with_other_cadence_fails(tmp_path):
     comments, status = _compare_seasonal(run, base)
     assert status == "FAIL", comments
     assert "differ from" in comments
+
+
+def test_seasonal_missing_member_fails(tmp_path):
+    run, base = _seasonal_pair(tmp_path)
+    for name in os.listdir(run):
+        if "_0005.h." in name:
+            os.remove(run / name)
+    members = [f"{i:04d}" for i in range(1, 13)]
+    comments, status = rcs_stats.run_seasonal_comparison(
+        str(run), str(base), ["m01", "m07"], n_discard=1, n_chunks=N_CHUNKS,
+        expected_members={"run": members, "baseline": {"m01": members, "m07": members}},
+    )
+    assert status == "FAIL", comments
+    assert "run m01: members 0005" in comments
+
+
+def test_monthly_field_missing_from_first_member_fails(tmp_path):
+    base, run = tmp_path / "base", tmp_path / "run"
+    _write_monthly(base, 8, seed=1, q_nan_below=-90.0)
+    _write_monthly(run, 8, seed=2, q_nan_below=-90.0)
+    _drop_var_from_member(run, "0001", "Q")
+    pattern = "*.scream_????.h.AVERAGE.*.nc"
+    for regions in (None, [("global", -90.0, 90.0)]):
+        comments, status = rcs_stats.run_stats_comparison(
+            str(run), str(base), run_file_pattern=pattern, base_file_pattern=pattern,
+            regions=regions,
+        )
+        assert status == "FAIL", comments
+        with open(run / "ks_test_results.json", encoding="utf-8") as f:
+            assert "Q" in json.load(f)["invalid_details"]
+
+
+def test_windows_with_another_start_date_fail(tmp_path):
+    # EAMxx writes days since the case start, so Jan 1 and Jan 15 starts give equal offsets
+    run, base = _seasonal_pair(tmp_path)
+    for directory, units in ((run, "days since 2010-01-01"), (base, "days since 2010-01-15")):
+        for name in os.listdir(directory):
+            path = os.path.join(directory, name)
+            with xr.open_dataset(path, decode_times=False) as ds:
+                ds = ds.load()
+            ds["time"].attrs.update(units=units, calendar="noleap")
+            ds.to_netcdf(path)
+    comments, status = _compare_seasonal(run, base)
+    assert status == "FAIL", comments
+    assert "time units/calendar" in comments

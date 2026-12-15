@@ -226,6 +226,8 @@ class RCS(SystemTestsCommon):
             return perts.ensemble_seeds(git_hash, role, tag, n_inst)
 
         if cfg["design"] == "monthly":
+            # A rerun with a smaller monthly_months would otherwise keep the later months
+            self._remove_stale(run_dir, self.ENSEMBLE_FILE_PATTERN)
             self._case.set_value("STOP_OPTION", "nmonths")
             self._case.set_value("STOP_N", int(cfg["monthly_months"]))
             self._case.flush()
@@ -238,11 +240,7 @@ class RCS(SystemTestsCommon):
 
         # A rerun with a shorter run_days or other start_months would otherwise pick up
         # history chunks left in RUNDIR by an earlier run, in the comparison and the baseline
-        stale = sorted(glob.glob(str(run_dir / self.SEASONAL_FILE_PATTERN.replace("{tag}", "m??"))))
-        for old in stale:
-            Path(old).unlink()
-        if stale:
-            logger.info("RCS: removed %d seasonal history files from an earlier run", len(stale))
+        self._remove_stale(run_dir, self.SEASONAL_FILE_PATTERN.replace("{tag}", "m??"))
 
         orig_start = self._case.get_value("RUN_STARTDATE")
         year = orig_start.split("-")[0]
@@ -282,6 +280,15 @@ class RCS(SystemTestsCommon):
             self._case.flush()
 
     @staticmethod
+    def _remove_stale(run_dir, pattern):
+        """Delete history files from an earlier run that match pattern in RUNDIR."""
+        stale = sorted(glob.glob(str(run_dir / pattern)))
+        for old in stale:
+            Path(old).unlink()
+        if stale:
+            logger.info("RCS: removed %d history files from an earlier run", len(stale))
+
+    @staticmethod
     def _write_seed_log(run_dir, seed_log):
         with open(run_dir / SEEDS_FILE_NAME, "w", encoding="utf-8") as f:
             json.dump(seed_log, f, indent=1)
@@ -318,6 +325,22 @@ class RCS(SystemTestsCommon):
                 )
 
         return psuccess, pshort, plong
+
+    def _expected_members(self, base_dir):
+        """
+        Members each side should have: the run from NINST_ATM, the baseline from the seed log
+        saved with it (skipped for a baseline without one). The sides need not be equal.
+        """
+        n_inst = int(self._case.get_value("NINST_ATM"))
+        expected = {"run": [f"{i:04d}" for i in range(1, n_inst + 1)]}
+        base_file = Path(base_dir) / SEEDS_FILE_NAME
+        if base_file.is_file():
+            with open(base_file, "r", encoding="utf-8") as f:
+                base_seeds = json.load(f).get("seeds", {})
+            expected["baseline"] = {
+                tag: [f"{int(i):04d}" for i in seeds] for tag, seeds in base_seeds.items()
+            }
+        return expected
 
     def _seed_overlap_note(self, run_dir, base_dir):
         """Return a warning line if the run and baseline share any seed, else ''."""
@@ -383,6 +406,7 @@ class RCS(SystemTestsCommon):
                 correction=cfg["correction"],
                 max_failed=cfg["max_failed"],
                 n_chunks=cfg["run_days"] // cfg["avg_chunk_days"],
+                expected_members=self._expected_members(base_dir),
             )
 
         comments = self._seed_overlap_note(run_dir, base_dir) + comments

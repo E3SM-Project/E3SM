@@ -828,6 +828,15 @@ def run_stats_comparison(
 
     sample_ds = list(ensemble_1.values())[0]
     test_vars = _get_testable_variables(sample_ds)
+    # Fields the first run member lacks but another member has are still tested, so a field
+    # missing from that member fails as invalid instead of being skipped
+    skip_extra = {"time", "time_bnds", "lat", "lon", "ncol", "lev", "ilev", "area"}
+    extra = sorted({
+        v for ds in coll_from_dict(ensemble_1) + coll_from_dict(ensemble_2)
+        for v in ds.data_vars
+        if v not in sample_ds and v not in skip_extra and "time" in ds[v].dims
+    })
+    test_vars += extra
 
     comments.extend([
         "",
@@ -853,7 +862,11 @@ def run_stats_comparison(
         area = _strip_time(sample_ds["area"]).values
         masks = region_masks(_strip_time(sample_ds["lat"]).values, regions)
         # Regional means need a column field; this drops e.g. time_bnds(time, dim2)
-        test_vars = [v for v in test_vars if "ncol" in sample_ds[v].dims]
+        all_ds = coll_from_dict(ensemble_1) + coll_from_dict(ensemble_2)
+        test_vars = [
+            v for v in test_vars
+            if "ncol" in next(ds[v].dims for ds in all_ds if v in ds)
+        ]
         skip = region_skip_suffixes(regions)
         if skip:
             test_vars = [v for v in test_vars if not v.endswith(skip)]
@@ -1463,7 +1476,9 @@ def reduce_member(files, n_discard, regions=DEFAULT_REGIONS, var_names=None):
     away, and the result is area-weighted over each region.
 
     Returns (reduced, n_kept, times) where n_kept is the number of snapshots that went into the
-    mean and times holds every snapshot time of the member, sorted, spin-up included.
+    mean and times is (units, calendar, sorted snapshot times) for the member, spin-up included.
+    The units carry the time origin ("days since <case start>"), so windows that start on
+    different dates are told apart even when the offsets match.
     """
     datasets = [xr.open_dataset(f, decode_times=False) for f in files]
     try:
@@ -1500,7 +1515,14 @@ def reduce_member(files, n_discard, regions=DEFAULT_REGIONS, var_names=None):
                 warnings.filterwarnings("ignore", "Mean of empty slice")
                 col_mean = np.nanmean(da.values, axis=0)
             reduced[var] = regional_means(col_mean, area, masks)
-        return reduced, int(keep.size), times[order]
+        origins = {
+            (ds["time"].attrs.get("units", ""), ds["time"].attrs.get("calendar", ""))
+            for ds in datasets
+        }
+        if len(origins) > 1:
+            raise ValueError(f"Mixed time units or calendars within one member: {sorted(origins)}")
+        units, calendar = origins.pop()
+        return reduced, int(keep.size), (units, calendar, times[order])
     finally:
         for ds in datasets:
             ds.close()
@@ -1547,15 +1569,17 @@ def check_windows(run_times, base_times, n_chunks=None):
     """
     Check that every member of both ensembles averaged over the same windows.
 
-    run_times and base_times map a member to its sorted snapshot times. Each member must have
-    n_chunks snapshots (when given) at an even spacing, and every member on both sides must
-    share the same times, so a missing chunk or a baseline made with another run length or
-    averaging cadence is caught. Returns a list of error strings, empty when all is well.
+    run_times and base_times map a member to (units, calendar, sorted snapshot times). Every
+    member on both sides must share the time units, which hold the origin, and the calendar.
+    Each member must have n_chunks snapshots (when given) at an even spacing, and the same
+    times as every other member. That catches a missing chunk, a baseline made with another run
+    length or cadence, and a run started on another date. Returns a list of error strings,
+    empty when all is well.
     """
     errors = []
     ref_side, ref_inst, ref = None, None, None
     for side, by_member in (("run", run_times), ("baseline", base_times)):
-        for inst, t in sorted(by_member.items()):
+        for inst, (units, calendar, t) in sorted(by_member.items()):
             t = np.asarray(t, dtype=float)
             if n_chunks is not None and t.size != n_chunks:
                 errors.append(f"{side} {inst}: {t.size} averaging snapshots, expected {n_chunks}")
@@ -1565,13 +1589,26 @@ def check_windows(run_times, base_times, n_chunks=None):
                 errors.append(f"{side} {inst}: uneven snapshot spacing {step.tolist()}")
                 continue
             if ref is None:
-                ref_side, ref_inst, ref = side, inst, t
-            elif t.shape != ref.shape or not np.allclose(t, ref, rtol=1e-9, atol=1e-6):
+                ref_side, ref_inst, ref = side, inst, (units, calendar, t)
+                continue
+            if (units, calendar) != ref[:2]:
+                errors.append(
+                    f"{side} {inst}: time units/calendar '{units}'/'{calendar}' differ from "
+                    f"{ref_side} {ref_inst} '{ref[0]}'/'{ref[1]}'"
+                )
+            elif t.shape != ref[2].shape or not np.allclose(t, ref[2], rtol=1e-9, atol=1e-6):
                 errors.append(
                     f"{side} {inst}: snapshot times {t.tolist()} differ from "
-                    f"{ref_side} {ref_inst} {ref.tolist()}"
+                    f"{ref_side} {ref_inst} {ref[2].tolist()}"
                 )
     return errors
+
+
+def check_members(found, expected):
+    """Return the expected member ids that are absent from found, as a sorted list."""
+    if expected is None:
+        return []
+    return sorted(set(expected) - set(found))
 
 
 # ------------------------------------------------------------------------------
@@ -1662,6 +1699,7 @@ def run_seasonal_comparison(
     correction="fdr",
     max_failed=0,
     n_chunks=None,
+    expected_members=None,
 ):
     """
     Compare two ensembles using one iid sample per season and region.
@@ -1678,19 +1716,30 @@ def run_seasonal_comparison(
         max_failed: number of rejected sub-tests tolerated before the test fails
         n_chunks: averaging snapshots each member must have, spin-up included (None skips the
             count check; times must still match across members and sides)
+        expected_members: {"run": ids, "baseline": {tag: ids}} with 4-digit instance strings;
+            any listed member without output fails the test. Either side, or a tag on the
+            baseline side, may be left out to skip that check.
 
     Returns (comments, status).
     """
     correction = correction.lower()
     regions = tuple(tuple(r) for r in regions)
     run_samples, base_samples, ens_info = {}, {}, {}
-    incomplete, window_errors = [], []
+    incomplete, window_errors, missing_members = [], [], []
 
     for tag in season_tags:
         pattern = file_pattern.replace("{tag}", tag)
         r_s, r_inst, r_kept, r_inc, r_t = build_samples(run_dir, pattern, n_discard, regions)
         b_s, b_inst, b_kept, b_inc, b_t = build_samples(base_dir, pattern, n_discard, regions)
         window_errors += [f"{tag} {e}" for e in check_windows(r_t, b_t, n_chunks)]
+        exp = expected_members or {}
+        for side, found, ids in (
+            ("run", r_inst, exp.get("run")),
+            ("baseline", b_inst, (exp.get("baseline") or {}).get(tag)),
+        ):
+            absent = check_members(found, ids)
+            if absent:
+                missing_members.append(f"{side} {tag}: members {', '.join(absent)}")
         incomplete += [("run", tag, v, m) for v, m in r_inc.items()]
         incomplete += [("baseline", tag, v, m) for v, m in b_inc.items()]
         ens_info[tag] = {
@@ -1710,7 +1759,8 @@ def run_seasonal_comparison(
         run_samples, base_samples, tests=tests, alpha=alpha, correction=correction
     )
     status, n_fail = family_decision(
-        records, max_failed, len(missing) + len(incomplete) + len(window_errors)
+        records, max_failed,
+        len(missing) + len(incomplete) + len(window_errors) + len(missing_members),
     )
     n_vars = len({k[1] for k in run_samples if k in base_samples})
 
@@ -1757,6 +1807,10 @@ def run_seasonal_comparison(
             comments.append(f"  {side}: {key}")
         if len(missing) > 10:
             comments.append(f"  ... and {len(missing) - 10} more")
+    if missing_members:
+        comments.append(f"ERROR: ensemble members with no output (test fails): "
+                        f"{len(missing_members)}")
+        comments += [f"  {m}" for m in missing_members]
     if window_errors:
         comments.append(f"ERROR: averaging windows do not match (test fails): {len(window_errors)}")
         comments += [f"  {e}" for e in window_errors[:10]]
@@ -1855,6 +1909,7 @@ def run_seasonal_comparison(
                 "empty": [list(key) for key in empty],
                 "incomplete": [list(x) for x in incomplete],
                 "window_errors": window_errors,
+                "missing_members": missing_members,
             },
             f,
             indent=1,
