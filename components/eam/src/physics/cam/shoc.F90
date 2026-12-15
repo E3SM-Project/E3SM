@@ -1882,7 +1882,7 @@ subroutine omega_terms_diag_third_shoc_moment(&
   real(rtype) :: a4, a5
 
   a4=2.4_rtype/(3._rtype*c_diag_3rd_mom+5._rtype)
-  a5=0.6_rtype/(c_diag_3rd_mom*(3._rtype+5._rtype*c_diag_3rd_mom))
+  a5=0.6_rtype/(c_diag_3rd_mom*(3._rtype*c_diag_3rd_mom+5._rtype))
 
   omega0 = a4 / (1._rtype - a5 * buoy_sgs2)
   omega1 = omega0/(2._rtype * c_diag_3rd_mom)
