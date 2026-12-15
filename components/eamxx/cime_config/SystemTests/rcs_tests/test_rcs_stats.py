@@ -136,7 +136,7 @@ def test_seeds_disjoint_between_roles_and_seasons():
     test = set(rcs_perts.ensemble_seeds(h, "test", "m01", 64).values())
     summer = set(rcs_perts.ensemble_seeds(h, "test", "m07", 64).values())
     assert not base & test and not test & summer
-    assert all(0 < s < 2**31 for s in base | test)
+    assert all(0 < s < rcs_perts.SEED_MAX for s in base | test)
     # Reproducible
     assert rcs_perts.member_seed(h, "test", "m01", 5) == rcs_perts.member_seed(h, "test", "m01", 5)
 

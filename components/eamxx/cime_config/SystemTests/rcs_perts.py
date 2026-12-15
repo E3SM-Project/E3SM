@@ -98,12 +98,15 @@ def update_yaml_file(yaml_file, seed, pert_out):
 # (baseline or test), the season and the member, so the two sides never share a seed, even when
 # they are built from the same commit.
 # --------------------------------------------------------------------------------------------------
-SEED_MAX = 2**31 - 1
+# EAMxx adds the column GID and the level index to the seed in signed 32-bit arithmetic
+# (share/field/utils/perturb.cpp), so seeds stay below 2**30. That leaves about 1e9 of headroom
+# for GID + level, far more than any grid uses.
+SEED_MAX = 2**30
 
 
 def member_seed(git_hash, role, tag, inst):
     """
-    Return a positive 31-bit seed for one ensemble member.
+    Return a positive seed below SEED_MAX (2**30) for one ensemble member.
 
     Args:
         git_hash: source commit (any string; 'unknown' is fine but loses daily variation)

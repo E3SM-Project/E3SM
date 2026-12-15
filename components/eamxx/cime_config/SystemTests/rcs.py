@@ -116,6 +116,12 @@ class RCS(SystemTestsCommon):
 
         expect(cfg["design"] in ("seasonal", "monthly"), f"Unknown design {cfg['design']}")
         expect(len(cfg["regions"]) > 0, "regions must not be empty")
+        # The monthly design's correction has no BY branch, so it is limited to these methods
+        expect(cfg["monthly_correction"] in ("bonferroni", "fdr", "none"),
+               f"Unknown monthly_correction {cfg['monthly_correction']} "
+               "(bonferroni, fdr or none)")
+        expect(cfg["correction"] in ("bonferroni", "fdr", "by", "none"),
+               f"Unknown correction {cfg['correction']} (bonferroni, fdr, by or none)")
         expect(cfg["seed_scheme"] in ("hashed", "index"),
                f"Unknown seed_scheme {cfg['seed_scheme']}")
         if cfg["design"] == "seasonal":
