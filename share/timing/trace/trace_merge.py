@@ -237,9 +237,17 @@ def output_file(path):
 class Capture:
     """Disk-backed normalized capture. No list of events or open spans in RAM."""
 
-    def __init__(self, directory, run_id=None, driver_instance=None, temporary_directory=None):
+    def __init__(self, directory, run_id=None, driver_instance=None, temporary_directory=None,
+                 progress=None):
+        self.progress = progress if progress is not None and progress.enabled else None
+        self.event_count = 0
+        if self.progress:
+            self.progress.start("Discovering capture")
         self.temporary = tempfile.TemporaryDirectory(prefix="e3sm-trace-", dir=temporary_directory)
         self.db = sqlite3.connect(str(Path(self.temporary.name) / "capture.sqlite"))
+        if self.progress:
+            # Keep the display alive during disk-backed SQL sorts and sweeps.
+            self.db.set_progress_handler(self.progress.pulse, 100000)
         self.db.executescript("""
             PRAGMA cache_size=-4096;
             PRAGMA temp_store=FILE;
@@ -265,6 +273,8 @@ class Capture:
             for path in paths:
                 m = decode(path.read_text(encoding="utf-8"))
                 groups.add((string(m, "run_id"), integer(m, "driver_instance")))
+                if self.progress:
+                    self.progress.pulse()
             choices = sorted(group for group in groups if
                              (run_id is None or group[0] == run_id) and
                              (driver_instance is None or group[1] == driver_instance))
@@ -283,6 +293,8 @@ class Capture:
         self.close()
 
     def close(self):
+        if self.progress:
+            self.db.set_progress_handler(None, 0)
         self.db.close()
         self.temporary.cleanup()
 
@@ -296,15 +308,21 @@ class Capture:
         # All inputs are int64; their sums/differences fit comfortably here.
         key = f"{event['timestamp_ns'] + 10**30:031d}"
         self.db.execute("INSERT INTO events VALUES (?,?,?,?)", (key, rank, thread, dump(event)))
+        if self.progress:
+            self.event_count += 1
 
     def manifests(self):
         for (value,) in self.db.execute("SELECT value FROM manifests ORDER BY rank"):
             yield decode(value)
 
     def load(self, directory):
+        if self.progress:
+            self.progress.start("Reading manifests")
         reference = None
         origin = None
         for path in Path(directory).glob("*.manifest.json"):
+            if self.progress:
+                self.progress.pulse()
             try:
                 m = decode(path.read_text(encoding="utf-8"))
                 if (m["run_id"], m["driver_instance"]) != (self.run_id, self.driver_instance):
@@ -328,7 +346,12 @@ class Capture:
         count = self.db.execute("SELECT count(*) FROM manifests").fetchone()[0]
         if count != self.driver_size:
             self.issue(self.reference_rank, f"missing rank manifests: {self.driver_size - count}")
-        for rank, value, path in self.db.execute("SELECT rank,value,path FROM manifests ORDER BY rank"):
+        if self.progress:
+            self.progress.start("Reading and normalizing rank shards", total=count)
+        for index, (rank, value, path) in enumerate(
+                self.db.execute("SELECT rank,value,path FROM manifests ORDER BY rank"), 1):
+            if self.progress:
+                self.progress.advance(index - 1, detail=f"rank {rank}")
             m = decode(value)
             gpu_loss = any(m["statistics"].get(key, 0) for key in GPU_LOSS)
             host_loss = any(m["statistics"].get(key, 0) for key in LOSS + CPU_LOSS)
@@ -353,6 +376,10 @@ class Capture:
                 else:
                     self.read_shard(m, shard)
             self.db.commit()
+            if self.progress:
+                self.progress.advance(index)
+        if self.progress:
+            self.progress.finish()
 
     def read_shard(self, m, path):
         rank = m["world_rank"]
@@ -365,6 +392,8 @@ class Capture:
         line_number = 0
         with path.open(encoding="utf-8") as stream:
             for line_number, line in enumerate(stream, 1):
+                if self.progress and line_number % 1024 == 0:
+                    self.progress.pulse()
                 try:
                     r = decode(line)
                     kind = string(r, "kind")
@@ -681,6 +710,12 @@ def arguments(description, export=False):
     parser.add_argument("--driver-instance", type=int, help="required if several driver instances are present")
     parser.add_argument("--temp-dir", type=Path, help="scratch directory for disk-backed sorting and pairing")
     parser.add_argument("-o", "--output", type=Path, required=export, help="new output file (never overwritten)")
+    if export:
+        progress = parser.add_mutually_exclusive_group()
+        progress.add_argument("--progress", action="store_true", default=None,
+                              help="show progress on stderr, including when redirected")
+        progress.add_argument("--no-progress", dest="progress", action="store_false",
+                              help="disable progress (default: show it when stderr is a terminal)")
     return parser
 
 

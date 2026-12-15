@@ -6,6 +6,7 @@ import sqlite3
 from trace_merge import Capture, arguments, decode, dump, output_file
 from trace_cpu_analysis import prepare_cpu
 from trace_gpu_export import prepare_gpu_tracks, gpu_track_metadata
+from trace_progress import Progress
 
 
 def microseconds(nanoseconds):
@@ -23,6 +24,9 @@ def prepare_tracks(capture):
     All identities in the normalized records remain unchanged.
     """
     db = capture.db
+    progress = capture.progress
+    if progress:
+        progress.start("Indexing host intervals")
     db.executescript("""
         DROP TABLE IF EXISTS viewer_intervals;
         DROP TABLE IF EXISTS viewer_active;
@@ -50,6 +54,8 @@ def prepare_tracks(capture):
                        (event_id, r["world_rank"], r["thread_id"], r["name_id"], r["name"],
                         r["region_kind"], begin_key, end_key))
     db.execute("CREATE INDEX viewer_interval_order ON viewer_intervals(rank,thread,begin_key,end_key)")
+    if progress:
+        progress.start("Checking host interval crossings")
     current_thread = None
     for event_id, rank, thread, name_id, name, region, begin, end in db.execute(
             "SELECT * FROM viewer_intervals ORDER BY rank,thread,begin_key,end_key DESC,event_id"):
@@ -68,6 +74,8 @@ def prepare_tracks(capture):
                            WHERE {crossing} AND region='gptl'""", (rank, thread, begin, end))
         db.execute("INSERT INTO viewer_active VALUES (?,?,?,?,?,?)",
                    (event_id, name_id, name, region, begin, end))
+    if progress:
+        progress.start("Assigning host tracks")
     next_tid = db.execute("SELECT coalesce(max(id),0)+1 FROM host_threads").fetchone()[0]
     for event_id, rank, thread, name_id, name, region, begin, end in db.execute(
             "SELECT * FROM viewer_intervals ORDER BY rank,thread,begin_key,end_key DESC,event_id"):
@@ -97,20 +105,30 @@ def prepare_tracks(capture):
 
 
 def export(capture, stream):
+    progress = capture.progress
     prepare_tracks(capture)
+    if progress:
+        progress.start("Preparing CPU accounting")
     prepare_cpu(capture)
+    if progress:
+        progress.start("Assigning GPU tracks")
     prepare_gpu_tracks(capture)
+    if progress:
+        progress.start("Preparing CPU tracks")
     capture.db.executescript("DROP TABLE IF EXISTS viewer_cpu_tracks; CREATE TABLE viewer_cpu_tracks(rank INTEGER,id INTEGER,tid INTEGER,PRIMARY KEY(rank,id));")
     next_cpu_tid = max(capture.db.execute("SELECT coalesce(max(id),0) FROM host_threads").fetchone()[0],
                        capture.db.execute("SELECT coalesce(max(tid),0) FROM viewer_tracks").fetchone()[0]) + 1
     for rank, identifier in capture.db.execute("SELECT rank,id FROM cpu_threads ORDER BY rank,id"):
         capture.db.execute("INSERT INTO viewer_cpu_tracks VALUES (?,?,?)", (rank, identifier, next_cpu_tid))
         next_cpu_tid += 1
+    if progress:
+        progress.start("Writing track metadata")
     stream.write('{"displayTimeUnit":"ms","metadata":' + dump(capture.header()) + ',"traceEvents":[')
     first = True
+    emitted = 0
 
     def emit(event, timestamp=None, duration=None):
-        nonlocal first
+        nonlocal first, emitted
         if not first:
             stream.write(",\n")
         first = False
@@ -120,6 +138,10 @@ def export(capture, stream):
         if duration is not None:
             text = text[:-1] + ',"dur":' + microseconds(duration) + "}"
         stream.write(text)
+        if progress:
+            emitted += 1
+            if emitted % 1024 == 0:
+                progress.pulse()
 
     for m in capture.manifests():
         pid = m["world_rank"] + 1
@@ -158,9 +180,13 @@ def export(capture, stream):
         emit({"ph": "M", "name": "e3sm_cpu_track", "pid": rank + 1, "tid": tid, "args": metadata})
     # Longer intervals with the same start time precede their contained spans.
     gpu_track_metadata(capture, emit)
-    for event_id, value, tid in capture.db.execute("""
+    if progress:
+        progress.start("Writing timeline records", total=capture.event_count)
+    for index, (event_id, value, tid) in enumerate(capture.db.execute("""
             SELECT e.rowid,e.value,a.tid FROM events e LEFT JOIN viewer_assignments a ON a.event_id=e.rowid
-            ORDER BY e.sort_key,e.rank,e.thread,a.end_key DESC,e.rowid"""):
+            ORDER BY e.sort_key,e.rank,e.thread,a.end_key DESC,e.rowid"""), 1):
+        if progress and index % 1024 == 0:
+            progress.advance(index - 1)
         r = decode(value)
         kind = r["kind"]
         if kind == "gpu_activity":
@@ -197,18 +223,31 @@ def export(capture, stream):
             event.update(ph="i", s="t", name=name, cat="e3sm-quality" if kind in ("quality", "clock") else "e3sm")
             emit(event, r["timestamp_ns"])
     stream.write("]}\n")
+    if progress:
+        progress.advance(capture.event_count)
+        progress.finish()
 
 
 def main():
     parser = arguments(__doc__, export=True)
     args = parser.parse_args()
+    progress = Progress(args.progress)
     try:
-        with Capture(args.directory, args.run_id, args.driver_instance, args.temp_dir) as capture:
+        with Capture(args.directory, args.run_id, args.driver_instance, args.temp_dir,
+                     progress=progress) as capture:
             with output_file(args.output) as stream:
                 export(capture, stream)
+                progress.start("Publishing timeline")
+            progress.finish()
+            # Keep quality warnings on their own lines.
+            progress.close()
             capture.report()
+        progress.finish("Export complete")
     except (OSError, ValueError, sqlite3.Error) as error:
+        progress.close()
         parser.exit(2, f"error: {error}\n")
+    finally:
+        progress.close()
 
 
 if __name__ == "__main__":

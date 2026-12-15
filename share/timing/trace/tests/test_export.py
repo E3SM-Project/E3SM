@@ -10,10 +10,17 @@ import sys
 import tempfile
 import tracemalloc
 import unittest
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from trace_merge import Capture, TraceError, output_file
-from trace_export import export, microseconds
+from trace_export import export, microseconds, main as export_main
+from trace_progress import Progress
+
+
+class Terminal(io.StringIO):
+    def isatty(self):
+        return True
 
 
 ORIGIN = 2**63 - 100000
@@ -444,6 +451,97 @@ class ExportTests(unittest.TestCase):
             self.assertTrue(destination.is_file())
             result = subprocess.run(args, capture_output=True, text=True, timeout=30)
             self.assertEqual(result.returncode, 2)
+
+    def test_progress_preserves_output_and_automatic_terminal_default(self):
+        self.pair()
+        root = Path(__file__).resolve().parents[1]
+        outputs = []
+        for index, flags in enumerate(([], ["--progress"], ["--no-progress"])):
+            destination = self.path / f"progress{index}.json"
+            result = subprocess.run([sys.executable, str(root / "trace_export.py"),
+                                     str(self.path), "-o", str(destination), *flags],
+                                    capture_output=True, text=True, timeout=30)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(result.stdout, "")
+            outputs.append(destination.read_bytes())
+            if flags == ["--progress"]:
+                self.assertIn("Reading and normalizing rank shards", result.stderr)
+                self.assertIn("Writing timeline records", result.stderr)
+                self.assertIn("100%", result.stderr)
+                self.assertIn("Export complete", result.stderr)
+            else:
+                self.assertEqual(result.stderr, "")
+        self.assertEqual(outputs[0], outputs[1])
+        self.assertEqual(outputs[0], outputs[2])
+        for index, flags in enumerate(([], ["--no-progress"])):
+            terminal = Terminal()
+            destination = self.path / f"terminal{index}.json"
+            with mock.patch.object(sys, "stderr", terminal), mock.patch.object(
+                    sys, "argv", ["trace_export.py", str(self.path), "-o", str(destination), *flags]):
+                export_main()
+            self.assertEqual(destination.read_bytes(), outputs[0])
+            if flags:
+                self.assertEqual(terminal.getvalue(), "")
+            else:
+                self.assertIn("\r", terminal.getvalue())
+                self.assertIn("Export complete", terminal.getvalue())
+                self.assertTrue(terminal.getvalue().endswith("\n"))
+
+    def test_failed_export_does_not_report_success(self):
+        self.pair()
+        destination = self.path / "existing.json"
+        destination.write_text("preserve this output")
+        root = Path(__file__).resolve().parents[1]
+        result = subprocess.run([sys.executable, str(root / "trace_export.py"),
+                                 str(self.path), "-o", str(destination), "--progress"],
+                                capture_output=True, text=True, timeout=30)
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("output already exists", result.stderr)
+        self.assertNotIn("Export complete", result.stderr)
+        self.assertEqual(destination.read_text(), "preserve this output")
+        (self.path / manifest(0)["shard"]).write_text("invalid JSON\n")
+        destination = self.path / "failed.json"
+        result = subprocess.run([sys.executable, str(root / "trace_export.py"),
+                                 str(self.path), "-o", str(destination), "--progress"],
+                                capture_output=True, text=True, timeout=30)
+        self.assertEqual(result.returncode, 2)
+        self.assertNotIn("Export complete", result.stderr)
+        self.assertFalse(destination.exists())
+
+    def test_no_progress_preserves_capture_warnings(self):
+        m = manifest(0)
+        m["complete"] = False
+        m["statistics"]["dropped_records"] = 1
+        rows = records()
+        rows[-1]["dropped_records"] = 1
+        self.write(m, rows)
+        self.write(manifest(1, selected=False))
+        root = Path(__file__).resolve().parents[1]
+        destination = self.path / "warning.json"
+        result = subprocess.run([sys.executable, str(root / "trace_export.py"),
+                                 str(self.path), "-o", str(destination), "--no-progress"],
+                                capture_output=True, text=True, timeout=30)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("WARNING rank 0: complete=false", result.stderr)
+        self.assertIn("WARNING rank 0: dropped_records=1", result.stderr)
+        self.assertNotIn("Export complete", result.stderr)
+        self.assertNotIn("Reading manifests", result.stderr)
+
+    def test_progress_throttles_updates_and_sqlite_heartbeat(self):
+        stream = Terminal()
+        with mock.patch("trace_progress.time.monotonic", return_value=10) as clock:
+            progress = Progress(stream=stream)
+            progress.start("Test records", total=10)
+            initial = stream.getvalue()
+            progress.advance(1)
+            self.assertEqual(stream.getvalue(), initial)
+            clock.return_value = 11
+            self.assertEqual(progress.pulse(), 0)
+            self.assertIn("1/10", stream.getvalue())
+            progress.advance(10)
+            progress.finish()
+            self.assertIn("100%", stream.getvalue())
+            self.assertTrue(stream.getvalue().endswith("\n"))
 
     def test_streaming_large_shard_uses_bounded_python_memory(self):
         m = manifest(0)
