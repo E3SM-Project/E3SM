@@ -93,6 +93,8 @@ target_compile_definitions(trace_cpu_fallback_test PRIVATE E3SM_TRACE_CPU_PORTAB
 add_test(NAME trace_cpu_fallback COMMAND trace_cpu_fallback_test)
 add_test(NAME trace_export
   COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_export.py)
+add_test(NAME trace_reduce
+  COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_reduce.py)
 add_executable(trace_clock_test clock_test.c)
 target_include_directories(trace_clock_test PRIVATE ..)
 target_link_libraries(trace_clock_test PRIVATE ${trace_test_target})
