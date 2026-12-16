@@ -631,7 +631,7 @@ void ZMDeepConvection::run_impl (const double dt)
   Kokkos::parallel_for("zm_update_precip",
     KT::RangePolicy(0, m_ncol), KOKKOS_LAMBDA (const int i) {
     auto prec_liq = loc_zm_output_prec(i) - loc_zm_output_snow(i);
-    precip_liq_surf_mass(i) += Kokkos::max(0.0,prec_liq) * PC::RHO_H2O.value * dt;
+    precip_liq_surf_mass(i) += Kokkos::max(Real(0),prec_liq) * PC::RHO_H2O.value * dt;
     precip_ice_surf_mass(i) += loc_zm_output_snow(i) * PC::RHO_H2O.value * dt;
   });
 
@@ -653,8 +653,8 @@ void ZMDeepConvection::run_impl (const double dt)
     else               ice_frac = (ZMF::ZMC::dlf_tk1 - T_mid(i,k))
                                  /(ZMF::ZMC::dlf_tk1 - ZMF::ZMC::dlf_tk2);
     // liq/ice mass detrainment tendencies
-    zm_detr_qc(i,k) = (1 - ice_frac) * Kokkos::max(loc_zm_output_dlf(i,k), 0.0);
-    zm_detr_qi(i,k) = ice_frac       * Kokkos::max(loc_zm_output_dlf(i,k), 0.0);
+    zm_detr_qc(i,k) = (1 - ice_frac) * Kokkos::max(loc_zm_output_dlf(i,k), Real(0));
+    zm_detr_qi(i,k) = ice_frac       * Kokkos::max(loc_zm_output_dlf(i,k), Real(0));
     // liq/ice number detrainment tendencies
     zm_detr_nc(i,k) = zm_detr_qc(i,k) / ( 4.0/3.0*PC::Pi
                                           * Kokkos::pow(ZMF::ZMC::cld_liq_radius,3.0)
