@@ -151,7 +151,7 @@ void Functions<S,D>::compute_dilute_parcel(
         parcel_temp(k) = tmix(k);
         parcel_qsat(k) = sp_humidity(k);
         parcel_vtemp(k) = (parcel_temp(k) + runtime_opt.tpert_fac * tpert_loc) *
-          (1 + PC::ZVIR * parcel_qsat(k)) / (1 + parcel_qsat(k));
+          (1 + ZMC::rv_rd * parcel_qsat(k)) / (1 + parcel_qsat(k));
 
       } else if (k < klaunch) {
         // Iterate nit_lheat times for s,qt changes
@@ -202,7 +202,7 @@ void Functions<S,D>::compute_dilute_parcel(
         }
 
         parcel_vtemp(k) = (parcel_temp(k) + runtime_opt.tpert_fac * tpert_loc) *
-          (1 + PC::ZVIR * parcel_qsat(k)) / (1 + new_q);
+          (1 + ZMC::rv_rd * parcel_qsat(k)) / (1 + new_q);
       }
     }
   });
