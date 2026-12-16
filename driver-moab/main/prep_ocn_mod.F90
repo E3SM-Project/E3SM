@@ -1018,6 +1018,8 @@ contains
                    mapper_Rg2o_ice%src_context = mapper_Rg2o_liq%src_context
                    mapper_Rg2o_ice%intx_context = mapper_Rg2o_liq%intx_context
                    mapper_Rg2o_ice%weight_identifier = mapper_Rg2o_liq%weight_identifier
+                   mapper_Rg2o_ice%nl_available = mapper_Rg2o_liq%nl_available
+                   mapper_Rg2o_ice%howeight_identifier = mapper_Rg2o_liq%howeight_identifier
                    mapper_Rg2o_ice%mbname = 'mapper_Rg2o_ice'
                 else
                    call moab_map_read_pair(mapper_Rg2o_ice, mbgxid, mboxid, mbintxgo, &
