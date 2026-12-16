@@ -237,6 +237,14 @@ module seq_comm_mct
   integer, public :: mbixid   ! iMOAB id for sea-ice migrated to coupler pes
   logical, public :: mb_scm_ice = .false. ! SCM data ice is a migrated point cloud
   integer, public :: mbintxia ! iMOAB id for intersection mesh between ice and atmosphere
+   integer, public :: mbwxid   ! iMOAB id for WW3 mesh migrated to coupler pes
+   integer, public :: mwwid    ! iMOAB id for WW3 component mesh
+  integer, public :: mbintxaw ! iMOAB id for intersection mesh between atm and wave
+  integer, public :: mbintxwa ! iMOAB id for intersection mesh between wave and atm
+  integer, public :: mbintxow ! iMOAB id for intersection mesh between ocean and wave
+  integer, public :: mbintxwo ! iMOAB id for intersection mesh between wave and ocean
+  integer, public :: mbintxiw ! iMOAB id for intersection mesh between ice and wave
+  integer, public :: mbintxwi ! iMOAB id for intersection mesh between wave and ice
   integer, public :: mrofid   ! iMOAB id of moab rof app
   integer, public :: mbrxid   ! iMOAB id of moab rof read from file on coupler pes
   integer, public :: mbintxro ! iMOAB id for read map between river and ocean
@@ -698,6 +706,14 @@ contains
     mbixid = -1   ! iMOAB for sea-ice migrated to coupler
     mb_scm_ice = .false.
     mbintxia = -1 ! iMOAB id for ice intx with atm on coupler pes
+    mbwxid = -1   ! iMOAB id for wave mesh on coupler pes
+    mwwid = -1    ! iMOAB id for WW3 component mesh
+    mbintxaw = -1 ! iMOAB id for intx mesh between atm and wave
+    mbintxwa = -1 ! iMOAB id for intx mesh between wave and atm
+    mbintxow = -1 ! iMOAB id for intx mesh between ocean and wave
+    mbintxwo = -1 ! iMOAB id for intx mesh between wave and ocean
+    mbintxiw = -1 ! iMOAB id for intx mesh between ice and wave
+    mbintxwi = -1 ! iMOAB id for intx mesh between wave and ice
     mrofid = -1   ! iMOAB id of moab rof app
     mbrxid = -1   ! iMOAB id of moab rof migrated to coupler
     mbintxro = -1 ! iMOAB id of moab instance of map read from rof2ocn map file

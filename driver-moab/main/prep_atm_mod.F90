@@ -5,7 +5,7 @@ module prep_atm_mod
   use shr_kind_mod,     only: cl => SHR_KIND_CL
   use shr_kind_mod,     only: CX => shr_kind_CX, CXX => shr_kind_CXX
   use shr_sys_mod,      only: shr_sys_abort, shr_sys_flush
-  use seq_comm_mct,     only: num_inst_atm, num_inst_ocn, num_inst_ice, num_inst_lnd, num_inst_xao, &
+  use seq_comm_mct,     only: num_inst_atm, num_inst_ocn, num_inst_ice, num_inst_lnd, num_inst_wav, num_inst_xao, &
        num_inst_frc, num_inst_max, CPLID, logunit
   use seq_comm_mct,     only: seq_comm_getData=>seq_comm_setptrs
   use seq_infodata_mod, only: seq_infodata_type, seq_infodata_getdata
@@ -16,7 +16,8 @@ module prep_atm_mod
   use mct_mod
   use perf_mod
   use component_type_mod, only: component_get_x2c_cx, component_get_c2x_cx
-  use component_type_mod, only: atm, lnd, ocn, ice
+  use component_type_mod, only: atm, lnd, ocn, ice, wav
+   use cplcomp_moab_helpers_mod, only: moab_define_double_tag, moab_mesh_discretization
 
   use shr_mpi_mod,  only:  shr_mpi_commrank
   use seq_comm_mct, only : mbaxid   ! iMOAB id for atm migrated mesh to coupler pes
@@ -27,6 +28,8 @@ module prep_atm_mod
   use seq_comm_mct, only : mbintxao ! iMOAB id for intx mesh between atm and ocean
   use seq_comm_mct, only : mbixid   ! iMOAB id for mpas ice migrated mesh to coupler pes
   use seq_comm_mct, only : mbintxia  ! iMOAB id for intx mesh between ice and atm
+  use seq_comm_mct, only : mbwxid   ! iMOAB id for wave mesh on coupler pes
+  use seq_comm_mct, only : mbintxwa ! iMOAB id for intx mesh between wave and atm
   use seq_comm_mct, only : mhid     ! iMOAB id for atm instance
   use seq_comm_mct, only : mhpgid   ! iMOAB id for atm pgx grid, on atm pes; created with se and gll grids
   use seq_comm_mct, only : atm_pg_active  ! whether the atm uses FV mesh or not ; made true if fv_nphys > 0
@@ -55,18 +58,21 @@ module prep_atm_mod
   public :: prep_atm_get_l2x_ax
   public :: prep_atm_get_i2x_ax
   public :: prep_atm_get_o2x_ax
+  public :: prep_atm_get_w2x_ax
   public :: prep_atm_get_z2x_ax
   public :: prep_atm_get_o2x_am
 
   public :: prep_atm_calc_l2x_ax
   public :: prep_atm_calc_i2x_ax
   public :: prep_atm_calc_o2x_ax
+  public :: prep_atm_calc_w2x_ax
   public :: prep_atm_calc_z2x_ax
 
   public :: prep_atm_get_mapper_So2a
   public :: prep_atm_get_mapper_Fo2a
   public :: prep_atm_get_mapper_Sof2a
   public :: prep_atm_get_mapper_Fof2a
+  public :: prep_atm_get_mapper_Sw2a
   public :: prep_atm_get_mapper_Sl2a
   public :: prep_atm_get_mapper_Fl2a
   public :: prep_atm_get_mapper_Si2a
@@ -83,6 +89,7 @@ module prep_atm_mod
 
   ! mappers
   type(seq_map), pointer :: mapper_So2a
+  type(seq_map), pointer :: mapper_Sw2a
   type(seq_map), pointer :: mapper_Sof2a          ! for moab fluxes
   type(seq_map), pointer :: mapper_Sl2a
   type(seq_map), pointer :: mapper_Si2a
@@ -95,6 +102,7 @@ module prep_atm_mod
   type(mct_aVect), pointer :: l2x_ax(:)   ! Lnd export, atm grid, cpl pes - allocated in driver
   type(mct_aVect), pointer :: i2x_ax(:)   ! Ice export, atm grid, cpl pes - allocated in driver
   type(mct_aVect), pointer :: o2x_ax(:)   ! Ocn export, atm grid, cpl pes - allocated in driver
+  type(mct_aVect), pointer :: w2x_ax(:)   ! Wav export, atm grid, cpl pes - allocated in driver
   type(mct_aVect), pointer :: z2x_ax(:)   ! Iac export, atm grid, cpl pes - allocated in driver
 
   ! other module variables
@@ -112,6 +120,7 @@ module prep_atm_mod
   real (kind=r8) , allocatable, private :: xao_am (:,:)  ! ?
   logical :: compute_maps_online_o2a, compute_maps_online_i2a, compute_maps_online_l2a
   logical :: samegrid_al
+  logical :: samegrid_aw
   logical :: atm_coupler_mesh_is_fv
   !================================================================================================
 
@@ -119,7 +128,7 @@ contains
 
   !================================================================================================
 
-  subroutine prep_atm_init(infodata, ocn_c2_atm, ice_c2_atm, lnd_c2_atm, iac_c2_atm)
+  subroutine prep_atm_init(infodata, ocn_c2_atm, ice_c2_atm, lnd_c2_atm, iac_c2_atm, wav_c2_atm)
 
    use iMOAB, only: iMOAB_ComputeMeshIntersectionOnSphere, iMOAB_RegisterApplication, &
    iMOAB_WriteMesh , iMOAB_ComputeCommGraph, iMOAB_ComputeScalarProjectionWeights, &
@@ -134,21 +143,25 @@ contains
    logical                  , intent(in)    :: ice_c2_atm ! .true.  => ice to atm coupling on
    logical                  , intent(in)    :: lnd_c2_atm ! .true.  => lnd to atm coupling on
    logical                  , intent(in)    :: iac_c2_atm ! .true.  => iac to atm coupling on
+   logical                  , intent(in)    :: wav_c2_atm ! .true.  => wav to atm coupling on
    !
    ! Local Variables
    integer                          :: lsize_a
-   integer                          :: eli, eii, emi
+   integer                          :: eli, eii, emi, ewi
    logical                          :: samegrid_ao    ! samegrid atm and ocean
+   logical                          :: samegrid_aw    ! samegrid atm and wave
    logical                          :: esmf_map_flag  ! .true. => use esmf for mapping
    logical                          :: atm_present    ! .true.  => atm is present
    logical                          :: ocn_present    ! .true.  => ocn is present
    logical                          :: ice_present    ! .true.  => ice is present
    logical                          :: lnd_present    ! .true.  => lnd is prsent
+   logical                          :: wav_present    ! .true.  => wav is present
    logical                          :: cpl_compute_maps_online    ! .true.  => maps are computed online
    logical                          :: dead_comps    ! .true. => all comps are dead, so we need to be careful in map init and moab intx
    character(CL)                    :: ocn_gnam       ! ocn grid
    character(CL)                    :: atm_gnam       ! atm grid
    character(CL)                    :: lnd_gnam       ! lnd grid
+   character(CL)                    :: wav_gnam       ! wav grid
    type(mct_avect), pointer         :: a2x_ax
    character(*), parameter          :: subname = '(prep_atm_init)'
    character(*), parameter          :: F00 = "('"//subname//" : ', 4A )"
@@ -157,7 +170,7 @@ contains
    integer                  :: ierr, idintx, rank
    character*32             :: appname, outfile, wopts, lnum
    character*32             :: dm1, dm2, dofnameS, dofnameT
-   character*32             :: wgtIdSo2a, wgtIdFo2a, wgtIdSi2a, wgtIdFi2a, wgtIdSl2a, wgtIdFl2a
+   character*32             :: wgtIdSo2a, wgtIdFo2a, wgtIdSi2a, wgtIdFi2a, wgtIdSl2a, wgtIdFl2a, wgtIdSw2a
    integer                  :: orderS, orderT, volumetric, noConserve, validate, fInverseDistanceMap
    integer                  :: fNoBubble, monotonicity
 ! will do comm graph over coupler PES, in 2-hop strategy
@@ -177,9 +190,11 @@ contains
       ocn_present=ocn_present,       &
       ice_present=ice_present,       &
       lnd_present=lnd_present,       &
+      wav_present=wav_present,       &
       atm_gnam=atm_gnam,             &
       ocn_gnam=ocn_gnam,             &
       lnd_gnam=lnd_gnam,             &
+      wav_gnam=wav_gnam,             &
       cpl_compute_maps_online=cpl_compute_maps_online, &
       esmf_map_flag=esmf_map_flag, &
       dead_comps=dead_comps)
@@ -189,6 +204,7 @@ contains
    atm_coupler_mesh_is_fv = (atm_pg_active .and. .not. mb_scm_atm) .or. dead_comps
 
    allocate(mapper_So2a)
+   allocate(mapper_Sw2a)
    allocate(mapper_Sof2a)
    allocate(mapper_Sl2a)
    allocate(mapper_Si2a)
@@ -215,6 +231,11 @@ contains
          call mct_aVect_init(o2x_ax(emi), rList=seq_flds_o2x_fields, lsize=lsize_a)
          call mct_aVect_zero(o2x_ax(emi))
       enddo
+      allocate(w2x_ax(num_inst_wav))
+      do ewi = 1,num_inst_wav
+         call mct_aVect_init(w2x_ax(ewi), rList=seq_flds_w2x_fields, lsize=lsize_a)
+         call mct_aVect_zero(w2x_ax(ewi))
+      end do
       allocate(i2x_ax(num_inst_ice))
       do eii = 1,num_inst_ice
          call mct_aVect_init(i2x_ax(eii), rList=seq_flds_i2x_fields, lsize=lsize_a)
@@ -223,13 +244,16 @@ contains
 
       samegrid_al = .true.
       samegrid_ao = .true.
+      samegrid_aw = .true.
       if (trim(atm_gnam) /= trim(lnd_gnam)) samegrid_al = .false.
       if (trim(atm_gnam) /= trim(ocn_gnam)) samegrid_ao = .false.
+      if (trim(atm_gnam) /= trim(wav_gnam)) samegrid_aw = .false.
 
       ! TODO: make these namelists
       ! C_NULL_CHAR is added at each iMOAB C API call site; keep variables clean for diagnostics.
       wgtIdSo2a = 'scalar_o2a'
       wgtIdFo2a = 'flux_o2a'
+      wgtIdSw2a = 'scalar_w2a'
       wgtIdSi2a = 'scalar_i2a'
       wgtIdFi2a = 'flux_i2a'
       wgtIdSl2a = 'scalar_l2a'
@@ -785,6 +809,73 @@ contains
          endif
       endif
 
+      if (wav_present .and. wav_atm_coup == 'twoway') then
+         if (iamroot_CPLID) then
+            write(logunit,*) ' '
+            write(logunit,F00) 'Initializing mapper_Sw2a'
+         endif
+         call seq_map_mapinit(mapper_Sw2a, mpicom_CPLID)
+         if (samegrid_aw) then
+            mapper_Sw2a%rearrange_only = .true.
+            mapper_Sw2a%strategy = "rearrange"
+         endif
+      endif
+
+      if (wav_present .and. wav_atm_coup == 'twoway') then
+
+         if ((mbaxid .ge. 0) .and. (mbwxid .ge. 0)) then
+
+            if (iamroot_CPLID) then
+               write(logunit,*) ' '
+               write(logunit,F00) 'Initializing wav atm coupler'
+            endif
+
+            mapper_Sw2a%src_mbid = mbwxid
+            mapper_Sw2a%tgt_mbid = mbaxid
+            mapper_Sw2a%src_context = wav(1)%cplcompid
+            mapper_Sw2a%weight_identifier = wgtIdSw2a
+            mapper_Sw2a%mbname = 'mapper_Sw2a'
+
+            if (wav_atm_coup == 'twoway') then
+               call moab_define_double_tag(mbaxid, 'Sw_Charn:Sw_Ustar:Sw_Z0', subname)
+            endif
+
+            if (.not. samegrid_aw) then
+               appname = "WAV_ATM_COU"
+               idintx = 100*wav(1)%cplcompid + atm(1)%cplcompid
+               ierr = iMOAB_RegisterApplication(trim(appname)//C_NULL_CHAR, mpicom_CPLID, idintx, mbintxwa)
+               if (ierr .ne. 0) then
+                  write(logunit,*) subname,' error in registering wav-atm intersection'
+                  call shr_sys_abort(subname//' ERROR in registering wav-atm intersection')
+               end if
+
+               call seq_comm_getinfo(CPLID ,mpigrp=mpigrp_CPLID)
+
+               mapper_Sw2a%intx_mbid = mbintxwa
+               mapper_Sw2a%intx_context = idintx
+               type1 = 3
+               arearead = 0
+               call moab_map_init_rcfile(mapper_Sw2a, type1, &
+                    'seq_maps.rc', 'wav2atm_smapname:', 'wav2atm_smaptype:', samegrid_aw, &
+                  arearead, wgtIdSw2a, 'mapper_Sw2a MOAB initialization', esmf_map_flag, &
+                  source_discretization_type=moab_mesh_discretization(mbwxid), &
+                  target_discretization_type=moab_mesh_discretization(mbaxid))
+                  call seq_map_setup_coverage(mapper_Sw2a)
+            endif
+
+            if (samegrid_aw) then
+               mapper_Sw2a%intx_context = atm(1)%cplcompid
+               call seq_comm_getinfo(CPLID, mpigrp=mpigrp_CPLID)
+               type1 = moab_mesh_discretization(mbaxid)
+               ierr = iMOAB_ComputeCommGraph(mbwxid, mbaxid, mpicom_CPLID, &
+                  mpigrp_CPLID, mpigrp_CPLID, moab_mesh_discretization(mbwxid), type1, wav(1)%cplcompid, atm(1)%cplcompid)
+               if (ierr /= 0) call shr_sys_abort(subname//' cannot create same-grid WAV-ATM graph')
+            endif
+
+         endif
+      endif
+      call shr_sys_flush(logunit)
+      
       ! needed for domain checking
       if (lnd_present) then
 
@@ -1623,6 +1714,52 @@ contains
 
   !================================================================================================
 
+  subroutine prep_atm_calc_w2x_ax(fractions_wx, timer)
+    !---------------------------------------------------------------
+    ! Description
+    ! Create w2x_ax (note that w2x_ax is a local module variable)
+    !
+    ! Arguments
+    type(mct_aVect) , optional, intent(in) :: fractions_wx(:)
+    character(len=*), optional, intent(in) :: timer
+    !
+    ! Local Variables
+      integer :: efi, emi, ewi
+    type(mct_aVect) , pointer :: w2x_wx
+      character(CXX) :: w2x_fldlist
+    character(*), parameter   :: subname = '(prep_atm_calc_w2x_ax)'
+    character(*), parameter   :: F00 = "('"//subname//" : ', 4A )"
+    !---------------------------------------------------------------
+
+    call t_drvstartf (trim(timer),barrier=mpicom_CPLID)
+    w2x_fldlist = ''
+    if (wav_atm_coup == 'twoway') then
+       call seq_flds_add(w2x_fldlist, 'Sw_Charn')
+       call seq_flds_add(w2x_fldlist, 'Sw_Ustar')
+       call seq_flds_add(w2x_fldlist, 'Sw_Z0')
+    endif
+    do emi = 1,num_inst_wav
+       ewi = mod((emi-1),num_inst_wav) + 1
+       efi = mod((emi-1),num_inst_frc) + 1
+
+       w2x_wx => component_get_c2x_cx(wav(ewi))
+       if (len_trim(w2x_fldlist) > 0) then
+          if (present(fractions_wx)) then
+             call seq_map_map(mapper_Sw2a, w2x_wx, w2x_ax(ewi),&
+                  fldlist=trim(w2x_fldlist),norm=.true., &
+                  avwts_s=fractions_wx(efi),avwtsfld_s='wfrac')
+          else
+             call seq_map_map(mapper_Sw2a, w2x_wx, w2x_ax(ewi),&
+                  fldlist=trim(w2x_fldlist),norm=.true.)
+          endif
+       endif
+    enddo
+    call t_drvstopf  (trim(timer))
+
+  end subroutine prep_atm_calc_w2x_ax
+
+  !================================================================================================
+
   subroutine prep_atm_calc_i2x_ax(fractions_ix, timer)
     !---------------------------------------------------------------
     ! Description
@@ -1722,6 +1859,11 @@ contains
     prep_atm_get_o2x_ax => o2x_ax(:)
   end function prep_atm_get_o2x_ax
 
+   function prep_atm_get_w2x_ax()
+      type(mct_aVect), pointer :: prep_atm_get_w2x_ax(:)
+      prep_atm_get_w2x_ax => w2x_ax(:)
+   end function prep_atm_get_w2x_ax
+
   function prep_atm_get_z2x_ax()
     type(mct_aVect), pointer :: prep_atm_get_z2x_ax(:)
     prep_atm_get_z2x_ax => z2x_ax(:)
@@ -1746,6 +1888,11 @@ contains
     type(seq_map), pointer :: prep_atm_get_mapper_Fof2a
     prep_atm_get_mapper_Fof2a => mapper_Fof2a
   end function prep_atm_get_mapper_Fof2a
+
+   function prep_atm_get_mapper_Sw2a()
+      type(seq_map), pointer :: prep_atm_get_mapper_Sw2a
+      prep_atm_get_mapper_Sw2a => mapper_Sw2a
+   end function prep_atm_get_mapper_Sw2a
 
   function prep_atm_get_mapper_Sl2a()
     type(seq_map), pointer :: prep_atm_get_mapper_Sl2a

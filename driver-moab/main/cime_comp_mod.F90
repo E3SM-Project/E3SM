@@ -1517,9 +1517,10 @@ contains
 
   subroutine cime_init()
     use seq_flds_mod , only : seq_flds_x2a_fields, seq_flds_a2x_fields, seq_flds_l2x_fields, &
-     seq_flds_o2x_fields, seq_flds_r2x_fields, seq_flds_i2x_fields
+       seq_flds_o2x_fields, seq_flds_r2x_fields, seq_flds_i2x_fields, seq_flds_w2x_fluxes, seq_flds_w2x_fields
     use seq_flds_mod , only : seq_flds_g2x_fluxes, seq_flds_g2x_fields
-    use seq_comm_mct , only :  mphaid, mbaxid, mlnid, mblxid,  mrofid, mbrxid, mpoid, mboxid,  mpsiid, mbixid
+    use seq_comm_mct , only :  mphaid, mbaxid, mlnid, mblxid,  mrofid, mbrxid, mpoid, mboxid,  mpsiid, mbixid, &
+         mwwid, mbwxid
     use seq_comm_mct , only :  mbglid, mbgxid
     use seq_comm_mct,        only: num_moab_exports  ! used to count the steps for moab files
 
@@ -2150,7 +2151,7 @@ contains
 
        ! init maps for So2a, Sl2a, Si2a, Fo2a, Fl2a, Fi2a
        ! MOAB: calculate o2a intx, l2a intx for tri-grid
-       call prep_atm_init(infodata, ocn_c2_atm, ice_c2_atm, lnd_c2_atm, iac_c2_lnd)
+       call prep_atm_init(infodata, ocn_c2_atm, ice_c2_atm, lnd_c2_atm, iac_c2_lnd, wav_c2_atm)
 
        ! init maps for Sa2l, Fa2l, Fr2l, Sg2l, Fg2l
        ! MOABTODO:  a2l intx for tri-grid  r2l intx for bi-grid intx
@@ -2276,6 +2277,10 @@ contains
 
     call mpi_barrier(mpicom_GLOID,ierr)
     if (ice_present) call component_init_areacor_moab(ice, areafact_samegrid, mpsiid, mbixid, seq_flds_i2x_fluxes, seq_flds_i2x_fields)
+
+    call mpi_barrier(mpicom_GLOID,ierr)
+    if (wav_present) call component_init_areacor_moab(wav, areafact_samegrid, mwwid, mbwxid, &
+         seq_flds_w2x_fluxes, seq_flds_w2x_fields)
 
     call mpi_barrier(mpicom_GLOID,ierr)
     if (glc_present) call component_init_areacor_moab(glc, areafact_samegrid, mbglid, mbgxid, seq_flds_g2x_fluxes, seq_flds_g2x_fields)
@@ -4108,8 +4113,9 @@ contains
           a2x_ax => component_get_c2x_cx(atm(eai))
           o2x_ax => prep_atm_get_o2x_ax()    ! array over all instances
           xao_ax => prep_aoflux_get_xao_ax() ! array over all instances
-          ! TODO:  Fix this so it works with fluxes on atm mesh.  Need mbafxid
-          call seq_flux_atmocn_moab(infodata, tod, dtime, a2x_ax, o2x_ax(eoi), xao_ax(exi), mbaxid, mbofxid)
+          ! For AO fluxes on atm grid, keep mbid and mbfid on the same atm mesh.
+          ! Wave inputs are read from MOAB tags on mbid inside seq_flux_atmocn_moab.
+          call seq_flux_atmocn_moab(infodata, tod, dtime, a2x_ax, o2x_ax(eoi), xao_ax(exi), mbaxid, mbaxid)
        enddo
        call t_drvstopf  ('CPL:atmocna_fluxa',hashint=hashint(6))
 
@@ -4128,6 +4134,7 @@ contains
           a2x_ox => prep_ocn_get_a2x_ox()
           o2x_ox => component_get_c2x_cx(ocn(eoi))
           xao_ox => prep_aoflux_get_xao_ox()
+          ! Wave inputs are read from MOAB tags on mbid inside seq_flux_atmocn_moab.
           call seq_flux_atmocn_moab(infodata, tod, dtime, a2x_ox(eai), o2x_ox, xao_ox(exi), mboxid, mbofxid)
        enddo
        call t_drvstopf  ('CPL:atmocnp_fluxo',hashint=hashint(6))
@@ -4435,6 +4442,7 @@ contains
   !----------------------------------------------------------------------------------
 
   subroutine cime_run_atmocn_setup(hashint)
+      use seq_flds_mod, only: wav_atm_coup
     integer, intent(inout) :: hashint(:)
 
     if (iamin_CPLID) then
@@ -4448,8 +4456,21 @@ contains
             call prep_ocn_calc_i2x_ox(timer='CPL:atmocnp_ice2ocn')
 
           endif
-          if (wav_c2_ocn) call prep_ocn_calc_w2x_ox(timer='CPL:atmocnp_wav2ocn')
        end if
+
+       ! Wave roughness is needed on the flux grid even with a data ocean.
+       ! Do not gate this mapping solely on the ocean being prognostic.
+       if (wav_present .and. ocn_present) then
+          if (wav_c2_ocn .or. (trim(aoflux_grid) == 'ocn' .and. wav_atm_coup == 'twoway')) then
+             call prep_ocn_calc_w2x_ox(timer='CPL:atmocnp_wav2ocn')
+          endif
+       endif
+
+       ! For AO fluxes on the atm grid, make sure wave fields are mapped to atm
+       ! before cime_run_atmocn_fluxes consumes w2x_ax.
+      if (trim(aoflux_grid) == 'atm' .and. wav_present .and. wav_atm_coup == 'twoway') then
+          call prep_atm_calc_w2x_ax(timer='CPL:atmocnp_wav2atm')
+       endif
 
        ! atm/ocn flux on either atm or ocean grid (MOAB: only ocean)
        call cime_run_atmocn_fluxes(hashint)
@@ -4908,6 +4929,8 @@ contains
 !----------------------------------------------------------------------------------
 
   subroutine cime_run_wav_setup_send()
+      use seq_comm_mct, only: mbwxid, mwwid
+      use seq_flds_mod, only: seq_flds_x2w_fields
 
     !----------------------------------------------------------
     ! wav prep-merge
@@ -4922,7 +4945,8 @@ contains
        if (ocn_c2_wav) call prep_wav_calc_o2x_wx(timer='CPL:wavprep_ocn2wav')
        if (ice_c2_wav) call prep_wav_calc_i2x_wx(timer='CPL:wavprep_ice2wav')
 
-       !call prep_wav_mrg(infodata, fractions_wx, timer_mrg='CPL:wavprep_mrgx2w')
+      ! The input-state mappings above write the merged x2w fields directly
+      ! to the dedicated Wave MOAB mesh; WAV_RUN imports those tags to MCT.
 
        call component_diag(infodata, wav, flow='x2c', comment= 'send wav', &
             info_debug=info_debug, timer_diag='CPL:wavprep_diagav')
@@ -4935,7 +4959,7 @@ contains
     ! cpl -> wav
     !----------------------------------------------------------
     if (iamin_CPLALLWAVID .and. wav_prognostic) then
-       call component_exch(wav, flow='x2c', &
+      call component_exch_moab(wav(1), mbwxid, mwwid, 'x2c', seq_flds_x2w_fields, &
             infodata=infodata, infodata_string='cpl2wav_run', &
             mpicom_barrier=mpicom_CPLALLWAVID, run_barriers=run_barriers, &
             timer_barrier='CPL:C2W_BARRIER', timer_comp_exch='CPL:C2W', &
@@ -4947,12 +4971,15 @@ contains
 !----------------------------------------------------------------------------------
 
   subroutine cime_run_wav_recv_post()
+      use seq_comm_mct, only: mbwxid, mwwid
+      use seq_flds_mod, only: seq_flds_w2x_fields
 
     !----------------------------------------------------------
     ! wav -> cpl
     !----------------------------------------------------------
     if (iamin_CPLALLWAVID) then
-       call component_exch(wav, flow='c2x', infodata=infodata, infodata_string='wav2cpl_run', &
+        call component_exch_moab(wav(1), mwwid, mbwxid, 'c2x', seq_flds_w2x_fields, &
+           infodata=infodata, infodata_string='wav2cpl_run', &
             mpicom_barrier=mpicom_CPLALLWAVID, run_barriers=run_barriers, &
             timer_barrier='CPL:W2C_BARRIER', timer_comp_exch='CPL:W2C', &
             timer_map_exch='CPL:w2c_wavw2wavx', timer_infodata_exch='CPL:w2c_infoexch')

@@ -102,6 +102,9 @@ module seq_flux_mct
   real(r8), allocatable ::  qref (:)  ! diagnostic:  2m ref Q
   real(r8), allocatable :: duu10n(:)  ! diagnostic: 10m wind speed squared
   real(r8), allocatable :: u10res(:)  ! diagnostic: 10m "resolved" (no gustiness) wind speed (m/s)
+  real(r8), allocatable ::  charnsea(:) ! Charnock coeff accounting for the wave stress
+  real(r8), allocatable ::  ustarwav(:) ! Friction velocity from WW3
+  real(r8), allocatable ::  z0wav(:)    ! Surface roughness length from WW3
 
   real(r8), allocatable :: fswpen (:) ! fraction of sw penetrating ocn surface layer
   real(r8), allocatable :: ocnsal (:) ! ocean salinity
@@ -408,6 +411,15 @@ contains
     allocate(u10res(nloc),stat=ier)
     if(ier/=0) call mct_die(subName,'allocate u10res',ier)
     u10res = 0.0_r8
+   allocate(charnsea(nloc),stat=ier)
+   if(ier/=0) call mct_die(subName,'allocate charnsea',ier)
+   charnsea = 0.0_r8
+   allocate(ustarwav(nloc),stat=ier)
+   if(ier/=0) call mct_die(subName,'allocate ustarwav',ier)
+   ustarwav = 0.0_r8
+   allocate(z0wav(nloc),stat=ier)
+   if(ier/=0) call mct_die(subName,'allocate z0wav',ier)
+   z0wav = 0.0_r8
 
     allocate(u10gust(nloc),stat=ier)
     if(ier/=0) call mct_die(subName,'allocate u10gust',ier)
@@ -1539,7 +1551,7 @@ contains
     logical     :: flux_albav   ! flux avg option
     logical     :: dead_comps   ! .true.  => dead components are used
     integer     :: n            ! indices
-    integer     :: nloc, nloca, nloco    ! number of gridcells
+    integer     :: nloc         ! number of gridcells
     logical,save:: first_call = .true.
     logical     :: cold_start      ! .true. to initialize internal fields in shr_flux diurnal
     logical     :: read_restart    ! .true. => continue run
@@ -1567,6 +1579,7 @@ contains
          ocn_prognostic=ocn_prognostic, &
          flux_diurnal=flux_diurnal, &
          ocn_surface_flux_scheme=ocn_surface_flux_scheme)
+
 
     cold_start = .false.   ! use restart data or data from last timestep
 
@@ -1673,7 +1686,6 @@ contains
 
 
     nloc = mbGetnCells(mbid)
-
     nlocf = mbGetnCells(mbfid)
 
     if (nloc /= nlocf) then
@@ -1717,6 +1729,9 @@ contains
           prec(n) =   0.0_r8
           fswpen(n)=  0.0_r8
           ocnsal(n)=  0.0_r8
+          charnsea(n) = 0.0_r8
+          ustarwav(n) = 0.0_r8
+          z0wav(n) = 0.0_r8
 
           warm       (n) = 0.0_r8
           salt       (n) = 0.0_r8
@@ -1796,6 +1811,15 @@ contains
          ! TODO:  Finish with more diun if we're keeping that option
        endif
 
+         ! Sw_Charn, Sw_Ustar, and Sw_Z0 are wave state fields. They have already
+         ! been mapped onto this MOAB mesh by the Sw2a/Sw2o state mapper; read
+         ! them in the same mesh and cell ordering as the other mapped states.
+       if (wav_atm_coup == 'twoway') then
+          call mbGetCellTagVals(mbid, 'Sw_Charn', charnsea, nloc)
+          call mbGetCellTagVals(mbid, 'Sw_Ustar', ustarwav, nloc)
+          call mbGetCellTagVals(mbid, 'Sw_Z0', z0wav, nloc)
+       endif
+
        do n = 1,nloc
           nInc(n) = 0._r8 ! needed for minval/maxval calculation
 
@@ -1803,6 +1827,11 @@ contains
           if (mask(n) /= 0) then
              uGust(n) = 0.0_r8
              prec(n)  = rainc(n)+rainl(n)+snowc(n)+snowl(n)
+             if (wav_atm_coup /= 'twoway') then
+                charnsea(n) = 0.0_r8
+                ustarwav(n) = 0.0_r8
+                z0wav(n) = 0.0_r8
+             endif
           endif
           ! make sure values are 0 where mask is 0 (ocean is not active)
           if (mask(n) == 0) then
@@ -1842,6 +1871,9 @@ contains
              prec (n) = 0.0_r8
              fswpen(n)= 0.0_r8
              ocnsal(n)= 0.0_r8
+             charnsea(n) = 0.0_r8
+             ustarwav(n) = 0.0_r8
+             z0wav(n) = 0.0_r8
 
              warm       (n) = 0.0_r8
              salt       (n) = 0.0_r8
@@ -1884,15 +1916,31 @@ contains
             duu10n,ustar, re  , ssq, wsresp=wsresp, tau_est=tau_est)
        u10res = sqrt(duu10n) ! atm-supplied gustiness not implemented for UA
     else
-       call shr_flux_atmocn (nloc , zbot , ubot, vbot, thbot, &
-            shum , shum_16O , shum_HDO, shum_18O, dens , tbot, uocn, vocn , &
-            tocn , emask, seq_flux_atmocn_minwind, &
-            sen , lat , lwup , &
-            roce_16O, roce_HDO, roce_18O,    &
-            evap , evap_16O, evap_HDO, evap_18O, taux , tauy, tref, qref , &
-            ocn_surface_flux_scheme, &
-            duu10n, u10res, ustar, re  , ssq, &
-            wsresp=wsresp, tau_est=tau_est, ugust=ugust_atm)
+       if (wav_atm_coup == 'twoway') then
+          call shr_flux_atmocn (nloc , zbot , ubot, vbot, thbot, &
+               shum , shum_16O , shum_HDO, shum_18O, dens , tbot, uocn, vocn , &
+               tocn , emask, seq_flux_atmocn_minwind, &
+               sen , lat , lwup , &
+               roce_16O, roce_HDO, roce_18O,    &
+               evap , evap_16O, evap_HDO, evap_18O, taux , tauy, tref, qref , &
+               ocn_surface_flux_scheme, &
+               duu10n, u10res, ustar, re  , ssq, &
+               wsresp=wsresp, tau_est=tau_est, ugust=ugust_atm, &
+               z0wav=z0wav, ustarwav=ustarwav, charnockSeaState=charnsea)
+          ! As in the MCT driver: the default scheme uses z0wav and ustarwav,
+          ! COARE uses the wave Charnock coefficient, and the diurnal and UA
+          ! schemes ignore waves.
+       else
+          call shr_flux_atmocn (nloc , zbot , ubot, vbot, thbot, &
+               shum , shum_16O , shum_HDO, shum_18O, dens , tbot, uocn, vocn , &
+               tocn , emask, seq_flux_atmocn_minwind, &
+               sen , lat , lwup , &
+               roce_16O, roce_HDO, roce_18O,    &
+               evap , evap_16O, evap_HDO, evap_18O, taux , tauy, tref, qref , &
+               ocn_surface_flux_scheme, &
+               duu10n, u10res, ustar, re  , ssq, &
+               wsresp=wsresp, tau_est=tau_est, ugust=ugust_atm)
+       endif
        !missval should not be needed if flux calc
        !consistent with mrgx2a fraction
        !duu10n,ustar, re  , ssq, missval = 0.0_r8 )

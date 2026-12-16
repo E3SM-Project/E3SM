@@ -5,6 +5,7 @@ module prep_ocn_mod
   use shr_kind_mod,     only: cl => SHR_KIND_CL
   use shr_kind_mod,     only: CX => shr_kind_CX, CXX => shr_kind_CXX
   use shr_sys_mod,      only: shr_sys_abort, shr_sys_flush
+  use shr_string_mod,   only: shr_string_listIntersect
   use seq_comm_mct,     only: num_inst_atm, num_inst_rof, num_inst_ice
   use seq_comm_mct,     only: num_inst_glc, num_inst_wav, num_inst_ocn
   use seq_comm_mct,     only: num_inst_xao, num_inst_frc
@@ -23,6 +24,8 @@ module prep_ocn_mod
   use seq_comm_mct,     only : mhpgid   ! iMOAB id for atm pgx grid, on atm pes; created with se and gll grids
   ! use dimensions_mod,   only : np     ! for atmosphere degree
   use seq_comm_mct,     only : mbixid   ! iMOAB for sea-ice migrated to coupler
+  use seq_comm_mct,     only : mbwxid   ! iMOAB id for wave mesh on coupler pes
+  use seq_comm_mct,     only : mbintxwo ! iMOAB id for intx mesh between wave and ocean
   use seq_comm_mct,     only : CPLALLICEID
   use seq_comm_mct,     only : seq_comm_iamin
   use seq_comm_mct,     only : num_moab_exports
@@ -41,6 +44,7 @@ module prep_ocn_mod
   use shr_moab_mod, only: mbGetnCells, mbGetEntityType
   use component_type_mod, only: component_get_x2c_cx, component_get_c2x_cx
   use component_type_mod, only: ocn, atm, ice, rof, wav, glc
+   use cplcomp_moab_helpers_mod, only: moab_define_double_tag, moab_mesh_discretization
   use iso_c_binding
 
   implicit none
@@ -93,6 +97,7 @@ module prep_ocn_mod
   public :: prep_ocn_get_mapper_Sg2o
   public :: prep_ocn_get_mapper_Fg2o
   public :: prep_ocn_get_mapper_Sw2o
+  public :: prep_ocn_get_mapper_Fw2o
 
   !--------------------------------------------------------------------------
   ! Private interfaces
@@ -115,6 +120,11 @@ module prep_ocn_mod
   type(seq_map), pointer :: mapper_Fg2o
   type(seq_map), pointer :: mapper_Sg2o
   type(seq_map), pointer :: mapper_Sw2o
+  type(seq_map), pointer :: mapper_Fw2o
+
+  ! wave fields mapped to the ocean mesh, split by mapper; set in prep_ocn_init
+  character(CXX) :: w2o_states_fldlist = ''
+  character(CXX) :: w2o_fluxes_fldlist = ''
 
   ! attribute vectors
   type(mct_aVect), pointer :: a2x_ox(:) ! Atm export, ocn grid, cpl pes
@@ -224,6 +234,7 @@ contains
     logical                  :: ocn_present    ! .true.  => ocn is present
     logical                  :: atm_present    ! .true.  => atm is present
     logical                  :: ice_present    ! .true.  => ice is present
+    logical                  :: wav_present    ! .true.  => wav is present
     logical                  :: cpl_compute_maps_online    ! .true.  => maps are computed online
     logical                  :: samegrid_ao    ! samegrid atm and ocean
     logical                  :: samegrid_og    ! samegrid glc and ocean
@@ -247,7 +258,7 @@ contains
     ! MOAB stuff
    integer                  :: ierr, idintx, rank
    character*32             :: appname, outfile, wopts, lnum
-   character*32             :: dm1, dm2, dofnameS, dofnameT, wgtIdFr2ol, wgtIdFr2oi, wgtIdFr2o, wgtIdFa2o, wgtIdSa2o, wgtIdVa2o
+   character*32             :: dm1, dm2, dofnameS, dofnameT, wgtIdFr2ol, wgtIdFr2oi, wgtIdFr2o, wgtIdFa2o, wgtIdSa2o, wgtIdVa2o, wgtIdSw2o, wgtIdFw2o
    integer                  :: orderS, orderT, volumetric, noConserve, validate, fInverseDistanceMap
    integer                  :: fNoBubble, monotonicity
 ! will do comm graph over coupler PES, in 2-hop strategy
@@ -279,6 +290,7 @@ contains
          ocn_present=ocn_present       , &
          atm_present=atm_present       , &
          ice_present=ice_present       , &
+         wav_present=wav_present       , &
          flood_present=flood_present   , &
          vect_map=vect_map             , &
          atm_gnam=atm_gnam             , &
@@ -297,6 +309,8 @@ contains
     wgtIdFa2o = 'flux_a2o'
     wgtIdSa2o = 'bilinear_a2o'
     wgtIdVa2o = 'vector_a2o'
+    wgtIdSw2o = 'scalar_w2o'
+    wgtIdFw2o = 'flux_w2o'
     wgtIdFr2ol = 'flux_r2o_liq'
     wgtIdFr2oi = 'flux_r2o_ice'
     wgtIdFr2o = 'flux_r2o'
@@ -314,6 +328,7 @@ contains
     allocate(mapper_Sg2o)
     allocate(mapper_Fg2o)
     allocate(mapper_Sw2o)
+    allocate(mapper_Fw2o)
 
     if (ocn_present) then
 
@@ -1002,14 +1017,109 @@ contains
        endif
        call shr_sys_flush(logunit)
 
-       if (wav_c2_ocn) then
+      if (wav_present .and. (wav_ocn_coup == 'twoway' .or. wav_atm_coup == 'twoway')) then
           if (iamroot_CPLID) then
              write(logunit,*) ' '
              write(logunit,F00) 'Initializing mapper_Sw2o'
           end if
-          call seq_map_init_rcfile(mapper_Sw2o, wav(1), ocn(1), &
-               'seq_maps.rc', 'wav2ocn_smapname:', 'wav2ocn_smaptype:',samegrid_ow, &
-               'mapper_Sw2o initialization', esmf_map_flag, no_match)
+          call seq_map_mapinit(mapper_Sw2o, mpicom_CPLID)
+          if (samegrid_ow) then
+             mapper_Sw2o%rearrange_only = .true.
+             mapper_Sw2o%strategy = "rearrange"
+          endif
+          ! Wave states use the state map; wave stresses go to the ocean only
+          ! and use the conservative flux map, as in the MCT driver.
+          if (wav_ocn_coup == 'twoway') then
+             call shr_string_listIntersect(seq_flds_w2x_states, seq_flds_x2o_fields, w2o_states_fldlist)
+             call shr_string_listIntersect(seq_flds_w2x_fluxes, seq_flds_x2o_fields, w2o_fluxes_fldlist)
+             if (iamroot_CPLID) then
+                write(logunit,F00) 'Initializing mapper_Fw2o'
+             end if
+             call seq_map_mapinit(mapper_Fw2o, mpicom_CPLID)
+             if (samegrid_ow) then
+                mapper_Fw2o%rearrange_only = .true.
+                mapper_Fw2o%strategy = "rearrange"
+             endif
+          else
+             w2o_states_fldlist = 'Sw_Charn:Sw_Ustar:Sw_Z0'
+             w2o_fluxes_fldlist = ''
+          endif
+       endif
+
+      if (wav_present .and. (wav_ocn_coup == 'twoway' .or. wav_atm_coup == 'twoway')) then
+
+          if ((mboxid .ge. 0) .and. (mbwxid .ge. 0)) then
+
+             if (iamroot_CPLID) then
+                write(logunit,*) ' '
+                write(logunit,F00) 'Initializing wav ocn coupler'
+             end if
+
+          mapper_Sw2o%src_mbid = mbwxid
+          mapper_Sw2o%tgt_mbid = mboxid
+          mapper_Sw2o%src_context = wav(1)%cplcompid
+          mapper_Sw2o%weight_identifier = wgtIdSw2o
+          mapper_Sw2o%mbname = 'mapper_Sw2o'
+          if (wav_atm_coup == 'twoway' .and. wav_ocn_coup /= 'twoway') then
+             call moab_define_double_tag(mboxid, 'Sw_Charn:Sw_Ustar:Sw_Z0', subname)
+          endif
+          if (.not. samegrid_ow) then
+             appname = "WAV_OCN_COU"
+             idintx = 100*wav(1)%cplcompid + ocn(1)%cplcompid
+             ierr = iMOAB_RegisterApplication(trim(appname)//C_NULL_CHAR, mpicom_CPLID, idintx, mbintxwo)
+             if (ierr .ne. 0) then
+                write(logunit,*) subname,' error in registering wav-ocn intersection'
+                call shr_sys_abort(subname//' ERROR in registering wav-ocn intersection')
+             end if
+
+             call seq_comm_getinfo(CPLID ,mpigrp=mpigrp_CPLID)
+
+             mapper_Sw2o%intx_mbid = mbintxwo
+             mapper_Sw2o%intx_context = idintx
+             type1 = 3
+             arearead = 0
+             call moab_map_init_rcfile(mapper_Sw2o, type1, &
+                  'seq_maps.rc', 'wav2ocn_smapname:', 'wav2ocn_smaptype:', samegrid_ow, &
+                  arearead, wgtIdSw2o, 'mapper_Sw2o MOAB initialization', esmf_map_flag, &
+                  source_discretization_type=moab_mesh_discretization(mbwxid), &
+                  target_discretization_type=moab_mesh_discretization(mboxid))
+          endif
+
+          if (samegrid_ow) then
+             mapper_Sw2o%intx_context = ocn(1)%cplcompid
+               call seq_comm_getinfo(CPLID, mpigrp=mpigrp_CPLID)
+                type1 = moab_mesh_discretization(mboxid)
+               ierr = iMOAB_ComputeCommGraph(mbwxid, mboxid, mpicom_CPLID, &
+                  mpigrp_CPLID, mpigrp_CPLID, moab_mesh_discretization(mbwxid), type1, wav(1)%cplcompid, ocn(1)%cplcompid)
+               if (ierr /= 0) call shr_sys_abort(subname//' cannot create same-grid WAV-OCN graph')
+          endif
+
+          if (wav_ocn_coup == 'twoway') then
+             ! Fw2o shares the Sw2o map app, coverage mesh and comm graph
+             ! (or same-grid graph); only the weight set differs.
+             mapper_Fw2o%src_mbid = mapper_Sw2o%src_mbid
+             mapper_Fw2o%tgt_mbid = mapper_Sw2o%tgt_mbid
+             mapper_Fw2o%intx_mbid = mapper_Sw2o%intx_mbid
+             mapper_Fw2o%src_context = mapper_Sw2o%src_context
+             mapper_Fw2o%intx_context = mapper_Sw2o%intx_context
+             mapper_Fw2o%weight_identifier = wgtIdFw2o
+             mapper_Fw2o%mbname = 'mapper_Fw2o'
+             if (.not. samegrid_ow) then
+                type1 = 3
+                arearead = 0
+                call moab_map_init_rcfile(mapper_Fw2o, type1, &
+                     'seq_maps.rc', 'wav2ocn_fmapname:', 'wav2ocn_fmaptype:', samegrid_ow, &
+                     arearead, wgtIdFw2o, 'mapper_Fw2o MOAB initialization', esmf_map_flag, &
+                     source_discretization_type=moab_mesh_discretization(mbwxid), &
+                     target_discretization_type=moab_mesh_discretization(mboxid))
+             endif
+          endif
+
+          ! Migrate the wave coverage mesh and build the graph only after every
+          ! weight set is loaded into WAV_OCN_COU (same order as PR #8661 l2g).
+          if (.not. samegrid_ow) call seq_map_setup_coverage(mapper_Sw2o)
+
+          endif
        endif
        call shr_sys_flush(logunit)
 
@@ -1144,6 +1254,7 @@ subroutine prep_ocn_mrg_moab(infodata, xao_ox, timer_mrg)
     type(mct_avect) , pointer   :: a2x_o  ! used just for indexing
     type(mct_avect) , pointer   :: i2x_o
     type(mct_avect) , pointer   :: r2x_o
+    type(mct_avect) , pointer   :: w2x_o
     type(mct_avect) , pointer   :: x2o_o
     type(mct_aVect) , pointer   :: xao_o
     !---------------------------------------------------------------
@@ -1158,7 +1269,7 @@ subroutine prep_ocn_mrg_moab(infodata, xao_ox, timer_mrg)
     integer  :: n,ka,ki,ko,kr,kw,kx,kir,kor,i,i1,o1
     integer  :: kof,kif
     integer  :: lsize, arrsize ! for double arrays
-    integer , save :: noflds,naflds,niflds,nrflds,nxflds!  ,ngflds,nwflds, no glacier or wave model
+    integer , save :: noflds,naflds,niflds,nrflds,nwflds,nxflds
     real(R8) :: ifrac,ifracr
     real(R8) :: afrac,afracr
     real(R8) :: frac_sum
@@ -1168,14 +1279,14 @@ subroutine prep_ocn_mrg_moab(infodata, xao_ox, timer_mrg)
     character(CL),allocatable :: field_atm(:)   ! string converted to char
     character(CL),allocatable :: field_ice(:)   ! string converted to char
     character(CL),allocatable :: field_rof(:)   ! string converted to char
-    !character(CL),allocatable :: field_wav(:)   ! string converted to char
+    character(CL),allocatable :: field_wav(:)   ! string converted to char
     character(CL),allocatable :: field_xao(:)   ! string converted to char
     !character(CL),allocatable :: field_glc(:)   ! string converted to char
     character(CL),allocatable :: itemc_ocn(:)   ! string converted to char
     character(CL),allocatable :: itemc_atm(:)   ! string converted to char
     character(CL),allocatable :: itemc_ice(:)   ! string converted to char
     character(CL),allocatable :: itemc_rof(:)   ! string converted to char
-    !character(CL),allocatable :: itemc_wav(:)   ! string converted to char
+    character(CL),allocatable :: itemc_wav(:)   ! string converted to char
     character(CL),allocatable :: itemc_xao(:)   ! string converted to char
     !character(CL),allocatable :: itemc_g2x(:)   ! string converted to char
     integer, save :: index_a2x_Faxa_swvdr
@@ -1310,13 +1421,14 @@ subroutine prep_ocn_mrg_moab(infodata, xao_ox, timer_mrg)
       a2x_o => a2x_ox(1)
       i2x_o => i2x_ox(1)
       r2x_o => r2x_ox(1)
+      w2x_o => w2x_ox(1)
       xao_o => xao_ox(1)
       x2o_o => component_get_x2c_cx(ocn(1))
       noflds = mct_aVect_nRattr(x2o_o) ! these are saved after first time
       naflds = mct_aVect_nRattr(a2x_o)
       niflds = mct_aVect_nRattr(i2x_o)
       nrflds = mct_aVect_nRattr(r2x_o)
-   !nwflds = mct_aVect_nRattr(w2x_o)
+      nwflds = mct_aVect_nRattr(w2x_o)
       nxflds = mct_aVect_nRattr(xao_o)
 
       if (.not. allocated(x2o_om)) then
@@ -1449,7 +1561,7 @@ subroutine prep_ocn_mrg_moab(infodata, xao_ox, timer_mrg)
        allocate(field_ice(niflds), itemc_ice(niflds))
        allocate(field_ocn(noflds), itemc_ocn(noflds))
        allocate(field_rof(nrflds), itemc_rof(nrflds))
-       !allocate(field_wav(nwflds), itemc_wav(nwflds))
+      allocate(field_wav(nwflds), itemc_wav(nwflds))
        allocate(field_xao(nxflds), itemc_xao(nxflds))
        !allocate(field_glc(ngflds), itemc_g2x(ngflds))
        allocate(mrgstr(noflds))
@@ -1476,10 +1588,10 @@ subroutine prep_ocn_mrg_moab(infodata, xao_ox, timer_mrg)
           field_rof(kr) = mct_aVect_getRList2c(kr, r2x_o)
           itemc_rof(kr) = trim(field_rof(kr)(scan(field_rof(kr),'_'):))
        enddo
-      !  do kw = 1,nwflds
-      !     field_wav(kw) = mct_aVect_getRList2c(kw, w2x_o)
-      !     itemc_wav(kw) = trim(field_wav(kw)(scan(field_wav(kw),'_'):))
-      !  enddo
+       do kw = 1,nwflds
+          field_wav(kw) = mct_aVect_getRList2c(kw, w2x_o)
+          itemc_wav(kw) = trim(field_wav(kw)(scan(field_wav(kw),'_'):))
+       enddo
        do kx = 1,nxflds
           field_xao(kx) = mct_aVect_getRList2c(kx, xao_o)
           itemc_xao(kx) = trim(field_xao(kx)(scan(field_xao(kx),'_'):))
@@ -1492,7 +1604,7 @@ subroutine prep_ocn_mrg_moab(infodata, xao_ox, timer_mrg)
        call mct_aVect_setSharedIndices(a2x_o, x2o_o, a2x_SharedIndices)
        call mct_aVect_setSharedIndices(i2x_o, x2o_o, i2x_SharedIndices)
        call mct_aVect_setSharedIndices(r2x_o, x2o_o, r2x_SharedIndices)
-       !call mct_aVect_setSharedIndices(w2x_o, x2o_o, w2x_SharedIndices)
+       call mct_aVect_setSharedIndices(w2x_o, x2o_o, w2x_SharedIndices)
        call mct_aVect_setSharedIndices(xao_o, x2o_o, xao_SharedIndices)
        !call mct_aVect_setSharedIndices(g2x_o, x2o_o, g2x_SharedIndices)
 
@@ -1623,11 +1735,11 @@ subroutine prep_ocn_mrg_moab(infodata, xao_ox, timer_mrg)
           mrgstr(o1) = trim(mrgstr(o1))//trim(lnum)
 #endif
        enddo
-      !  do i=1,w2x_SharedIndices%shared_real%num_indices
-      !     i1=w2x_SharedIndices%shared_real%aVindices1(i)
-      !     o1=w2x_SharedIndices%shared_real%aVindices2(i)
-      !     mrgstr(o1) = trim(mrgstr(o1))//' = w2x%'//trim(field_wav(i1))
-      !  enddo
+       do i=1,w2x_SharedIndices%shared_real%num_indices
+          i1=w2x_SharedIndices%shared_real%aVindices1(i)
+          o1=w2x_SharedIndices%shared_real%aVindices2(i)
+          mrgstr(o1) = trim(mrgstr(o1))//' = w2x%'//trim(field_wav(i1))
+       enddo
        do i=1,xao_SharedIndices%shared_real%num_indices
           i1=xao_SharedIndices%shared_real%aVindices1(i)
           o1=xao_SharedIndices%shared_real%aVindices2(i)
@@ -2035,6 +2147,9 @@ subroutine prep_ocn_mrg_moab(infodata, xao_ox, timer_mrg)
        end do
     end do
 
+    ! Wave fields were mapped directly onto mboxid and read into x2o_om
+    ! above. Preserve them: the MCT wave vector contains metadata only.
+
    ! after we are done, set x2o_om to the mboxid
     tagname = trim(seq_flds_x2o_fields)//C_NULL_CHAR
     arrsize = noflds * lsize
@@ -2080,7 +2195,7 @@ subroutine prep_ocn_mrg_moab(infodata, xao_ox, timer_mrg)
        deallocate(field_ocn,itemc_ocn)
        deallocate(field_ice,itemc_ice)
        deallocate(field_rof,itemc_rof)
-       !Sdeallocate(field_wav,itemc_wav)
+       deallocate(field_wav,itemc_wav)
        deallocate(field_xao,itemc_xao)
     endif
 
@@ -2277,7 +2392,14 @@ subroutine prep_ocn_mrg_moab(infodata, xao_ox, timer_mrg)
     call t_drvstartf (trim(timer),barrier=mpicom_CPLID)
     do ewi = 1,num_inst_wav
        w2x_wx => component_get_c2x_cx(wav(ewi))
-       call seq_map_map(mapper_Sw2o, w2x_wx, w2x_ox(ewi), norm=.true.)
+       if (len_trim(w2o_states_fldlist) > 0) then
+          call seq_map_map(mapper_Sw2o, w2x_wx, w2x_ox(ewi), &
+               fldlist=trim(w2o_states_fldlist), norm=.true.)
+       endif
+       if (len_trim(w2o_fluxes_fldlist) > 0) then
+          call seq_map_map(mapper_Fw2o, w2x_wx, w2x_ox(ewi), &
+               fldlist=trim(w2o_fluxes_fldlist), norm=.true.)
+       endif
     enddo
     call t_drvstopf  (trim(timer))
   end subroutine prep_ocn_calc_w2x_ox
@@ -2378,6 +2500,11 @@ subroutine prep_ocn_mrg_moab(infodata, xao_ox, timer_mrg)
     type(seq_map), pointer :: prep_ocn_get_mapper_Sw2o
     prep_ocn_get_mapper_Sw2o => mapper_Sw2o
   end function prep_ocn_get_mapper_Sw2o
+
+  function prep_ocn_get_mapper_Fw2o()
+    type(seq_map), pointer :: prep_ocn_get_mapper_Fw2o
+    prep_ocn_get_mapper_Fw2o => mapper_Fw2o
+  end function prep_ocn_get_mapper_Fw2o
   function prep_ocn_get_x2oacc_om()
     real(R8), DIMENSION(:, :), pointer :: prep_ocn_get_x2oacc_om
     prep_ocn_get_x2oacc_om => x2oacc_om

@@ -1,9 +1,11 @@
 module prep_ice_mod
+   use cplcomp_moab_helpers_mod, only: moab_mesh_discretization
 
   use shr_kind_mod    , only: r8 => SHR_KIND_R8
   use shr_kind_mod    , only: cs => SHR_KIND_CS
   use shr_kind_mod    , only: cl => SHR_KIND_CL
   use shr_sys_mod     , only: shr_sys_abort, shr_sys_flush
+  use shr_string_mod  , only: shr_string_listIntersect
   use shr_moab_mod    , only: mbGetnCells, mbGetEntityType
   use seq_comm_mct    , only: num_inst_atm, num_inst_ocn, num_inst_glc
   use seq_comm_mct    , only: num_inst_ice, num_inst_frc, num_inst_rof
@@ -14,6 +16,8 @@ module prep_ice_mod
   use seq_comm_mct    , only: mbrxid   ! iMOAB id of moab ROF read on couple PEs
   use seq_comm_mct    , only: mbixid   ! iMOAB for SEA-ICE migrated to coupler PEs
   use seq_comm_mct    , only: mbintxri ! iMOAB id for intx mesh between ROF and ICE
+  use seq_comm_mct    , only: mbwxid   ! iMOAB id for wave mesh on coupler pes
+  use seq_comm_mct    , only: mbintxwi ! iMOAB id for intx mesh between wave and ice
   use seq_comm_mct    , only: num_moab_exports
 
   use seq_comm_mct    , only: seq_comm_getinfo => seq_comm_setptrs
@@ -75,6 +79,9 @@ module prep_ice_mod
   type(seq_map), pointer :: mapper_Rr2i
   type(seq_map), pointer :: mapper_Sw2i
 
+  ! wave states mapped to the ice mesh; set in prep_ice_init
+  character(CXX) :: w2i_states_fldlist = ''
+
   ! attribute vectors
   type(mct_aVect), pointer :: a2x_ix(:) ! Atm export, ice grid, cpl pes - allocated in driver
   type(mct_aVect), pointer :: o2x_ix(:) ! Ocn export, ice grid, cpl pes - allocated in driver
@@ -91,7 +98,7 @@ module prep_ice_mod
 
   logical :: no_match ! used to force a new mapper
   logical :: compute_maps_online_r2i
-  character*32             :: wgtIdSr2i
+  character*32             :: wgtIdSr2i, wgtIdSw2i
 
   !================================================================================================
 
@@ -125,6 +132,7 @@ contains
     logical                          :: samegrid_ro   ! samegrid rof and ice/ocn
     logical                          :: samegrid_iw   ! samegrid ice and wav
     logical                          :: ice_present   ! .true. => ice is present
+    logical                          :: wav_present   ! .true. => wav is present
     logical                          :: esmf_map_flag ! .true. => use esmf for mapping
     character(CL)                    :: ice_gnam      ! ice grid
     character(CL)                    :: ocn_gnam      ! ocn grid
@@ -154,6 +162,7 @@ contains
     call seq_infodata_getData(infodata, &
          esmf_map_flag=esmf_map_flag  , &
          ice_present=ice_present      , &
+         wav_present=wav_present      , &
          ice_gnam=ice_gnam            , &
          ocn_gnam=ocn_gnam            , &
          rof_gnam=rof_gnam            , &
@@ -162,6 +171,7 @@ contains
 
     ! C_NULL_CHAR is added at each iMOAB C API call site; keep variable clean for diagnostics.
     wgtIdSr2i = 'scalar_r2i'
+    wgtIdSw2i = 'scalar_w2i'
     compute_maps_online_r2i = .false. ! force read from disk
     no_match = .true. ! force to create a new mapper object
 
@@ -338,14 +348,67 @@ contains
        endif
        call shr_sys_flush(logunit)
 
-       if (wav_c2_ice) then
+      if (wav_present .and. wav_ice_coup == 'twoway') then
           if (iamroot_CPLID) then
              write(logunit,*) ' '
              write(logunit,F00) 'Initializing mapper_Sw2i'
           end if
-          call seq_map_init_rcfile(mapper_Sw2i, wav(1), ice(1), &
-               'seq_maps.rc','wav2ice_smapname:','wav2ice_smaptype:',samegrid_iw, &
-               'mapper_Sw2i initialization', esmf_map_flag)
+          call seq_map_mapinit(mapper_Sw2i, mpicom_CPLID)
+          if (samegrid_iw) then
+             mapper_Sw2i%rearrange_only = .true.
+             mapper_Sw2i%strategy = "rearrange"
+          endif
+          ! As in the MCT driver, map the wave states (no wave fluxes go to ice)
+          call shr_string_listIntersect(seq_flds_w2x_states, seq_flds_x2i_fields, w2i_states_fldlist)
+       endif
+
+      if (wav_present .and. wav_ice_coup == 'twoway') then
+
+          if ((mbixid .ge. 0) .and. (mbwxid .ge. 0)) then
+
+             if (iamroot_CPLID) then
+                write(logunit,*) ' '
+                write(logunit,F00) 'Initializing wav ice coupler'
+             end if
+
+          mapper_Sw2i%src_mbid = mbwxid
+          mapper_Sw2i%tgt_mbid = mbixid
+          mapper_Sw2i%src_context = wav(1)%cplcompid
+          mapper_Sw2i%weight_identifier = wgtIdSw2i
+          mapper_Sw2i%mbname = 'mapper_Sw2i'
+          if (.not. samegrid_iw) then
+             appname = "WAV_ICE_COU"
+             idintx = 100*wav(1)%cplcompid + ice(1)%cplcompid
+             ierr = iMOAB_RegisterApplication(trim(appname)//C_NULL_CHAR, mpicom_CPLID, idintx, mbintxwi)
+             if (ierr .ne. 0) then
+                write(logunit,*) subname,' error in registering wav-ice intersection'
+                call shr_sys_abort(subname//' ERROR in registering wav-ice intersection')
+             end if
+
+             call seq_comm_getinfo(CPLID ,mpigrp=mpigrp_CPLID)
+
+             mapper_Sw2i%intx_mbid = mbintxwi
+             mapper_Sw2i%intx_context = idintx
+             type1 = 3
+             arearead = 0
+             call moab_map_init_rcfile(mapper_Sw2i, type1, &
+                  'seq_maps.rc', 'wav2ice_smapname:', 'wav2ice_smaptype:', samegrid_iw, &
+                  arearead, wgtIdSw2i, 'mapper_Sw2i MOAB initialization', esmf_map_flag, &
+                  source_discretization_type=moab_mesh_discretization(mbwxid), &
+                  target_discretization_type=moab_mesh_discretization(mbixid))
+                    call seq_map_setup_coverage(mapper_Sw2i)
+          endif
+
+          if (samegrid_iw) then
+             mapper_Sw2i%intx_context = ice(1)%cplcompid
+               call seq_comm_getinfo(CPLID, mpigrp=mpigrp_CPLID)
+                type1 = moab_mesh_discretization(mbixid)
+               ierr = iMOAB_ComputeCommGraph(mbwxid, mbixid, mpicom_CPLID, &
+                  mpigrp_CPLID, mpigrp_CPLID, moab_mesh_discretization(mbwxid), type1, wav(1)%cplcompid, ice(1)%cplcompid)
+               if (ierr /= 0) call shr_sys_abort(subname//' cannot create same-grid WAV-ICE graph')
+          endif
+
+          endif
        endif
        call shr_sys_flush(logunit)
 
@@ -412,9 +475,11 @@ contains
     type(mct_avect) , pointer, save   :: r2x_i
     type(mct_avect) , pointer, save   :: o2x_i
     type(mct_avect) , pointer, save   :: g2x_i
+    type(mct_avect) , pointer, save   :: w2x_i
     type(mct_aVect_sharedindices),save :: o2x_SharedIndices
     type(mct_aVect_sharedindices),save :: a2x_SharedIndices
     type(mct_aVect_sharedindices),save :: g2x_SharedIndices
+    type(mct_aVect_sharedindices),save :: w2x_SharedIndices
 
     integer ent_type, ierr,n
 #ifdef MOABDEBUG
@@ -439,6 +504,7 @@ contains
       r2x_i => r2x_ix(1)
       o2x_i => o2x_ix(1)
       g2x_i => g2x_ix(1)
+      w2x_i => w2x_ix(1)
       x2i_i => component_get_x2c_cx(ice(1))
 
       niflds = mct_aVect_nRattr(x2i_i)
@@ -492,6 +558,7 @@ contains
        call mct_aVect_setSharedIndices(o2x_i, x2i_i, o2x_SharedIndices)
        call mct_aVect_setSharedIndices(a2x_i, x2i_i, a2x_SharedIndices)
        call mct_aVect_setSharedIndices(g2x_i, x2i_i, g2x_SharedIndices)
+       call mct_aVect_setSharedIndices(w2x_i, x2i_i, w2x_SharedIndices)
 
        !--- document copy operations ---
        do i=1,o2x_SharedIndices%shared_real%num_indices
@@ -521,6 +588,16 @@ contains
           mrgstr(o1) = trim(mrgstr(o1))//' = g2x%'//trim(field)
 #ifdef MOABDEBUG
           write(lnum, "(I3, A18, I3)" )i1, ' in g2x_ix, x2i_ix ', o1
+          mrgstr(o1) = trim(mrgstr(o1))//trim(lnum)
+#endif
+       enddo
+       do i=1,w2x_SharedIndices%shared_real%num_indices
+          i1=w2x_SharedIndices%shared_real%aVindices1(i)
+          o1=w2x_SharedIndices%shared_real%aVindices2(i)
+          field = mct_aVect_getRList2c(i1, w2x_i)
+          mrgstr(o1) = trim(mrgstr(o1))//' = w2x%'//trim(field)
+#ifdef MOABDEBUG
+          write(lnum, "(I3, A18, I3)" )i1, ' in w2x_ix, x2i_ix ', o1
           mrgstr(o1) = trim(mrgstr(o1))//trim(lnum)
 #endif
        enddo
@@ -586,6 +663,9 @@ contains
     if (ierr .ne. 0) then
       call shr_sys_abort(subname//' error in getting r2x_im array ')
     endif
+
+    ! Wave states were mapped directly onto mbixid and read into x2i_im
+    ! above. Do not overwrite them with the metadata-only MCT wave vector.
 
     ! Merge total snow and precip for ice input
     ! Scale total precip and runoff by flux_epbalfact
@@ -818,7 +898,10 @@ contains
     call t_drvstartf (trim(timer),barrier=mpicom_CPLID)
     do ewi = 1,num_inst_wav
        w2x_wx => component_get_c2x_cx(wav(ewi))
-       call seq_map_map(mapper_Sw2i, w2x_wx, w2x_ix(ewi), fldlist=seq_flds_w2x_states, norm=.true.)
+       if (len_trim(w2i_states_fldlist) > 0) then
+          call seq_map_map(mapper_Sw2i, w2x_wx, w2x_ix(ewi), &
+               fldlist=trim(w2i_states_fldlist), norm=.true.)
+       endif
     enddo
     call t_drvstopf  (trim(timer))
 
