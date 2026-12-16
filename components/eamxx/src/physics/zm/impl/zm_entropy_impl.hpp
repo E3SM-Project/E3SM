@@ -28,8 +28,10 @@ Real Functions<S,D>::entropy(
 
   //----------------------------------------------------------------------------
   // Local variables
-  Real qv;    // water vapor mixing ratio
-  Real qst;   // saturated vapor mixing ratio
+  Real rtot;  // total water mixing ratio
+  Real rv;    // water vapor mixing ratio
+  Real qst;   // saturation specific humidity
+  Real rst;   // saturation mixing ratio
   Real e;     // water vapor pressure
   Real est;   // saturated vapor pressure
   Real L;     // latent heat of vaporization
@@ -38,16 +40,21 @@ Real Functions<S,D>::entropy(
   // Calculate latent heat of vaporization - note T is converted to centigrade
   L = PC::LatVap.value - (PC::CpLiq.value - ZMC::cpwv)*(tk - PC::Tmelt.value);
 
-  // Use saturation mixing ratio to partition qtot into vapor part only
+  // The entropy below is per unit mass of dry air, so convert the incoming
+  // specific humidities (moist-air basis) to mixing ratios
+  rtot = qtot / (1 - qtot);
   qsat_hPa(tk, p, est, qst);
-  qv = Kokkos::min(qtot,qst);
-  e = qv*p / (PC::ep_2.value + qv);
+  rst = qst / Kokkos::max(1 - qst, ZMC::small); // qsat_hPa caps qst at 1 when es >= p
 
-  // calculate entropy per unit mass of dry air - Eq. 1
+  // Use saturation mixing ratio to partition rtot into vapor part only
+  rv = Kokkos::min(rtot,rst);
+  e = rv*p / (PC::ep_2.value + rv);
+
+  // calculate entropy per unit mass of dry air - Eq. 1 (relative humidity = e/est)
   return
-    (PC::Cpair.value + qtot*PC::CpLiq.value)*std::log(tk/PC::Tmelt.value)
+    (PC::Cpair.value + rtot*PC::CpLiq.value)*std::log(tk/PC::Tmelt.value)
     - PC::Rair.value*std::log( (p-e)/ZMC::pref)
-    + L*qv/tk - qv*PC::RH2O.value*std::log(qv/qst);
+    + L*rv/tk - rv*PC::RH2O.value*std::log(e/est);
 }
 
 } // namespace zm
