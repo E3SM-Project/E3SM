@@ -7,16 +7,18 @@ name: omega-cime-test
 # machines are still up to authors and reviewers.
 
 on:
-  # Every change except docs and other workflows, since the coupled case depends on
-  # most of the repo
+  # Every change except docs, agent instructions and skills, and other workflows, since
+  # the coupled case depends on most of the repo
   push:
     branches: [develop]
-    paths:
+    paths: &paths
       - '**'
       - '!docs/**'
       - '!components/*/doc/**'
       - '!components/*/docs/**'
       - '!**.md'
+      - '!**/.agents/**'
+      - '!**/.claude/**'
       - '!.github/workflows/**'
       - '.github/workflows/omega-cime-test-workflow.yml'
 
@@ -24,14 +26,7 @@ on:
     # Defaults plus ready_for_review, so drafts are tested once marked ready
     types: [opened, synchronize, reopened, ready_for_review]
     branches: [develop]
-    paths:
-      - '**'
-      - '!docs/**'
-      - '!components/*/doc/**'
-      - '!components/*/docs/**'
-      - '!**.md'
-      - '!.github/workflows/**'
-      - '.github/workflows/omega-cime-test-workflow.yml'
+    paths: *paths
 
   workflow_dispatch:
 
