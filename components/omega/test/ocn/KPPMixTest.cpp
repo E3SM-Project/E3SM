@@ -1110,21 +1110,25 @@ void testConfiguredValues() {
    Err += Config::getOmegaConfig()->get(VertMixConfig);
    Err += VertMixConfig.get(KPPConfig);
 
-   bool ExpectedEnabled        = false;
-   bool ExpectedSmoothing      = false;
-   bool ExpectedEnhanced       = false;
-   bool ExpectedDebug          = true;
-   Real ExpectedCriticalRi     = 0.0_Real;
-   Real ExpectedLangmuirIce    = 0.0_Real;
-   Real ExpectedMinimumOSBLIce = 0.0_Real;
-   Real ExpectedMinimumOSBL    = 0.0_Real;
+   bool ExpectedEnabled            = false;
+   bool ExpectedSmoothing          = false;
+   bool ExpectedEnhanced           = false;
+   bool ExpectedDebug              = true;
+   bool ExpectedLangmuir           = false;
+   Real ExpectedCriticalRi         = 0.0_Real;
+   Real ExpectedSurfaceLayerExtent = 0.0_Real;
+   Real ExpectedLangmuirIce        = 0.0_Real;
+   Real ExpectedMinimumOSBLIce     = 0.0_Real;
+   Real ExpectedMinimumOSBL        = 0.0_Real;
    std::string ExpectedMatch;
    std::string ExpectedInterp;
    Err += KPPConfig.get("Enable", ExpectedEnabled);
    Err += KPPConfig.get("UseOSBLSmoothing", ExpectedSmoothing);
    Err += KPPConfig.get("UseEnhancedDiffusion", ExpectedEnhanced);
    Err += KPPConfig.get("DebugDiagnostics", ExpectedDebug);
+   Err += KPPConfig.get("UseLangmuirTurbulence", ExpectedLangmuir);
    Err += KPPConfig.get("CriticalBulkRichardsonNumber", ExpectedCriticalRi);
+   Err += KPPConfig.get("SurfaceLayerExtent", ExpectedSurfaceLayerExtent);
    Err += KPPConfig.get("IceFractionThresholdForLangmuir", ExpectedLangmuirIce);
    Err += KPPConfig.get("IceFractionThresholdForMinimumOSBL",
                         ExpectedMinimumOSBLIce);
@@ -1143,21 +1147,22 @@ void testConfiguredValues() {
        KPPInstance->UseOSBLSmoothing != ExpectedSmoothing ||
        KPPInstance->UseEnhancedDiffusion != ExpectedEnhanced ||
        KPPInstance->DebugDiagnostics != ExpectedDebug ||
+       KPPInstance->UseLangmuirTurbulence != ExpectedLangmuir ||
        KPPInstance->MatchTechnique != ExpectedMatchType ||
        KPPInstance->InterpType2Str != ExpectedInterp ||
        !Math::isApprox(KPPInstance->CriticalRichardson, ExpectedCriticalRi,
                        RTol, ATol) ||
+       !Math::isApprox(KPPInstance->SurfaceLayerExtent,
+                       ExpectedSurfaceLayerExtent, RTol, ATol) ||
        !Math::isApprox(KPPInstance->IceFractionThresholdForLangmuir,
                        ExpectedLangmuirIce, RTol, ATol) ||
        !Math::isApprox(KPPInstance->IceFractionThresholdForMinimumOSBL,
                        ExpectedMinimumOSBLIce, RTol, ATol) ||
        !Math::isApprox(KPPInstance->MinimumOSBLUnderSeaIce, ExpectedMinimumOSBL,
-                       RTol, ATol) ||
-       !Math::isApprox(KPPInstance->SurfaceLayerExtent, 0.1_Real, RTol, ATol) ||
-       !KPPInstance->UseLangmuirTurbulence) {
+                       RTol, ATol)) {
       ++NumErrors;
    }
-   checkResult("configured values and optional defaults", NumErrors);
+   checkResult("configured values", NumErrors);
 }
 
 void testOSBLDepth() {
