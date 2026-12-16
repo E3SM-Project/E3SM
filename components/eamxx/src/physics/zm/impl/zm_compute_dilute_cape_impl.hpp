@@ -33,7 +33,7 @@ void Functions<S,D>::compute_dilute_cape(
   const Int& prev_msemax_klev, // values of msemax_klev from previous call for dcape closure
   const bool& use_input_tq_mx, // if .true., use input values of prev_msemax_klev, q_mx, t_mx in the CAPE calculation
   // Inputs/Outputs
-  const uview_1d<Real>& parcel_qsat, // parcel saturation mixing ratio
+  const uview_1d<Real>& parcel_qsat, // parcel saturation specific humidity
   Int& msemax_klev, // index of max MSE at parcel launch level
   Int& lcl_klev, // index of lifting condensation level (i.e. cloud bottom)
   Int& eql_klev, // index of equilibrium level (i.e. cloud top)

@@ -30,7 +30,7 @@ void Functions<S,D>::compute_cape_from_parcel(
   const Real& lcl_pmid, // lifting condensation level (LCL) pressure
   const Int& lcl_klev, // lifting condensation level (LCL) index
   // Inputs/Outputs
-  const uview_1d<Real>& parcel_qsat, // parcel saturation mixing ratio
+  const uview_1d<Real>& parcel_qsat, // parcel saturation specific humidity
   const uview_1d<Real>& parcel_temp, // parcel temperature
   const uview_1d<Real>& parcel_vtemp, // parcel virtual temperature
   Int& eql_klev, // index of equilibrium level (i.e. cloud top)
