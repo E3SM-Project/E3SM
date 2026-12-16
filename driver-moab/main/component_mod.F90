@@ -700,15 +700,17 @@ subroutine component_init_areacor_moab (comp, samegrid, mbccid, mbcxid, seq_flds
          if (ierr .ne. 0) then
            call shr_sys_abort(subname//' cannot get flux values:  '//tagname)
          endif
-         ! multiply them with the factors(i,1)
+         ! multiply them with the factors(i,1) on every cell, skipping special
+         ! values, as driver-mct does at init (mct_avect_vecmult with mdl2drv and
+         ! mask_spval) and as factor_moab_comp does at run time.  factors(i,1) is 1
+         ! where no correction applies, so only masked cells with a factor change.
          do i=1,lsize
-            rmask = areas(i,3)
-            if ( abs(rmask) >= 1.0e-06) then
-               fact = factors(i,1) ! mdl2drv tag
-               do j=1,nfields
+            fact = factors(i,1) ! mdl2drv tag
+            do j=1,nfields
+               if (.not. shr_const_isspval(vals(i,j))) then
                   vals(i,j) = vals(i,j) * fact
-               enddo
-            endif
+               endif
+            enddo
          enddo
          ierr = iMOAB_SetDoubleTagStorage( mbccid, tagname, arrsize, comp(1)%mbGridType, vals(1,1))
          if (ierr .ne. 0) then
