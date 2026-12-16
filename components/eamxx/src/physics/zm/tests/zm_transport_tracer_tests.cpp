@@ -50,10 +50,9 @@ struct UnitWrap::UnitTest<D>::TestZmTransportTracer : public UnitWrap::UnitTest<
       }
     }
 
-    // Get data from test (moist formulation, as in the baselines)
-    const bool is_dry = false;
+    // Get data from test
     for (auto& d : test_data) {
-      zm_transport_tracer(d, is_dry);
+      zm_transport_tracer(d);
     }
 
     // Verify BFB results, all data should be in C layout

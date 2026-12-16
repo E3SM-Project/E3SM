@@ -30,29 +30,21 @@ MAMWetscav::MAMWetscav(const ekat::Comm &comm, const ekat::ParameterList &params
   activation_fraction_in_cloud_conv_ =
       m_params.get<Real>("activation_fraction_in_cloud_conv", 0.40);
   convproc_do_aer_ = m_params.get<bool>("convproc_do_aer", false);
-  convproc_do_gas_ = m_params.get<bool>("convproc_do_gas", false);
   convective_flags_.disable_convective_transport =
       m_params.get<bool>("disable_convective_transport", false);
   convective_flags_.disable_convective_incloud_wetdep =
       m_params.get<bool>("disable_convective_incloud_wetdep", false);
   convective_flags_.disable_convective_belowcloud_scav =
       m_params.get<bool>("disable_convective_belowcloud_scav", false);
-  do_convproc_ = convproc_do_aer_ || convproc_do_gas_;
+  // Gases are not processed by convproc (convproc_do_gas is always false);
+  // they are transported by ZM when zm_tracer_transport is true.
+  do_convproc_ = convproc_do_aer_;
   zm_tracer_transport_ = m_params.get<bool>("zm_tracer_transport", false);
-  zm_tracer_transport_is_dry_ =
-      m_params.get<bool>("zm_tracer_transport_is_dry", true);
 #ifndef EAMXX_HAS_ZM
   EKAT_REQUIRE_MSG(!zm_tracer_transport_,
                    "Error! mam4_wetscav: zm_tracer_transport=true requires the ZM "
                    "deep convection library (EAMXX_HAS_ZM), which is not built.\n");
 #endif
-  // Error if both convproc_do_gas and zm_tracer_transport are enabled
-  EKAT_REQUIRE_MSG(!(convproc_do_gas_ && zm_tracer_transport_),
-                   "Error! mam4_wetscav: convproc_do_gas and zm_tracer_transport cannot "
-                   "both be true. These are mutually exclusive methods for processing gases "
-                   "in deep convection. Choose one:\n"
-                   "  - convproc_do_gas=true (zm_tracer_transport=false): Use convproc for gas scavenging\n"
-                   "  - zm_tracer_transport=true (convproc_do_gas=false): Use ZM tracer transport\n");
 }
 
 // ================================================================
@@ -473,20 +465,21 @@ void MAMWetscav::initialize_impl(const RunType run_type) {
   Kokkos::deep_copy(mmtoo_prevap_resusp_device_, mmtoo_prevap_resusp_host);
 
 #ifdef EAMXX_HAS_ZM
-  if(do_convproc_ || zm_tracer_transport_) {
+  if(zm_tracer_transport_) {
     constexpr int pcnst = mam4::aero_model::pcnst;
     // Build the doconvtran mask, mirroring EAM zm_conv_tend_2:
     //   lq = .not. cnst_is_convtran1, then species handled by convective
     //   processing (ma_convproc_intr inside aero_model_wetdep) are removed.
+    // Gases are never handled by convproc here (convproc_do_gas = false), so
+    // they are always transported.
     // Only gases and interstitial aerosols live in the MAM state here;
     // undefined-class slots (qv, qc, qi, nc, ni, ...) are never transported.
-    // This mask is needed whenever convproc is enabled, regardless of zm_tracer_transport.
     zm_doconvtran_ = Kokkos::View<bool *>("zm_doconvtran", pcnst);
     auto doconvtran_host = Kokkos::create_mirror_view(zm_doconvtran_);
     for(int m = 0; m < pcnst; ++m) {
       const int sc = convproc_config_.species_class[m];
       doconvtran_host(m) =
-          (sc == mam4::ConvProc::species_class::gas && !convproc_do_gas_) ||
+          (sc == mam4::ConvProc::species_class::gas) ||
           (sc == mam4::ConvProc::species_class::aerosol && !convproc_do_aer_);
     }
     Kokkos::deep_copy(zm_doconvtran_, doconvtran_host);
@@ -498,12 +491,10 @@ void MAMWetscav::initialize_impl(const RunType run_type) {
     zm_fracis_ = view_2d("zm_fracis", nlev_, pcnst);
     Kokkos::deep_copy(zm_fracis_, 1.0);
 
-    if(zm_tracer_transport_) {
-      // Workspace for the 10 internal (pcnst x nlev) arrays of zm_transport_tracer
-      using TPF = ekat::TeamPolicyFactory<KT::ExeSpace>;
-      const auto policy = TPF::get_default_team_policy(ncol_, nlev_);
-      zm_wsm_ = std::make_shared<ZMF::WorkspaceManager>(pcnst * nlev_, 10, policy);
-    }
+    // Workspace for the 10 internal (pcnst x nlev) arrays of zm_transport_tracer
+    using TPF = ekat::TeamPolicyFactory<KT::ExeSpace>;
+    const auto policy = TPF::get_default_team_policy(ncol_, nlev_);
+    zm_wsm_ = std::make_shared<ZMF::WorkspaceManager>(pcnst * nlev_, 10, policy);
   }
 #endif
 }
@@ -676,13 +667,6 @@ void MAMWetscav::run_impl(const double dt) {
       Kokkos::deep_copy(dry_aero_tends_.int_aero_mmr[m][a], 0);
     }
   }
-  // Zero out gas species tendencies
-  for(int g = 0; g < mam_coupling::num_aero_gases(); ++g) {
-    Kokkos::deep_copy(dry_aero_tends_.gas_mmr[g], 0);
-  }
-
-  // Note: Gas species tendencies are initialized here and computed by convproc
-  // when convproc_do_gas=true. They are applied to the state later in run_impl().
 
   const auto &calsize_data  = calcsize_data_;
   const auto &scavimptblnum = scavimptblnum_;
@@ -697,7 +681,9 @@ void MAMWetscav::run_impl(const double dt) {
  
   // Check if convection processing is enabled
   const bool convproc_do_aer = convproc_do_aer_;
-  const bool convproc_do_gas = convproc_do_gas_;
+  // Convective processing of gases is not used in EAMxx: gases are
+  // transported by ZM (zm_tracer_transport). mam4xx still takes the flag.
+  const bool convproc_do_gas = false;
   const mam4::ConvectiveFlags convective_flags = convective_flags_;
   const bool do_convproc = do_convproc_;
   
@@ -868,33 +854,6 @@ void MAMWetscav::run_impl(const double dt) {
             }
           }
         });  // parallel_for for update interstitial aerosol state
-
-        // update gas species from convproc tendencies
-        // Gas species tendencies are computed when convproc_do_gas=true
-        Kokkos::parallel_for(Kokkos::TeamVectorRange(team, nlev), [&](int kk) {
-          for(int g = 0; g < mam_coupling::num_aero_gases(); ++g) {
-            const auto gas_mmr_col = dry_aero.gas_mmr[g];
-            const auto gas_mmr_tend_col = dry_aero_tends.gas_mmr[g];
-            gas_mmr_col(icol, kk) += gas_mmr_tend_col(icol, kk) * dt;
-          }
-        });  // parallel_for for update gas mixing ratios
-
-#ifdef EAMXX_HAS_ZM
-        // -------------------------------------------------------------------
-        // ZM convective tracer transport (EAM: convect_deep_tend_2 ->
-        // zm_conv_tend_2 -> zm_transport_tracer), applied after wet
-        // deposition so the transport sees the scavenged state.
-        // Dry formulation: transport the dry MAM state here. (The moist
-        // formulation transports wet_aero_ after post_process, below.)
-        // -------------------------------------------------------------------
-        if(zm_tr.enabled && zm_tr.is_dry &&
-           Kokkos::round(zm_tr.activity(icol)) > 0) {
-          team.team_barrier();
-          MAMWetscav::zm_tracer_transport_column(team, zm_tr, icol, nlev, dt,
-                                                 atm, progs, dry_atm.p_del,
-                                                 pseudo_density_dry);
-        }
-#endif
       });    // icol parallel_for loop
 
   // call post processing to convert dry mixing ratios to wet mixing ratios
@@ -905,12 +864,13 @@ void MAMWetscav::run_impl(const double dt) {
 
 #ifdef EAMXX_HAS_ZM
   // -------------------------------------------------------------------------
-  // ZM convective tracer transport, moist formulation
-  // (zm_tracer_transport_is_dry = false): EAMxx tracers are wet mixing
+  // ZM convective tracer transport (EAM: convect_deep_tend_2 ->
+  // zm_conv_tend_2 -> zm_transport_tracer), applied after wet deposition so
+  // the transport sees the scavenged state. EAMxx tracers are wet mixing
   // ratios, so transport wet_aero_ (already updated by post_process) with
-  // the moist pseudo density.
+  // the moist formulation and the moist pseudo density.
   // -------------------------------------------------------------------------
-  if(zm_tr.enabled && !zm_tr.is_dry) {
+  if(zm_tr.enabled) {
     const mam_coupling::AerosolState &wet_aero = wet_aero_;
     Kokkos::parallel_for("MAMWetscav::run_impl::zm_tracer_transport_wet",
         policy, KOKKOS_LAMBDA(const ThreadTeam &team) {
@@ -921,8 +881,7 @@ void MAMWetscav::run_impl(const double dt) {
           const mam4::Prognostics wet_progs =
               mam_coupling::interstitial_aerosols_for_column(wet_aero, icol);
           MAMWetscav::zm_tracer_transport_column(team, zm_tr, icol, nlev, dt,
-                                                 atm, wet_progs, wet_atm.p_del,
-                                                 pseudo_density_dry);
+                                                 atm, wet_progs, wet_atm.p_del);
         });
     Kokkos::fence();
   }

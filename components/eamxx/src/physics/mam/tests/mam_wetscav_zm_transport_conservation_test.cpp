@@ -1,29 +1,17 @@
 // Gas-mass conservation test for the ZM convective tracer transport applied
 // in mam4_wetscav (MAMWetscav::zm_tracer_transport_column).
 //
-// The test follows the same path as MAMWetscav::run_impl:
-//   1. start from a wet state (wet_aero, wet_atm): EAMxx tracers are wet;
-//   2. convert it to dry mixing ratios as MAMGenericInterface::pre_process
-//      does (compute_dry_mixing_ratios);
-//   3. run zm_tracer_transport_column on the dry state (is_dry = true) or
-//      on the wet state (is_dry = false).
+// As in MAMWetscav::run_impl, the transport is applied to the wet EAMxx
+// tracers (wet_aero) with the moist formulation of zm_transport_tracer and
+// the moist layer thickness (pseudo_density).
 //
 // ZM transport is a pure vertical redistribution inside the convective
 // plume, so it must leave the column burden of every transported gas
 //
-//     M_g = sum_k q_dry_g(k) * pdel_dry(k) / gravit
-//         = sum_k q_wet_g(k) * pdel(k) / gravit        [kg/m2]
+//     M_g = sum_k q_wet_g(k) * pdel(k) / gravit        [kg/m2]
 //
-// unchanged, for both values of the namelist option
-// zm_tracer_transport_is_dry (zm.is_dry):
-//   is_dry = true : dry formulation on dry_aero, conserves
-//                   sum_k q_dry(k) * pdel_dry(k);
-//   is_dry = false: moist formulation on wet_aero, conserves
-//                   sum_k q_wet(k) * pdel(k).
-//
-// The column has an idealized plume and a humidity profile that varies with
-// height (so pdel_dry differs from pdel by a non-uniform factor). The
-// transport is run once for each option.
+// unchanged. The column has an idealized plume and a humidity profile that
+// varies with height.
 
 #include <catch2/catch.hpp>
 
@@ -56,7 +44,7 @@ constexpr int ngas  = mam4::AeroConfig::num_gas_ids();
 constexpr int nmode = mam4::AeroConfig::num_modes();
 
 // Allocate the interstitial aerosol and gas views of an AerosolState
-// (cloudborne views are left null; pre_process skips them).
+// (cloudborne views are left null).
 void allocate_aero_state(mam_coupling::AerosolState &aero, const int ncol,
                          const int nlev, const std::string &prefix) {
   for(int m = 0; m < nmode; ++m) {
@@ -87,11 +75,11 @@ std::vector<std::vector<Real>> gases_to_host(
 
 }  // namespace
 
-// Run the transport on one synthetic column with the given formulation and
-// check conservation of the matching column burden.
-void run_zm_transport_conservation(const bool is_dry) {
+// Run the transport on one synthetic column and check conservation of the
+// column burden.
+void run_zm_transport_conservation() {
   const int ncol   = 1;
-  const int nlev   = mam4::nlev;   // pre_process works on mam4::nlev levels
+  const int nlev   = mam4::nlev;   // MAM column length
   const int kk_top = nlev / 2 - 6; // ZM cloud top level index (0 = top)
   const int mx     = nlev - 12;    // ZM cloud base level index
   const Real dt    = 300;          // [s]
@@ -105,7 +93,7 @@ void run_zm_transport_conservation(const bool is_dry) {
   // ---------------------------------------------------------------------
   // Host profiles: wet state as stored in the field manager
   // ---------------------------------------------------------------------
-  std::vector<Real> pdel(nlev), pdel_dry(nlev), qv(nlev), T(nlev), pmid(nlev);
+  std::vector<Real> pdel(nlev), qv(nlev), T(nlev), pmid(nlev);
   std::vector<Real> pint(nlev + 1);
   pint[0] = 100;  // model-top pressure [Pa]
   for(int k = 0; k < nlev; ++k) {
@@ -113,8 +101,6 @@ void run_zm_transport_conservation(const bool is_dry) {
     pdel[k] = 1000 + 1000 * Real(k) / (nlev - 1);
     // Wet water vapor [kg/kg moist air]: ~0.02 at the surface, ~1e-6 aloft
     qv[k] = 0.02 * std::exp(-Real(nlev - 1 - k) / 10) + 1e-6;
-    // pseudo_density_dry, as defined in EAMxx
-    pdel_dry[k] = pdel[k] * (1 - qv[k]);
     T[k]        = 200 + 90 * Real(k) / (nlev - 1);
     pmid[k]     = pint[k] + 0.5 * pdel[k];
     pint[k + 1] = pint[k] + pdel[k];
@@ -159,9 +145,9 @@ void run_zm_transport_conservation(const bool is_dry) {
   }
 
   // ---------------------------------------------------------------------
-  // Build the wet/dry MAM state and convert it as pre_process does
+  // Build the wet MAM state
   // ---------------------------------------------------------------------
-  mam_coupling::AerosolState wet_aero, dry_aero;
+  mam_coupling::AerosolState wet_aero;
   mam_coupling::WetAtmosphere wet_atm;
   mam_coupling::DryAtmosphere dry_atm;
 
@@ -207,41 +193,12 @@ void run_zm_transport_conservation(const bool is_dry) {
   dry_atm.phis      = phis;
   dry_atm.omega     = to_device_2d("omega", zeros, nlev);
 
-  // aerosol states: wet gases from the profiles above, aerosols zero
+  // aerosol state: wet gases from the profiles above, aerosols zero
   allocate_aero_state(wet_aero, ncol, nlev, "wet");
-  allocate_aero_state(dry_aero, ncol, nlev, "dry");
   for(int g = 0; g < ngas; ++g) {
     auto h = Kokkos::create_mirror_view(wet_aero.gas_mmr[g]);
     for(int k = 0; k < nlev; ++k) h(0, k) = q_wet[g][k];
     Kokkos::deep_copy(wet_aero.gas_mmr[g], h);
-  }
-
-  // wet -> dry gas/aerosol mixing ratios, as in
-  // MAMGenericInterface::pre_process (called by MAMWetscav::run_impl).
-  // Only the aerosol state is needed by the transport: dry_atm water
-  // species, layer heights and updraft velocities are not computed here.
-  using ThreadTeam = mam4::ThreadTeam;
-  const int ncol_ = ncol, nlev_ = nlev;
-  const auto scan_policy = TPF::get_thread_range_parallel_scan_team_policy(ncol_, nlev_);
-  Kokkos::parallel_for(
-      scan_policy, KOKKOS_LAMBDA(const ThreadTeam &team) {
-        const int i = team.league_rank();  // column index
-
-        mam_coupling::compute_dry_mixing_ratios(team, wet_atm, wet_aero,
-                                                dry_aero, i);
-      });
-  Kokkos::fence();
-  const auto q_dry = gases_to_host(dry_aero, nlev);
-
-  // pre_process must not change the column burden:
-  //   sum q_dry * pdel_dry == sum q_wet * pdel
-  for(int g = 0; g < ngas; ++g) {
-    Real M_wet = 0, M_dry = 0;
-    for(int k = 0; k < nlev; ++k) {
-      M_wet += q_wet[g][k] * pdel[k];
-      M_dry += q_dry[g][k] * pdel_dry[k];
-    }
-    REQUIRE(std::abs(M_dry - M_wet) <= 1e-12 * M_wet);
   }
 
   // ---------------------------------------------------------------------
@@ -291,21 +248,15 @@ void run_zm_transport_conservation(const bool is_dry) {
   zm.wsm         = ZMF::WorkspaceManager(pcnst * nlev, 10, policy);
   zm.runtime_opt = ZMF::ZmRuntimeOpt();
   zm.runtime_opt.zm_microp = false;
-  // ZM formulation under test (namelist zm_tracer_transport_is_dry)
-  zm.is_dry      = is_dry;
   zm.ktm         = kk_top;
   zm.kbm         = mx;
 
   // ---------------------------------------------------------------------
-  // Run the transport as in MAMWetscav::run_impl: dry state with the dry
-  // formulation, or wet (EAMxx) tracers with the moist formulation
+  // Run the transport as in MAMWetscav::run_impl: wet (EAMxx) tracers
+  // with the moist formulation
   // ---------------------------------------------------------------------
-  const mam_coupling::AerosolState aero = is_dry ? dry_aero : wet_aero;
-  const std::vector<Real> &dp_weight = is_dry ? pdel_dry : pdel;
-  const auto q_before = gases_to_host(aero, nlev);
+  const auto q_before = gases_to_host(wet_aero, nlev);
 
-  const view_2d p_del_dry =
-      to_device_2d("pseudo_density_dry", pdel_dry, nlev);
   Kokkos::parallel_for(
       "zm_transport_conservation_test", policy,
       KOKKOS_LAMBDA(const mam4::ThreadTeam &team) {
@@ -313,14 +264,13 @@ void run_zm_transport_conservation(const bool is_dry) {
         const auto atm =
             mam_coupling::atmosphere_for_column(wet_atm, dry_atm, icol);
         const mam4::Prognostics progs =
-            mam_coupling::interstitial_aerosols_for_column(aero, icol);
+            mam_coupling::interstitial_aerosols_for_column(wet_aero, icol);
         MAMWetscav::zm_tracer_transport_column(team, zm, icol, nlev, dt, atm,
-                                               progs, dry_atm.p_del,
-                                               p_del_dry);
+                                               progs, wet_atm.p_del);
       });
   Kokkos::fence();
 
-  const auto q_after = gases_to_host(aero, nlev);
+  const auto q_after = gases_to_host(wet_aero, nlev);
 
   // ---------------------------------------------------------------------
   // Check column-integrated gas mass before/after transport
@@ -332,32 +282,27 @@ void run_zm_transport_conservation(const bool is_dry) {
       // No level may hit the zero clip in zm_tracer_transport_column, since
       // clipping adds mass and would hide (or fake) a conservation error.
       REQUIRE(q_after[g][k] > 0);
-      M0 += q_before[g][k] * dp_weight[k] / gravit;
-      M1 += q_after[g][k]  * dp_weight[k] / gravit;
+      M0 += q_before[g][k] * pdel[k] / gravit;
+      M1 += q_after[g][k]  * pdel[k] / gravit;
       max_change =
           std::max(max_change, std::abs(q_after[g][k] - q_before[g][k]));
     }
     const Real rel = std::abs(M1 - M0) / M0;
     std::cout << std::scientific << std::setprecision(6)
-              << "is_dry = " << std::boolalpha << is_dry << ", gas " << g
+              << "gas " << g
               << ": column burden rel. change = " << rel
               << ", max |dq| = " << max_change << "\n";
 
     // Transport must actually move mass, otherwise the test is vacuous
     REQUIRE(max_change > 0);
-    // Column burden must be conserved with either formulation
+    // Column burden must be conserved
     REQUIRE(rel <= tol);
   }
 }
 
 TEST_CASE("mam_wetscav_zm_transport_gas_mass_conservation",
           "[mam][wetscav][zm]") {
-  SECTION("is_dry = true (dry formulation)") {
-    run_zm_transport_conservation(true);
-  }
-  SECTION("is_dry = false (moist formulation)") {
-    run_zm_transport_conservation(false);
-  }
+  run_zm_transport_conservation();
 }
 
 #endif  // EAMXX_HAS_ZM

@@ -16,12 +16,12 @@ namespace scream {
 
 // ---------------------------------------------------------------------------
 // Per-column scratch length (in Reals) needed by zm_tracer_transport_column:
-//   [ q (nlev*pcnst) | dqdt (nlev*pcnst) | mu | md | dp | dpdry ]
-// (the last four arrays are nlev long each)
+//   [ q (nlev*pcnst) | dqdt (nlev*pcnst) | mu | md | dp ]
+// (the last three arrays are nlev long each)
 // ---------------------------------------------------------------------------
 inline int MAMWetscav::zm_tracer_transport_work_len(const int nlev) {
   constexpr int pcnst = mam4::aero_model::pcnst;
-  return 2 * nlev * pcnst + 4 * nlev;
+  return 2 * nlev * pcnst + 3 * nlev;
 }
 
 // ---------------------------------------------------------------------------
@@ -66,9 +66,6 @@ MAMWetscav::get_zm_transport_inputs() const {
   zm.ktm         = nlev_ - 1;
   zm.kbm         = nlev_ - 1;
   zm.enabled     = zm_tracer_transport_;
-  // MAM gases and aerosols are dry mixing ratios (EAM: cnst_type 'dry');
-  // namelist zm_tracer_transport_is_dry selects the ZM formulation
-  zm.is_dry      = zm_tracer_transport_is_dry_;
   if(!zm.enabled) return zm;
 
   zm.cldtop_klev = get_field_in("zm_cldtop_klev").get_view<const Real *>();
@@ -91,23 +88,18 @@ MAMWetscav::get_zm_transport_inputs() const {
 }
 
 // ---------------------------------------------------------------------------
-// ZM convective tracer transport for one column, applied to the MAM dry
-// state after aero_model_wetdep so the transport sees the scavenged state.
+// ZM convective tracer transport for one column, applied to the wet EAMxx
+// tracers (wet_aero_) after aero_model_wetdep and post_process, so the
+// transport sees the scavenged state.
 //
 // Gases and interstitial aerosols are packed into the pcnst-ordered state
 // array, transported for every constituent with doconvtran(m) = true, and
 // the tendencies are applied in place to progs (negative values clipped to
 // zero, as EAM's qneg3 does in physics_update).
 //
-// zm.is_dry (namelist zm_tracer_transport_is_dry) selects the formulation
-// of zm_transport_tracer and must match the state held by progs:
-//  - true (default): progs holds the dry MAM state (dry_aero_); the dry
-//    formulation (EAM: cnst_type 'dry') uses the dry layer thickness and
-//    conserves sum_k q_dry(k)*p_del_dry(k);
-//  - false: progs holds the wet EAMxx tracers (wet_aero_); the moist
-//    formulation uses the moist layer thickness and conserves
-//    sum_k q_wet(k)*p_del(k).
-// Both are the same column burden.
+// progs must hold wet mixing ratios: zm_transport_tracer uses its moist
+// formulation with the moist layer thickness p_del, which conserves
+// sum_k q_wet(k)*p_del(k).
 //
 // Must be called by the whole team, and only for columns with active ZM
 // convection (cloud top/base indices are undefined otherwise).
@@ -119,15 +111,14 @@ void MAMWetscav::zm_tracer_transport_column(const ThreadTeam &team,
                                             const Real dt,
                                             const mam4::Atmosphere &atm,
                                             const mam4::Prognostics &progs,
-                                            const const_view_2d &p_del,
-                                            const const_view_2d &p_del_dry) {
+                                            const const_view_2d &p_del) {
   constexpr int pcnst    = mam4::aero_model::pcnst;
   constexpr Real mb_to_pa = ZMF::ZMC::mb_to_pa;
   // ZM exports mass fluxes in [kg/m2/s]; zm_transport_tracer expects [mb/s]
   // together with dp in [mb] (inverse of 100/g used in the ZM interface)
   constexpr Real kgm2s_to_mb = ZMF::PC::gravit.value / mb_to_pa;
 
-  // carve per-column scratch: q | dqdt | mu | md | dp | dpdry
+  // carve per-column scratch: q | dqdt | mu | md | dp
   Real *work = ekat::subview(zm.work, icol).data();
   const ZMF::uview_2d<Real> q(work, nlev, pcnst);
   work += nlev * pcnst;
@@ -138,17 +129,13 @@ void MAMWetscav::zm_tracer_transport_column(const ThreadTeam &team,
   const ZMF::uview_1d<Real> md(work, nlev);
   work += nlev;
   const ZMF::uview_1d<Real> dp(work, nlev);
-  work += nlev;
-  const ZMF::uview_1d<Real> dpdry(work, nlev);
 
   const auto mflx_up = ekat::subview(zm.mflx_up, icol);
   const auto mflx_dn = ekat::subview(zm.mflx_dn, icol);
   const auto p_del_c = ekat::subview(p_del, icol);
-  const auto p_del_dry_c = ekat::subview(p_del_dry, icol);
   const ZMF::uview_1d<const bool> doconvtran(zm.doconvtran.data(), pcnst);
 
-  // pack gases and interstitial aerosols (dry or wet mmr, see zm.is_dry)
-  // and convert ZM inputs
+  // pack gases and interstitial aerosols (wet mmr) and convert ZM inputs
   Kokkos::parallel_for(Kokkos::TeamVectorRange(team, nlev), [&](int kk) {
     auto q_kk = ekat::subview(q, kk);
     for(int m = 0; m < pcnst; ++m) {
@@ -159,7 +146,6 @@ void MAMWetscav::zm_tracer_transport_column(const ThreadTeam &team,
     mu(kk) = mflx_up(kk) * kgm2s_to_mb;
     md(kk) = mflx_dn(kk) * kgm2s_to_mb;
     dp(kk) = p_del_c(kk) / mb_to_pa;
-    dpdry(kk) = p_del_dry_c(kk) / mb_to_pa;
   });
   team.team_barrier();
 
@@ -174,7 +160,8 @@ void MAMWetscav::zm_tracer_transport_column(const ThreadTeam &team,
       static_cast<int>(Kokkos::round(zm.msemax_klev(icol))),
       zm.ktm, zm.kbm,
       ZMF::uview_2d<const Real>(zm.fracis.data(), nlev, pcnst),
-      dpdry, zm.is_dry, dt, dqdt);
+      dp,  // dpdry: unused by the moist formulation
+      dt, dqdt);
   team.team_barrier();
 
   // apply tendencies to transported species, using the same gas/aerosol

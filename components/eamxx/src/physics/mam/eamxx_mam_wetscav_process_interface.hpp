@@ -159,9 +159,6 @@ private:
   // convproc_do_aer: Enable aerosol processing in convection
   bool convproc_do_aer_ = false;
 
-  // convproc_do_gas: Enable gas processing in convection
-  bool convproc_do_gas_ = false;
-
   // Switches to turn off parts of convective aerosol processing (sensitivity
   // tests); all default to false:
   //   disable_convective_transport: zero the convective transport (net flux)
@@ -187,14 +184,12 @@ private:
   // ---------------------------------------------------------------------------
   // zm_tracer_transport: transport gases (and aerosols when convproc_do_aer is
   // false) through the ZM plume after aero_model_wetdep.
+  // The wet EAMxx tracers (wet_aero_) are transported with ZM's moist
+  // formulation, after post_process.
   bool zm_tracer_transport_ = false;
-  // zm_tracer_transport_is_dry: true transports the dry MAM state (dry_aero_)
-  // with ZM's dry formulation; false transports the wet EAMxx tracers
-  // (wet_aero_) with the moist formulation
-  bool zm_tracer_transport_is_dry_ = true;
 
   // Per-column scratch for the transport call, carved from the MAM buffer:
-  //   [ q (nlev*pcnst) | dqdt (nlev*pcnst) | mu | md | dp | dpdry ] (last 4: nlev)
+  //   [ q (nlev*pcnst) | dqdt (nlev*pcnst) | mu | md | dp ] (last 3: nlev)
   view_2d zm_transport_work_;
   // Length (in Reals) of the per-column scratch above; 0 without ZM
   int get_zm_transport_work_len() const;
@@ -220,7 +215,6 @@ public:
     view_2d work;                       // per-column scratch
     ZMF::WorkspaceManager wsm;          // workspace for zm_transport_tracer
     ZMF::ZmRuntimeOpt runtime_opt;      // ZM options (zm_microp)
-    bool is_dry = true;                 // zm_tracer_transport_is_dry_
     int ktm = 0;                        // min cloud top over active columns
     int kbm = 0;                        // min cloud base over active columns
   };
@@ -239,8 +233,7 @@ public:
   static int zm_tracer_transport_work_len(const int nlev);
 
   // Device (whole team): ZM tracer transport for column icol, applied in
-  // place to the MAM dry state in progs. p_del and p_del_dry are the moist
-  // and dry pseudo densities; zm.is_dry selects the ZM formulation.
+  // place to the wet tracers in progs. p_del is the moist pseudo density.
   KOKKOS_INLINE_FUNCTION
   static void zm_tracer_transport_column(const ThreadTeam &team,
                                          const ZmTransportInputs &zm,
@@ -248,8 +241,7 @@ public:
                                          const Real dt,
                                          const mam4::Atmosphere &atm,
                                          const mam4::Prognostics &progs,
-                                         const const_view_2d &p_del,
-                                         const const_view_2d &p_del_dry);
+                                         const const_view_2d &p_del);
 
 private:
   // doconvtran(m): true if constituent m is transported by ZM

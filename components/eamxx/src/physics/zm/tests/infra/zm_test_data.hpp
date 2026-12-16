@@ -869,9 +869,7 @@ struct ZmCalcOutputTendData : public PhysicsTestData {
 // Glue functions for host test data
 void ientropy(IentropyData& d);
 void entropy(EntropyData& d);
-// is_dry: pass true if the tracers in d.q are dry mixing ratios (dry
-// formulation, uses d.dpdry); false for the moist formulation
-void zm_transport_tracer(ZmTransportTracerData& d, const bool is_dry);
+void zm_transport_tracer(ZmTransportTracerData& d);
 void zm_transport_momentum(ZmTransportMomentumData& d);
 void compute_dilute_cape(ComputeDiluteCapeData& d);
 void find_mse_max(FindMseMaxData& d);
