@@ -88,7 +88,10 @@ struct Functions {
     static inline constexpr Real interp_diff_min  = 1.E-6;    // minimum threshold for interpolation method - see eq (4.109), (4.118), (4.119)
     // conversion factors
     static inline constexpr Real zvir             = 0.608;    // virtual temperature factor (Rv/Rd - 1) - matches hardcoded 0.608 literal in Fortran zm_closure
-    static inline constexpr Real rv_rd            = 1.608;    // Rv/Rd for density temperature T*(1+rv_rd*q)/(1+qt) in CAPE - matches zm_const%zvir in EAM
+    // Rv/Rd for the density temperature T*(1+rv_rd*qv)/(1+qt) in CAPE. This is the mixing-ratio
+    // form applied to specific humidity, which matches EAM (zm_const%zvir) and agrees with
+    // T*(1+zvir*qv-ql) to first order (the difference is O(q^2), < ~0.1 K)
+    static inline constexpr Real rv_rd            = 1.608;
     static inline constexpr Real lcl_coeff_a      = 2840;     // Bolton (1980) LCL temperature formula coefficient A
     static inline constexpr Real lcl_coeff_b      = 3.5;      // Bolton (1980) LCL temperature formula coefficient B
     static inline constexpr Real lcl_coeff_c      = 4.805;    // Bolton (1980) LCL temperature formula coefficient C
