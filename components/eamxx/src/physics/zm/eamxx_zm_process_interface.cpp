@@ -76,9 +76,17 @@ void ZMDeepConvection::create_requests ()
   add_field <Updated>("precip_liq_surf_mass", scalar2d,     kg/m2,  grid_name, "ACCUMULATED");
   add_field <Updated>("precip_ice_surf_mass", scalar2d,     kg/m2,  grid_name, "ACCUMULATED");
 
-  // T/qv from previous time step for DCAPE
-  add_field<Updated>("zm_t_prev",             scalar3d_mid, K,      grid_name, pack_size);
-  add_field<Updated>("zm_q_prev",             scalar3d_mid, kg/kg,  grid_name, pack_size);
+  // T/qv from previous time step for DCAPE. Only used by ZM, so keep them internal (not
+  // in the IC file, not shared with other processes), but restarted. They are set from
+  // T_mid/qv on the first step of an initial run (see run_impl).
+  for (const auto& [name,units] : {std::make_pair("zm_t_prev",K),
+                                   std::make_pair("zm_q_prev",kg/kg)}) {
+    FieldIdentifier fid(name,scalar3d_mid,units,grid_name);
+    Field f(fid);
+    f.get_header().get_alloc_properties().request_allocation(pack_size);
+    f.allocate_view();
+    add_internal_field(f,{"RESTART"});
+  }
 
   // temperature tendency needed for convective GWD scheme
   add_field<Computed>("deep_conv_t_tend",            scalar3d_mid, K/s,    grid_name, pack_size);
@@ -192,8 +200,8 @@ void ZMDeepConvection::run_impl (const double dt)
   const auto  winds_v  = winds_f.get_view<Real***>();
   const auto& uwind    = winds_f.get_component(0).get_view<Real**>();
   const auto& vwind    = winds_f.get_component(1).get_view<Real**>();
-  const auto& t_prev   = get_field_out("zm_t_prev")  .get_view<Real**>();
-  const auto& q_prev   = get_field_out("zm_q_prev")  .get_view<Real**>();
+  const auto  t_prev   = get_internal_field("zm_t_prev").get_view<Real**>();
+  const auto  q_prev   = get_internal_field("zm_q_prev").get_view<Real**>();
 
   zm_input.T_mid = T_mid;
   zm_input.qv    = qv;
