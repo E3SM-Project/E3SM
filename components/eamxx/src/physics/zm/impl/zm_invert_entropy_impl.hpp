@@ -113,6 +113,10 @@ void Functions<S,D>::invert_entropy(
   t = b;
   Real est; // saturation vapor pressure
   qsat_hPa(t, p, est, qst);
+  // qsat_hPa gives vapor over (vapor + dry air). Return the saturation vapor per unit
+  // total mass, rs*(1-qt), so it is on the same basis as qt and the comparison qt >= qst
+  // matches the saturation test rt >= rs used in entropy()
+  qst = qst / Kokkos::max(1 - qst, ZMC::small) * (1 - qt);
 
   EKAT_KERNEL_REQUIRE_MSG(converged, "ZM_CONV: INVERT_ENTROPY: Failed to converge");
 }
