@@ -1661,7 +1661,7 @@ void testDDPartialSums() {
    // double-precision sum would lose. Big is small enough that each value
    // keeps its offset 0.1 * I, to within the spacing of doubles near Big.
    const I4 NVals = 1000;
-   const R8 Big   = std::ldexp(1.0, 50);
+   const R8 Big   = 0x1p50;
    HostArray1DR8 ValsH("DDVals", NVals);
    for (I4 I = 0; I < NVals; ++I)
       ValsH(I) = (I % 2 == 0 ? Big : -Big) + 0.1 * I;
@@ -1718,7 +1718,7 @@ void testDDPartialSums() {
    // summing only the high parts would lose. BigHi is large enough that a
    // residual of 1 is below its rounding, as in a double-double sum. The
    // second field is a plain sum of 1, 2, ..., NTasks.
-   const R8 BigHi = std::ldexp(1.0, 60);
+   const R8 BigHi = 0x1p60;
    std::vector<complex<double>> Partials(2);
    const bool Paired = MyTask < 2 * (NTasks / 2);
    Partials[0] = Paired ? complex<double>(MyTask % 2 == 0 ? BigHi : -BigHi, 1.0)
