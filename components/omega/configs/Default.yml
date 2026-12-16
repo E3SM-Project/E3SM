@@ -149,7 +149,7 @@ Omega:
     KPP:
       Enable: true
       UseOSBLSmoothing: true
-      UseLangmuirTurbulence: true
+      UseLangmuirTurbulence: false
       CriticalBulkRichardsonNumber: 0.25
       SurfaceLayerExtent: 0.1
       # SimpleShapes or MatchBoth
