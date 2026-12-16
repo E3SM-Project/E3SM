@@ -73,7 +73,7 @@ struct Functions {
     // iteration limits
     static inline constexpr Int LOOPMAX           = 100;      // Max number of iteration loops for invert_entropy
     static inline constexpr Real bracket_dt       = 10;       // invert_entropy bracket half-width and expansion step [K]
-    static inline constexpr Int bracket_max_expand = 10;      // max number of invert_entropy bracket expansions
+    static inline constexpr Int bracket_max_expand = 4;       // max number of invert_entropy bracket expansions
     static inline constexpr Int nit_lheat         = 2;        // Number of iterations for condensation/freezing loop
     // miscellaneous tolerance values
     static inline constexpr Real omeps            = 1 - PC::ep_2.value;
