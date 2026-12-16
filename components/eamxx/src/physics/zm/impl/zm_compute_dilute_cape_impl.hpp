@@ -99,7 +99,7 @@ void Functions<S,D>::compute_dilute_cape(
   }
 
   //----------------------------------------------------------------------------
-  // calculate virtual temperature (sp_humidity is specific humidity)
+  // calculate virtual temperature
   Kokkos::parallel_for(Kokkos::TeamVectorRange(team, pver), [&] (const Int& k) {
     tv(k) = temperature(k) * (1 + PC::ZVIR * sp_humidity(k));
   });
