@@ -7,8 +7,8 @@ name: omega-cime-test
 # machines are still up to authors and reviewers.
 
 on:
-  # Every change except docs and other workflows, since the coupled case depends on
-  # most of the repo
+  # Every change except docs, agent instructions, lint configs and other workflows,
+  # since the coupled case depends on most of the repo
   push:
     branches: [develop]
     paths:
@@ -17,6 +17,17 @@ on:
       - '!components/*/doc/**'
       - '!components/*/docs/**'
       - '!**.md'
+      - '!.claude/**'
+      - '!components/*/.agents/**'
+      - '!components/*/.claude/**'
+      - '!.pre-commit-config.yaml'
+      - '!components/omega/.clang-format'
+      - '!components/omega/.fortitude.toml'
+      - '!components/omega/mypy.cfg'
+      - '!components/omega/ruff.toml'
+      - '!components/omega/pixi.toml'
+      - '!components/omega/dev-conda.txt'
+      - '!components/omega/ci/check_dev_envs.py'
       - '!.github/workflows/**'
       - '.github/workflows/omega-cime-test-workflow.yml'
 
@@ -30,6 +41,17 @@ on:
       - '!components/*/doc/**'
       - '!components/*/docs/**'
       - '!**.md'
+      - '!.claude/**'
+      - '!components/*/.agents/**'
+      - '!components/*/.claude/**'
+      - '!.pre-commit-config.yaml'
+      - '!components/omega/.clang-format'
+      - '!components/omega/.fortitude.toml'
+      - '!components/omega/mypy.cfg'
+      - '!components/omega/ruff.toml'
+      - '!components/omega/pixi.toml'
+      - '!components/omega/dev-conda.txt'
+      - '!components/omega/ci/check_dev_envs.py'
       - '!.github/workflows/**'
       - '.github/workflows/omega-cime-test-workflow.yml'
 

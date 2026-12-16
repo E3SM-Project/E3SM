@@ -6,7 +6,8 @@ name: omega-ctest
 # The containers repo runs the same build weekly against Omega develop (omega-case.yaml).
 
 on:
-  # Omega and what its standalone build reads from the rest of the repo
+  # Omega and what its standalone build reads from the rest of the repo, but not docs,
+  # agent instructions or lint configs, which can't change the build or the tests
   push:
     branches: [develop]
     paths:
@@ -16,6 +17,16 @@ on:
       - 'cime'
       - 'cime_config/**'
       - 'externals/**'
+      - '!**.md'
+      - '!components/omega/.agents/**'
+      - '!components/omega/.claude/**'
+      - '!components/omega/.clang-format'
+      - '!components/omega/.fortitude.toml'
+      - '!components/omega/mypy.cfg'
+      - '!components/omega/ruff.toml'
+      - '!components/omega/pixi.toml'
+      - '!components/omega/dev-conda.txt'
+      - '!components/omega/ci/check_dev_envs.py'
       - '.github/workflows/omega-ctest-workflow.yml'
 
   pull_request:
@@ -29,6 +40,16 @@ on:
       - 'cime'
       - 'cime_config/**'
       - 'externals/**'
+      - '!**.md'
+      - '!components/omega/.agents/**'
+      - '!components/omega/.claude/**'
+      - '!components/omega/.clang-format'
+      - '!components/omega/.fortitude.toml'
+      - '!components/omega/mypy.cfg'
+      - '!components/omega/ruff.toml'
+      - '!components/omega/pixi.toml'
+      - '!components/omega/dev-conda.txt'
+      - '!components/omega/ci/check_dev_envs.py'
       - '.github/workflows/omega-ctest-workflow.yml'
 
   workflow_dispatch:
