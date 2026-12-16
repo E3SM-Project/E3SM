@@ -61,7 +61,11 @@ void Functions<S,D>::zm_closure(
   //          the environment (free troposphere) between the launch and
   //          equilibrium levels. Note that this is not the revised
   //          quasi-equilibrium closure of Z02, which would include only the
-  //          free-tropospheric part of the CAPE change.
+  //          free-tropospheric part of the CAPE change. The CAPE being
+  //          relaxed is the dilute CAPE of Neale et al. (2008), and whether
+  //          convection triggers at all may also depend on the dCAPE/ULL
+  //          trigger of Xie et al. (2019), but F is still computed from an
+  //          undilute moist-adiabatic parcel as in ZM95.
   //----------------------------------------------------------------------------
 
   constexpr Real latvap = PC::LatVap.value;
