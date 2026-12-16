@@ -76,12 +76,13 @@ void Functions<S,D>::compute_cape_from_parcel(
 
   // Find convective equilibrium level accounting for negative buoyancy levels
   Kokkos::single(Kokkos::PerTeam(team), [&] {
-    Int neg_buoyancy_cnt = 0;
-    for (Int k = num_msg + 1; k < pver; ++k) {
-      if (k < lcl_klev && lcl_pmid >= ZMC::lcl_pressure_threshold) {
+    if (lcl_pmid >= ZMC::lcl_pressure_threshold) {
+      // scan upward from the LCL so the slots hold the lowest num_cin ELs
+      Int neg_buoyancy_cnt = 0;
+      for (Int k = lcl_klev - 1; k >= num_msg + 1 && neg_buoyancy_cnt < num_cin; --k) {
         if (buoyancy(k + 1) > 0 && buoyancy(k) <= 0) {
-          neg_buoyancy_cnt = Kokkos::min(num_cin, neg_buoyancy_cnt + 1);
-          eql_klev_tmp(neg_buoyancy_cnt - 1) = k;
+          eql_klev_tmp(neg_buoyancy_cnt) = k;
+          ++neg_buoyancy_cnt;
         }
       }
     }
