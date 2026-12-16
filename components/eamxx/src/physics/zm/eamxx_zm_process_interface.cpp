@@ -680,7 +680,14 @@ void ZMDeepConvection::run_impl (const double dt)
     }
     winds_v(i,0,k) += loc_zm_output_tend_out_u (i,k) * dt;
     winds_v(i,1,k) += loc_zm_output_tend_out_v (i,k) * dt;
-    // update "previous" T/qv variabiables for DCAPE
+    // update "previous" T/qv variables for DCAPE
+    // NOTE: saving these right after ZM is deliberate, not a bug. Unlike EAM,
+    // which records T_STAR/Q_STAR at the end of tphysac so that dCAPE reflects
+    // only the dynamics (Xie et al. 2019), here dCAPE represents the CAPE change
+    // from all processes outside of ZM (dynamics, radiation, SHOC, P3, etc.).
+    // Singling out the dynamics is an unphysical process segregation, and an
+    // E3SMv3 checkerboard bias tied to the dCAPE trigger went away when
+    // radiatively generated CAPE was included.
     t_prev(i,k) = T_mid(i,k);
     q_prev(i,k) = qv   (i,k);
     // save temperature tend for convective GWD
