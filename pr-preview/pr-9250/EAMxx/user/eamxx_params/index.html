@@ -5697,6 +5697,56 @@
 <li>type: real</li>
 </ul>
 </li>
+<li>zm::use_rh_scaling_c0:<ul>
+<li>description: ZM flag to scale c0 by column saturation fraction (linear between c0_rh_min at c0_sf_lo and 1 at c0_sf_hi)</li>
+<li>type: logical</li>
+</ul>
+</li>
+<li>zm::use_temp_scaling_c0:<ul>
+<li>description: ZM flag to scale c0 by environmental temperature (linear between c0_t_min_frac at c0_t_lo and 1 at c0_t_hi)</li>
+<li>type: logical</li>
+</ul>
+</li>
+<li>zm::c0_rh_min:<ul>
+<li>description: c0 humidity scaling: factor applied at or below c0_sf_lo</li>
+<li>type: real</li>
+</ul>
+</li>
+<li>zm::c0_sf_lo:<ul>
+<li>description: c0 humidity scaling: column saturation fraction where the ramp starts</li>
+<li>type: real</li>
+</ul>
+</li>
+<li>zm::c0_sf_hi:<ul>
+<li>description: c0 humidity scaling: column saturation fraction where the ramp ends</li>
+<li>type: real</li>
+</ul>
+</li>
+<li>zm::c0_sf_p_bot:<ul>
+<li>description: c0 humidity scaling: bottom (high pressure) bound of the saturation fraction layer [Pa]</li>
+<li>type: real</li>
+</ul>
+</li>
+<li>zm::c0_sf_p_top:<ul>
+<li>description: c0 humidity scaling: top (low pressure) bound of the saturation fraction layer [Pa]</li>
+<li>type: real</li>
+</ul>
+</li>
+<li>zm::c0_t_lo:<ul>
+<li>description: c0 temperature scaling: temperature at or below which c0_t_min_frac is used [K]</li>
+<li>type: real</li>
+</ul>
+</li>
+<li>zm::c0_t_hi:<ul>
+<li>description: c0 temperature scaling: temperature at or above which the factor is 1 [K]</li>
+<li>type: real</li>
+</ul>
+</li>
+<li>zm::c0_t_min_frac:<ul>
+<li>description: c0 temperature scaling: factor applied at or below c0_t_lo</li>
+<li>type: real</li>
+</ul>
+</li>
 <li>zm::number_of_subcycles:<ul>
 <li>description: how many times to subcycle this atm process</li>
 <li>type: <strong>MISSING</strong></li>
@@ -6479,11 +6529,6 @@
 <li>type: logical</li>
 </ul>
 </li>
-<li>mam4_wetscav::convproc_do_gas:<ul>
-<li>description: Flag to enable convective transport of gases</li>
-<li>type: logical</li>
-</ul>
-</li>
 <li>mam4_wetscav::disable_convective_transport:<ul>
 <li>description: Flag to turn off convective transport in convproc (activation and in-cloud wet removal are still applied)</li>
 <li>type: logical</li>
@@ -6501,11 +6546,6 @@
 </li>
 <li>mam4_wetscav::zm_tracer_transport:<ul>
 <li>description: Flag to transport gases (and aerosols when convproc_do_aer is false) with the ZM deep convection plume (zm_transport_tracer) after wet deposition. Requires the ZM process.</li>
-<li>type: logical</li>
-</ul>
-</li>
-<li>mam4_wetscav::zm_tracer_transport_is_dry:<ul>
-<li>description: If true, ZM tracer transport treats MAM tracers as dry mixing ratios and uses the dry formulation of zm_transport_tracer (dry pressure thickness, as EAM does for cnst_type dry). If false, the wet EAMxx tracers are transported with the moist formulation (moist pressure thickness). Only used when zm_tracer_transport is true.</li>
 <li>type: logical</li>
 </ul>
 </li>
@@ -7543,16 +7583,6 @@
 </ul>
 </li>
 <li>initial_conditions::constant_fields::overrides::eddy_diff_heat_horiz:<ul>
-<li>description: Constant used to initialize a field (always)</li>
-<li>type: array(real)</li>
-</ul>
-</li>
-<li>initial_conditions::constant_fields::overrides::T_prev_micro_step:<ul>
-<li>description: Constant used to initialize a field (always)</li>
-<li>type: array(real)</li>
-</ul>
-</li>
-<li>initial_conditions::constant_fields::overrides::qv_prev_micro_step:<ul>
 <li>description: Constant used to initialize a field (always)</li>
 <li>type: array(real)</li>
 </ul>
