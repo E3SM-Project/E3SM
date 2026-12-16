@@ -6,11 +6,11 @@ name: omega-ctest
 # The containers repo runs the same build weekly against Omega develop (omega-case.yaml).
 
 on:
-  # Omega and what its standalone build reads from the rest of the repo, but not docs,
-  # agent instructions or lint configs, which can't change the build or the tests
+  # Omega and what its standalone build reads from the rest of the repo, but not docs
+  # or agent instructions and skills, which can't change the build or the tests
   push:
     branches: [develop]
-    paths:
+    paths: &paths
       - 'components/omega/**'
       - '!components/omega/doc/**'
       - '!components/omega/cime_config/**'
@@ -18,39 +18,15 @@ on:
       - 'cime_config/**'
       - 'externals/**'
       - '!**.md'
-      - '!components/omega/.agents/**'
-      - '!components/omega/.claude/**'
-      - '!components/omega/.clang-format'
-      - '!components/omega/.fortitude.toml'
-      - '!components/omega/mypy.cfg'
-      - '!components/omega/ruff.toml'
-      - '!components/omega/pixi.toml'
-      - '!components/omega/dev-conda.txt'
-      - '!components/omega/ci/check_dev_envs.py'
+      - '!**/.agents/**'
+      - '!**/.claude/**'
       - '.github/workflows/omega-ctest-workflow.yml'
 
   pull_request:
     # Defaults plus ready_for_review, so drafts are tested once marked ready
     types: [opened, synchronize, reopened, ready_for_review]
     branches: [develop]
-    paths:
-      - 'components/omega/**'
-      - '!components/omega/doc/**'
-      - '!components/omega/cime_config/**'
-      - 'cime'
-      - 'cime_config/**'
-      - 'externals/**'
-      - '!**.md'
-      - '!components/omega/.agents/**'
-      - '!components/omega/.claude/**'
-      - '!components/omega/.clang-format'
-      - '!components/omega/.fortitude.toml'
-      - '!components/omega/mypy.cfg'
-      - '!components/omega/ruff.toml'
-      - '!components/omega/pixi.toml'
-      - '!components/omega/dev-conda.txt'
-      - '!components/omega/ci/check_dev_envs.py'
-      - '.github/workflows/omega-ctest-workflow.yml'
+    paths: *paths
 
   workflow_dispatch:
 

@@ -7,27 +7,18 @@ name: omega-cime-test
 # machines are still up to authors and reviewers.
 
 on:
-  # Every change except docs, agent instructions, lint configs and other workflows,
-  # since the coupled case depends on most of the repo
+  # Every change except docs, agent instructions and skills, and other workflows, since
+  # the coupled case depends on most of the repo
   push:
     branches: [develop]
-    paths:
+    paths: &paths
       - '**'
       - '!docs/**'
       - '!components/*/doc/**'
       - '!components/*/docs/**'
       - '!**.md'
-      - '!.claude/**'
-      - '!components/*/.agents/**'
-      - '!components/*/.claude/**'
-      - '!.pre-commit-config.yaml'
-      - '!components/omega/.clang-format'
-      - '!components/omega/.fortitude.toml'
-      - '!components/omega/mypy.cfg'
-      - '!components/omega/ruff.toml'
-      - '!components/omega/pixi.toml'
-      - '!components/omega/dev-conda.txt'
-      - '!components/omega/ci/check_dev_envs.py'
+      - '!**/.agents/**'
+      - '!**/.claude/**'
       - '!.github/workflows/**'
       - '.github/workflows/omega-cime-test-workflow.yml'
 
@@ -35,25 +26,7 @@ on:
     # Defaults plus ready_for_review, so drafts are tested once marked ready
     types: [opened, synchronize, reopened, ready_for_review]
     branches: [develop]
-    paths:
-      - '**'
-      - '!docs/**'
-      - '!components/*/doc/**'
-      - '!components/*/docs/**'
-      - '!**.md'
-      - '!.claude/**'
-      - '!components/*/.agents/**'
-      - '!components/*/.claude/**'
-      - '!.pre-commit-config.yaml'
-      - '!components/omega/.clang-format'
-      - '!components/omega/.fortitude.toml'
-      - '!components/omega/mypy.cfg'
-      - '!components/omega/ruff.toml'
-      - '!components/omega/pixi.toml'
-      - '!components/omega/dev-conda.txt'
-      - '!components/omega/ci/check_dev_envs.py'
-      - '!.github/workflows/**'
-      - '.github/workflows/omega-cime-test-workflow.yml'
+    paths: *paths
 
   workflow_dispatch:
 
