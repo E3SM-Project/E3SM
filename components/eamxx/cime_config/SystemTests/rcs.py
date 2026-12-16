@@ -5,9 +5,8 @@ This test runs multiple EAMxx instances with different perturbation seeds
 and uses statistical tests to verify that the climate state is identical
 between different runs.
 
-Two designs are available, selected by the 'design' entry of the RCS
-configuration (see RCS_DEFAULTS below and the optional rcs_config.json in
-CASEROOT):
+Two designs are available, selected by the 'design' entry of RCS_DEFAULTS
+below:
 
 - seasonal (default): one 40-day run per start month (boreal winter and
   boreal summer by default), written as 10-day means. The first chunk is
@@ -31,7 +30,7 @@ RCS inherits from SystemTestsCommon and only overrides:
 - compare_baseline_phase (to run the statistical tests)
 
 RCS relies on two util files:
-- rcs_perts.py: seeds, and functions to duplicate and modify yaml files
+- rcs_perts.py: seeds, and functions to write per-instance yaml files
 - rcs_stats.py: functions to conduct statistical testing
 """
 
@@ -52,8 +51,8 @@ logger = logging.getLogger(__name__)
 # --------------------------------------------------------------------------------------------------
 # Default configuration
 #
-# Any key can be overridden by an rcs_config.json file in CASEROOT, for example written by a
-# testmod's shell_commands. Ensemble size is set by the test name (_C32 or _N32), not here.
+# The test always runs with these settings; change them here to switch design. Ensemble size is
+# set by the test name (_C32 or _N32), not here.
 # --------------------------------------------------------------------------------------------------
 RCS_DEFAULTS = {
     # 'seasonal' (40-day runs, 10-day means) or 'monthly' (12-month run, monthly means)
@@ -76,17 +75,16 @@ RCS_DEFAULTS = {
     # seasonal design: tests run on every sample, and the family-wide correction
     "tests": ["ks", "ttest"],
     "alpha": 0.01,
-    "correction": "fdr",
+    "correction": "fdr",  # bonferroni, fdr, by or none
     "max_failed": 0,
     # monthly design: run length in months, single test, correction over variables and regions
     "monthly_months": 12,
     "monthly_test": "ks",
-    "monthly_correction": "bonferroni",
+    "monthly_correction": "bonferroni",  # bonferroni, fdr or none (no BY in this path)
     # seeds: 'hashed' (disjoint between baseline and test) or 'index' (legacy, seed = member)
     "seed_scheme": "hashed",
 }
 
-CONFIG_FILE_NAME = "rcs_config.json"
 SEEDS_FILE_NAME = "rcs_seeds.json"
 
 
@@ -101,42 +99,8 @@ class RCS(SystemTestsCommon):
     SEASONAL_FILE_PATTERN = "*.scream_{tag}_????.h.AVERAGE.*.nc"
 
     # ----------------------------------------------------------------------------------------------
-    # Configuration helpers
+    # Helpers
     # ----------------------------------------------------------------------------------------------
-    def _rcs_config(self):
-        """Return RCS_DEFAULTS updated with CASEROOT/rcs_config.json, validated."""
-        cfg = json.loads(json.dumps(RCS_DEFAULTS))
-        cfg_file = Path(self._case.get_value("CASEROOT")) / CONFIG_FILE_NAME
-        if cfg_file.is_file():
-            with open(cfg_file, "r", encoding="utf-8") as f:
-                user_cfg = json.load(f)
-            unknown = sorted(set(user_cfg) - set(cfg))
-            expect(not unknown, f"Unknown keys in {cfg_file}: {unknown}")
-            cfg.update(user_cfg)
-
-        expect(cfg["design"] in ("seasonal", "monthly"), f"Unknown design {cfg['design']}")
-        expect(len(cfg["regions"]) > 0, "regions must not be empty")
-        # The monthly design's correction has no BY branch, so it is limited to these methods
-        expect(cfg["monthly_correction"] in ("bonferroni", "fdr", "none"),
-               f"Unknown monthly_correction {cfg['monthly_correction']} "
-               "(bonferroni, fdr or none)")
-        expect(cfg["correction"] in ("bonferroni", "fdr", "by", "none"),
-               f"Unknown correction {cfg['correction']} (bonferroni, fdr, by or none)")
-        expect(cfg["seed_scheme"] in ("hashed", "index"),
-               f"Unknown seed_scheme {cfg['seed_scheme']}")
-        if cfg["design"] == "seasonal":
-            chunk = cfg["avg_chunk_days"]
-            expect(chunk > 0, "avg_chunk_days must be positive")
-            expect(cfg["run_days"] % chunk == 0 and cfg["discard_days"] % chunk == 0,
-                   "run_days and discard_days must be multiples of avg_chunk_days")
-            expect(cfg["run_days"] > cfg["discard_days"],
-                   "run_days must be longer than discard_days")
-            expect(len(cfg["start_months"]) > 0, "start_months must not be empty")
-            expect(len(set(cfg["start_months"])) == len(cfg["start_months"]),
-                   "start_months must be unique")
-            expect(len(cfg["tests"]) > 0, "tests must not be empty")
-        return cfg
-
     @staticmethod
     def _season_tag(month):
         return f"m{int(month):02d}"
@@ -203,12 +167,10 @@ class RCS(SystemTestsCommon):
             "or _N# for a single-driver multi-instance setup "
             "(dividing specified pelayout among # instances)."
         )
-        # validate the configuration early, so a bad rcs_config.json fails at setup
-        self._rcs_config()
 
     def run_phase(self):
         """Run one ensemble per season (seasonal) or one 12-month ensemble (monthly)."""
-        cfg = self._rcs_config()
+        cfg = RCS_DEFAULTS
         perts = self._import_sibling("rcs_perts")
 
         run_dir = Path(self._case.get_value("RUNDIR"))
@@ -303,7 +265,7 @@ class RCS(SystemTestsCommon):
         """generate a new baseline case based on the current test"""
         # might as well call the parent method first
         psuccess, pshort, plong = super().generate_baseline_phase()
-        cfg = self._rcs_config()
+        cfg = RCS_DEFAULTS
 
         with CIME.utils.SharedArea():
             # get the baseline and run directories
@@ -348,33 +310,13 @@ class RCS(SystemTestsCommon):
             }
         return expected
 
-    def _seed_overlap_note(self, run_dir, base_dir):
-        """Return a warning line if the run and baseline share any seed, else ''."""
-        run_file = Path(run_dir) / SEEDS_FILE_NAME
-        base_file = Path(base_dir) / SEEDS_FILE_NAME
-        if not (run_file.is_file() and base_file.is_file()):
-            return "Seed overlap check skipped: rcs_seeds.json missing on one side\n"
-        with open(run_file, "r", encoding="utf-8") as f:
-            run_seeds = json.load(f)["seeds"]
-        with open(base_file, "r", encoding="utf-8") as f:
-            base_seeds = json.load(f)["seeds"]
-        shared = {}
-        for tag, seeds in run_seeds.items():
-            common = set(seeds.values()) & set(base_seeds.get(tag, {}).values())
-            if common:
-                shared[tag] = len(common)
-        if shared:
-            return (f"WARNING: run and baseline share seeds {shared}; "
-                    "members with equal seeds are not independent draws\n")
-        return "Seed overlap check: run and baseline seeds are disjoint\n"
-
     def compare_baseline_phase(self):
         """compare phase implementation"""
         # if we are resubmitting, then we don't do the comparison
         if int(self._case.get_value("RESUBMIT")) > 0:
             return True, "", "Skipping due to resubmit"
 
-        cfg = self._rcs_config()
+        cfg = RCS_DEFAULTS
 
         # get the run and baseline directories
         run_dir = self._case.get_value("RUNDIR")
@@ -415,5 +357,4 @@ class RCS(SystemTestsCommon):
                 expected_members=self._expected_members(base_dir),
             )
 
-        comments = self._seed_overlap_note(run_dir, base_dir) + comments
         return new_ts == "PASS", "", comments

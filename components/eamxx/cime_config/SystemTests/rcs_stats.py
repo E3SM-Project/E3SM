@@ -1825,18 +1825,6 @@ def run_seasonal_comparison(
         for key in empty[:10]:
             comments.append(f"  {key}")
 
-    # Rejections by season and region
-    comments += ["", bar, "REJECTIONS BY SEASON AND REGION", bar]
-    header = f"{'season':8s}" + "".join(f"{n:>11s}" for n, _, _ in regions)
-    comments.append(header)
-    for tag in season_tags:
-        row = f"{tag:8s}"
-        for name, _, _ in regions:
-            cnt = sum(1 for r in records if r["reject"] and r["key"][0] == tag
-                      and r["key"][2] == name)
-            row += f"{cnt:11d}"
-        comments.append(row)
-
     failed = sorted((r for r in records if r["reject"]), key=lambda r: r["pvalue"])
     if failed:
         comments += ["", bar, "REJECTED SUB-TESTS (smallest p first)", bar]
@@ -1851,16 +1839,6 @@ def run_seasonal_comparison(
             )
         if len(failed) > 25:
             comments.append(f"  ... and {len(failed) - 25} more")
-
-    # Smallest p-values are useful even on a pass, to see how close the test came
-    closest = sorted(records, key=lambda r: r["pvalue"])[:5]
-    comments += ["", "Smallest raw p-values:"]
-    for rec in closest:
-        tag, var, reg = rec["key"]
-        comments.append(
-            f"  {var} {tag} {reg} {rec['test']}: p={rec['pvalue']:.2e} "
-            f"p_adj={rec['pvalue_adjusted']:.2e}"
-        )
 
     invalid = [r for r in records if not r.get("valid", True)]
     if not records:
