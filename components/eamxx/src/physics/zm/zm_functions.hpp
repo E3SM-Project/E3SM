@@ -287,7 +287,9 @@ struct Functions {
       const auto ps0 = PC::P0.value;
       limcnv = -1;
       if (ps0*hyai_h(0) + ps0*hybi_h(0) >= upper_limit_pref) {
-        limcnv = 0;
+        // limcnv=0 would give msg=-1 and negative indices in zm_conv_main and its
+        // callees, so keep convection below the top level
+        limcnv = 1;
       } else {
         for (int k = 0; k < nlev; ++k) {
           Real pk0 = ps0*hyai_h(k)   + ps0*hybi_h(k);
