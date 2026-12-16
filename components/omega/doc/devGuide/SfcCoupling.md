@@ -50,7 +50,7 @@ SfcCoupling->attachData(CplToOcnData, OcnToCplData);
 `attachData` wraps the raw host pointers in layout-strided unmanaged views
 (`CplToOcnHost`, `OcnToCplHost`, handling `MCT` and `MOAB` strides) and
 allocates matching device buffers (`CplToOcnDevice`, `OcnToCplDevice`, with
-`OcnToCplDevice` zero-initialized so unpacked slots stay zero).
+`OcnToCplDevice` zero-initialized so slots Omega does not pack stay zero).
 
 At the start of each coupling interval, imported fields are copied to device
 and unpacked directly into `Forcing` and `VertCoord::SurfacePressure` (with
