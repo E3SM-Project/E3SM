@@ -568,7 +568,7 @@ void ZMDeepConvection::run_impl (const double dt)
     Kokkos::parallel_for(Kokkos::TeamVectorRange(team, nlev_mid), [&] (const int k) {
       tend_out_s_i(k)  += tend_tmp_s_i(k);
       tend_out_qv_i(k) += tend_tmp_qv_i(k);
-      evap_ds_out_i(k) = tend_tmp_s_i(k);
+      evap_ds_out_i(k) = tend_tmp_s_i(k) / PC::CP.value; // DSE tendency [J/kg/s] -> [K/s]
       evap_dq_out_i(k) = tend_tmp_qv_i(k);
     });
 
