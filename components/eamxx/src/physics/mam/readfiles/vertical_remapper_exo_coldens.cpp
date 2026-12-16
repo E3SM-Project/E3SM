@@ -34,14 +34,9 @@ void VerticalRemapperExoColdensMAM4::set_delta_pressure(const std::string& file_
     // p_int may be computed on device; sync before reading the host view.
     pint.sync_to_host();
     const auto pint_host = pint.get_view<const Real **, Host>();
-    // Model-top pressure is the same for all columns; ranks with no local
-    // columns get it from the others via an MPI reduction.
-    Real ptop_local = -1;
-    if (pint_host.extent(0) > 0) {
-      ptop_local = pint_host(0,0);
-    }
-    Real ptop_ref = ptop_local;
-    m_src_grid->get_comm().all_reduce(&ptop_local,&ptop_ref,1,MPI_MAX);
+    // Model-top pressure is the same for all columns; 
+    // Model-top pressure is constant, so we do not need a reduce operation.
+    const Real ptop_ref = pint_host(0,0);
     EKAT_REQUIRE_MSG (ptop_ref > 0,
       "[VerticalRemapperExoColdensMAM4] Error! Invalid model-top pressure.\n");
     constexpr Real hPa2Pa = 100;
