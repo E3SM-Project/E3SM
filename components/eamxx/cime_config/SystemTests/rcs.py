@@ -248,13 +248,13 @@ class RCS(SystemTestsCommon):
             self._case.flush()
 
     @staticmethod
-    def _remove_stale(run_dir, pattern):
-        """Delete history files from an earlier run that match pattern in RUNDIR."""
-        stale = sorted(glob.glob(str(run_dir / pattern)))
+    def _remove_stale(directory, pattern):
+        """Delete history files from an earlier run that match pattern in directory."""
+        stale = sorted(glob.glob(str(directory / pattern)))
         for old in stale:
             Path(old).unlink()
         if stale:
-            logger.info("RCS: removed %d history files from an earlier run", len(stale))
+            logger.info("RCS: removed %d stale history files from %s", len(stale), directory)
 
     @staticmethod
     def _write_seed_log(run_dir, seed_log):
@@ -278,8 +278,7 @@ class RCS(SystemTestsCommon):
                 # remove stale baseline files for this pattern, so a smaller
                 # ensemble does not inherit members from an older baseline;
                 # this is safe because cime forces users to use -o
-                for old in glob.glob(str(base_gen_dir / pattern)):
-                    Path(old).unlink()
+                self._remove_stale(base_gen_dir, pattern)
 
                 for src in sorted(glob.glob(str(run_dir / pattern))):
                     tgt = base_gen_dir / Path(src).name
