@@ -45,6 +45,12 @@ and take precedence over it where the two differ.
 - A new feature updates the User's Guide and Developer's Guide, and adds
   its pages to `doc/index.md`.
 - Start a design document from `doc/design/Template.md`.
+- Design documents in `doc/design/` are not living documents. Each one
+  records the design as agreed when it merged, and the User's and
+  Developer's Guides describe the code as it is now. Edit a design
+  document only on the branch that writes it or the branch that first
+  implements it. Anywhere else, leave design documents alone, even where
+  the code has moved on from them, and update the guides instead.
 
 ## Branches
 
