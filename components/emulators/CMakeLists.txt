@@ -121,6 +121,10 @@ if (STANDALONE_MODE)
   endif()
   link_libraries(MPI::MPI_C)
 
+  # Build our own copy of the csm_share library.
+  include (CsmShare.cmake)
+  CreateCsmShareTarget()
+
   # Fetch MOAB so we don't have to have it preinstalled
   add_library(MOAB STATIC IMPORTED GLOBAL)
   set_target_properties(MOAB PROPERTIES IMPORTED_LOCATION ${PROJECT_BINARY_DIR}/lib/libMOAB.a)
