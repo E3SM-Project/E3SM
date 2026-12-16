@@ -23,7 +23,7 @@ void Functions<S,D>::zm_closure(
   const Int& msg, // number of levels to ignore at model top
   const Real& cape_threshold_in, // CAPE threshold for "cloud work function" (i.e. A)
   const Int& lcl, // index of lcl
-  const Int& lel, // index of launch leve
+  const Int& lel, // index of equilibrium level (top of the buoyancy integral)
   const Int& cldtop_klev, // top of updraft
   const Int& mx, // base of updraft
   const Real& dsubcld, // thickness of subcloud layer
@@ -54,15 +54,14 @@ void Functions<S,D>::zm_closure(
   Real& cld_base_mass_flux) // cloud base mass flux
 {
   //----------------------------------------------------------------------------
-  // Purpose: calculate closure condition for ZM convection scheme using the
-  //          revised quasi-equilibrium hypothesis of Z02, in which a
-  //          quasi-equilibrium exists between the convective and large-scale
-  //          modifications of the free-tropospheric CAPE, such that the net
-  //          contribution is negilgible. This differs notably from AS74, where
-  //          they assumed that CAPE changes from free-tropospheric and boundary
-  //          layer changes are in balance. The Z02 revised closure is based on
-  //          the observation that the total CAPE change is comparable to the
-  //          CAPE change due to boundary layer thermodynamic changes.
+  // Purpose: calculate the cloud base mass flux for ZM convection with a CAPE
+  //          relaxation closure (ZM95), mb = max(-(CAPE - CAPE0)/(tau*F), 0),
+  //          where F is the CAPE change per unit cloud base mass flux due to
+  //          the convective tendencies of both the parcel (subcloud layer) and
+  //          the environment (free troposphere) between the launch and
+  //          equilibrium levels. Note that this is not the revised
+  //          quasi-equilibrium closure of Z02, which would include only the
+  //          free-tropospheric part of the CAPE change.
   //----------------------------------------------------------------------------
 
   constexpr Real latvap = PC::LatVap.value;
@@ -175,7 +174,7 @@ void Functions<S,D>::zm_closure(
   team.team_barrier();
 
   //----------------------------------------------------------------------------
-  // Calculate cloud base mass flux - see eq (8) in Z02
+  // Calculate cloud base mass flux from CAPE relaxation
   Kokkos::single(Kokkos::PerTeam(team), [&]() {
     Real dltaa = -1 * (cape - cape_threshold_in);
     if (dadt != 0) {

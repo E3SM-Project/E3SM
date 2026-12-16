@@ -508,6 +508,10 @@ void ZMDeepConvection::run_impl (const double dt)
       });
     });
 
+  } else {
+    // keep the MCSP diagnostics defined when MCSP is disabled
+    Kokkos::deep_copy(zm_output.mcsp_freq, 0);
+    Kokkos::deep_copy(zm_output.zm_depth,  0);
   }
 
   //--------------------------------------------------------------------------
