@@ -1933,7 +1933,7 @@
       </modules>
       <modules compiler="craygnu-mphipcc">
         <command name="load">craype-accel-amd-gfx90a</command>
-        <command name="load">rocm/7.2.0</command>
+        <command name="load">rocm/7.0.2</command>
       </modules>
       <modules compiler="craycray.*">
         <command name="reset"></command>
@@ -1952,7 +1952,7 @@
       </modules>
       <modules compiler="craycray-mphipcc">
         <command name="load">craype-accel-amd-gfx90a</command>
-        <command name="load">rocm/7.2.0</command>
+        <command name="load">rocm/7.0.2</command>
       </modules>
     </module_system>
 
