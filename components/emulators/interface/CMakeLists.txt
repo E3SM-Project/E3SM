@@ -37,20 +37,20 @@ target_include_directories(emulator_interface PUBLIC
   ${CMAKE_CURRENT_BINARY_DIR}/modules
   ${CMAKE_CURRENT_SOURCE_DIR}/../coupler_api
   ${CMAKE_CURRENT_SOURCE_DIR}/../emulator
+  ${CMAKE_CURRENT_BINARY_DIR} # for dtypes.h
 )
 
 target_link_libraries(emulator_interface PUBLIC
   E3SM::coupler_api
   emulator_common
   emulator_field_types
+  csm_share
 )
 
 # Runs one emulator through the Harness with CPL7-style buffers, outside E3SM
 if(STANDALONE_MODE)
   add_executable(emulator_offline_driver tools/emulator_offline_driver.cpp)
   target_link_libraries(emulator_offline_driver PRIVATE emulator_interface)
-else()
-  target_link_libraries(emulator_interface PUBLIC csm_share)
 endif()
 
 # ------------------------------------------------------------------------------

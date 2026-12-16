@@ -122,7 +122,7 @@ if (STANDALONE_MODE)
   link_libraries(MPI::MPI_C)
 
   # Build our own copy of the csm_share library.
-  include (CsmShare.cmake)
+  include (CsmShare)
   CreateCsmShareTarget()
 
   # Fetch MOAB so we don't have to have it preinstalled
