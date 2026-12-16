@@ -12,6 +12,10 @@
 #include "Error.h"
 #include "HorzMesh.h"
 
+#include <algorithm>
+#include <cmath>
+#include <gswteos-10.h>
+
 namespace OMEGA {
 
 /// Constructor for Teos10Eos
@@ -35,13 +39,64 @@ LinearBruntVaisalaFreqSq::LinearBruntVaisalaFreqSq(const VertCoord *VCoord)
     : MinLayerCell(VCoord->MinLayerCell), MaxLayerCell(VCoord->MaxLayerCell),
       GeomZMid(VCoord->GeomZMid) {}
 
+/// Constructor for SalinityConversion. Computes the coefficients on the
+/// host for every cell, halos included, so no halo exchange is needed.
+SalinityConversion::SalinityConversion(const HorzMesh *Mesh) {
+   SpFromSaSlope  = Array1DReal("SpFromSaSlope", Mesh->NCellsSize);
+   SpFromSaOffset = Array1DReal("SpFromSaOffset", Mesh->NCellsSize);
+
+   HostArray1DReal SlopeH  = createHostMirrorCopy(SpFromSaSlope);
+   HostArray1DReal OffsetH = createHostMirrorCopy(SpFromSaOffset);
+
+   for (I4 ICell = 0; ICell < Mesh->NCellsSize; ++ICell) {
+      if (Mesh->OnSphere && ICell < Mesh->NCellsAll) {
+         calcCoeffs(Mesh->LonCellH(ICell), Mesh->LatCellH(ICell), SlopeH(ICell),
+                    OffsetH(ICell));
+      } else {
+         SlopeH(ICell)  = 1.0_Real / Psu2Gpkg;
+         OffsetH(ICell) = 0.0_Real;
+      }
+   }
+
+   deepCopy(SpFromSaSlope, SlopeH);
+   deepCopy(SpFromSaOffset, OffsetH);
+}
+
+/// Slope and offset of the affine map from Absolute to Practical Salinity at
+/// one location, from two evaluations of the unmodified gsw_sp_from_sa at
+/// zero sea pressure
+void SalinityConversion::calcCoeffs(const Real LonCell, const Real LatCell,
+                                    Real &Slope, Real &Offset) {
+   // GSW-C takes degrees and wraps longitude itself
+   const double LonDeg    = static_cast<double>(LonCell) * Rad2Deg;
+   const double LatDeg    = std::clamp(static_cast<double>(LatCell) * Rad2Deg,
+                                       static_cast<double>(MinLatDeg),
+                                       static_cast<double>(MaxLatDeg));
+   constexpr double PDb   = 0.0;
+   const double SaRef     = static_cast<double>(SS0);
+   const double SpAtZero  = gsw_sp_from_sa(0.0, PDb, LonDeg, LatDeg);
+   const double SpAtSaRef = gsw_sp_from_sa(SaRef, PDb, LonDeg, LatDeg);
+
+   // Written so that a NaN result also fails the check
+   if (!(std::abs(SpAtZero) < GSW_ERROR_LIMIT &&
+         std::abs(SpAtSaRef) < GSW_ERROR_LIMIT)) {
+      ABORT_ERROR("SalinityConversion: gsw_sp_from_sa failed at longitude {} "
+                  "and latitude {} degrees",
+                  LonDeg, LatDeg);
+   }
+
+   Slope  = static_cast<Real>((SpAtSaRef - SpAtZero) / SaRef);
+   Offset = static_cast<Real>(SpAtZero);
+}
+
 /// Constructor for Eos
 Eos::Eos(const std::string &Name, ///< [in] Name for eos object
          const HorzMesh *Mesh,    ///< [in] Horizontal mesh
          const VertCoord *VCoord  ///< [in] Vertical coordinate
          )
-    : ComputeSpecVolLinear(VCoord), ComputeSpecVolTeos10(VCoord),
-      ComputeSpecVolConstant(VCoord), ComputeBruntVaisalaFreqSqLinear(VCoord),
+    : SalinityConv(Mesh), ComputeSpecVolLinear(VCoord),
+      ComputeSpecVolTeos10(VCoord), ComputeSpecVolConstant(VCoord),
+      ComputeBruntVaisalaFreqSqLinear(VCoord),
       ComputeBruntVaisalaFreqSqTeos10(VCoord), Name(Name), Mesh(Mesh),
       VCoord(VCoord) {
    SpecVol = Array2DReal("SpecVol", Mesh->NCellsSize, VCoord->NVertLayers);

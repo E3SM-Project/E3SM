@@ -78,7 +78,10 @@ and reset behavior are described in the
 on device (`AvgSfcTemperature`), invariant at all times. `copyToHost()`
 converts it to in-situ temperature in Kelvin (via TEOS-10, when in use)
 into the host mirror `AvgSfcTemperatureH`, once per coupling interval.
-All other averaged fields keep the same units and value on host and device.
+Likewise, the averaged salinity is Absolute Salinity on device
+(`AvgSfcSalinity`) and Practical Salinity in `AvgSfcSalinityH` (see
+[EOS](EOS.md)). All other averaged fields keep the same units and value on
+host and device.
 
 To keep this invariant, `OcnToCplFields`'s averaged device arrays are
 private: they can only be written via `updateAverages()` (called each

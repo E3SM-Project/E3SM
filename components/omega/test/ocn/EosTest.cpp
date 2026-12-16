@@ -32,6 +32,7 @@
 #include "HorzMesh.h"
 #include "VertCoord.h"
 
+#include <algorithm>
 #include <gswteos-10.h>
 
 using namespace OMEGA;
@@ -1222,6 +1223,101 @@ void testNegativeSalinityTeos10() {
    LOG_INFO("testNegativeSalinityTeos10: PASS");
 }
 
+/// Check the Absolute to Practical Salinity conversion against GSW-C, first
+/// at chosen points (including the Baltic Sea, where TEOS-10 uses a separate
+/// relation, and a point south of the SAAR atlas, where the latitude is
+/// clamped), then on the device for every owned cell of the test mesh
+void testSalinityConversion() {
+   const Real SalRTol = 1e-12;
+
+   constexpr int NSaConv          = 4;
+   const Real SaConvTest[NSaConv] = {5.0, 20.0, 35.0, 40.0}; // g/kg
+   constexpr int NPoints          = 8;
+   // The last point lies just past the North Pole, as a pole cell's latitude
+   // can in single precision
+   const Real LonDegTest[NPoints]   = {19.0,  36.0, -150.0, 210.0,
+                                       -30.0, 0.0,  180.0,  0.0};
+   const Real LatDegTest[NPoints]   = {58.0,  41.5, 30.0,  30.0,
+                                       -60.0, 0.0,  -87.0, 90.0000036};
+   const bool InBalticTest[NPoints] = {true,  false, false, false,
+                                       false, false, false, false};
+
+   for (int IPt = 0; IPt < NPoints; ++IPt) {
+      const Real LonDeg = LonDegTest[IPt];
+      const Real LatDeg = LatDegTest[IPt];
+      const Real GswLat = std::clamp(LatDeg, SalinityConversion::MinLatDeg,
+                                     SalinityConversion::MaxLatDeg);
+
+      if (InBalticTest[IPt] !=
+          (gsw_sp_from_sa_baltic(35.0, LonDeg, GswLat) < GSW_ERROR_LIMIT)) {
+         ABORT_ERROR("testSalinityConversion: point ({}, {}) is not where the "
+                     "test expects relative to the Baltic Sea",
+                     LonDeg, LatDeg);
+      }
+
+      Real Slope, Offset;
+      SalinityConversion::calcCoeffs(LonDeg * Deg2Rad, LatDeg * Deg2Rad, Slope,
+                                     Offset);
+
+      for (int ISa = 0; ISa < NSaConv; ++ISa) {
+         const Real SaVal      = SaConvTest[ISa];
+         const Real SpExpected = gsw_sp_from_sa(SaVal, 0.0, LonDeg, GswLat);
+         const Real SpVal      = Slope * SaVal + Offset;
+         if (!Math::isApprox(SpVal, SpExpected, SalRTol)) {
+            ABORT_ERROR("testSalinityConversion: Sp FAIL at ({}, {}) and "
+                        "Sa={}, expected {}, got {}",
+                        LonDeg, LatDeg, SaVal, SpExpected, SpVal);
+         }
+         const Real SaExpected = gsw_sa_from_sp(SpVal, 0.0, LonDeg, GswLat);
+         const Real SaBack     = (SpVal - Offset) / Slope;
+         if (!Math::isApprox(SaBack, SaExpected, SalRTol)) {
+            ABORT_ERROR("testSalinityConversion: Sa FAIL at ({}, {}) and "
+                        "Sp={}, expected {}, got {}",
+                        LonDeg, LatDeg, SpVal, SaExpected, SaBack);
+         }
+      }
+   }
+
+   // Device conversion over the mesh, against GSW-C on the host
+   const auto *Mesh = HorzMesh::getDefault();
+   const I4 NCells  = Mesh->NCellsOwned;
+   const Real SaVal = 35.0;
+   Eos *TestEos     = Eos::getInstance();
+   OMEGA_SCOPE(SalCnv, TestEos->SalinityConv);
+
+   Array1DReal SpArray("SpArray", NCells);
+   Array1DReal SaArray("SaArray", NCells);
+   parallelFor(
+       {NCells}, KOKKOS_LAMBDA(I4 ICell) {
+          SpArray(ICell) = SalCnv.calcSpFromSa(ICell, SaVal);
+          SaArray(ICell) = SalCnv.calcSaFromSp(ICell, SpArray(ICell));
+       });
+   auto SpArrayH = createHostMirrorCopy(SpArray);
+   auto SaArrayH = createHostMirrorCopy(SaArray);
+
+   I4 NumBad = 0;
+   for (I4 ICell = 0; ICell < NCells; ++ICell) {
+      Real SpExpected = SaVal / Psu2Gpkg;
+      if (Mesh->OnSphere) {
+         const Real LonDeg = Mesh->LonCellH(ICell) * Rad2Deg;
+         const Real LatDeg = std::clamp(Mesh->LatCellH(ICell) * Rad2Deg,
+                                        SalinityConversion::MinLatDeg,
+                                        SalinityConversion::MaxLatDeg);
+         SpExpected        = gsw_sp_from_sa(SaVal, 0.0, LonDeg, LatDeg);
+      }
+      if (!Math::isApprox(SpArrayH(ICell), SpExpected, SalRTol) ||
+          !Math::isApprox(SaArrayH(ICell), SaVal, SalRTol)) {
+         ++NumBad;
+      }
+   }
+   if (NumBad > 0) {
+      ABORT_ERROR("testSalinityConversion: mesh FAIL with {} bad cells",
+                  NumBad);
+   }
+
+   LOG_INFO("testSalinityConversion: PASS");
+}
+
 /// Finalize and clean up all test infrastructure
 void finalizeEosTest() {
    Eos::destroyInstance();
@@ -1608,6 +1704,7 @@ void checkValueGswcPtFromCt() {
 // --> next checks the value on a Eos with TEOS-10 displaced option
 // --> next checks the value of the TOES-10 squared Brunt Vaisala Freq.
 // calculation
+// --> next checks the Absolute to Practical Salinity conversion against GSW-C
 // --> last checks the specific volume derivatives for each of the three EOS
 // options over the whole mesh
 void eosTest(const std::string &MeshFile = "OmegaMesh.nc") {
@@ -1633,6 +1730,7 @@ void eosTest(const std::string &MeshFile = "OmegaMesh.nc") {
    testBruntVaisalaFreqSqTeos10();
    testCalcCtFreezing();
    testNegativeSalinityTeos10();
+   testSalinityConversion();
    testEosTeos10Derivs();
    testEosLinearDerivs();
    testEosConstantDerivs();
