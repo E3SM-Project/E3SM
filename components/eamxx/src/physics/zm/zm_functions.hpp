@@ -186,6 +186,11 @@ struct Functions {
       c0_ocn              = params.get<Real>("c0_ocn",              ZMC::c0);
       num_cin             = params.get<int>("num_cin",              1);
       mx_bot_lyr_adj      = params.get<int>("mx_bot_lyr_adj",       1);
+      EKAT_REQUIRE_MSG(num_cin >= 1,
+        "Error! ZmRuntimeOpt: num_cin (number of candidate equilibrium levels) must be >= 1, but got "
+        << num_cin << "\n");
+      EKAT_REQUIRE_MSG(mx_bot_lyr_adj >= 0,
+        "Error! ZmRuntimeOpt: mx_bot_lyr_adj must be >= 0, but got " << mx_bot_lyr_adj << "\n");
       trig_dcape          = params.get<bool>("trig_dcape",          true);
       trig_ull            = params.get<bool>("trig_ull",            true);
       clos_dyn_adj        = params.get<bool>("clos_dyn_adj",        false);
@@ -468,7 +473,7 @@ struct Functions {
     Real tiedke_add;        // tunable temperature perturbation
     Real c0_lnd;            // autoconversion coefficient over land
     Real c0_ocn;            // autoconversion coefficient over ocean
-    int num_cin;            // num of neg buoyancy regions allowed before the conv top and CAPE calc are completed
+    int num_cin;            // num of candidate equilibrium levels above the LCL (tolerates num_cin-1 negative buoyancy layers)
     Real upper_limit_pref;  // pressure limit above which deep convection is not allowed [Pa] (used to set limcnv)
     int limcnv;             // upper pressure interface level to limit deep convection
     int mx_bot_lyr_adj;     // bot layer index adjustment for launch level search
