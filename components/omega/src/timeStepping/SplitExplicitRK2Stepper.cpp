@@ -16,6 +16,30 @@
 
 namespace OMEGA {
 
+// Checks if two decompositions match up to given numbers of elements
+static bool decompsMatch(const Decomp *Decomp1, const Decomp *Decomp2,
+                         int NCells, int NEdges, int NVertices) {
+   for (int ICell = 0; ICell < NCells; ++ICell) {
+      if (Decomp1->CellIDH(ICell) != Decomp2->CellIDH(ICell)) {
+         return false;
+      }
+   }
+
+   for (int IEdge = 0; IEdge < NEdges; ++IEdge) {
+      if (Decomp1->EdgeIDH(IEdge) != Decomp2->EdgeIDH(IEdge)) {
+         return false;
+      }
+   }
+
+   for (int IVertex = 0; IVertex < NVertices; ++IVertex) {
+      if (Decomp1->VertexIDH(IVertex) != Decomp2->VertexIDH(IVertex)) {
+         return false;
+      }
+   }
+
+   return true;
+}
+
 //------------------------------------------------------------------------------
 SplitExplicitRK2Stepper::SplitExplicitRK2Stepper(
     const std::string &InName,              // [in] name of time stepper
@@ -59,10 +83,47 @@ void SplitExplicitRK2Stepper::finalizeInit() {
        SplitExplicitBarotropicStepperType::PredictorCorrector)
       LOG_CRITICAL("Invalid split-explicit barotropic time stepper");
 
-   SplitExplicitInit::allocateScratch(SEScratch, Mesh, VCoord, Name);
+   auto *DefMachEnv = MachEnv::getDefault();
+   auto *DefDecomp  = Decomp::getDefault();
 
-   BarotropicPCStepper.init(AuxState, &SEScratch, &SEConfig, Mesh, MeshHalo,
-                            VCoord);
+   const I4 BarotropicHaloWidth = SEConfig.BarotropicHaloWidth;
+   // Reuse the default decomposition and halo when their widths match.
+   if (BarotropicHaloWidth == DefDecomp->HaloWidth) {
+      BarotropicDecomp = DefDecomp;
+      BarotropicHalo   = MeshHalo;
+   } else {
+      std::string DecompName = "BarotropicDecomp";
+      BarotropicDecomp       = Decomp::create(
+          Name + DecompName, DefMachEnv, DefMachEnv->getNumTasks(),
+          DefDecomp->getPartMethod(), DefDecomp->getReorderMethod(),
+          BarotropicHaloWidth, DefDecomp->getMeshFileName());
+
+      // We assume that barotropic and default decompositions match for all
+      // default decomposition indices. That's because BarotropicPressureAnomaly
+      // and NormalBarotropicVelocity are created on the barotropic
+      // decomposition, but indexed with the default decomposition indices in
+      // various places in the code. This happens, for example, in
+      // computeVelocitySplit or in the barotropic pressure gradient in
+      // tendencies.
+      OMEGA_REQUIRE(decompsMatch(DefDecomp, BarotropicDecomp,
+                                 DefDecomp->NCellsAll, DefDecomp->NEdgesAll,
+                                 DefDecomp->NVerticesAll),
+                    "Barotropic and default decompositions need to match for "
+                    "all default decomposition indices");
+
+      std::string HaloName = "BarotropicHalo";
+      BarotropicHalo =
+          Halo::create(Name + HaloName, DefMachEnv, BarotropicDecomp);
+   }
+
+   SplitExplicitInit::allocateScratch(SEScratch, DefDecomp, BarotropicDecomp,
+                                      VCoord, Name);
+
+   SplitExplicitInit::transferMeshArrays(SEScratch, Mesh, VCoord,
+                                         BarotropicDecomp, BarotropicHalo);
+
+   BarotropicPCStepper.init(AuxState, &SEScratch, &SEConfig, BarotropicDecomp,
+                            BarotropicHalo);
 }
 
 //------------------------------------------------------------------------------
@@ -91,7 +152,7 @@ void SplitExplicitRK2Stepper::initializeStateFromInput(OceanState *State,
    // The velocity split is computed over all edges, so halo edges whose
    // neighboring cells lie outside the halo must be refreshed from their
    // owners before the newly split arrays are copied to the host
-   State->exchangeHalo(CurLevel);
+   State->exchangeHalo(CurLevel, BarotropicHalo);
    State->copyToHost(CurLevel);
 }
 
@@ -291,7 +352,7 @@ void SplitExplicitRK2Stepper::doBaroclinicCoriolisIteration(
    if (SEConfig.SplitFactor != 0._Real) {
       Pacer::start("SE-RK2:haloBtrForcing", 3);
       Array1DReal BtrForcing = SEScratch.BarotropicForcing;
-      MeshHalo->exchangeFullArrayHalo(BtrForcing, OnEdge);
+      BarotropicHalo->exchangeFullArrayHalo(BtrForcing, OnEdge);
       Pacer::stop("SE-RK2:haloBtrForcing", 3);
    }
 
@@ -422,6 +483,8 @@ void SplitExplicitRK2Stepper::initializeNextState(
    const bool RecomputeSplit = ReinitSplitVelocity && SplitFactor != 0._Real;
    if (RecomputeSplit) {
       SplitExplicitInit::computeVelocitySplit(State, Mesh, VCoord, CurLevel);
+      Array1DReal BtrVelCur = State->getNormalBarotropicVelocity(CurLevel);
+      BarotropicHalo->exchangeFullArrayHalo(BtrVelCur, OnEdge);
    }
 
    Array2DReal PseudoThickCur   = State->getPseudoThickness(CurLevel);
@@ -607,7 +670,7 @@ void SplitExplicitRK2Stepper::doStep(OceanState *State,
       if (TimeStepIteration + 1 < SEConfig.NTimeStepIteration) {
          Pacer::timingBarrier("SE-RK2:haloTimeStepIterationBarrier", 3, Comm);
          Pacer::start("SE-RK2:haloTimeStepIteration", 3);
-         State->exchangeHalo(NextLevel);
+         State->exchangeHalo(NextLevel, BarotropicHalo);
          MeshHalo->exchangeFullArrayHalo(NextTracerArray, OnCell);
          Pacer::stop("SE-RK2:haloTimeStepIteration", 3);
       }
@@ -617,7 +680,7 @@ void SplitExplicitRK2Stepper::doStep(OceanState *State,
    // exchanges
    Pacer::timingBarrier("SE-RK2:haloExchBarrier", 3, Comm);
    Pacer::start("SE-RK2:haloExch", 3);
-   State->updateTimeLevels();
+   State->updateTimeLevels(BarotropicHalo);
    Tracers::updateTimeLevels();
    Pacer::stop("SE-RK2:haloExch", 3);
 

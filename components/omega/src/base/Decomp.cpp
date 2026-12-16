@@ -553,14 +553,17 @@ void Decomp::init(const std::string &InMeshFileName, bool AllowReordering) {
 // NPart partitions of the mesh.
 
 Decomp::Decomp(
-    const std::string &Name,         //< [in] Name for new decomposition
-    const MachEnv *InEnv,            //< [in] MachEnv for the new partition
-    I4 NParts,                       //< [in] num of partitions for new decomp
-    PartitioningMethod PartMethod,   //< [in] method for partitioning
-    ReorderingMethod ReorderMethod,  //< [in] method for reordering
-    I4 InHaloWidth,                  //< [in] width of halo in new decomp
-    const std::string &MeshFileName_ //< [in] name of file with mesh info
+    const std::string &Name,          //< [in] Name for new decomposition
+    const MachEnv *InEnv,             //< [in] MachEnv for the new partition
+    I4 NParts,                        //< [in] num of partitions for new decomp
+    PartitioningMethod InPartMethod,  //< [in] method for partitioning
+    ReorderingMethod InReorderMethod, //< [in] method for reordering
+    I4 InHaloWidth,                   //< [in] width of halo in new decomp
+    const std::string &MeshFileName_  //< [in] name of file with mesh info
 ) {
+
+   PartMethod    = InPartMethod;
+   ReorderMethod = InReorderMethod;
 
    bool TimerFlag = Pacer::start("Decomp construct", 1);
 
@@ -994,6 +997,15 @@ Decomp *Decomp::get(const std::string Name ///< [in] Name of environment
    return it->second.get();
 
 } // end get Decomposition
+
+/// Get mesh file name
+std::string Decomp::getMeshFileName() const { return MeshFileName; }
+
+/// Get partitioning method
+PartitioningMethod Decomp::getPartMethod() const { return PartMethod; }
+
+/// Get reordering method
+ReorderingMethod Decomp::getReorderMethod() const { return ReorderMethod; }
 
 //------------------------------------------------------------------------------
 // Trivially partition cells in the case of single task

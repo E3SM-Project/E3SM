@@ -55,15 +55,18 @@ void HorzMesh::init(const Clock *ModelClock //< [in] Model clock for IO alarms
 // Construct a new local mesh given a decomposition
 
 HorzMesh::HorzMesh(const std::string &Name, //< [in] Name for new mesh
-                   Decomp *MeshDecomp,      //< [in] Decomp for the new mesh
+                   Decomp *InMeshDecomp,    //< [in] Decomp for the new mesh
                    const Clock *ModelClock  //< [in] Model clock for IO alarms
 ) {
 
    // Set mesh name based on input
    MeshName = Name;
 
+   // Store mesh decomp
+   MeshDecomp = InMeshDecomp;
+
    // Mesh filename should be the same as that used for the decomposition
-   MeshFileName = MeshDecomp->MeshFileName;
+   MeshFileName = MeshDecomp->getMeshFileName();
 
    // Retrieve mesh cell/edge/vertex totals from Decomp
    NCellsHalo   = MeshDecomp->NCellsHalo;
@@ -251,6 +254,9 @@ HorzMesh::HorzMesh(const std::string &Name, //< [in] Name for new mesh
    computeMeshScaling();
 
 } // end horizontal mesh constructor
+
+//------------------------------------------------------------------------------
+Decomp *HorzMesh::getDecomp() const { return MeshDecomp; }
 
 //------------------------------------------------------------------------------
 // Creates a new mesh by calling the constructor and adding to the map of
