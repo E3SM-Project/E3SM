@@ -33,11 +33,24 @@ void Functions<S,D>::invert_entropy(
   // initialize variables
   converged = false;
   t = tfg;            // first guess based on input temperature
-  a = tfg-10;         // low bracket
-  b = tfg+10;         // high bracket
+  a = tfg-ZMC::bracket_dt; // low bracket
+  b = tfg+ZMC::bracket_dt; // high bracket
 
   fa = entropy(a, p, qt) - s;
   fb = entropy(b, p, qt) - s;
+
+  // Entropy increases with T, so if the initial bracket misses the root, widen
+  // it on the side where the root lies until it is bracketed
+  for (int n = 0; n < ZMC::bracket_max_expand && fa*fb > 0; ++n) {
+    if (fa > 0) {
+      a  = a - ZMC::bracket_dt;
+      fa = entropy(a, p, qt) - s;
+    } else {
+      b  = b + ZMC::bracket_dt;
+      fb = entropy(b, p, qt) - s;
+    }
+  }
+  EKAT_KERNEL_REQUIRE_MSG(fa*fb <= 0, "ZM_CONV: INVERT_ENTROPY: Failed to bracket the root");
 
   c = b;
   fc = fb;
