@@ -65,6 +65,9 @@ void ZMDeepConvection::create_requests ()
 
   // Input/Output variables
   add_field <Updated>("T_mid",                scalar3d_mid, K,      grid_name, pack_size);
+  // NOTE: ZM treats qv (and qc/qi) as specific humidity, i.e. wet mass mixing ratio
+  // [kg per kg of moist air], which is the default for EAMxx tracers. Formulas that
+  // need a dry mixing ratio (e.g. the entropy in zm_entropy_impl.hpp) convert internally.
   add_tracer<Updated>("qv",                   m_grid,       kg/kg,             pack_size);
   add_tracer<Updated>("qc",                   m_grid,       kg/kg,             pack_size);
   add_tracer<Updated>("qi",                   m_grid,       kg/kg,             pack_size);
