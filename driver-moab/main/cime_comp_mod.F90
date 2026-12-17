@@ -424,6 +424,7 @@ module cime_comp_mod
   logical  :: glclnd_present         ! .true.  => glc is computing land coupling
   logical  :: glcocn_present         ! .true.  => glc is computing ocean runoff
   logical  :: glcice_present         ! .true.  => glc is computing icebergs
+  logical  :: glc_runoff_to_ocn      ! .true.  => glc's runoff goes to the ocn
   logical  :: rofice_present         ! .true.  => rof is computing icebergs
   logical  :: rof_present            ! .true.  => rof is present
   logical  :: flood_present          ! .true.  => rof is computing flood
@@ -1771,6 +1772,7 @@ contains
          glclnd_present=glclnd_present,         &
          glcocn_present=glcocn_present,         &
          glcice_present=glcice_present,         &
+         glc_runoff_to_ocn=glc_runoff_to_ocn,   &
          rof_present=rof_present,               &
          rofice_present=rofice_present,         &
          wav_present=wav_present,               &
@@ -1906,7 +1908,8 @@ contains
     endif
     if (glc_present) then
        if (glclnd_present .and. lnd_prognostic) glc_c2_lnd = .true.
-       if (glcocn_present .and. ocn_prognostic) glc_c2_ocn = .true.
+       ! glc's runoff can be kept out of the ocn while ice-shelf coupling continues
+       if (glcocn_present .and. ocn_prognostic .and. glc_runoff_to_ocn) glc_c2_ocn = .true.
        ! For now, glcshelf->ocn only activated if the ocean has activated ocn->glcshelf
        if (ocn_c2_glcshelf .and. glcocn_present .and. ocn_prognostic) glcshelf_c2_ocn = .true.
        ! For now, glacshelf->ice also controlled by ocean's ocn_c2_glcshelf flag
@@ -2081,10 +2084,6 @@ contains
        call shr_sys_abort(subname//' ERROR: if glc_c2_ocn must also have ocn_c2_glc and vice versa. '//&
             'Ice-shelf coupling exchanges fields in both directions.')
     endif
-    if (ocn_c2_glcshelf) then
-       call shr_sys_abort(subname//' ERROR: ice-shelf coupling between ocn and glc '//&
-            'is only supported with driver-mct.')
-    endif
     if (rofice_present .and. .not.rof_present) then
        call shr_sys_abort(subname//' ERROR: if rofice present must also have rof present')
     endif
@@ -2197,8 +2196,8 @@ contains
           call shr_sys_flush(logunit)
        endif
 
-       call component_init_aream(infodata, rof_c2_ocn, samegrid_ao, samegrid_al, &
-            samegrid_ro, samegrid_lg)
+       call component_init_aream(infodata, rof_c2_ocn, glcshelf_c2_ocn, samegrid_ao, samegrid_al, &
+            samegrid_ro, samegrid_lg, samegrid_og)
 
        if (drv_threading) call seq_comm_setnthreads(nthreads_GLOID)
 
@@ -4499,13 +4498,11 @@ contains
           call prep_glc_calc_o2x_gx(ocn_c2_glctf, ocn_c2_glcshelf, timer='CPL:glcprep_ocn2glc') !remap ocean fields to o2x_g at ocean couping interval
        endif
 
-       ! if ice-shelf coupling is on, now proceed to handle those calculations here in the coupler
+       ! if ice-shelf coupling is on, accumulate the ocean's ice-shelf fields
+       ! over the glc coupling interval
        if (ocn_c2_glcshelf .and. glcshelf_c2_ocn) then
-          call prep_ocn_shelf_calc_g2x_ox(timer='CPL:glcpost_glcshelf2ocn')
-                                        !Map g2x_gx shelf fields to g2x_ox.
-                                        !Do this at intrinsic coupling
-                                        !frequency
-          call prep_glc_accum_ocn(timer='CPL:glcprep_accum_ocn') !accum x2g_g fields here into x2g_gacc
+          call prep_glc_mrg_ocn_shelf(timer_mrg='CPL:glcprep_mrgocnshelf') !copy o2x_gx shelf fields into x2g_gx
+          call prep_glc_accum_ocn(timer='CPL:glcprep_accum_ocn') !accum x2g_g shelf fields here into x2g_gacc
        endif
 
        if (glcshelf_c2_ice) then
@@ -4627,7 +4624,7 @@ contains
        if (drv_threading) call seq_comm_setnthreads(nthreads_CPLID)
 
        ! NOTE - only create appropriate input to glc if the avg_alarm is on
-       if (lnd_c2_glc .or. ocn_c2_glcshelf) then
+       if (lnd_c2_glc .or. ocn_c2_glctf .or. ocn_c2_glcshelf) then
           if (glcrun_avg_alarm) then
              call prep_glc_accum_avg(timer='CPL:glcprep_avg', &
                   lnd2glc_averaged_now=lnd2glc_averaged_now)
@@ -4639,6 +4636,12 @@ contains
                 call prep_glc_calc_l2x_gx(fractions_lx, timer='CPL:glcprep_lnd2glc')
 
                 call prep_glc_mrg_lnd(infodata, timer_mrg='CPL:glcprep_mrgx2g')
+             endif
+
+             if (ocn_c2_glctf) then
+                ! the thermal forcing kept by prep_glc_calc_o2x_gx, called from
+                ! cime_run_ocnglc_coupling in this module
+                call prep_glc_mrg_ocn(infodata, fractions_gx, timer_mrg='CPL:glcprep_mrgocnx2g')
              endif
 
              call component_diag(infodata, glc, flow='x2c', comment='send glc', &
@@ -4727,6 +4730,7 @@ contains
 
        if (glc_c2_lnd) call prep_lnd_calc_g2x_lx(timer='CPL:glcpost_glc2lnd')
        if (glc_c2_ocn) call prep_ocn_calc_g2x_ox(timer='CPL:glcpost_glc2ocn')
+       if (glcshelf_c2_ocn) call prep_ocn_shelf_calc_g2x_ox(timer='CPL:glcpost_glcshelf2ocn')
        if (glc_c2_ice) call prep_ice_calc_g2x_ix(timer='CPL:glcpost_glc2ice')
 
        if (drv_threading) call seq_comm_setnthreads(nthreads_GLOID)
