@@ -10,7 +10,7 @@
 #include "mam4xx/aero_config.hpp"
 
 // For calling ndrop functions
-#include "mam4xx/ndrop.hpp"
+#include "eamxx_mam_ndrop_mixing.hpp"
 
 namespace scream {
 
@@ -46,9 +46,10 @@ class MAMAci final : public MAMGenericInterface {
   Real wsubmin_;                   // Minimum subgrid vertical velocity
   bool enable_aero_vertical_mix_;  // To enable vertical mixing of aerosols
   int top_lev_;                    // Top level for MAM4xx
-#ifdef MAM4XX_EVAL_DIAGNOSTICS
-  bool reset_ndrop_nsubmix_accumulators_ = true;
-#endif
+  // Integrator and substep policy for the ndrop vertical-mixing loop
+  // (aero_vertical_mix_integrator, aero_vertical_mix_implicit_substeps)
+  mam4::ndrop::MixingOptions mixing_options_;
+  bool reset_ndrop_accumulators_ = true;
 
   //------------------------------------------------------------------------
   // END: ACI runtime ( or namelist) options
@@ -106,6 +107,17 @@ class MAMAci final : public MAMGenericInterface {
   view_3d ccn_;
   view_3d coltend_; 
   view_3d coltend_cw_; 
+  detail::NdropMixingDiagnostics mixing_diagnostics_;
+
+  // Implicit vertical-mixing workspace (mam4::ndrop::ImplicitWorkspace) with a
+  // leading column dimension. Allocated only when an implicit integrator is
+  // selected; empty otherwise.
+  view_3d mixing_rhs_cloud_;  // (ncol, nlev, ncnst_tot + 1)
+  view_3d mixing_rhs_inter_;  // (ncol, nlev, ncnst_tot)
+  view_3d mixing_rhs_drop_;   // (ncol, nlev, 1)
+  view_2d mixing_dl_, mixing_d_, mixing_du_;  // (ncol, nlev)
+  view_4d mixing_be_factor_;  // (ncol, nlev, 2 * num_modes, 4)
+
 #ifdef MAM4XX_EVAL_DIAGNOSTICS
   view_1d ndrop_nsubmix_;
   view_1d ndrop_sum_nsubmix_;
