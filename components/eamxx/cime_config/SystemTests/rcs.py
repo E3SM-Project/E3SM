@@ -221,6 +221,9 @@ class RCS(SystemTestsCommon):
                 self._case.set_value("STOP_OPTION", "ndays")
                 self._case.set_value("STOP_N", int(cfg["run_days"]))
                 self._case.flush()
+                # Rebuild the atm namelist so date-dependent defaults (e.g. a July initial
+                # condition) are in the base yaml before it is copied per instance below
+                self._case.create_namelists(component="atm")
 
                 seeds = seeds_for(tag)
                 seed_log["seeds"][tag] = seeds
