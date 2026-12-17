@@ -112,8 +112,8 @@ class MAMMicrophysics final : public MAMGenericInterface {
 
 
   view_2d work_photo_table_;
-  std::vector<Real> chlorine_values_;
-  std::vector<int> chlorine_time_secs_;
+  // LINOZ chlorine loading, set once in initialize (EAM's 'FIXED' mode)
+  Real chlorine_loading_ = 0;
   view_3d photo_rates_;
   // names of oxi variants
   std::vector<std::string> var_names_oxi_;

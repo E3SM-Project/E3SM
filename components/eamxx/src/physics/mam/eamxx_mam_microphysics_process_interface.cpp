@@ -11,6 +11,9 @@
 #include "share/algorithm/eamxx_data_interpolation.hpp"
 
 #include <ekat_team_policy_utils.hpp>
+#include <iomanip>
+#include <sstream>
+
 namespace scream
 {
 
@@ -755,14 +758,19 @@ void MAMMicrophysics::initialize_impl(const RunType run_type) {
   */
 
   if (config_.linoz.compute) {
-    // climatology data for linear stratospheric chemistry
-    auto ts = start_of_step_ts();
-    std::string linoz_chlorine_file =
+    // Chlorine loading for linear stratospheric chemistry. As in EAM's
+    // chlorine_loading_type = 'FIXED', it is interpolated once, at
+    // mam4_chlorine_loading_ymd, and held constant for the whole run.
+    const std::string linoz_chlorine_file =
         m_params.get<std::string>("mam4_linoz_chlorine_file");
-    int chlorine_loading_ymd = m_params.get<int>("mam4_chlorine_loading_ymd");
-    scream::mam_coupling::create_linoz_chlorine_reader(
-        linoz_chlorine_file, ts, chlorine_loading_ymd, chlorine_values_,
-        chlorine_time_secs_);
+    const int chlorine_loading_ymd =
+        m_params.get<int>("mam4_chlorine_loading_ymd");
+    chlorine_loading_ = scream::mam_coupling::read_linoz_chlorine_loading_fixed(
+        linoz_chlorine_file, chlorine_loading_ymd);
+    std::ostringstream ss;
+    ss << std::setprecision(17) << "MAM4 microphysics: LINOZ chlorine loading"
+       << " at " << chlorine_loading_ymd << " (FIXED): " << chlorine_loading_;
+    m_atm_logger->info(ss.str());
   }
   init_temporary_views();
   cmfdqr_ = view_1d("cmfdqr_", nlev_);
@@ -811,13 +819,8 @@ void MAMMicrophysics::run_impl(const double dt) {
   data_interp_oxid_->run(end_of_step_ts());
   data_interp_exo_coldens_->run(end_of_step_ts());  
 
-  /* Gather time and state information for interpolation */
-  const auto ts = end_of_step_ts();
-
   if (config_.linoz.compute) {
-  const Real chlorine_loading = scream::mam_coupling::chlorine_loading_advance(
-      ts, chlorine_values_, chlorine_time_secs_);
-    config_.linoz.chlorine_loading=chlorine_loading;
+    config_.linoz.chlorine_loading = chlorine_loading_;
     data_interp_linoz_->run(end_of_step_ts());
   }
 
