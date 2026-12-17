@@ -782,7 +782,7 @@ void zm_conv_mcsp_calculate_shear(ZmConvMcspCalculateShearData& d)
   zm_finalize_cxx();
 }
 
-void zm_conv_mcsp_tend(ZmConvMcspTendData& d)
+void zm_conv_mcsp_tend(ZmConvMcspTendData& d, const Real mcsp_q_coeff)
 {
   zm_opts_init();
 
@@ -829,6 +829,7 @@ void zm_conv_mcsp_tend(ZmConvMcspTendData& d)
 
   WSM wsm(d.pver, 4, policy);
   ZMF::ZmRuntimeOpt init_cp = ZMF::s_zm_opts;
+  if (mcsp_q_coeff >= 0) init_cp.mcsp_q_coeff = mcsp_q_coeff;
 
   // unpack data scalars because we do not want the lambda to capture d
   const Real ztodt = d.ztodt;
