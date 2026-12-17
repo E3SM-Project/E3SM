@@ -11,8 +11,11 @@ The driver for run (1) is selected the usual way (``--driver`` on
 ``create_test``, the ``_V`` test option, or the model default). Both
 cases must be built separately because the driver is compiled in.
 
-The compare is strict: history files whose field lists differ FAIL even if
-all common fields are bit-for-bit, so every driver difference is reported.
+The compare ignores field-list differences: if all fields present in both
+history files are bit-for-bit, the test PASSes even when one driver writes
+fields the other does not (for example ``So_fswpen`` in MCT is named
+``So_fswpen_ao`` in MOAB). Fields present in only one file are not compared;
+see ``run/*.cprnc.out`` to list them.
 
 This is an E3SM test, not part of CIME. CIME finds it through the
 ``component="allactive"`` entries for SYSTEM_TESTS_DIR and CONFIG_TESTS_FILE
@@ -46,6 +49,9 @@ class CDV(SystemTestsCompareTwo):
             run_two_suffix="altdrv",
             run_one_description="original driver",
             run_two_description="alternate driver",
+            # The drivers name or include a few coupler fields differently;
+            # only compare the fields both write.
+            ignore_fieldlist_diffs=True,
             **kwargs,
         )
 
