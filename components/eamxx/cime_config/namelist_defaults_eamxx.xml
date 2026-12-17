@@ -270,9 +270,9 @@ be lost if SCREAM_HACK_XML is not enabled.
       <use_separate_ice_liq_frac type="logical" doc="use separate ice and liquid cloud fractions from shoc">false</use_separate_ice_liq_frac>
       <extra_p3_diags type="logical" doc="Extra P3 diagnostics">false</extra_p3_diags>
       <!-- update defaults for BETA config only (recipe 2+) -->
-      <spa_ccn_to_nc_factor       COMPSET="1850.*_SCREAM%BETA.*">750.0</spa_ccn_to_nc_factor>
-      <autoconversion_prefactor   COMPSET="1850.*_SCREAM%BETA.*">2960.0</autoconversion_prefactor>
-      <autoconversion_qc_exponent COMPSET="1850.*_SCREAM%BETA.*">2.47</autoconversion_qc_exponent>
+      <spa_ccn_to_nc_factor       COMPSET=".*_SCREAM%BETA.*">750.0</spa_ccn_to_nc_factor>
+      <autoconversion_prefactor   COMPSET=".*_SCREAM%BETA.*">2960.0</autoconversion_prefactor>
+      <autoconversion_qc_exponent COMPSET=".*_SCREAM%BETA.*">2.47</autoconversion_qc_exponent>
     </p3>
 
     <!-- SHOC macrophysics -->
@@ -297,7 +297,7 @@ be lost if SCREAM_HACK_XML is not enabled.
       <extra_shoc_diags type="logical" doc="Extra SHOC diagnostics">false</extra_shoc_diags>
       <shoc_1p5tke type="logical" doc="turn off SGS variability in SHOC, effectively reducing it to a 1.5 TKE closure">false</shoc_1p5tke>
       <!-- update defaults for BETA config only (recipe 2+) -->
-      <length_fac COMPSET="1850.*_SCREAM%BETA.*">0.51</length_fac>
+      <length_fac COMPSET=".*_SCREAM%BETA.*">0.51</length_fac>
     </shoc>
 
     <!-- ZM deep convection -->
@@ -351,7 +351,7 @@ be lost if SCREAM_HACK_XML is not enabled.
       <c0_t_hi             type="real" doc="c0 temperature scaling: temperature at or above which the factor is 1 [K]">273.15</c0_t_hi>
       <c0_t_min_frac       type="real" doc="c0 temperature scaling: factor applied at or below c0_t_lo">0.4</c0_t_min_frac>
       <!-- update defaults for BETA config only -->
-      <clos_dyn_adj        COMPSET=".*SCREAM%BETA.*" >false</clos_dyn_adj>
+      <clos_dyn_adj        COMPSET=".*SCREAM%BETA.*" >true</clos_dyn_adj>
       <mcsp_use_full_shear COMPSET=".*SCREAM%BETA.*" >true</mcsp_use_full_shear>
       <mcsp_t_coeff        COMPSET=".*SCREAM%BETA.*" >0.3</mcsp_t_coeff>
       <mcsp_q_coeff        COMPSET=".*SCREAM%BETA.*" >0.3</mcsp_q_coeff>
@@ -435,7 +435,7 @@ be lost if SCREAM_HACK_XML is not enabled.
     <!-- MAM4xx-Aerosol-Microphysics -->
     <mam4_aero_microphys inherit="mam4_atm_proc_base">
       <!--Aerosol Microphysics processes on/off switches -->
-      <mam4_number_so4_monolayers_to_age_carbon_particle type="integer" doc="number of so4 manolayers to age carbon particle">8</mam4_number_so4_monolayers_to_age_carbon_particle>	   
+      <mam4_number_so4_monolayers_to_age_carbon_particle type="integer" doc="number of so4 manolayers to age carbon particle">8</mam4_number_so4_monolayers_to_age_carbon_particle>
       <mam4_do_gas_phase_chemistry type="logical" doc="Switch to enable gas phase chemistry">true</mam4_do_gas_phase_chemistry>
       <mam4_do_aqueous_phase_chemistry type="logical" doc="Switch to enable aqueous chemistry (setsox)">true</mam4_do_aqueous_phase_chemistry>
       <extra_mam4_aero_microphys_diags type="logical" doc="Extra MAM4xx aerosol microphysics diagnostics">false</extra_mam4_aero_microphys_diags>
