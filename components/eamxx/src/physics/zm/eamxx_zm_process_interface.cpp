@@ -696,7 +696,9 @@ void ZMDeepConvection::run_impl (const double dt)
     // NOTE: saving these right after ZM is intentional (W. Hannah), so dCAPE is the
     // CAPE change from all non-ZM processes, not just the dynamics as in EAM.
     t_prev(i,k) = T_mid(i,k);
-    q_prev(i,k) = qv   (i,k);
+    // floor at the lower bound of the qv invariant check (initialize_impl), since
+    // that repair is applied after run_impl and would not reach this copy
+    q_prev(i,k) = Kokkos::max(qv(i,k), Real(1e-13));
     // save temperature tend for convective GWD
     deep_conv_t_tend(i,k) = loc_zm_output_tend_out_t(i,k);
   });

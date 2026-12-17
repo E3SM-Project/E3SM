@@ -40,15 +40,22 @@ void Functions<S,D>::invert_entropy(
   fb = entropy(b, p, qt) - s;
 
   // Entropy increases with T, so if the initial bracket misses the root, widen
-  // it on the side where the root lies until it is bracketed
+  // it on the side where the root lies, doubling the step each time
+  Real step = ZMC::bracket_dt;
   for (int n = 0; n < ZMC::bracket_max_expand && fa*fb > 0; ++n) {
     if (fa > 0) {
-      a  = a - ZMC::bracket_dt;
+      a  = a - step;
       fa = entropy(a, p, qt) - s;
     } else {
-      b  = b + ZMC::bracket_dt;
+      b  = b + step;
       fb = entropy(b, p, qt) - s;
     }
+    step *= 2;
+  }
+  if (!(fa*fb <= 0)) {
+    Kokkos::printf("ZM_CONV: INVERT_ENTROPY: failed to bracket the root: "
+                   "s=%e p=%e qt=%e tfg=%e a=%e b=%e fa=%e fb=%e\n",
+                   s, p, qt, tfg, a, b, fa, fb);
   }
   EKAT_KERNEL_REQUIRE_MSG(fa*fb <= 0, "ZM_CONV: INVERT_ENTROPY: Failed to bracket the root");
 
