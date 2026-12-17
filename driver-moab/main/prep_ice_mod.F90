@@ -2,6 +2,7 @@ module prep_ice_mod
 
   use shr_kind_mod    , only: r8 => SHR_KIND_R8
   use shr_moab_mod, only: mbDefineDoubleTags  ! dense double tags, nens components for data fields
+  use shr_moab_mod, only: mbSetTagsM  ! one ensemble member of coupler tags (0 = every member)
   use shr_kind_mod    , only: cs => SHR_KIND_CS
   use shr_kind_mod    , only: cl => SHR_KIND_CL
   use shr_sys_mod     , only: shr_sys_abort, shr_sys_flush
@@ -302,17 +303,16 @@ contains
              call moab_map_app_finalize(mbgxid, mbintxgi, glc(1)%cplcompid, ice(1)%cplcompid, 'GLC_ICE_COU')
              ! the glc fields mapped to the ice coupler mesh; zeroed, since iMOAB's default
              ! double value is not zero and the merge reads Figg_rofi
+             ! (nens components per data field, as every other coupler tag)
              tagName = trim(seq_flds_g2x_fields)//C_NULL_CHAR
-             tagtype = 1 ! dense, double
-             numco = 1 ! one value per cell
-             ierr = iMOAB_DefineTagStorage(mbixid, tagName, tagtype, numco, tagindex)
+             ierr = mbDefineDoubleTags(mbixid, tagName)
              if (ierr .ne. 0) call shr_sys_abort(subname//' ERROR defining g2x tags on the ice coupler mesh')
              mlsize = mbGetnCells(mbixid)
              ent_type = mbGetEntityType(mbixid)
              arrsize = shr_string_listGetNum(trim(seq_flds_g2x_fields))*mlsize
              allocate(tmparray(arrsize))
              tmparray = 0._r8
-             ierr = iMOAB_SetDoubleTagStorage(mbixid, tagName, arrsize, ent_type, tmparray)
+             ierr = mbSetTagsM(mbixid, tagName, arrsize, ent_type, tmparray, 0)   ! every member
              if (ierr .ne. 0) call shr_sys_abort(subname//' ERROR zeroing g2x tags on the ice coupler mesh')
              deallocate(tmparray)
           endif
@@ -623,7 +623,7 @@ contains
     if (glc_c2_ice_saved) then
       if (.not. allocated(g2i_im)) allocate(g2i_im(lsize))
       tagname = 'Figg_rofi'//C_NULL_CHAR
-      ierr = iMOAB_GetDoubleTagStorage ( mbixid, tagname, lsize, ent_type, g2i_im)
+      ierr = mbGetTagsM ( mbixid, tagname, lsize, ent_type, g2i_im, lmem)   ! this member's glc ice runoff
       if (ierr .ne. 0) then
         call shr_sys_abort(subname//' error in getting glc runoff on the ice mesh ')
       endif
@@ -840,7 +840,7 @@ contains
     !---------------------------------------------------------------
 
     call t_drvstartf (trim(timer),barrier=mpicom_CPLID)
-    do egi = 1,mbInstLoop(num_inst_rof)  ! MOAB maps every member at once
+    do egi = 1,mbInstLoop(num_inst_glc)  ! MOAB maps every member at once (was num_inst_rof)
        g2x_gx => component_get_c2x_cx(glc(egi))
        call seq_map_map(mapper_Sg2i, g2x_gx, g2x_ix(egi), &
                         fldlist='Sg_icemask_coupled_fluxes', norm=.true.)

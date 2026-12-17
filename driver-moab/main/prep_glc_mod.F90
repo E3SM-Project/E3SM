@@ -476,7 +476,7 @@ contains
           ! the latest mapped thermal forcing, kept apart from the x2g tags (which are zeroed
           ! between glc steps), as driver-mct keeps o2x_gx
           ntf_og = shr_string_listGetNum(trim(seq_flds_x2g_tf_states_from_ocn))
-          allocate(o2x_gm_tf(lsize_gm, max(ntf_og,1)))
+          allocate(o2x_gm_tf(lsize_gm, max(ntf_og,1)*max(nens,1)))   ! block k: member k
           o2x_gm_tf = 0._r8
        endif
     end if
@@ -499,9 +499,9 @@ contains
           shelfFieldsX2g = trim(seq_flds_x2g_shelf_fields_from_ocn)
           nflds_og = shr_string_listGetNum(trim(shelfFieldsX2g))
           ! the latest mapped values, kept apart from the x2g tags as driver-mct keeps o2x_gx
-          allocate(o2x_gm_shelf(lsize_gm, max(nflds_og,1)))
+          allocate(o2x_gm_shelf(lsize_gm, max(nflds_og,1)*max(nens,1)))   ! block k: member k
           o2x_gm_shelf = 0._r8
-          allocate(x2gacc_gm(lsize_gm, max(nflds_og,1)))
+          allocate(x2gacc_gm(lsize_gm, max(nflds_og,1)*max(nens,1)))   ! block k: member k
           x2gacc_gm = 0._r8
           x2gacc_gm_cnt = 0
           x2gacc_gm_cnt_avg = 0
@@ -575,23 +575,20 @@ contains
     ! x2g_shelf_fields_from_ocn) from the x2g tags on the glc coupler mesh, as
     ! driver-mct accumulates them in x2gacc_gx
     !
-    use iMOAB, only : iMOAB_GetDoubleTagStorage
-    use iso_c_binding, only : C_NULL_CHAR
+    ! Ensemble: every member into its own block of columns (glc_tags_get).
+    !
     ! Arguments
     character(len=*), intent(in) :: timer
     !
     ! Local Variables
-    integer :: ierr
     real(r8), allocatable :: tmp(:,:)
     character(*), parameter :: subname = '(prep_glc_accum_ocn)'
     !---------------------------------------------------------------
 
     if (.not. allocated(x2gacc_gm) .or. nflds_og == 0) return
     call t_drvstartf (trim(timer),barrier=mpicom_CPLID)
-    allocate(tmp(lsize_gm, nflds_og))
-    ierr = iMOAB_GetDoubleTagStorage(mbgxid, trim(shelfFieldsX2g)//C_NULL_CHAR, &
-         nflds_og*lsize_gm, 1, tmp)
-    if (ierr /= 0) call shr_sys_abort(subname//' ERROR getting the ice-shelf x2g tags')
+    allocate(tmp(lsize_gm, size(x2gacc_gm,2)))
+    call glc_tags_get(shelfFieldsX2g, nflds_og, tmp, 'the ice-shelf x2g tags')
     if (x2gacc_gm_cnt == 0) then
        x2gacc_gm = tmp
     else
@@ -701,9 +698,7 @@ contains
              ravg = 1.0_r8/real(x2gacc_gm_cnt, r8)
              x2gacc_gm = x2gacc_gm * ravg
           endif
-          ierr = iMOAB_SetDoubleTagStorage(mbgxid, trim(shelfFieldsX2g)//C_NULL_CHAR, &
-               nflds_og*lsize_gm, 1, x2gacc_gm)
-          if (ierr /= 0) call shr_sys_abort(subname//' ERROR setting the ice-shelf x2g tags')
+          call glc_tags_set(shelfFieldsX2g, nflds_og, x2gacc_gm, 'the ice-shelf x2g tags')
        endif
        x2gacc_gm_cnt_avg = x2gacc_gm_cnt
        x2gacc_gm_cnt = 0
@@ -723,23 +718,20 @@ contains
     ! kept in o2x_gm_tf (prep_glc_calc_o2x_gx) and written into the x2g tags of the same
     ! names here.
     !
-    use iMOAB, only : iMOAB_SetDoubleTagStorage
-    use iso_c_binding, only : C_NULL_CHAR
+    ! Ensemble: member k's thermal forcing into member k of the x2g tags.
+    !
     ! Arguments
     type(seq_infodata_type) , intent(in)    :: infodata
     type(mct_aVect)         , intent(in)    :: fractions_gx(:)   ! unused (metadata of the mct interface)
     character(len=*)        , intent(in)    :: timer_mrg
     !
     ! Local Variables
-    integer :: ierr
     character(*), parameter  :: subname = '(prep_glc_mrg_ocn)'
     !---------------------------------------------------------------
 
     if (.not. allocated(o2x_gm_tf) .or. ntf_og == 0 .or. mbgxid < 0) return
     call t_drvstartf (trim(timer_mrg),barrier=mpicom_CPLID)
-    ierr = iMOAB_SetDoubleTagStorage(mbgxid, trim(seq_flds_x2g_tf_states_from_ocn)//C_NULL_CHAR, &
-         ntf_og*lsize_gm, 1, o2x_gm_tf)
-    if (ierr /= 0) call shr_sys_abort(subname//' ERROR setting the thermal forcing x2g tags')
+    call glc_tags_set(seq_flds_x2g_tf_states_from_ocn, ntf_og, o2x_gm_tf, 'the thermal forcing x2g tags')
     call t_drvstopf  (trim(timer_mrg))
 
   end subroutine prep_glc_mrg_ocn
@@ -755,21 +747,18 @@ contains
     ! o2x_gx into x2g_gx; on moab the latest mapped values are kept in
     ! o2x_gm_shelf (prep_glc_calc_o2x_gx) and written into the x2g tags here.
     !
-    use iMOAB, only : iMOAB_SetDoubleTagStorage
-    use iso_c_binding, only : C_NULL_CHAR
+    ! Ensemble: member k's fields into member k of the x2g tags.
+    !
     ! Arguments
     character(len=*), intent(in) :: timer_mrg
     !
     ! Local Variables
-    integer :: ierr
     character(*), parameter  :: subname = '(prep_glc_mrg_ocn_shelf)'
     !---------------------------------------------------------------
 
     if (.not. allocated(o2x_gm_shelf) .or. nflds_og == 0 .or. mbgxid < 0) return
     call t_drvstartf (trim(timer_mrg),barrier=mpicom_CPLID)
-    ierr = iMOAB_SetDoubleTagStorage(mbgxid, trim(shelfFieldsX2g)//C_NULL_CHAR, &
-         nflds_og*lsize_gm, 1, o2x_gm_shelf)
-    if (ierr /= 0) call shr_sys_abort(subname//' ERROR setting the ice-shelf x2g tags')
+    call glc_tags_set(shelfFieldsX2g, nflds_og, o2x_gm_shelf, 'the ice-shelf x2g tags')
     call t_drvstopf  (trim(timer_mrg))
 
   end subroutine prep_glc_mrg_ocn_shelf
@@ -897,8 +886,8 @@ contains
     ! Description
     ! Create o2x_gx
 
-    use iMOAB, only : iMOAB_GetDoubleTagStorage, iMOAB_SetDoubleTagStorage
-    use iso_c_binding, only : C_NULL_CHAR
+    ! Ensemble: the maps move every member at once; the saved and kept values hold one
+    ! block of columns per member (glc_tags_get / glc_tags_set).
     use shr_string_mod, only : shr_string_listGetNum
     ! Arguments
     character(len=*), intent(in) :: timer
@@ -908,7 +897,7 @@ contains
     character(*), parameter :: subname = '(prep_glc_calc_o2x_gx)'
     ! Local Variables
     integer eoi
-    integer :: ierr, nsave
+    integer :: nsave
     type(mct_avect), pointer :: o2x_ox
     character(CXX) :: savelist             ! x2g tags written by the maps below (moab)
     real(r8), allocatable :: x2g_save(:,:) ! their values before the maps
@@ -930,9 +919,8 @@ contains
        if (len_trim(savelist) > 0) nsave = shr_string_listGetNum(trim(savelist))
     endif
     if (nsave > 0) then
-       allocate(x2g_save(lsize_gm, nsave))
-       ierr = iMOAB_GetDoubleTagStorage(mbgxid, trim(savelist)//C_NULL_CHAR, nsave*lsize_gm, 1, x2g_save)
-       if (ierr /= 0) call shr_sys_abort(subname//' ERROR saving the x2g tags')
+       allocate(x2g_save(lsize_gm, nsave*max(nens,1)))
+       call glc_tags_get(savelist, nsave, x2g_save, 'the x2g tags to save')
     endif
 
     do eoi = 1,mbInstLoop(num_inst_ocn)  ! MOAB maps every member at once
@@ -954,22 +942,17 @@ contains
     ! moab: the mapped thermal forcing lands in the x2g tags, which are zeroed between glc
     ! steps; keep the latest values (driver-mct keeps them in o2x_gx)
     if (ocn_c2_glctf .and. allocated(o2x_gm_tf) .and. ntf_og > 0) then
-       ierr = iMOAB_GetDoubleTagStorage(mbgxid, trim(seq_flds_x2g_tf_states_from_ocn)//C_NULL_CHAR, &
-            ntf_og*lsize_gm, 1, o2x_gm_tf)
-       if (ierr /= 0) call shr_sys_abort(subname//' ERROR getting the thermal forcing x2g tags')
+       call glc_tags_get(seq_flds_x2g_tf_states_from_ocn, ntf_og, o2x_gm_tf, 'the thermal forcing x2g tags')
     endif
 
     ! moab: likewise keep the latest mapped ice-shelf fields; prep_glc_mrg_ocn_shelf
     ! copies them into the x2g tags, as driver-mct copies them from o2x_gx
     if (ocn_c2_glcshelf .and. allocated(o2x_gm_shelf) .and. nflds_og > 0) then
-       ierr = iMOAB_GetDoubleTagStorage(mbgxid, trim(shelfFieldsX2g)//C_NULL_CHAR, &
-            nflds_og*lsize_gm, 1, o2x_gm_shelf)
-       if (ierr /= 0) call shr_sys_abort(subname//' ERROR getting the ice-shelf x2g tags')
+       call glc_tags_get(shelfFieldsX2g, nflds_og, o2x_gm_shelf, 'the ice-shelf x2g tags')
     endif
 
     if (nsave > 0) then
-       ierr = iMOAB_SetDoubleTagStorage(mbgxid, trim(savelist)//C_NULL_CHAR, nsave*lsize_gm, 1, x2g_save)
-       if (ierr /= 0) call shr_sys_abort(subname//' ERROR restoring the x2g tags')
+       call glc_tags_set(savelist, nsave, x2g_save, 'the saved x2g tags')
        deallocate(x2g_save)
     endif
 
@@ -1482,6 +1465,33 @@ contains
     call t_drvstopf (trim(timer_mrg))
 
   end subroutine prep_glc_mrg_lnd
+
+  !================================================================================================
+
+  subroutine glc_tags_get(list, nfld, arr, what)
+    ! arr(:, (k-1)*nfld+1 : k*nfld) <- member k of the nfld tags in list on the glc coupler
+    ! mesh, for k = 1..max(nens,1). nens = 1: the single iMOAB call of the scalar layout.
+    character(len=*), intent(in)    :: list, what
+    integer,          intent(in)    :: nfld
+    real(r8),         intent(inout) :: arr(:,:)
+    integer :: lmem, ierr
+    do lmem = 1, max(nens, 1)
+       ierr = mbGetTagsM(mbgxid, trim(list), nfld*lsize_gm, 1, arr(:, (lmem-1)*nfld+1:lmem*nfld), lmem)
+       if (ierr /= 0) call shr_sys_abort('(prep_glc_mod) ERROR getting '//trim(what))
+    enddo
+  end subroutine glc_tags_get
+
+  subroutine glc_tags_set(list, nfld, arr, what)
+    ! member k of the nfld tags in list on the glc coupler mesh <- arr(:, (k-1)*nfld+1 : k*nfld)
+    character(len=*), intent(in) :: list, what
+    integer,          intent(in) :: nfld
+    real(r8),         intent(in) :: arr(:,:)
+    integer :: lmem, ierr
+    do lmem = 1, max(nens, 1)
+       ierr = mbSetTagsM(mbgxid, trim(list), nfld*lsize_gm, 1, arr(:, (lmem-1)*nfld+1:lmem*nfld), lmem)
+       if (ierr /= 0) call shr_sys_abort('(prep_glc_mod) ERROR setting '//trim(what))
+    enddo
+  end subroutine glc_tags_set
 
   !================================================================================================
 

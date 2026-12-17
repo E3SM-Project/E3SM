@@ -2,6 +2,8 @@ module prep_ocn_mod
 
   use shr_kind_mod,     only: R8 => SHR_KIND_R8
   use shr_moab_mod, only: mbDefineDoubleTags, mbSetTagsMember  ! nens-aware tag definitions / sets
+  use shr_moab_mod, only: mbGetTagsM, mbSetTagsM  ! one ensemble member of coupler tags
+  use seq_comm_mct, only: nens                    ! ensemble width of the coupler tags
   use shr_kind_mod,     only: cs => SHR_KIND_CS
   use shr_kind_mod,     only: cl => SHR_KIND_CL
   use shr_kind_mod,     only: CX => shr_kind_CX, CXX => shr_kind_CXX
@@ -1076,17 +1078,16 @@ contains
              ! the glc fields mapped to the ocean coupler mesh (shared names with x2o where
              ! the ocean takes them as is); zeroed, since iMOAB's default double value is
              ! not zero and the merge reads Fogg_rofl/rofi before the first glc->ocn map
+             ! (nens components per data field, as the x2o tags some of them share names with)
              tagname = trim(seq_flds_g2x_fields)//C_NULL_CHAR
-             tagtype = 1 ! dense, double
-             numco = 1 ! one value per cell
-             ierr = iMOAB_DefineTagStorage(mboxid, tagname, tagtype, numco, tagindex)
+             ierr = mbDefineDoubleTags(mboxid, tagname)
              if (ierr .ne. 0) call shr_sys_abort(subname//' ERROR defining g2x tags on the ocn coupler mesh')
              mlsize = mbGetnCells(mboxid)
              ent_type = mbGetEntityType(mboxid)
              arrsize = shr_string_listGetNum(trim(seq_flds_g2x_fields))*mlsize
              allocate(tmparray(arrsize))
              tmparray = 0._r8
-             ierr = iMOAB_SetDoubleTagStorage(mboxid, tagname, arrsize, ent_type, tmparray)
+             ierr = mbSetTagsM(mboxid, tagname, arrsize, ent_type, tmparray, 0)   ! every member
              if (ierr .ne. 0) call shr_sys_abort(subname//' ERROR zeroing g2x tags on the ocn coupler mesh')
              deallocate(tmparray)
              if (glcshelf_c2_ocn) then
@@ -1100,7 +1101,7 @@ contains
                 enddo
                 nflds_g2x_x2o = shr_string_listGetNum(trim(shared_fields_g2x_x2o))
                 if (nflds_g2x_x2o > 0) then
-                   allocate(g2x_x2o_om(mlsize, nflds_g2x_x2o))
+                   allocate(g2x_x2o_om(mlsize, nflds_g2x_x2o*max(nens,1)))   ! block k: member k
                    g2x_x2o_om = 0._r8
                 endif
                 if (iamroot_CPLID) write(logunit,'(A)') subname//' fields shared between g2x and x2o '// &
@@ -1924,7 +1925,7 @@ subroutine prep_ocn_mrg_moab(infodata, xao_ox, timer_mrg)
     if (glc_c2_ocn_saved) then
       if (.not. allocated(g2o_om)) allocate(g2o_om(lsize, 2))
       tagname = 'Fogg_rofl:Fogg_rofi'//C_NULL_CHAR
-      ierr = iMOAB_GetDoubleTagStorage ( mboxid, tagname, 2*lsize, ent_type, g2o_om)
+      ierr = mbGetTagsM ( mboxid, tagname, 2*lsize, ent_type, g2o_om, lmem)   ! this member's glc runoff
       if (ierr .ne. 0) then
         call shr_sys_abort(subname//' error in getting glc runoff on the ocean mesh ')
       endif
@@ -2230,9 +2231,27 @@ subroutine prep_ocn_mrg_moab(infodata, xao_ox, timer_mrg)
 
     ! the glc fields that the ocean takes as is (ice-shelf fields), from their latest mapped
     ! values; driver-mct copies them from g2x_ox (shared indices) at every merge
+    ! Ensemble: member k's into member k; with x2o_average (one ocean instance) the
+    ! member mean into every member, as driver-mct averages the merged x2o.
     if (allocated(g2x_x2o_om)) then
       tagname = trim(shared_fields_g2x_x2o)//C_NULL_CHAR
-      ierr = iMOAB_SetDoubleTagStorage ( mboxid, tagname, nflds_g2x_x2o*size(g2x_x2o_om,1), ent_type, g2x_x2o_om)
+      arrsize = nflds_g2x_x2o*size(g2x_x2o_om,1)
+      if (x2o_average .and. nens > 1) then
+        allocate(x2o_sum(size(g2x_x2o_om,1), nflds_g2x_x2o))
+        x2o_sum = 0.0_r8
+        do lmem = 1, nens
+          x2o_sum = x2o_sum + g2x_x2o_om(:, (lmem-1)*nflds_g2x_x2o+1:lmem*nflds_g2x_x2o)
+        enddo
+        x2o_sum = x2o_sum / real(nens, r8)
+        ierr = mbSetTagsM ( mboxid, tagname, arrsize, ent_type, x2o_sum, 0)
+        deallocate(x2o_sum)
+      else
+        do lmem = 1, max(nens, 1)
+          ierr = mbSetTagsM ( mboxid, tagname, arrsize, ent_type, &
+               g2x_x2o_om(:, (lmem-1)*nflds_g2x_x2o+1:lmem*nflds_g2x_x2o), lmem)
+          if (ierr .ne. 0) exit
+        enddo
+      endif
       if (ierr .ne. 0) then
         call shr_sys_abort(subname//' error in setting the glc shelf fields on the ocean instance')
       endif
@@ -2416,7 +2435,6 @@ subroutine prep_ocn_mrg_moab(infodata, xao_ox, timer_mrg)
   !================================================================================================
 
   subroutine prep_ocn_shelf_calc_g2x_ox(timer)
-    use iMOAB, only : iMOAB_GetDoubleTagStorage, iMOAB_SetDoubleTagStorage
     !---------------------------------------------------------------
     ! Description
     ! Map glc ice-shelf fields to the ocean coupler mesh (driver-mct's g2x_ox).
@@ -2433,10 +2451,12 @@ subroutine prep_ocn_mrg_moab(infodata, xao_ox, timer_mrg)
     character(len=*), intent(in) :: timer
     !
     ! Local Variables
-    integer :: egi, ierr, mlsize, ent_type
+    integer :: egi, ierr, mlsize, ent_type, lmem
     type(mct_avect), pointer :: g2x_gx
     real(r8), allocatable :: floating(:)
     character(*),  parameter :: subname = '(prep_ocn_shelf_calc_g2x_ox)'
+    ! Ensemble: the maps move every member at once; the mask copy and the kept shared
+    ! fields go member by member (block k of g2x_x2o_om = member k).
     !---------------------------------------------------------------
 
     call t_drvstartf (trim(timer),barrier=mpicom_CPLID)
@@ -2451,12 +2471,14 @@ subroutine prep_ocn_mrg_moab(infodata, xao_ox, timer_mrg)
           mlsize = mbGetnCells(mboxid)
           ent_type = mbGetEntityType(mboxid)
           allocate(floating(mlsize))
-          ierr = iMOAB_GetDoubleTagStorage(mboxid, 'Sg_icemask_floating'//C_NULL_CHAR, &
-               mlsize, ent_type, floating)
-          if (ierr /= 0) call shr_sys_abort(subname//' ERROR getting Sg_icemask_floating on the ocean mesh')
-          ierr = iMOAB_SetDoubleTagStorage(mboxid, 'Sg_icemask_floating_fluxes'//C_NULL_CHAR, &
-               mlsize, ent_type, floating)
-          if (ierr /= 0) call shr_sys_abort(subname//' ERROR setting Sg_icemask_floating_fluxes on the ocean mesh')
+          do lmem = 1, max(nens, 1)
+             ierr = mbGetTagsM(mboxid, 'Sg_icemask_floating'//C_NULL_CHAR, &
+                  mlsize, ent_type, floating, lmem)
+             if (ierr /= 0) call shr_sys_abort(subname//' ERROR getting Sg_icemask_floating on the ocean mesh')
+             ierr = mbSetTagsM(mboxid, 'Sg_icemask_floating_fluxes'//C_NULL_CHAR, &
+                  mlsize, ent_type, floating, lmem)
+             if (ierr /= 0) call shr_sys_abort(subname//' ERROR setting Sg_icemask_floating_fluxes on the ocean mesh')
+          enddo
           deallocate(floating)
        endif
 
@@ -2466,9 +2488,12 @@ subroutine prep_ocn_mrg_moab(infodata, xao_ox, timer_mrg)
     ! keep the mapped fields that the ocean takes as is; prep_ocn_mrg_moab copies them
     ! into x2o at every merge, as driver-mct copies g2x_ox (shared indices)
     if (allocated(g2x_x2o_om)) then
-       ierr = iMOAB_GetDoubleTagStorage(mboxid, trim(shared_fields_g2x_x2o)//C_NULL_CHAR, &
-            nflds_g2x_x2o*size(g2x_x2o_om,1), mbGetEntityType(mboxid), g2x_x2o_om)
-       if (ierr /= 0) call shr_sys_abort(subname//' ERROR getting the glc shelf fields on the ocean mesh')
+       do lmem = 1, max(nens, 1)
+          ierr = mbGetTagsM(mboxid, trim(shared_fields_g2x_x2o)//C_NULL_CHAR, &
+               nflds_g2x_x2o*size(g2x_x2o_om,1), mbGetEntityType(mboxid), &
+               g2x_x2o_om(:, (lmem-1)*nflds_g2x_x2o+1:lmem*nflds_g2x_x2o), lmem)
+          if (ierr /= 0) call shr_sys_abort(subname//' ERROR getting the glc shelf fields on the ocean mesh')
+       enddo
     endif
     call t_drvstopf  (trim(timer))
   end subroutine prep_ocn_shelf_calc_g2x_ox
