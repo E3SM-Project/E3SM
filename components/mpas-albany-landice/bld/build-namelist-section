@@ -6,7 +6,6 @@ if ($MALI_USE_ALBANY eq 'TRUE') {
 ###################################
 
 add_default($nl, 'config_velocity_solver', 'mali_use_albany'=>"$MALI_USE_ALBANY");
-add_default($nl, 'config_fem_prune_unanchored_ice');
 add_default($nl, 'config_fem_extension_method');
 add_default($nl, 'config_fem_flat_cliff_slope_limit');
 add_default($nl, 'config_fem_flat_cliff_mixed_ramp');
@@ -15,6 +14,7 @@ add_default($nl, 'config_fem_flat_cliff_freeboard_ramp_end');
 add_default($nl, 'config_fem_land_wall_velocity');
 add_default($nl, 'config_fem_land_wall_slope');
 add_default($nl, 'config_fem_land_downhill_slope_max');
+add_default($nl, 'config_fem_prune_unanchored_ice');
 add_default($nl, 'config_sia_tangent_slope_calculation');
 add_default($nl, 'config_flowParamA_calculation');
 add_default($nl, 'config_do_velocity_reconstruction_for_external_dycore');
@@ -36,6 +36,7 @@ add_default($nl, 'config_advection_coef_3rd_order');
 add_default($nl, 'config_restore_thickness_after_advection');
 add_default($nl, 'config_smb_source');
 add_default($nl, 'config_zero_sfcMassBalApplied_over_bare_land');
+add_default($nl, 'config_apply_smb_sat_lapse_rate');
 
 ##############################
 # Namelist group: solidearth #
@@ -48,6 +49,7 @@ add_default($nl, 'config_SLM_to_MALI_weights_file');
 add_default($nl, 'config_fastisostasy_coupling_interval');
 add_default($nl, 'config_MALI_to_FASTISOSTASY_weights_file');
 add_default($nl, 'config_FASTISOSTASY_to_MALI_weights_file');
+add_default($nl, 'config_fastisostasy_grid_resolution');
 add_default($nl, 'config_fastisostasy_parameter_file');
 add_default($nl, 'config_fastisostasy_restart_file');
 add_default($nl, 'config_fastisostasy_bsl_restart_file');
@@ -87,6 +89,7 @@ add_default($nl, 'config_preserve_damage');
 add_default($nl, 'config_calculate_damage');
 add_default($nl, 'config_damage_preserve_threshold');
 add_default($nl, 'config_damage_calving_threshold');
+add_default($nl, 'config_damage_calving_threshold_source');
 add_default($nl, 'config_damage_stiffness_min');
 add_default($nl, 'config_damage_rheology_coupling');
 add_default($nl, 'config_damage_gl_setting');
@@ -120,6 +123,10 @@ add_default($nl, 'config_max_water_fraction');
 #################################
 
 add_default($nl, 'config_basal_mass_bal_float');
+add_default($nl, 'config_ismip7_melt_sin_slope');
+add_default($nl, 'config_ismip7_melt_salinity_source');
+add_default($nl, 'config_ismip7_melt_salinity');
+add_default($nl, 'config_ismip7_melt_coriolis');
 add_default($nl, 'config_bmlt_float_flux');
 add_default($nl, 'config_bmlt_float_xlimit');
 add_default($nl, 'config_basal_mass_bal_seroussi_amplitude');
