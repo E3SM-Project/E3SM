@@ -112,6 +112,10 @@ class MAMMicrophysics final : public MAMGenericInterface {
 
 
   view_2d work_photo_table_;
+  // LINOZ chlorine loading (mam4_chlorine_loading_type)
+  //  FIXED: one value, set in initialize; LINEAR: records used every step
+  bool chlorine_loading_fixed_ = true;
+  Real chlorine_loading_ = 0;
   std::vector<Real> chlorine_values_;
   std::vector<int> chlorine_time_secs_;
   view_3d photo_rates_;
