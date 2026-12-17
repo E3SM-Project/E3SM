@@ -66,63 +66,61 @@ homme_add_f90_cxx_system_tests (preqx-nhgw-slice F90 CXX CXX_VS_F90
   NAMELISTS     namelists/preqx-nhgw-slice.nl
   OUTPUTS       planar_nonhydro_gravity_wave1.nc)
 
-# Jablonowski-Williamson baroclinic wave tests, for each testing profile (see homme_set_profile_params).
+# Jablonowski-Williamson baroclinic wave tests, for the testing profile (see homme_set_profile_params).
 # The C++ tests are always created. The F90 ones only in BFB builds, to check that F90 and C++ give the same answers
-foreach (profile IN LISTS HOMME_TESTING_PROFILES)
-  homme_set_profile_params (preqx ${profile})
-  set (HOMME_TEST_LIM 8)
-  set (HOMME_TEST_QSIZE 1)
-  set (HOMME_TEST_RSPLIT 0)
-  set (HOMME_TEST_MOISTURE dry)
-  set (HOMME_TEST_HVSCALING 0)
-  set (HOMME_TEST_NU 7e15)
-  set (HOMME_TEST_NUDIV 7e15)
-  set (HOMME_TEST_NUTOP 0)
-  set (HOMME_TEST_TIME_STEP 600)
-  set (HOMME_TEST_VCOORD_INT_FILE cami-26.ascii)
-  set (HOMME_TEST_VCOORD_MID_FILE camm-26.ascii)
-  homme_add_f90_cxx_system_tests (preqx-nlev26-dry-r0-samenu-consthv-lim8-q1 ${f90_if_bfb} CXX CXX_VS_F90 NAME_SUFFIX ${HOMME_PROFILE_SUFFIX} LABELS ${profile}
-    EXEC          preqx-nlev26
-    RANKS         16
-    NAMELISTS     namelists/preqx.nl
-    VCOORD_FILES  ${HOMME_TEST_DATA_DIR}/vcoord/cam*-26.ascii
-    OUTPUTS       jw_baroclinic1.nc jw_baroclinic2.nc)
+homme_set_profile_params (preqx)
+set (HOMME_TEST_LIM 8)
+set (HOMME_TEST_QSIZE 1)
+set (HOMME_TEST_RSPLIT 0)
+set (HOMME_TEST_MOISTURE dry)
+set (HOMME_TEST_HVSCALING 0)
+set (HOMME_TEST_NU 7e15)
+set (HOMME_TEST_NUDIV 7e15)
+set (HOMME_TEST_NUTOP 0)
+set (HOMME_TEST_TIME_STEP 600)
+set (HOMME_TEST_VCOORD_INT_FILE cami-26.ascii)
+set (HOMME_TEST_VCOORD_MID_FILE camm-26.ascii)
+homme_add_f90_cxx_system_tests (preqx-nlev26-dry-r0-samenu-consthv-lim8-q1 ${f90_if_bfb} CXX CXX_VS_F90 NAME_SUFFIX ${HOMME_PROFILE_SUFFIX}
+  EXEC          preqx-nlev26
+  RANKS         16
+  NAMELISTS     namelists/preqx.nl
+  VCOORD_FILES  ${HOMME_TEST_DATA_DIR}/vcoord/cam*-26.ascii
+  OUTPUTS       jw_baroclinic1.nc jw_baroclinic2.nc)
 
-  homme_set_profile_params (preqx ${profile})
-  set (HOMME_TEST_LIM 9)
-  set (HOMME_TEST_QSIZE 6)
-  set (HOMME_TEST_RSPLIT 3)
-  set (HOMME_TEST_MOISTURE dry)
-  set (HOMME_TEST_HVSCALING 0)
-  set (HOMME_TEST_NU 7e15)
-  set (HOMME_TEST_NUDIV 1e15)
-  set (HOMME_TEST_NUTOP 2.5e5)
-  set (HOMME_TEST_TIME_STEP 600)
-  set (HOMME_TEST_VCOORD_INT_FILE acme-72i.ascii)
-  set (HOMME_TEST_VCOORD_MID_FILE acme-72m.ascii)
-  homme_add_f90_cxx_system_tests (preqx-nlev72-dry-r3-diffnu-consthv-lim9-q6 ${f90_if_bfb} CXX CXX_VS_F90 NAME_SUFFIX ${HOMME_PROFILE_SUFFIX} LABELS ${profile}
-    EXEC          preqx-nlev72
-    RANKS         16
-    NAMELISTS     namelists/preqx.nl
-    VCOORD_FILES  ${HOMME_TEST_DATA_DIR}/vcoord/acme-72*.ascii
-    OUTPUTS       jw_baroclinic1.nc jw_baroclinic2.nc)
+homme_set_profile_params (preqx)
+set (HOMME_TEST_LIM 9)
+set (HOMME_TEST_QSIZE 6)
+set (HOMME_TEST_RSPLIT 3)
+set (HOMME_TEST_MOISTURE dry)
+set (HOMME_TEST_HVSCALING 0)
+set (HOMME_TEST_NU 7e15)
+set (HOMME_TEST_NUDIV 1e15)
+set (HOMME_TEST_NUTOP 2.5e5)
+set (HOMME_TEST_TIME_STEP 600)
+set (HOMME_TEST_VCOORD_INT_FILE acme-72i.ascii)
+set (HOMME_TEST_VCOORD_MID_FILE acme-72m.ascii)
+homme_add_f90_cxx_system_tests (preqx-nlev72-dry-r3-diffnu-consthv-lim9-q6 ${f90_if_bfb} CXX CXX_VS_F90 NAME_SUFFIX ${HOMME_PROFILE_SUFFIX}
+  EXEC          preqx-nlev72
+  RANKS         16
+  NAMELISTS     namelists/preqx.nl
+  VCOORD_FILES  ${HOMME_TEST_DATA_DIR}/vcoord/acme-72*.ascii
+  OUTPUTS       jw_baroclinic1.nc jw_baroclinic2.nc)
 
-  homme_set_profile_params (preqx-tensorhv ${profile})
-  set (HOMME_TEST_LIM 9)
-  set (HOMME_TEST_QSIZE 1)
-  set (HOMME_TEST_RSPLIT 3)
-  set (HOMME_TEST_MOISTURE moist)
-  set (HOMME_TEST_HVSCALING 3.2)
-  set (HOMME_TEST_NU 4.9e-7)
-  set (HOMME_TEST_NUDIV 4.9e-7)
-  set (HOMME_TEST_NUTOP 0)
-  set (HOMME_TEST_TIME_STEP 300)
-  set (HOMME_TEST_VCOORD_INT_FILE acme-72i.ascii)
-  set (HOMME_TEST_VCOORD_MID_FILE acme-72m.ascii)
-  homme_add_f90_cxx_system_tests (preqx-nlev72-moist-r3-samenu-tensorhv-lim9-q1 ${f90_if_bfb} CXX CXX_VS_F90 NAME_SUFFIX ${HOMME_PROFILE_SUFFIX} LABELS ${profile}
-    EXEC          preqx-nlev72
-    RANKS         16
-    NAMELISTS     namelists/preqx.nl
-    VCOORD_FILES  ${HOMME_TEST_DATA_DIR}/vcoord/acme-72*.ascii
-    OUTPUTS       jw_baroclinic1.nc jw_baroclinic2.nc)
-endforeach()
+homme_set_profile_params (preqx-tensorhv)
+set (HOMME_TEST_LIM 9)
+set (HOMME_TEST_QSIZE 1)
+set (HOMME_TEST_RSPLIT 3)
+set (HOMME_TEST_MOISTURE moist)
+set (HOMME_TEST_HVSCALING 3.2)
+set (HOMME_TEST_NU 4.9e-7)
+set (HOMME_TEST_NUDIV 4.9e-7)
+set (HOMME_TEST_NUTOP 0)
+set (HOMME_TEST_TIME_STEP 300)
+set (HOMME_TEST_VCOORD_INT_FILE acme-72i.ascii)
+set (HOMME_TEST_VCOORD_MID_FILE acme-72m.ascii)
+homme_add_f90_cxx_system_tests (preqx-nlev72-moist-r3-samenu-tensorhv-lim9-q1 ${f90_if_bfb} CXX CXX_VS_F90 NAME_SUFFIX ${HOMME_PROFILE_SUFFIX}
+  EXEC          preqx-nlev72
+  RANKS         16
+  NAMELISTS     namelists/preqx.nl
+  VCOORD_FILES  ${HOMME_TEST_DATA_DIR}/vcoord/acme-72*.ascii
+  OUTPUTS       jw_baroclinic1.nc jw_baroclinic2.nc)
