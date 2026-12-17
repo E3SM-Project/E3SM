@@ -17,10 +17,15 @@ struct UnitWrap::UnitTest<D>::TestIentropy : public UnitWrap::UnitTest<D>::Base 
   {
     auto engine = Base::get_engine();
 
-    // Set up inputs
+    // Set up inputs. Derive s from a known target temperature so the root is
+    // reachable from the first guess (invert_entropy aborts if it cannot
+    // bracket the root).
+    using Functions = typename UnitWrap::UnitTest<D>::Functions;
+    const Real p_in = 1000, qt_in = 0.01, t_target = 285;
+    const Real s_in = Functions::entropy(t_target, p_in, qt_in);
     IentropyData baseline_data[] = {
-      //              s,    p,  qt, tfg, t (output, set to zero), qst (output, set to zero)
-      IentropyData(3000, 1000, .01, 270, 0                      , 0),
+      //              s,    p,    qt, tfg, t (output, set to zero), qst (output, set to zero)
+      IentropyData(s_in, p_in, qt_in, 270, 0                      , 0),
     };
 
     static constexpr Int num_runs = sizeof(baseline_data) / sizeof(IentropyData);
@@ -47,6 +52,11 @@ struct UnitWrap::UnitTest<D>::TestIentropy : public UnitWrap::UnitTest<D>::Base 
     // Get data from test
     for (auto& d : test_data) {
       ientropy(d);
+    }
+
+    // invert_entropy should recover the target temperature
+    for (auto& d : test_data) {
+      REQUIRE(d.t == Approx(t_target).margin(0.01));
     }
 
     // Verify BFB results, all data should be in C layout
