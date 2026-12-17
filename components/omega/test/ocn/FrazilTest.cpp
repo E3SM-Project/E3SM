@@ -642,17 +642,17 @@ void testFrazilMeltNearFreezing() {
    const Real CtFreeze     = gsw_ct_freezing_poly(Sa, Pdbar, 0.0);
    const Real CtExact      = gsw_ct_freezing(Sa, Pdbar, 0.0);
    const Real Offsets[N]   = {1e-8_Real, 1e-4_Real, 1e-3_Real, 0.5_Real};
-   Kokkos::View<Real *> Temperatures("FrazilNearFreezingTemperature", N);
-   auto TemperaturesHost = Kokkos::create_mirror_view(Temperatures);
+   Array1DReal Temperatures("FrazilNearFreezingTemperature", N);
+   HostArray1DReal TemperaturesHost("FrazilNearFreezingTemperature", N);
    for (int I = 0; I < N; ++I)
       TemperaturesHost(I) = std::max(CtFreeze, CtExact) + Offsets[I];
-   Kokkos::deep_copy(Temperatures, TemperaturesHost);
+   deepCopy(Temperatures, TemperaturesHost);
 
    FrazilMelt Melt;
    Melt.LayerMassFracMax = MassLimit;
    Array2DReal Results("FrazilNearFreezingResults", N, 8);
-   Kokkos::parallel_for(
-       "FrazilMeltNearFreezing", N, KOKKOS_LAMBDA(int I) {
+   parallelFor(
+       "FrazilMeltNearFreezing", {N}, KOKKOS_LAMBDA(int I) {
           Real MIce  = Ice;
           Real MLiq  = Liquid;
           Real MSalt = Salt;

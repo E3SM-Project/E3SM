@@ -27,7 +27,10 @@ terms of a dimensionless normalized pressure (sea pressure in dbar scaled by
 1e-4; see `Teos10Eos::calcNormPressure`), and the GSW library takes pressure in
 dbar, but these conversions are done internally. The frazil functors also
 accept pressure in Pa and use the device-callable EOS routines rather than the
-GSW library.
+GSW library. They first convert pressure from Pa to dbar in `Real` precision,
+then convert back to Pa before calling those routines. This round trip
+preserves the pressure rounding of the previous GSW call path in
+single-precision builds.
 
 ## Eos type
 

@@ -297,7 +297,8 @@ class FrazilFormation {
       // GSW flags out-of-domain input (w_Ih > 0.9) by setting all three outputs
       // to GSW_INVALID_VALUE; the LayerMassFracMax clamp below would otherwise
       // hide it.
-      if (WIh_d > Teos10Eos::GswErrorLimit) {
+      if (!Math::isfinite(SANew_d) || !Math::isfinite(CTNew_d) ||
+          !Math::isfinite(WIh_d) || WIh_d > Teos10Eos::GswErrorLimit) {
          Kokkos::printf("FrazilFormation: invalid equilibrium for "
                         "AbsSalinity=%g, ConservTemp=%g, Pressure=%g, "
                         "PseudoThickness=%g\n",

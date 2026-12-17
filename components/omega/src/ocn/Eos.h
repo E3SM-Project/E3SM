@@ -40,7 +40,8 @@ class Teos10Eos {
    static constexpr double GswInvalidValue = 9e15;
    static constexpr double GswErrorLimit   = 1e10;
 
-   /// TEOS-10 constants for the double-precision GSW ports below
+   /// Double-precision TEOS-10 constants for the device-callable GSW ports.
+   /// Independent of Real so single-precision builds retain GSW precision.
    static constexpr double GswCp0 = pcd::seawater_specific_heat_capacity_teos10;
    static constexpr double GswT0 =
        pcd::pure_water_freezing_temperature_reference;
@@ -959,6 +960,11 @@ class Teos10Eos {
    calcFrazilPropertiesPotentialPoly(double SaBulk, double HBulk, double P,
                                      double &SaFinal, double &CtFinal,
                                      double &WIceFinal) {
+      if (!Math::isfinite(SaBulk) || !Math::isfinite(HBulk) ||
+          !Math::isfinite(P)) {
+         SaFinal = CtFinal = WIceFinal = GswInvalidValue;
+         return;
+      }
       constexpr double F[] = {
           -9.041191886754806e-1, 4.169608567309818e-2,  -9.325971761333677e-3,
           4.699055851002199e-2,  -3.086923404061666e-2, 1.057761186019000e-2,
@@ -1010,7 +1016,7 @@ class Teos10Eos {
                      Y * (F[27] + F[28] * X + F[29] * Y)) +
                 Z * (F[30] + X * (F[31] + F[32] * X) +
                      Y * (F[33] + F[34] * X + F[35] * Y))));
-      if (W > 0.9) {
+      if (!Math::isfinite(W) || W > 0.9) {
          SaFinal = CtFinal = WIceFinal = GswInvalidValue;
          return;
       }
@@ -1033,6 +1039,10 @@ class Teos10Eos {
                Z * (G[24] + Xa * (G[25] + G[26] * Xa) +
                     W * (G[27] + G[28] * W)));
       W -= Func / MeanDeriv;
+      if (!Math::isfinite(W) || W >= 1.0) {
+         SaFinal = CtFinal = WIceFinal = GswInvalidValue;
+         return;
+      }
       Sa = SaBulk / (1.0 - W);
       calcFrazilFreezingPoly(Sa, Pdbar, false, CtFreezing, CtSa);
       calcFrazilFreezingPoly(Sa, Pdbar, true, HIce, HIceSa);
@@ -1051,7 +1061,7 @@ class Teos10Eos {
          }
          Func = HBulk - (1.0 - W) * GswCp0 * CtFreezing - W * HIce;
          W -= Func / Deriv;
-         if (W > 0.9) {
+         if (!Math::isfinite(W) || W > 0.9) {
             SaFinal = CtFinal = WIceFinal = GswInvalidValue;
             return;
          }
@@ -1065,6 +1075,10 @@ class Teos10Eos {
          SaFinal = Sa;
          calcFrazilFreezingPoly(Sa, Pdbar, false, CtFinal, CtSa);
          WIceFinal = W;
+      }
+      if (!Math::isfinite(SaFinal) || !Math::isfinite(CtFinal) ||
+          !Math::isfinite(WIceFinal)) {
+         SaFinal = CtFinal = WIceFinal = GswInvalidValue;
       }
    }
 

@@ -35,6 +35,7 @@
 #include <algorithm>
 #include <cmath>
 #include <gswteos-10.h>
+#include <limits>
 
 using namespace OMEGA;
 
@@ -1709,23 +1710,23 @@ void checkValueGswcTemperatureConversions() {
    const double Temperatures[] = {-5.0, -2.0, 0.0, 10.0, 40.0};
    const double Pressures[]    = {0.0, 1.0e7, 5.0e7, 1.0e8};
    constexpr int N             = 4 * 5 * 4;
-   Kokkos::View<double *> Sa("TemperatureSalinity", N);
-   Kokkos::View<double *> T("TemperatureInput", N);
-   Kokkos::View<double *> P("TemperaturePressure", N);
-   Kokkos::View<double *> Pt("PotentialTemperature", N);
-   Kokkos::View<double *> Ct("ConservativeTemperature", N);
-   Kokkos::View<double *> Pt0("PotentialTemperatureFromT", N);
-   Kokkos::View<double *> InSitu("InSituTemperatureFromCt", N);
-   Kokkos::View<double *> CtFromT("ConservativeTemperatureFromT", N);
-   Kokkos::View<double *> H("ExactEnthalpy", N);
-   Kokkos::View<double *> Freeze("ExactConservativeFreezing", N);
-   Kokkos::View<double *> HSa("EnthalpySalinityDerivative", N);
-   Kokkos::View<double *> HCt("EnthalpyTemperatureDerivative", N);
-   Kokkos::View<double *> FreezeSa("FreezingSalinityDerivative", N);
-   auto SaHost = Kokkos::create_mirror_view(Sa);
-   auto THost  = Kokkos::create_mirror_view(T);
-   auto PHost  = Kokkos::create_mirror_view(P);
-   int I       = 0;
+   Array1DR8 Sa("TemperatureSalinity", N);
+   Array1DR8 T("TemperatureInput", N);
+   Array1DR8 P("TemperaturePressure", N);
+   Array1DR8 Pt("PotentialTemperature", N);
+   Array1DR8 Ct("ConservativeTemperature", N);
+   Array1DR8 Pt0("PotentialTemperatureFromT", N);
+   Array1DR8 InSitu("InSituTemperatureFromCt", N);
+   Array1DR8 CtFromT("ConservativeTemperatureFromT", N);
+   Array1DR8 H("ExactEnthalpy", N);
+   Array1DR8 Freeze("ExactConservativeFreezing", N);
+   Array1DR8 HSa("EnthalpySalinityDerivative", N);
+   Array1DR8 HCt("EnthalpyTemperatureDerivative", N);
+   Array1DR8 FreezeSa("FreezingSalinityDerivative", N);
+   HostArray1DR8 SaHost("TemperatureSalinity", N);
+   HostArray1DR8 THost("TemperatureInput", N);
+   HostArray1DR8 PHost("TemperaturePressure", N);
+   int I = 0;
    for (double S : Salinities)
       for (double Temperature : Temperatures)
          for (double Pressure : Pressures) {
@@ -1734,11 +1735,11 @@ void checkValueGswcTemperatureConversions() {
             PHost(I)  = Pressure;
             ++I;
          }
-   Kokkos::deep_copy(Sa, SaHost);
-   Kokkos::deep_copy(T, THost);
-   Kokkos::deep_copy(P, PHost);
-   Kokkos::parallel_for(
-       "TemperatureConversions", N, KOKKOS_LAMBDA(int J) {
+   deepCopy(Sa, SaHost);
+   deepCopy(T, THost);
+   deepCopy(P, PHost);
+   parallelFor(
+       "TemperatureConversions", {N}, KOKKOS_LAMBDA(int J) {
           Pt(J)      = Teos10Eos::calcPtFromCt(Sa(J), T(J));
           Ct(J)      = Teos10Eos::calcCtFromPt(Sa(J), T(J));
           Pt0(J)     = Teos10Eos::calcPt0FromTExact(Sa(J), T(J), P(J));
@@ -1752,20 +1753,16 @@ void checkValueGswcTemperatureConversions() {
           HCt(J)      = HT;
           FreezeSa(J) = Teos10Eos::calcCtFreezingSaExact(Sa(J), P(J), 0.0);
        });
-   auto PtHost  = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), Pt);
-   auto CtHost  = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), Ct);
-   auto Pt0Host = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), Pt0);
-   auto InSituHost =
-       Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), InSitu);
-   auto CtFromTHost =
-       Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), CtFromT);
-   auto HHost = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), H);
-   auto FreezeHost =
-       Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), Freeze);
-   auto HSaHost = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), HSa);
-   auto HCtHost = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), HCt);
-   auto FreezeSaHost =
-       Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), FreezeSa);
+   auto PtHost       = createHostMirrorCopy(Pt);
+   auto CtHost       = createHostMirrorCopy(Ct);
+   auto Pt0Host      = createHostMirrorCopy(Pt0);
+   auto InSituHost   = createHostMirrorCopy(InSitu);
+   auto CtFromTHost  = createHostMirrorCopy(CtFromT);
+   auto HHost        = createHostMirrorCopy(H);
+   auto FreezeHost   = createHostMirrorCopy(Freeze);
+   auto HSaHost      = createHostMirrorCopy(HSa);
+   auto HCtHost      = createHostMirrorCopy(HCt);
+   auto FreezeSaHost = createHostMirrorCopy(FreezeSa);
    for (I = 0; I < N; ++I) {
       const double ExpectedPt      = gsw_pt_from_ct(SaHost(I), THost(I));
       const double ExpectedCt      = gsw_ct_from_pt(SaHost(I), THost(I));
@@ -1813,27 +1810,25 @@ void checkValueGswcIceEnthalpy() {
    const double Enthalpies[N]   = {-570000.0, -400000.0, -340000.0, -333360.0,
                                    -330000.0};
    const double Temperatures[N] = {-100.0, -30.0, -2.0, 0.0, 2.0};
-   Kokkos::View<double *> H("IceEnthalpyInput", N);
-   Kokkos::View<double *> Pt("IceTemperatureInput", N);
-   Kokkos::View<double *> PtResult("IceTemperatureResult", N);
-   Kokkos::View<double *> HResult("IceEnthalpyResult", N);
-   auto HHost  = Kokkos::create_mirror_view(H);
-   auto PtHost = Kokkos::create_mirror_view(Pt);
+   Array1DR8 H("IceEnthalpyInput", N);
+   Array1DR8 Pt("IceTemperatureInput", N);
+   Array1DR8 PtResult("IceTemperatureResult", N);
+   Array1DR8 HResult("IceEnthalpyResult", N);
+   HostArray1DR8 HHost("IceEnthalpyInput", N);
+   HostArray1DR8 PtHost("IceTemperatureInput", N);
    for (int I = 0; I < N; ++I) {
       HHost(I)  = Enthalpies[I];
       PtHost(I) = Temperatures[I];
    }
-   Kokkos::deep_copy(H, HHost);
-   Kokkos::deep_copy(Pt, PtHost);
-   Kokkos::parallel_for(
-       "IceEnthalpyConversions", N, KOKKOS_LAMBDA(int I) {
+   deepCopy(H, HHost);
+   deepCopy(Pt, PtHost);
+   parallelFor(
+       "IceEnthalpyConversions", {N}, KOKKOS_LAMBDA(int I) {
           PtResult(I) = Teos10Eos::calcPtFromPotEnthalpyIcePoly(H(I));
           HResult(I)  = Teos10Eos::calcPotEnthalpyFromPtIcePoly(Pt(I));
        });
-   auto PtResultHost =
-       Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), PtResult);
-   auto HResultHost =
-       Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), HResult);
+   auto PtResultHost = createHostMirrorCopy(PtResult);
+   auto HResultHost  = createHostMirrorCopy(HResult);
    for (int I = 0; I < N; ++I) {
       const double PtExpected =
           gsw_pt_from_pot_enthalpy_ice_poly(Enthalpies[I]);
@@ -1853,23 +1848,22 @@ void checkValueGswcTFromPt0Ice() {
    constexpr int N              = 6;
    const double Temperatures[N] = {-273.14, -273.01, -100.0, -30.0, -2.0, 0.0};
    const double Pressures[N]    = {0.0, 1.0e8, 1.0e7, 1.0e8, 1.0e7, 0.0};
-   Kokkos::View<double *> Pt("IcePotentialTemperature", N);
-   Kokkos::View<double *> P("IcePressure", N);
-   Kokkos::View<double *> Result("IceTemperature", N);
-   auto PtHost = Kokkos::create_mirror_view(Pt);
-   auto PHost  = Kokkos::create_mirror_view(P);
+   Array1DR8 Pt("IcePotentialTemperature", N);
+   Array1DR8 P("IcePressure", N);
+   Array1DR8 Result("IceTemperature", N);
+   HostArray1DR8 PtHost("IcePotentialTemperature", N);
+   HostArray1DR8 PHost("IcePressure", N);
    for (int I = 0; I < N; ++I) {
       PtHost(I) = Temperatures[I];
       PHost(I)  = Pressures[I];
    }
-   Kokkos::deep_copy(Pt, PtHost);
-   Kokkos::deep_copy(P, PHost);
-   Kokkos::parallel_for(
-       "IceTemperatureConversion", N, KOKKOS_LAMBDA(int I) {
+   deepCopy(Pt, PtHost);
+   deepCopy(P, PHost);
+   parallelFor(
+       "IceTemperatureConversion", {N}, KOKKOS_LAMBDA(int I) {
           Result(I) = Teos10Eos::calcTFromPt0Ice(Pt(I), P(I));
        });
-   auto ResultHost =
-       Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), Result);
+   auto ResultHost = createHostMirrorCopy(Result);
    for (int I = 0; I < N; ++I) {
       const double Expected =
           gsw_t_from_pt0_ice(Temperatures[I], Pressures[I] * 1.0e-4);
@@ -1886,34 +1880,34 @@ void checkValueGswcIceProperties() {
    const double Temperatures[] = {-40.0, -10.0, -2.0, 0.0};
    const double Pressures[]    = {0.0, 1.0e7, 5.0e7, 1.0e8};
    constexpr int N             = 4 * 4;
-   Kokkos::View<double *> T("IceTemperature", N);
-   Kokkos::View<double *> P("IceEnthalpyPressure", N);
-   Kokkos::View<double *> H("IceEnthalpy", N);
-   Kokkos::View<double *> S("IceEntropy", N);
-   Kokkos::View<double *> Cp("IceHeatCapacity", N);
-   Kokkos::View<double *> G("IceGibbsEnergy", N);
-   auto THost = Kokkos::create_mirror_view(T);
-   auto PHost = Kokkos::create_mirror_view(P);
-   int I      = 0;
+   Array1DR8 T("IceTemperature", N);
+   Array1DR8 P("IceEnthalpyPressure", N);
+   Array1DR8 H("IceEnthalpy", N);
+   Array1DR8 S("IceEntropy", N);
+   Array1DR8 Cp("IceHeatCapacity", N);
+   Array1DR8 G("IceGibbsEnergy", N);
+   HostArray1DR8 THost("IceTemperature", N);
+   HostArray1DR8 PHost("IceEnthalpyPressure", N);
+   int I = 0;
    for (double Temperature : Temperatures)
       for (double Pressure : Pressures) {
          THost(I) = Temperature;
          PHost(I) = Pressure;
          ++I;
       }
-   Kokkos::deep_copy(T, THost);
-   Kokkos::deep_copy(P, PHost);
-   Kokkos::parallel_for(
-       "IceEnthalpy", N, KOKKOS_LAMBDA(int J) {
+   deepCopy(T, THost);
+   deepCopy(P, PHost);
+   parallelFor(
+       "IceEnthalpy", {N}, KOKKOS_LAMBDA(int J) {
           H(J)  = Teos10Eos::calcEnthalpyIce(T(J), P(J));
           S(J)  = Teos10Eos::calcEntropyIce(T(J), P(J));
           Cp(J) = Teos10Eos::calcCpIce(T(J), P(J));
           G(J)  = Teos10Eos::calcGibbsIce(T(J), P(J));
        });
-   auto HHost  = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), H);
-   auto SHost  = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), S);
-   auto CpHost = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), Cp);
-   auto GHost  = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), G);
+   auto HHost  = createHostMirrorCopy(H);
+   auto SHost  = createHostMirrorCopy(S);
+   auto CpHost = createHostMirrorCopy(Cp);
+   auto GHost  = createHostMirrorCopy(G);
    for (I = 0; I < N; ++I) {
       const double Pdbar      = PHost(I) * 1.0e-4;
       const double HExpected  = gsw_enthalpy_ice(THost(I), Pdbar);
@@ -1939,16 +1933,16 @@ void checkValueGswcFreezingExact() {
    const double Pressures[]    = {0.0, 1.0e7, 5.0e7, 1.0e8};
    const double AirFractions[] = {0.0, 0.5, 1.0};
    constexpr int N             = 6 * 4 * 3;
-   Kokkos::View<double *> Sa("FreezingSalinity", N);
-   Kokkos::View<double *> P("FreezingPressure", N);
-   Kokkos::View<double *> Air("FreezingAirFraction", N);
-   Kokkos::View<double *> T("ExactFreezingTemperature", N);
-   Kokkos::View<double *> D("DilutionCoefficient", N);
-   Kokkos::View<double *> TSa("FreezingSalinityDerivative", N);
-   auto SaHost  = Kokkos::create_mirror_view(Sa);
-   auto PHost   = Kokkos::create_mirror_view(P);
-   auto AirHost = Kokkos::create_mirror_view(Air);
-   int I        = 0;
+   Array1DR8 Sa("FreezingSalinity", N);
+   Array1DR8 P("FreezingPressure", N);
+   Array1DR8 Air("FreezingAirFraction", N);
+   Array1DR8 T("ExactFreezingTemperature", N);
+   Array1DR8 D("DilutionCoefficient", N);
+   Array1DR8 TSa("FreezingSalinityDerivative", N);
+   HostArray1DR8 SaHost("FreezingSalinity", N);
+   HostArray1DR8 PHost("FreezingPressure", N);
+   HostArray1DR8 AirHost("FreezingAirFraction", N);
+   int I = 0;
    for (double S : Salinities)
       for (double Pressure : Pressures)
          for (double Fraction : AirFractions) {
@@ -1957,18 +1951,18 @@ void checkValueGswcFreezingExact() {
             AirHost(I) = Fraction;
             ++I;
          }
-   Kokkos::deep_copy(Sa, SaHost);
-   Kokkos::deep_copy(P, PHost);
-   Kokkos::deep_copy(Air, AirHost);
-   Kokkos::parallel_for(
-       "ExactFreezingTemperature", N, KOKKOS_LAMBDA(int J) {
+   deepCopy(Sa, SaHost);
+   deepCopy(P, PHost);
+   deepCopy(Air, AirHost);
+   parallelFor(
+       "ExactFreezingTemperature", {N}, KOKKOS_LAMBDA(int J) {
           T(J)   = Teos10Eos::calcTFreezingExact(Sa(J), P(J), Air(J));
           D(J)   = Teos10Eos::calcDilutionCoefficientExact(Sa(J), T(J), P(J));
           TSa(J) = Teos10Eos::calcTFreezingSaExact(Sa(J), P(J), Air(J));
        });
-   auto THost   = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), T);
-   auto DHost   = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), D);
-   auto TSaHost = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), TSa);
+   auto THost   = createHostMirrorCopy(T);
+   auto DHost   = createHostMirrorCopy(D);
+   auto TSaHost = createHostMirrorCopy(TSa);
    for (I = 0; I < N; ++I) {
       const double Expected =
           gsw_t_freezing(SaHost(I), PHost(I) * 1.0e-4, AirHost(I));
@@ -1995,23 +1989,23 @@ void checkValueGswcFreezingExact() {
    }
 }
 
-/// Compare all equilibrium outputs, including GSW invalid and NaN results.
+/// Compare equilibrium outputs with GSW and check invalid states explicitly.
 void checkValueGswcFrazilPropertiesPotentialPoly() {
    const double Salinities[] = {0.0, 1.0, 15.0, 30.0, 35.0, 60.0, 100.0, 120.0};
    const double Enthalpies[] = {-5000000.0, -400000.0, -100000.0, -10000.0,
                                 -8000.0,    -5000.0,   0.0,       10000.0};
    const double Pressures[]  = {0.0, 1.0e7, 3.0e7, 3.5e7, 1.0e8};
-   constexpr int N           = 8 * 8 * 5;
-   Kokkos::View<double *> Sa("FrazilBulkSalinity", N);
-   Kokkos::View<double *> H("FrazilBulkEnthalpy", N);
-   Kokkos::View<double *> P("FrazilPressure", N);
-   Kokkos::View<double *> SaResult("FrazilSalinity", N);
-   Kokkos::View<double *> CtResult("FrazilTemperature", N);
-   Kokkos::View<double *> WResult("FrazilIceFraction", N);
-   auto SaHost = Kokkos::create_mirror_view(Sa);
-   auto HHost  = Kokkos::create_mirror_view(H);
-   auto PHost  = Kokkos::create_mirror_view(P);
-   int I       = 0;
+   constexpr int N           = 8 * 8 * 5 + 3;
+   Array1DR8 Sa("FrazilBulkSalinity", N);
+   Array1DR8 H("FrazilBulkEnthalpy", N);
+   Array1DR8 P("FrazilPressure", N);
+   Array1DR8 SaResult("FrazilSalinity", N);
+   Array1DR8 CtResult("FrazilTemperature", N);
+   Array1DR8 WResult("FrazilIceFraction", N);
+   HostArray1DR8 SaHost("FrazilBulkSalinity", N);
+   HostArray1DR8 HHost("FrazilBulkEnthalpy", N);
+   HostArray1DR8 PHost("FrazilPressure", N);
+   int I = 0;
    for (double S : Salinities)
       for (double E : Enthalpies)
          for (double Pressure : Pressures) {
@@ -2020,11 +2014,22 @@ void checkValueGswcFrazilPropertiesPotentialPoly() {
             PHost(I)  = Pressure;
             ++I;
          }
-   Kokkos::deep_copy(Sa, SaHost);
-   Kokkos::deep_copy(H, HHost);
-   Kokkos::deep_copy(P, PHost);
-   Kokkos::parallel_for(
-       "FrazilPropertiesPotentialPoly", N, KOKKOS_LAMBDA(int J) {
+   SaHost(I) = std::numeric_limits<double>::quiet_NaN();
+   HHost(I)  = -10000.0;
+   PHost(I)  = 0.0;
+   ++I;
+   SaHost(I) = 35.0;
+   HHost(I)  = std::numeric_limits<double>::infinity();
+   PHost(I)  = 0.0;
+   ++I;
+   SaHost(I) = 35.0;
+   HHost(I)  = -10000.0;
+   PHost(I)  = std::numeric_limits<double>::infinity();
+   deepCopy(Sa, SaHost);
+   deepCopy(H, HHost);
+   deepCopy(P, PHost);
+   parallelFor(
+       "FrazilPropertiesPotentialPoly", {N}, KOKKOS_LAMBDA(int J) {
           double S, T, W;
           Teos10Eos::calcFrazilPropertiesPotentialPoly(Sa(J), H(J), P(J), S, T,
                                                        W);
@@ -2032,13 +2037,23 @@ void checkValueGswcFrazilPropertiesPotentialPoly() {
           CtResult(J) = T;
           WResult(J)  = W;
        });
-   auto SaResultHost =
-       Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), SaResult);
-   auto CtResultHost =
-       Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), CtResult);
-   auto WResultHost =
-       Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), WResult);
+   auto SaResultHost = createHostMirrorCopy(SaResult);
+   auto CtResultHost = createHostMirrorCopy(CtResult);
+   auto WResultHost  = createHostMirrorCopy(WResult);
    for (I = 0; I < N; ++I) {
+      if (!std::isfinite(SaHost(I)) || !std::isfinite(HHost(I)) ||
+          !std::isfinite(PHost(I)) ||
+          HHost(I) <
+              gsw_pot_enthalpy_ice_freezing_poly(SaHost(I), PHost(I) * 1e-4)) {
+         if (SaResultHost(I) != Teos10Eos::GswInvalidValue ||
+             CtResultHost(I) != Teos10Eos::GswInvalidValue ||
+             WResultHost(I) != Teos10Eos::GswInvalidValue) {
+            ABORT_ERROR("Invalid frazil state not flagged at index {}: "
+                        "SA={}, CT={}, W={}",
+                        I, SaResultHost(I), CtResultHost(I), WResultHost(I));
+         }
+         continue;
+      }
       double ExpectedSa, ExpectedCt, ExpectedW;
       gsw_frazil_properties_potential_poly(SaHost(I), HHost(I), PHost(I) * 1e-4,
                                            &ExpectedSa, &ExpectedCt,
@@ -2066,10 +2081,10 @@ void checkValueGswcFrazilExact() {
 
    // Equilibrium from bulk salinity and enthalpy
    constexpr int N = NSa * NH * NP;
-   Kokkos::View<double **> Input("ExactFrazilInput", N, 3);
-   Kokkos::View<double **> Result("ExactFrazilResult", N, 4);
-   auto InputHost = Kokkos::create_mirror_view(Input);
-   int I          = 0;
+   Array2DR8 Input("ExactFrazilInput", N, 3);
+   Array2DR8 Result("ExactFrazilResult", N, 4);
+   HostArray2DR8 InputHost("ExactFrazilInput", N, 3);
+   int I = 0;
    for (double Sa : Salinities)
       for (double H : Enthalpies)
          for (double P : Pressures) {
@@ -2078,9 +2093,9 @@ void checkValueGswcFrazilExact() {
             InputHost(I, 2) = P;
             ++I;
          }
-   Kokkos::deep_copy(Input, InputHost);
-   Kokkos::parallel_for(
-       "FrazilExact", N, KOKKOS_LAMBDA(int J) {
+   deepCopy(Input, InputHost);
+   parallelFor(
+       "FrazilExact", {N}, KOKKOS_LAMBDA(int J) {
           const double Sa = Input(J, 0);
           const double H  = Input(J, 1);
           const double P  = Input(J, 2);
@@ -2091,8 +2106,7 @@ void checkValueGswcFrazilExact() {
           Result(J, 2) = T;
           Result(J, 3) = W;
        });
-   auto ResultHost =
-       Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), Result);
+   auto ResultHost = createHostMirrorCopy(Result);
    for (I = 0; I < N; ++I) {
       const double Sa    = InputHost(I, 0);
       const double H     = InputHost(I, 1);
@@ -2120,10 +2134,10 @@ void checkValueGswcFrazilExact() {
    // Below this distance from the freezing CT, a ~1e-13 K rounding difference
    // can flip the GSW validity check, so mismatches are logged, not fatal.
    constexpr double ThresholdTol = 1.0e-10;
-   Kokkos::View<double **> MeltInput("ExactMeltInput", NMelt, 5);
-   Kokkos::View<double **> MeltResult("ExactMeltResult", NMelt, 10);
-   auto MeltInputHost = Kokkos::create_mirror_view(MeltInput);
-   I                  = 0;
+   Array2DR8 MeltInput("ExactMeltInput", NMelt, 5);
+   Array2DR8 MeltResult("ExactMeltResult", NMelt, 10);
+   HostArray2DR8 MeltInputHost("ExactMeltInput", NMelt, 5);
+   I = 0;
    for (double Sa : Salinities)
       for (int C = 0; C < NCt; ++C)
          for (int P = 0; P < NP; ++P)
@@ -2139,9 +2153,9 @@ void checkValueGswcFrazilExact() {
                                      (C == 3 && P == 0 ? 0.0 : 0.1);
                ++I;
             }
-   Kokkos::deep_copy(MeltInput, MeltInputHost);
-   Kokkos::parallel_for(
-       "MeltingIceExact", NMelt, KOKKOS_LAMBDA(int J) {
+   deepCopy(MeltInput, MeltInputHost);
+   parallelFor(
+       "MeltingIceExact", {NMelt}, KOKKOS_LAMBDA(int J) {
           const double Sa   = MeltInput(J, 0);
           const double Ct   = MeltInput(J, 1);
           const double P    = MeltInput(J, 2);
@@ -2166,8 +2180,7 @@ void checkValueGswcFrazilExact() {
           MeltResult(J, 8) = T;
           MeltResult(J, 9) = W;
        });
-   auto MeltResultHost =
-       Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), MeltResult);
+   auto MeltResultHost = createHostMirrorCopy(MeltResult);
    for (I = 0; I < NMelt; ++I) {
       const double Sa    = MeltInputHost(I, 0);
       const double Ct    = MeltInputHost(I, 1);
