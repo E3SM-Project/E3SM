@@ -5572,8 +5572,13 @@
 <li>type: real</li>
 </ul>
 </li>
-<li>zm:<img alt="🇰🇪" class="twemoji" src="https://cdn.jsdelivr.net/gh/jdecked/twemoji@16.0.1/assets/svg/1f1f0-1f1ea.svg" title=":ke:" /><ul>
-<li>description: ZM evaporation efficiency</li>
+<li>zm::evap_efficiency_min:<ul>
+<li>description: ZM evaporation efficiency for zero shear scaling (only used if use_shear_scaling_evap=true)</li>
+<li>type: real</li>
+</ul>
+</li>
+<li>zm::evap_efficiency_max:<ul>
+<li>description: ZM evaporation efficiency for full shear scaling (always used if use_shear_scaling_evap=false)</li>
 <li>type: real</li>
 </ul>
 </li>
@@ -5655,6 +5660,96 @@
 <li>zm::mcsp_use_full_shear:<ul>
 <li>description: MCSP flag to use full shear vector instead of zonal-only</li>
 <li>type: logical</li>
+</ul>
+</li>
+<li>zm::use_shear_scaling_mcsp:<ul>
+<li>description: ZM flag to scale MCSP T/q coefficients by low-level shear (otherwise MCSP is gated between mcsp_shear_min and mcsp_shear_max)</li>
+<li>type: logical</li>
+</ul>
+</li>
+<li>zm::use_shear_scaling_evap:<ul>
+<li>description: ZM flag to scale evaporation efficiency between evap_efficiency_min/max by low-level shear (linear between evap_shear_min/max)</li>
+<li>type: logical</li>
+</ul>
+</li>
+<li>zm::mcsp_shear_min:<ul>
+<li>description: shear below which MCSP is inactive / shear scaling is zero [m/s]</li>
+<li>type: real</li>
+</ul>
+</li>
+<li>zm::mcsp_shear_optimal_min:<ul>
+<li>description: shear scaling: shear where ramp-up ends and full scaling begins [m/s]</li>
+<li>type: real</li>
+</ul>
+</li>
+<li>zm::mcsp_shear_optimal_max:<ul>
+<li>description: shear scaling: shear where full scaling ends and ramp-down begins [m/s]</li>
+<li>type: real</li>
+</ul>
+</li>
+<li>zm::mcsp_shear_max:<ul>
+<li>description: shear above which MCSP is inactive / shear scaling is zero [m/s]</li>
+<li>type: real</li>
+</ul>
+</li>
+<li>zm::evap_shear_min:<ul>
+<li>description: evap shear scaling: shear at or below which evap_efficiency_min is used [m/s]</li>
+<li>type: real</li>
+</ul>
+</li>
+<li>zm::evap_shear_max:<ul>
+<li>description: evap shear scaling: shear at or above which evap_efficiency_max is used [m/s]</li>
+<li>type: real</li>
+</ul>
+</li>
+<li>zm::use_rh_scaling_c0:<ul>
+<li>description: ZM flag to scale c0 by column saturation fraction (linear between c0_rh_min at c0_sf_lo and 1 at c0_sf_hi)</li>
+<li>type: logical</li>
+</ul>
+</li>
+<li>zm::use_temp_scaling_c0:<ul>
+<li>description: ZM flag to scale c0 by environmental temperature (linear between c0_t_min_frac at c0_t_lo and 1 at c0_t_hi)</li>
+<li>type: logical</li>
+</ul>
+</li>
+<li>zm::c0_rh_min:<ul>
+<li>description: c0 humidity scaling: factor applied at or below c0_sf_lo</li>
+<li>type: real</li>
+</ul>
+</li>
+<li>zm::c0_sf_lo:<ul>
+<li>description: c0 humidity scaling: column saturation fraction where the ramp starts</li>
+<li>type: real</li>
+</ul>
+</li>
+<li>zm::c0_sf_hi:<ul>
+<li>description: c0 humidity scaling: column saturation fraction where the ramp ends</li>
+<li>type: real</li>
+</ul>
+</li>
+<li>zm::c0_sf_p_bot:<ul>
+<li>description: c0 humidity scaling: bottom (high pressure) bound of the saturation fraction layer [Pa]</li>
+<li>type: real</li>
+</ul>
+</li>
+<li>zm::c0_sf_p_top:<ul>
+<li>description: c0 humidity scaling: top (low pressure) bound of the saturation fraction layer [Pa]</li>
+<li>type: real</li>
+</ul>
+</li>
+<li>zm::c0_t_lo:<ul>
+<li>description: c0 temperature scaling: temperature at or below which c0_t_min_frac is used [K]</li>
+<li>type: real</li>
+</ul>
+</li>
+<li>zm::c0_t_hi:<ul>
+<li>description: c0 temperature scaling: temperature at or above which the factor is 1 [K]</li>
+<li>type: real</li>
+</ul>
+</li>
+<li>zm::c0_t_min_frac:<ul>
+<li>description: c0 temperature scaling: factor applied at or below c0_t_lo</li>
+<li>type: real</li>
 </ul>
 </li>
 <li>zm::number_of_subcycles:<ul>
@@ -7499,16 +7594,6 @@
 </ul>
 </li>
 <li>initial_conditions::constant_fields::overrides::eddy_diff_heat_horiz:<ul>
-<li>description: Constant used to initialize a field (always)</li>
-<li>type: array(real)</li>
-</ul>
-</li>
-<li>initial_conditions::constant_fields::overrides::T_prev_micro_step:<ul>
-<li>description: Constant used to initialize a field (always)</li>
-<li>type: array(real)</li>
-</ul>
-</li>
-<li>initial_conditions::constant_fields::overrides::qv_prev_micro_step:<ul>
 <li>description: Constant used to initialize a field (always)</li>
 <li>type: array(real)</li>
 </ul>

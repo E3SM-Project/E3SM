@@ -2302,10 +2302,21 @@
       <ul class="md-nav__list">
         
           <li class="md-nav__item">
-  <a href="#spatiotemporal-analysis-default-recommended" class="md-nav__link">
+  <a href="#all-mean-analysis-default-recommended" class="md-nav__link">
     <span class="md-ellipsis">
       
-        Spatiotemporal Analysis (Default, Recommended)
+        All-mean analysis (Default, Recommended)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#spatiotemporal-analysis-alternative" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Spatiotemporal Analysis (Alternative)
       
     </span>
   </a>
@@ -2375,10 +2386,10 @@
 </li>
         
           <li class="md-nav__item">
-  <a href="#-analysis_type-default-spatiotemporal" class="md-nav__link">
+  <a href="#-analysis_type-default-allmean" class="md-nav__link">
     <span class="md-ellipsis">
       
-        --analysis_type (default: spatiotemporal)
+        --analysis_type (default: allmean)
       
     </span>
   </a>
@@ -5726,10 +5737,21 @@
       <ul class="md-nav__list">
         
           <li class="md-nav__item">
-  <a href="#spatiotemporal-analysis-default-recommended" class="md-nav__link">
+  <a href="#all-mean-analysis-default-recommended" class="md-nav__link">
     <span class="md-ellipsis">
       
-        Spatiotemporal Analysis (Default, Recommended)
+        All-mean analysis (Default, Recommended)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#spatiotemporal-analysis-alternative" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Spatiotemporal Analysis (Alternative)
       
     </span>
   </a>
@@ -5799,10 +5821,10 @@
 </li>
         
           <li class="md-nav__item">
-  <a href="#-analysis_type-default-spatiotemporal" class="md-nav__link">
+  <a href="#-analysis_type-default-allmean" class="md-nav__link">
     <span class="md-ellipsis">
       
-        --analysis_type (default: spatiotemporal)
+        --analysis_type (default: allmean)
       
     </span>
   </a>
@@ -6348,8 +6370,30 @@ into three categories; all tests are implemented in SciPy's stats module
 <li>Assumption: None (distribution-free)</li>
 </ul>
 <h3 id="statistical-test-methodology">Statistical Test Methodology</h3>
-<p>RCS supports two complementary analysis modes for comprehensive climate validation:</p>
-<h4 id="spatiotemporal-analysis-default-recommended">Spatiotemporal Analysis (Default, Recommended)</h4>
+<p>RCS supports three complementary analysis modes for comprehensive climate validation:</p>
+<h4 id="all-mean-analysis-default-recommended">All-mean analysis (Default, Recommended)</h4>
+<p>This mode computes area-weighted global spatial means at each timestep, then
+performs a mean over the dataset's time dimension. A single statistical test
+per variable comparing the distributions of these global means across all instances.</p>
+<p><strong>Procedure:</strong></p>
+<ol>
+<li>For each instance in each ensemble:</li>
+<li>Variables with vertical dimensions (lev/ilev) are averaged vertically</li>
+<li>Compute spatial mean at each timestep using grid cell areas as weights</li>
+<li>Average all timesteps for each instance</li>
+<li>Remove NaN values from both distributions</li>
+<li>Perform selected statistical test comparing the two distributions</li>
+<li>Variable fails if p-value &lt; α (default: 0.01, or 0.001 for Anderson-Darling)</li>
+</ol>
+<p><strong>Characteristics:</strong></p>
+<ul>
+<li>Sensitive to global systematic biases</li>
+<li>Single test per variable (more conservative, reduces multiple testing issues)</li>
+<li>Requires area weights for proper spatial averaging</li>
+<li>Handles NaN values from land/ocean masks gracefully</li>
+<li><strong>Recommended for most use cases</strong></li>
+</ul>
+<h4 id="spatiotemporal-analysis-alternative">Spatiotemporal Analysis (Alternative)</h4>
 <p>This mode computes area-weighted global spatial means at each timestep, then
 performs a single statistical test per variable comparing the distributions of
 these global means across all instances and timesteps.</p>
@@ -6369,7 +6413,6 @@ these global means across all instances and timesteps.</p>
 <li>Single test per variable (more conservative, reduces multiple testing issues)</li>
 <li>Requires area weights for proper spatial averaging</li>
 <li>Handles NaN values from land/ocean masks gracefully</li>
-<li><strong>Recommended for most use cases</strong></li>
 </ul>
 <h4 id="temporal-analysis-alternative">Temporal Analysis (Alternative)</h4>
 <p>This mode computes temporal means at each spatial column, then performs
@@ -6411,10 +6454,11 @@ corrections, and failure thresholds.</p>
 <li>Scale tests: <code>levene</code>, <code>ansari</code>, <code>mood</code></li>
 <li>Example: <code>--test_type ad</code> for high sensitivity</li>
 </ul>
-<h5 id="-analysis_type-default-spatiotemporal"><code>--analysis_type</code> (default: <code>spatiotemporal</code>)</h5>
+<h5 id="-analysis_type-default-allmean"><code>--analysis_type</code> (default: <code>allmean</code>)</h5>
 <ul>
 <li>Analysis mode for data aggregation</li>
-<li><code>spatiotemporal</code>: Area-weighted global means (recommended)</li>
+<li><code>allmean</code>: Area-weighted global time means (recommended)</li>
+<li><code>spatiotemporal</code>: Area-weighted global means, all time steps, pooled</li>
 <li><code>temporal</code>: Per-column temporal means</li>
 <li>Example: <code>--analysis_type temporal</code> for localized detection</li>
 </ul>
@@ -6564,14 +6608,14 @@ for custom analysis or debugging. This is useful for:</p>
 <li>Developing and validating new test configurations</li>
 </ul>
 <p><strong>Basic Usage:</strong></p>
-<div class="highlight"><pre><span></span><code># Default: Kolmogorov-Smirnov test with spatiotemporal analysis
+<div class="highlight"><pre><span></span><code># Default: Kolmogorov-Smirnov test with "allmean" analysis
 rcs_stats.py /run/dir /base/dir
 </code></pre></div>
 <div class="highlight"><pre><span></span><code># Specify different statistical test
 rcs_stats.py /run/dir /base/dir \
     --test_type ad
 </code></pre></div>
-<div class="highlight"><pre><span></span><code># Use temporal analysis instead of spatiotemporal
+<div class="highlight"><pre><span></span><code># Use temporal analysis instead of allmean
 rcs_stats.py /run/dir /base/dir \
     --analysis_type temporal
 </code></pre></div>
@@ -6595,9 +6639,10 @@ rcs_stats.py /run/dir /base/dir \
 <li>Location tests: <code>mw</code>, <code>ttest</code>, <code>brunner</code></li>
 <li>Scale tests: <code>levene</code>, <code>ansari</code>, <code>mood</code></li>
 </ul>
-<p><code>--analysis_type</code>: Analysis mode (default: <code>spatiotemporal</code>)</p>
+<p><code>--analysis_type</code>: Analysis mode (default: <code>allmean</code>)</p>
 <ul>
-<li><code>spatiotemporal</code>: Area-weighted global means</li>
+<li><code>allmean</code>: Area-weighted global, time means</li>
+<li><code>spatiotemporal</code>: Area-weighted global means, all time steps pooled</li>
 <li><code>temporal</code>: Per-column temporal means</li>
 </ul>
 <p><code>--alpha</code>: Significance level (default: 0.01, or 0.001 for AD)</p>
