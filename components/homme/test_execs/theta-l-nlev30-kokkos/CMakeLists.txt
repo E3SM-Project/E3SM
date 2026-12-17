@@ -1,7 +1,5 @@
-THETAL_KOKKOS_SETUP()
-
-# Set the variables for this test executable        NP  NC PLEV USE_PIO WITH_ENERGY QSIZE_D
-createTestExec(theta-l-nlev30-kokkos theta-l_kokkos  4  4  30   FALSE   TRUE        6)
+#       Set the variables for this test executable        NP  NC PLEV USE_PIO WITH_ENERGY QSIZE_D
+homme_add_model_exec(theta-l-nlev30-kokkos theta-l_kokkos  4  4  30   FALSE   TRUE        6)
 
 # Setting HOMME_TESTS_* variables, so the namelist.nl file in the exec 
 # directory is usable. Since that namelist should be used for development
