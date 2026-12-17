@@ -1283,7 +1283,7 @@ void VertCoord::copyToDevice() {
    // the device SurfacePressure is the authoritative copy (it is what
    // Field::attachData registered and what computePressure reads) and is only
    // ever written on the device, by the input stream read or by
-   // SfcCoupling::applyImportFields. SurfacePressureH is a read-only mirror of
+   // SfcCoupling::importFromCoupler. SurfacePressureH is a read-only mirror of
    // it, so copying it back here could only overwrite a newer device value.
 }
 

@@ -1,5 +1,4 @@
 #include "SfcCoupling.h"
-#include "AuxiliaryState.h"
 #include "Eos.h"
 #include "Error.h"
 #include "Frazil.h"
@@ -15,17 +14,32 @@
 
 namespace OMEGA {
 
+namespace {
+
+// Welford's online algorithm for computing a running average
+KOKKOS_INLINE_FUNCTION Real updateAverage(const Real OldAvg,
+                                          const Real NewValue,
+                                          const I4 NAccumSteps) {
+   return OldAvg + (NewValue - OldAvg) / (NAccumSteps + 1);
+}
+
+KOKKOS_INLINE_FUNCTION Real pressureAdjustedSsh(const Real Ssh,
+                                                const Real SurfacePressure) {
+   return Ssh + SurfacePressure / (Gravity * RhoSw);
+}
+
+} // anonymous namespace
+
 // create the static class member
 SfcCoupling *SfcCoupling::DefaultSfcCoupling = nullptr;
 std::map<std::string, std::unique_ptr<SfcCoupling>> SfcCoupling::AllSfcCoupling;
 
-// Initalize the surface coupling. Assumes the default HorzMesh and
-// TimeStepper have been initialized
-int SfcCoupling::init(const CouplingInitParams &CouplingInitParams) {
+// Initialize the surface coupling.
+void SfcCoupling::init(const CouplingInitParams &Params) {
 
-   int Err = 0; // default successful return code
-
-   // Retrieve the default horizontal mesh and timestepper
+   // Retrieve the default halo, horizontal mesh and timestepper
+   Halo *DefMeshHalo = Halo::getDefault();
+   OMEGA_REQUIRE(DefMeshHalo, "Null default Halo pointer in SfcCoupling::init");
    HorzMesh *DefHorzMesh = HorzMesh::getDefault();
    OMEGA_REQUIRE(DefHorzMesh,
                  "Null default HorzMesh pointer in SfcCoupling::init");
@@ -34,7 +48,7 @@ int SfcCoupling::init(const CouplingInitParams &CouplingInitParams) {
                  "Null default TimeStepper pointer in SfcCoupling::init");
 
    TimeInterval OcnTimeStep = DefTimeStepper->getTimeStep();
-   TimeInterval CplTimeStep = CouplingInitParams.CouplingTimeStep;
+   TimeInterval CplTimeStep = Params.CouplingTimeStep;
 
    R8 CplTimeStepSeconds, OcnTimeStepSeconds;
    CplTimeStep.get(CplTimeStepSeconds, TimeUnits::Seconds);
@@ -56,56 +70,83 @@ int SfcCoupling::init(const CouplingInitParams &CouplingInitParams) {
 
    // Create the default surface coupling object and set pointer to it
    SfcCoupling::DefaultSfcCoupling = SfcCoupling::create(
-       "Default", DefHorzMesh, CouplingInitParams.NImportFields,
-       CouplingInitParams.NExportFields, CouplingInitParams.ImportIdxMap,
-       CouplingInitParams.ExportIdxMap, DefTimeStepper, CplTimeStep,
-       CouplingInitParams.Layout);
+       "Default", Params, DefHorzMesh, DefMeshHalo, DefTimeStepper);
+}
 
-   return Err;
+// Look up a coupler field index; aborts if missing or out of range
+int SfcCoupling::findIdx(const std::map<std::string, int> &Map,
+                         const std::string &Name, int NFields) {
+   auto It = Map.find(Name);
+   OMEGA_REQUIRE(It != Map.end(), "SfcCoupling: no index for {}", Name);
+   OMEGA_REQUIRE(It->second >= 0 && It->second < NFields,
+                 "SfcCoupling: index {} for {} out of range", It->second, Name);
+   return It->second;
 }
 
 // Construct a new surface coupling object
-SfcCoupling::SfcCoupling(const std::string &Name_, const HorzMesh *Mesh,
-                         const int NImportFields_, const int NExportFields_,
-                         const std::map<std::string, int> &ImportIdxMap,
-                         const std::map<std::string, int> &ExportIdxMap,
-                         TimeStepper *Stepper,
-                         const TimeInterval &CouplingTimeStep,
-                         const CouplingLayout &Layout)
-    : Name(Name_), NImportFields(NImportFields_), NExportFields(NExportFields_),
-      ImportIdxMap(ImportIdxMap), ExportIdxMap(ExportIdxMap),
-      CplToOcn(Name_, Mesh), OcnToCpl(Name_, Mesh), Layout(Layout) {
-
-   // Retrieve mesh cell/edge count
-   NCellsOwned = Mesh->NCellsOwned;
-   NEdgesAll   = Mesh->NEdgesAll;
+SfcCoupling::SfcCoupling(const std::string &Name_,
+                         const CouplingInitParams &Params,
+                         const HorzMesh *Mesh_, Halo *MeshHalo_,
+                         TimeStepper *Stepper)
+    : Name(Name_), Mesh(Mesh_), MeshHalo(MeshHalo_),
+      NCellsOwned(Mesh->NCellsOwned), NEdgesAll(Mesh->NEdgesAll),
+      NCouplerImports(Params.NCouplerImports),
+      NCouplerExports(Params.NCouplerExports), Layout(Params.Layout),
+      StepperClock(Stepper->getClock()),
+      AvgSfcPotTemp("AvgSfcPotTemp", NCellsOwned),
+      AvgSfcSalinity("AvgSfcSalinity", NCellsOwned),
+      AvgFrazilMassFlux("AvgFrazilMassFlux", NCellsOwned),
+      AvgFrazilSaltFlux("AvgFrazilSaltFlux", NCellsOwned),
+      AvgFrazilEnergyFlux("AvgFrazilEnergyFlux", NCellsOwned),
+      AvgSfcNormalVelocity("AvgSfcNormalVelocity", Mesh->NEdgesSize),
+      AvgSfcSshGrad("AvgSfcSshGrad", Mesh->NEdgesSize),
+      AvgExtraEnergy("AvgExtraEnergy", NCellsOwned),
+      ReconZonalScratch("ReconZonalScratch", NCellsOwned),
+      ReconMeridScratch("ReconMeridScratch", NCellsOwned) {
 
    NAccumSteps = 0;
-   CouplingTimeStep.get(CouplingTimeStepSeconds, TimeUnits::Seconds);
+   // Initialized to -1 so the initial call to exportToCoupler in ocnInit2
+   // sets it to 0 and only the subsequent full coupling intervals are counted.
+   NIntervals = -1;
+
+   Params.CouplingTimeStep.get(CouplingTimeStepSeconds, TimeUnits::Seconds);
 
    // Allocate variables on stack for creating the CouplingAlarm
    std::string AlarmName = "CouplingAlarm";
-   Clock *StepperClock   = Stepper->getClock();
    TimeInstant StartTime = Stepper->getStartTime();
 
    // Avoid alarm name collisions on the shared clock for non-default instances
    if (Name_ != "Default")
       AlarmName += Name_;
 
-   CouplingAlarm = Alarm(AlarmName, CouplingTimeStep, StartTime);
+   CouplingAlarm = Alarm(AlarmName, Params.CouplingTimeStep, StartTime);
    StepperClock->attachAlarm(&CouplingAlarm);
+
+   for (int F = 0; F < NImport; ++F)
+      ImportIdx[F] =
+          findIdx(Params.ImportIdxMap, ImportNames[F], NCouplerImports);
+   for (int F = 0; F < NExport; ++F)
+      ExportIdx[F] =
+          findIdx(Params.ExportIdxMap, ExportNames[F], NCouplerExports);
+
+   // Kokkos views created with a label are zero-initialized by default.
+   // We reset the fields here anyway to be explicit about the fact that the
+   // accumulators need to begin a coupling interval with all zeros.
+   resetAccumulators();
 }
 
 // Create a new surface coupling object by calling the constructor and storing
 // it in the AllSfcCoupling map
-SfcCoupling *SfcCoupling::create(
-    const std::string &Name, const HorzMesh *Mesh, const int NImportFields,
-    const int NExportFields, const std::map<std::string, int> &ImportIdxMap,
-    const std::map<std::string, int> &ExportIdxMap, TimeStepper *Stepper,
-    const TimeInterval &CouplingTimeStep, const CouplingLayout &Layout) {
+SfcCoupling *SfcCoupling::create(const std::string &Name,
+                                 const CouplingInitParams &Params,
+                                 const HorzMesh *Mesh, Halo *MeshHalo,
+                                 TimeStepper *Stepper) {
 
    OMEGA_REQUIRE(Mesh,
                  "Null HorzMesh pointer in SfcCoupling::create with Name = {}",
+                 Name);
+   OMEGA_REQUIRE(MeshHalo,
+                 "Null Halo pointer in SfcCoupling::create with Name = {}",
                  Name);
    OMEGA_REQUIRE(
        Stepper,
@@ -122,8 +163,7 @@ SfcCoupling *SfcCoupling::create(
    // create a new surface coupling on the heap and store it in the map of
    // unique_ptrs, which will manage its lifetime
    auto *NewSfcCoupling =
-       new SfcCoupling(Name, Mesh, NImportFields, NExportFields, ImportIdxMap,
-                       ExportIdxMap, Stepper, CouplingTimeStep, Layout);
+       new SfcCoupling(Name, Params, Mesh, MeshHalo, Stepper);
    AllSfcCoupling.emplace(Name, NewSfcCoupling);
 
    return NewSfcCoupling;
@@ -152,8 +192,8 @@ SfcCoupling *SfcCoupling::get(const std::string Name) {
    }
 }
 
-// Destructor
-SfcCoupling::~SfcCoupling() {}
+// Detaches CouplingAlarm from the clock; avoiding dangling pointer
+SfcCoupling::~SfcCoupling() { StepperClock->detachAlarm(&CouplingAlarm); }
 
 // Remove surface coupling object by name
 void SfcCoupling::erase(const std::string Name) { AllSfcCoupling.erase(Name); }
@@ -164,8 +204,8 @@ void SfcCoupling::clear() {
    DefaultSfcCoupling = nullptr; // prevent dangling pointer
 }
 
-// Getter for private member NAccumSteps
-I4 SfcCoupling::getNAccumSteps() const { return NAccumSteps; }
+// Return the number of completed coupling intervals
+I8 SfcCoupling::getNIntervals() const { return NIntervals; }
 
 // Getter for private member CouplingAlarm
 Alarm *SfcCoupling::getCouplingAlarm() { return &CouplingAlarm; }
@@ -173,304 +213,206 @@ Alarm *SfcCoupling::getCouplingAlarm() { return &CouplingAlarm; }
 // Create views of the raw coupling data arrays
 void SfcCoupling::attachData(const Real *CplToOcnData, Real *OcnToCplData) {
 
-   // Kokkos::LayoutStride index math uses a runtime stride value, rather than
-   // a compile-time-optimized stride value. Can switch to ifdefs if this
-   // becomes a performance bottleneck
    Kokkos::LayoutStride CplToOcnLayout, OcnToCplLayout;
 
    if (Layout == CouplingLayout::MCT) {
-      /// MCT layout: (NCellsOwned, NImportFields) - field idx strides faster
-      CplToOcnLayout =
-          Kokkos::LayoutStride(NImportFields, 1, NCellsOwned, NImportFields);
-      OcnToCplLayout =
-          Kokkos::LayoutStride(NExportFields, 1, NCellsOwned, NExportFields);
+      // MCT layout: (NCellsOwned, NCouplerImports) - field idx strides faster
+      CplToOcnLayout = Kokkos::LayoutStride(NCouplerImports, 1, NCellsOwned,
+                                            NCouplerImports);
+      OcnToCplLayout = Kokkos::LayoutStride(NCouplerExports, 1, NCellsOwned,
+                                            NCouplerExports);
    } else if (Layout == CouplingLayout::MOAB) {
-      /// MOAB layout: (NImportFields, NCellsOwned) - cell idx strides faster
+      // MOAB layout: (NCouplerImports, NCellsOwned) - cell idx strides faster
       CplToOcnLayout =
-          Kokkos::LayoutStride(NImportFields, NCellsOwned, NCellsOwned, 1);
+          Kokkos::LayoutStride(NCouplerImports, NCellsOwned, NCellsOwned, 1);
       OcnToCplLayout =
-          Kokkos::LayoutStride(NExportFields, NCellsOwned, NCellsOwned, 1);
+          Kokkos::LayoutStride(NCouplerExports, NCellsOwned, NCellsOwned, 1);
    } else {
       ABORT_ERROR("SfcCoupling::attachData: Unknown coupling layout");
    }
 
-   CplToOcnView = decltype(CplToOcnView)(CplToOcnData, CplToOcnLayout);
-   OcnToCplView = decltype(OcnToCplView)(OcnToCplData, OcnToCplLayout);
+   // Pointers passed to wrap coupler's host buffer (no allocation)
+   CplToOcnHost = decltype(CplToOcnHost)(CplToOcnData, CplToOcnLayout);
+   OcnToCplHost = decltype(OcnToCplHost)(OcnToCplData, OcnToCplLayout);
+
+   // Labels passed so device copies are allocated
+   CplToOcnDevice = decltype(CplToOcnDevice)("CplToOcnDevice", CplToOcnLayout);
+   OcnToCplDevice = decltype(OcnToCplDevice)("OcnToCplDevice", OcnToCplLayout);
+
+   // Defensive so that slots Omega doesn't pack stay zero
+   deepCopy(OcnToCplDevice, 0.0_Real);
 }
 
-void SfcCoupling::importFromCoupler() {
+void SfcCoupling::importFromCoupler(Forcing *ForcingState, VertCoord *VCoord) {
 
-   if (CplToOcnView.data() == nullptr) {
+   if (CplToOcnHost.data() == nullptr) {
       ABORT_ERROR(
-          "CplToOcnView is not attached to data. The SfcCoupling::attachData "
+          "CplToOcnHost is not attached to data. The SfcCoupling::attachData "
           "method must be called before importing data from the coupler.");
    }
 
-   // Get import field indices
-   int TauxIdx   = ImportIdxMap.at("Foxx_taux");
-   int TauyIdx   = ImportIdxMap.at("Foxx_tauy");
-   int SwnetIdx  = ImportIdxMap.at("Foxx_swnet");
-   int SenIdx    = ImportIdxMap.at("Foxx_sen");
-   int LatIdx    = ImportIdxMap.at("Foxx_lat");
-   int LwupIdx   = ImportIdxMap.at("Foxx_lwup");
-   int LwdnIdx   = ImportIdxMap.at("Faxa_lwdn");
-   int SaltIdx   = ImportIdxMap.at("Fioi_salt");
-   int MelthIdx  = ImportIdxMap.at("Fioi_melth");
-   int MeltwIdx  = ImportIdxMap.at("Fioi_meltw");
-   int SnowIdx   = ImportIdxMap.at("Faxa_snow");
-   int RainIdx   = ImportIdxMap.at("Faxa_rain");
-   int EvapIdx   = ImportIdxMap.at("Foxx_evap");
-   int RoflIdx   = ImportIdxMap.at("Foxx_rofl");
-   int RofiIdx   = ImportIdxMap.at("Foxx_rofi");
-   int BPressIdx = ImportIdxMap.at("Si_bpress");
-   int PslvIdx   = ImportIdxMap.at("Sa_pslv");
+   // Local copy so the lambda does not capture this
+   const auto Idx = ImportIdx;
 
-   // Copy Kokkos view handles
-   auto CplToOcnView_         = CplToOcnView;
-   auto SfcStressZonal_       = CplToOcn.SfcStressZonalH;
-   auto SfcStressMerid_       = CplToOcn.SfcStressMeridH;
-   auto SnowFlux_             = CplToOcn.SnowFluxH;
-   auto RainFlux_             = CplToOcn.RainFluxH;
-   auto EvaporationFlux_      = CplToOcn.EvaporationFluxH;
-   auto SeaIceFreshWaterFlux_ = CplToOcn.SeaIceFreshWaterFluxH;
-   auto IceRunoffFlux_        = CplToOcn.IceRunoffFluxH;
-   auto RiverRunoffFlux_      = CplToOcn.RiverRunoffFluxH;
-   auto LatentHeatFluxEvap_   = CplToOcn.LatentHeatFluxEvapH;
-   auto SensibleHeatFlux_     = CplToOcn.SensibleHeatFluxH;
-   auto LongWaveHeatFluxUp_   = CplToOcn.LongWaveHeatFluxUpH;
-   auto LongWaveHeatFluxDown_ = CplToOcn.LongWaveHeatFluxDownH;
-   auto SeaIceHeatFlux_       = CplToOcn.SeaIceHeatFluxH;
-   auto ShortWaveHeatFlux_    = CplToOcn.ShortWaveHeatFluxH;
-   auto SeaIceSaltFlux_       = CplToOcn.SeaIceSaltFluxH;
-   auto SurfacePressure_      = CplToOcn.SurfacePressureH;
+   auto &StressForcing = ForcingState->SfcStressForcing;
+   auto &TracerForcing = ForcingState->TracerForcing;
 
-   /// TODO: Shouldn't be making direct calls to Kokkos here.
-   ///       How often is threading used? Becuase this will be a serial loop
-   ///       unless threading is used. But this has to be run on the host.
-   auto Policy = Kokkos::RangePolicy<HostExecSpace, Kokkos::IndexType<int>>(
-       0, NCellsOwned);
-   Kokkos::parallel_for("importFromCoupler", Policy, [=](int Idx) {
-      SfcStressZonal_(Idx)       = CplToOcnView_(TauxIdx, Idx);
-      SfcStressMerid_(Idx)       = CplToOcnView_(TauyIdx, Idx);
-      SnowFlux_(Idx)             = CplToOcnView_(SnowIdx, Idx);
-      RainFlux_(Idx)             = CplToOcnView_(RainIdx, Idx);
-      EvaporationFlux_(Idx)      = CplToOcnView_(EvapIdx, Idx);
-      SeaIceFreshWaterFlux_(Idx) = CplToOcnView_(MeltwIdx, Idx);
-      IceRunoffFlux_(Idx)        = CplToOcnView_(RofiIdx, Idx);
-      RiverRunoffFlux_(Idx)      = CplToOcnView_(RoflIdx, Idx);
-      LatentHeatFluxEvap_(Idx)   = CplToOcnView_(LatIdx, Idx);
-      SensibleHeatFlux_(Idx)     = CplToOcnView_(SenIdx, Idx);
-      LongWaveHeatFluxUp_(Idx)   = CplToOcnView_(LwupIdx, Idx);
-      LongWaveHeatFluxDown_(Idx) = CplToOcnView_(LwdnIdx, Idx);
-      SeaIceHeatFlux_(Idx)       = CplToOcnView_(MelthIdx, Idx);
-      ShortWaveHeatFlux_(Idx)    = CplToOcnView_(SwnetIdx, Idx);
-      SeaIceSaltFlux_(Idx)       = CplToOcnView_(SaltIdx, Idx);
+   OMEGA_SCOPE(LocCplToOcn, CplToOcnDevice);
+   OMEGA_SCOPE(LocZonalStress, StressForcing.ZonalStressCell);
+   OMEGA_SCOPE(LocMeridStress, StressForcing.MeridStressCell);
+   OMEGA_SCOPE(LocSnowFlux, TracerForcing.SnowFluxCell);
+   OMEGA_SCOPE(LocRainFlux, TracerForcing.RainFluxCell);
+   OMEGA_SCOPE(LocEvaporationFlux, TracerForcing.EvaporationFluxCell);
+   OMEGA_SCOPE(LocSeaIceFreshWaterFlux, TracerForcing.SeaIceFreshWaterFluxCell);
+   OMEGA_SCOPE(LocIceRunoffFlux, TracerForcing.IceRunoffFluxCell);
+   OMEGA_SCOPE(LocRiverRunoffFlux, TracerForcing.RiverRunoffFluxCell);
+   OMEGA_SCOPE(LocLatentHeatFluxEvap, TracerForcing.LatentHeatFluxEvapCell);
+   OMEGA_SCOPE(LocSensibleHeatFlux, TracerForcing.SensibleHeatFluxCell);
+   OMEGA_SCOPE(LocLongWaveHeatFluxUp, TracerForcing.LongWaveHeatFluxUpCell);
+   OMEGA_SCOPE(LocLongWaveHeatFluxDown, TracerForcing.LongWaveHeatFluxDownCell);
+   OMEGA_SCOPE(LocSeaIceHeatFlux, TracerForcing.SeaIceHeatFluxCell);
+   OMEGA_SCOPE(LocShortWaveHeatFlux, TracerForcing.ShortWaveHeatFluxCell);
+   OMEGA_SCOPE(LocSeaIceSaltFlux, TracerForcing.SeaIceSaltFluxCell);
+   OMEGA_SCOPE(LocIceFrac, ForcingState->IceFractionCell);
+   OMEGA_SCOPE(LocWindSpeed10m, ForcingState->WindSpeed10mCell);
+   OMEGA_SCOPE(LocSurfacePressure, VCoord->SurfacePressure);
 
-      // Limit sea ice basal pressure (Pa) to 5 m of seawater equivalent
-      const Real SeaIcePressure =
-          Math::min(CplToOcnView_(BPressIdx, Idx), MaxSeaIcePressure);
-      // Compute the relative sea level pressure (Pa)
-      const Real SeaLevelPressure = CplToOcnView_(PslvIdx, Idx) - AtmRefP;
-      // Compute the relative surface pressure (Pa);
-      SurfacePressure_(Idx) = SeaIcePressure + SeaLevelPressure;
-   });
+   // copy data from the coupler's x2o buffer to the device
+   deepCopy(CplToOcnDevice, CplToOcnHost);
+
+   parallelFor(
+       {NCellsOwned}, KOKKOS_LAMBDA(int ICell) {
+          LocZonalStress(ICell)          = LocCplToOcn(Idx[Taux], ICell);
+          LocMeridStress(ICell)          = LocCplToOcn(Idx[Tauy], ICell);
+          LocSnowFlux(ICell)             = LocCplToOcn(Idx[Snow], ICell);
+          LocRainFlux(ICell)             = LocCplToOcn(Idx[Rain], ICell);
+          LocEvaporationFlux(ICell)      = LocCplToOcn(Idx[Evap], ICell);
+          LocSeaIceFreshWaterFlux(ICell) = LocCplToOcn(Idx[Meltw], ICell);
+          LocIceRunoffFlux(ICell)        = LocCplToOcn(Idx[Rofi], ICell);
+          LocRiverRunoffFlux(ICell)      = LocCplToOcn(Idx[Rofl], ICell);
+          LocLatentHeatFluxEvap(ICell)   = LocCplToOcn(Idx[Lat], ICell);
+          LocSensibleHeatFlux(ICell)     = LocCplToOcn(Idx[Sen], ICell);
+          LocLongWaveHeatFluxUp(ICell)   = LocCplToOcn(Idx[Lwup], ICell);
+          LocLongWaveHeatFluxDown(ICell) = LocCplToOcn(Idx[Lwdn], ICell);
+          LocSeaIceHeatFlux(ICell)       = LocCplToOcn(Idx[Melth], ICell);
+          LocShortWaveHeatFlux(ICell)    = LocCplToOcn(Idx[Swnet], ICell);
+          LocSeaIceSaltFlux(ICell)       = LocCplToOcn(Idx[Salt], ICell);
+          LocIceFrac(ICell)              = LocCplToOcn(Idx[Ifrac], ICell);
+
+          // Duu10n is the square of the 10 m wind speed (m^2/s^2)
+          LocWindSpeed10m(ICell) = Math::sqrt(LocCplToOcn(Idx[Duu10n], ICell));
+          // Limit sea ice basal pressure (Pa) to 5 m of seawater equivalent
+          const Real SeaIcePressure = Math::min(LocCplToOcn(Idx[Bpress], ICell),
+                                                Real(MaxSeaIcePressure));
+          // Compute the relative sea level pressure (Pa)
+          const Real SeaLevelPressure = LocCplToOcn(Idx[Pslv], ICell) - AtmRefP;
+          // Compute the relative surface pressure (Pa)
+          LocSurfacePressure(ICell) = SeaIcePressure + SeaLevelPressure;
+       });
+
+   VCoord->updateSurfacePressure(MeshHalo);
+   ForcingState->computeAll(); // halo exchange + interpolate stresses to edges
 }
 
-void SfcCoupling::exportToCoupler() {
+void SfcCoupling::exportToCoupler(const OceanState *State,
+                                  const Frazil *FrazilPtr,
+                                  const VertCoord *VCoord) {
 
-   if (OcnToCplView.data() == nullptr) {
+   if (OcnToCplHost.data() == nullptr) {
       ABORT_ERROR(
-          "OcnToCplView is not attached to data. The SfcCoupling::attachData "
+          "OcnToCplHost is not attached to data. The SfcCoupling::attachData "
           "method must be called before exporting data to the coupler.");
    }
 
-   // Copy the OcnToCpl fields to their host mirrors
-   OcnToCpl.copyToHost();
+   // Local copies so the lambda does not capture this
+   const auto Idx                 = ExportIdx;
+   const R8 LocCplTimeStepSeconds = CouplingTimeStepSeconds;
+   const bool HasFrazil           = (FrazilPtr != nullptr);
 
-   int TempIdx        = ExportIdxMap.at("So_t");
-   int SalinIdx       = ExportIdxMap.at("So_s");
-   int VelUIdx        = ExportIdxMap.at("So_u");
-   int VelVIdx        = ExportIdxMap.at("So_v");
-   int SshIdx         = ExportIdxMap.at("So_ssh");
-   int DhdxIdx        = ExportIdxMap.at("So_dhdx");
-   int DhdyIdx        = ExportIdxMap.at("So_dhdy");
-   int ExtraEnergyIdx = ExportIdxMap.at("Faoo_h2otemp");
-   int MeltPotIdx     = ExportIdxMap.at("Fioo_q");
-   int FrazilMIdx     = ExportIdxMap.at("Fioo_frazilm");
-   int FrazilSIdx     = ExportIdxMap.at("Fioo_frazils");
-   int FrazilHIdx     = ExportIdxMap.at("Fioo_frazilh");
+   // current time level is index 0
+   auto PseudoThick = State->getPseudoThickness(0);
 
-   // Copy Kokkos view handles
-   auto OcnToCplView_         = OcnToCplView;
-   auto AvgSfcTemperature_    = OcnToCpl.AvgSfcTemperatureH;
-   auto AvgSfcSalinity_       = OcnToCpl.AvgSfcSalinityH;
-   auto AvgSfcVelocityZonal_  = OcnToCpl.AvgSfcVelocityZonalH;
-   auto AvgSfcVelocityMerid_  = OcnToCpl.AvgSfcVelocityMeridH;
-   auto AvgSfcSshGradZonal_   = OcnToCpl.AvgSfcSshGradZonalH;
-   auto AvgSfcSshGradMerid_   = OcnToCpl.AvgSfcSshGradMeridH;
-   auto InstSshCellH_         = OcnToCpl.InstSshCellH;
-   auto AvgExtraEnergy_       = OcnToCpl.AvgExtraEnergyH;
-   auto MeltPotentialFluxH_   = OcnToCpl.MeltPotentialFluxH;
-   auto AvgFrazilMassFluxH_   = OcnToCpl.AvgFrazilMassFluxH;
-   auto AvgFrazilSaltFluxH_   = OcnToCpl.AvgFrazilSaltFluxH;
-   auto AvgFrazilEnergyFluxH_ = OcnToCpl.AvgFrazilEnergyFluxH;
+   OMEGA_SCOPE(LocOcnToCpl, OcnToCplDevice);
+   OMEGA_SCOPE(LocAvgSfcPotTemp, AvgSfcPotTemp);
+   OMEGA_SCOPE(LocAvgSfcSalinity, AvgSfcSalinity);
+   OMEGA_SCOPE(LocAvgExtraEnergy, AvgExtraEnergy);
+   OMEGA_SCOPE(LocAvgFrazilMassFlux, AvgFrazilMassFlux);
+   OMEGA_SCOPE(LocAvgFrazilSaltFlux, AvgFrazilSaltFlux);
+   OMEGA_SCOPE(LocAvgFrazilEnergyFlux, AvgFrazilEnergyFlux);
+   OMEGA_SCOPE(LocAvgSfcNormVel, AvgSfcNormalVelocity);
+   OMEGA_SCOPE(LocAvgSfcSshGrad, AvgSfcSshGrad);
+   OMEGA_SCOPE(LocInstSshCell, VCoord->SshCell);
+   OMEGA_SCOPE(LocMinLayerCell, VCoord->MinLayerCell);
+   OMEGA_SCOPE(LocSurfacePressure, VCoord->SurfacePressure);
+   OMEGA_SCOPE(LocReconZonal, ReconZonalScratch);
+   OMEGA_SCOPE(LocReconMerid, ReconMeridScratch);
 
-   // Initalize all o2x fields to 0.0 for next coupling interval
-   deepCopy(OcnToCplView_, 0.0_Real);
+   // A local Teos10Eos is constructed here rather than reusing Eos's
+   // instance: calcCtFromPt() needs no config-derived state (fixed
+   // polynomial coefficients only), so this avoids exposing Eos internals.
+   Eos *DefEos             = Eos::getInstance();
+   const EosType EosChoice = DefEos->EosChoice;
+   const bool IsTeos10     = (EosChoice == EosType::Teos10Eos);
+   Teos10Eos LocTeos10(VCoord);
+   OMEGA_SCOPE(LocSalinityConv, DefEos->SalinityConv);
 
-   /// TODO: Shouldn't be making direct calls to Kokkos here.
-   auto Policy = Kokkos::RangePolicy<HostExecSpace, Kokkos::IndexType<int>>(
-       0, NCellsOwned);
-   Kokkos::parallel_for("exportToCoupler", Policy, [=](int Idx) {
-      OcnToCplView_(TempIdx, Idx)        = AvgSfcTemperature_(Idx);
-      OcnToCplView_(SalinIdx, Idx)       = AvgSfcSalinity_(Idx);
-      OcnToCplView_(VelUIdx, Idx)        = AvgSfcVelocityZonal_(Idx);
-      OcnToCplView_(VelVIdx, Idx)        = AvgSfcVelocityMerid_(Idx);
-      OcnToCplView_(DhdxIdx, Idx)        = AvgSfcSshGradZonal_(Idx);
-      OcnToCplView_(DhdyIdx, Idx)        = AvgSfcSshGradMerid_(Idx);
-      OcnToCplView_(SshIdx, Idx)         = InstSshCellH_(Idx);
-      OcnToCplView_(ExtraEnergyIdx, Idx) = AvgExtraEnergy_(Idx);
-      OcnToCplView_(MeltPotIdx, Idx)     = MeltPotentialFluxH_(Idx);
-      OcnToCplView_(FrazilMIdx, Idx)     = AvgFrazilMassFluxH_(Idx);
-      OcnToCplView_(FrazilSIdx, Idx)     = AvgFrazilSaltFluxH_(Idx);
-      OcnToCplView_(FrazilHIdx, Idx)     = AvgFrazilEnergyFluxH_(Idx);
-   });
+   VectorReconOnCell ReconCell(Mesh);
 
-   OcnToCpl.resetFields(); // Reset fields to 0 for the next coupling interval
-   NAccumSteps = 0;        // Reset step counter for the next coupling interval
+   parallelFor(
+       {NCellsOwned}, KOKKOS_LAMBDA(int ICell) {
+          const Real AvgPt = LocAvgSfcPotTemp(ICell);
+          const Real AvgSa = LocAvgSfcSalinity(ICell);
+
+          // C to K conversion for potential temperature
+          LocOcnToCpl(Idx[T], ICell) = AvgPt + TkFrz;
+          // Absolute-to-practical salinity conversion is affine in each cell,
+          // so converting the mean is exact. The Baltic Sea offset is negative,
+          // so very fresh water there would convert to negative Practical
+          // Salinity, which sea ice cannot handle.
+          LocOcnToCpl(Idx[S], ICell) =
+              Math::max(LocSalinityConv.calcSpFromSa(ICell, AvgSa), 0.0_Real);
+
+          ReconCell(LocReconZonal, LocReconMerid, ICell, LocAvgSfcNormVel);
+          LocOcnToCpl(Idx[U], ICell) = LocReconZonal(ICell);
+          LocOcnToCpl(Idx[V], ICell) = LocReconMerid(ICell);
+
+          ReconCell(LocReconZonal, LocReconMerid, ICell, LocAvgSfcSshGrad);
+          LocOcnToCpl(Idx[Dhdx], ICell) = LocReconZonal(ICell);
+          LocOcnToCpl(Idx[Dhdy], ICell) = LocReconMerid(ICell);
+
+          LocOcnToCpl(Idx[Ssh], ICell)     = LocInstSshCell(ICell);
+          LocOcnToCpl(Idx[H2otemp], ICell) = LocAvgExtraEnergy(ICell);
+          LocOcnToCpl(Idx[Frazilm], ICell) = LocAvgFrazilMassFlux(ICell);
+          LocOcnToCpl(Idx[Frazils], ICell) = LocAvgFrazilSaltFlux(ICell);
+          LocOcnToCpl(Idx[Frazilh], ICell) = LocAvgFrazilEnergyFlux(ICell);
+
+          Real MeltPot = 0.0_Real;
+
+          // Cells with frazil formation can not drive sea ice melting
+          if (HasFrazil && LocAvgFrazilMassFlux(ICell) <= 0.0_Real) {
+             const int KSfc = LocMinLayerCell(ICell);
+             const Real AvgCt =
+                 IsTeos10 ? LocTeos10.calcCtFromPt(AvgSa, AvgPt) : AvgPt;
+             const Real CtFrz = Eos::calcCtFreezing(
+                 EosChoice, AvgSa, LocSurfacePressure(ICell), 0.0_Real);
+             const Real MeltEnergy =
+                 RhoSw * Cp0Sw * PseudoThick(ICell, KSfc) * (CtFrz - AvgCt);
+             MeltPot = Math::min(0.0_Real, MeltEnergy) / LocCplTimeStepSeconds;
+          }
+          LocOcnToCpl(Idx[Q], ICell) = MeltPot;
+       });
+
+   deepCopy(OcnToCplHost, OcnToCplDevice);
+
+   resetAccumulators();
+   NIntervals++; // Increment the completed coupling interval counter
 }
-void SfcCoupling::applyImportFields(Forcing *Forcing, VertCoord *VertCoord) {
-
-   // Copy the SfcCoupling host arrays into the Forcing/VertCoord device arrays
-   // Copy is only done over the owned cells, since thats all the SfcCoupling
-   // data is defined over. The halos are exchanged below, once all the owned
-   // cells have been filled.
-   deepCopy(ownedSubView(Forcing->SfcStressForcing.ZonalStressCell),
-            CplToOcn.SfcStressZonalH);
-   deepCopy(ownedSubView(Forcing->SfcStressForcing.MeridStressCell),
-            CplToOcn.SfcStressMeridH);
-
-   deepCopy(ownedSubView(Forcing->TracerForcing.SnowFluxCell),
-            CplToOcn.SnowFluxH);
-   deepCopy(ownedSubView(Forcing->TracerForcing.RainFluxCell),
-            CplToOcn.RainFluxH);
-   deepCopy(ownedSubView(Forcing->TracerForcing.EvaporationFluxCell),
-            CplToOcn.EvaporationFluxH);
-   deepCopy(ownedSubView(Forcing->TracerForcing.SeaIceFreshWaterFluxCell),
-            CplToOcn.SeaIceFreshWaterFluxH);
-   deepCopy(ownedSubView(Forcing->TracerForcing.IceRunoffFluxCell),
-            CplToOcn.IceRunoffFluxH);
-   deepCopy(ownedSubView(Forcing->TracerForcing.RiverRunoffFluxCell),
-            CplToOcn.RiverRunoffFluxH);
-   deepCopy(ownedSubView(Forcing->TracerForcing.LatentHeatFluxEvapCell),
-            CplToOcn.LatentHeatFluxEvapH);
-   deepCopy(ownedSubView(Forcing->TracerForcing.SensibleHeatFluxCell),
-            CplToOcn.SensibleHeatFluxH);
-   deepCopy(ownedSubView(Forcing->TracerForcing.LongWaveHeatFluxUpCell),
-            CplToOcn.LongWaveHeatFluxUpH);
-   deepCopy(ownedSubView(Forcing->TracerForcing.LongWaveHeatFluxDownCell),
-            CplToOcn.LongWaveHeatFluxDownH);
-   deepCopy(ownedSubView(Forcing->TracerForcing.SeaIceHeatFluxCell),
-            CplToOcn.SeaIceHeatFluxH);
-   deepCopy(ownedSubView(Forcing->TracerForcing.ShortWaveHeatFluxCell),
-            CplToOcn.ShortWaveHeatFluxH);
-   deepCopy(ownedSubView(Forcing->TracerForcing.SeaIceSaltFluxCell),
-            CplToOcn.SeaIceSaltFluxH);
-
-   deepCopy(ownedSubView(VertCoord->SurfacePressure),
-            CplToOcn.SurfacePressureH);
-
-   // Neither Forcing nor VertCoord re-exchange these arrays during the time
-   // step loop, so their halos are exchanged here, immediately after the
-   // owned cells have been filled from the coupler.
-   Halo *MeshHalo = Halo::getDefault();
-
-   VertCoord->updateSurfacePressure(MeshHalo);
-
-   Forcing->exchangeHalo();
-};
 
 void SfcCoupling::updateExportFields(const OceanState *State,
                                      const Array3DReal &TracerArray,
-                                     const Frazil *FrazilPtr) {
-
-   // SshCell is only written by computeMomVertAux, which the time steppers
-   // last call on a stage state, so it is stale with respect to the state
-   // being exported. Recompute it here, immediately before it is used.
-   // TODO: once SSH is coupled directly, instead of passing the averaged SSH
-   //       gradient, this will only need to be done once per coupling interval
-   AuxiliaryState::getDefault()->computeMomVertAux(State, TracerArray, 0);
-
-   const auto &ExtraEnergy =
-       Forcing::getDefault()->TracerForcing.ExtraEnergyCell;
-   OcnToCpl.updateFields(State, TracerArray, ExtraEnergy, FrazilPtr,
-                         CouplingTimeStepSeconds, NAccumSteps, NCellsOwned,
-                         NEdgesAll);
-
-   NAccumSteps++;
-}
-
-CplToOcnFields::CplToOcnFields(const std::string &Suffix, const HorzMesh *Mesh)
-    : SfcStressZonalH("SfcStressZonal" + Suffix, Mesh->NCellsOwned),
-      SfcStressMeridH("SfcStressMeridional" + Suffix, Mesh->NCellsOwned),
-      SnowFluxH("SnowFlux" + Suffix, Mesh->NCellsOwned),
-      RainFluxH("RainFlux" + Suffix, Mesh->NCellsOwned),
-      EvaporationFluxH("EvaporationFlux" + Suffix, Mesh->NCellsOwned),
-      SeaIceFreshWaterFluxH("SeaIceFreshWaterFlux" + Suffix, Mesh->NCellsOwned),
-      IceRunoffFluxH("IceRunoffFlux" + Suffix, Mesh->NCellsOwned),
-      RiverRunoffFluxH("RiverRunoffFlux" + Suffix, Mesh->NCellsOwned),
-      LatentHeatFluxEvapH("LatentHeatFluxEvap" + Suffix, Mesh->NCellsOwned),
-      SensibleHeatFluxH("SensibleHeatFlux" + Suffix, Mesh->NCellsOwned),
-      LongWaveHeatFluxUpH("LongWaveHeatFluxUp" + Suffix, Mesh->NCellsOwned),
-      LongWaveHeatFluxDownH("LongWaveHeatFluxDown" + Suffix, Mesh->NCellsOwned),
-      SeaIceHeatFluxH("SeaIceHeatFlux" + Suffix, Mesh->NCellsOwned),
-      ShortWaveHeatFluxH("ShortWaveHeatFlux" + Suffix, Mesh->NCellsOwned),
-      SeaIceSaltFluxH("SeaIceSaltFlux" + Suffix, Mesh->NCellsOwned),
-      SurfacePressureH("SurfacePressure" + Suffix, Mesh->NCellsOwned) {}
-
-OcnToCplFields::OcnToCplFields(const std::string &Suffix, const HorzMesh *Mesh)
-    : AvgSfcTemperature("AvgSfcTemperature" + Suffix, Mesh->NCellsOwned),
-      AvgSfcSalinity("AvgSfcSalinity" + Suffix, Mesh->NCellsOwned),
-      MeltPotentialFlux("MeltPotentialFlux" + Suffix, Mesh->NCellsOwned),
-      AvgFrazilMassFlux("AvgFrazilMassFlux" + Suffix, Mesh->NCellsOwned),
-      AvgFrazilSaltFlux("AvgFrazilSaltFlux" + Suffix, Mesh->NCellsOwned),
-      AvgFrazilEnergyFlux("AvgFrazilEnergyFlux" + Suffix, Mesh->NCellsOwned),
-      AvgSfcNormalVelocity("AvgSfcNormalVelocity" + Suffix, Mesh->NEdgesSize),
-      AvgSfcVelocityZonalH("AvgSfcVelocityZonal" + Suffix, Mesh->NCellsOwned),
-      AvgSfcVelocityMeridH("AvgSfcVelocityMeridional" + Suffix,
-                           Mesh->NCellsOwned),
-      AvgSfcSshGrad("AvgSfcSshGrad" + Suffix, Mesh->NEdgesSize),
-      AvgSfcSshGradZonalH("AvgSfcSshGradZonal" + Suffix, Mesh->NCellsOwned),
-      AvgSfcSshGradMeridH("AvgSfcSshGradMeridional" + Suffix,
-                          Mesh->NCellsOwned),
-      AvgExtraEnergy("AvgExtraEnergy" + Suffix, Mesh->NCellsOwned),
-      InstSshCellH("InstSshCellH" + Suffix, Mesh->NCellsOwned),
-      InSituTempScratch("InSituTempScratch" + Suffix, Mesh->NCellsOwned),
-      PracSalinityScratch("PracSalinityScratch" + Suffix, Mesh->NCellsOwned),
-      ReconZonalScratch("ReconZonalScratch" + Suffix, Mesh->NCellsOwned),
-      ReconMeridScratch("ReconMeridScratch" + Suffix, Mesh->NCellsOwned) {
-
-   // Kokkok views created with a label are zero-initialized by default.
-   // We reset the fields here anyway to be explicit about the fact that the
-   // OcnToCpl fields need to begin a coupling interval with all zeros.
-   resetFields();
-
-   AvgSfcTemperatureH   = createHostMirrorCopy(AvgSfcTemperature);
-   AvgSfcSalinityH      = createHostMirrorCopy(AvgSfcSalinity);
-   AvgExtraEnergyH      = createHostMirrorCopy(AvgExtraEnergy);
-   MeltPotentialFluxH   = createHostMirrorCopy(MeltPotentialFlux);
-   AvgFrazilMassFluxH   = createHostMirrorCopy(AvgFrazilMassFlux);
-   AvgFrazilSaltFluxH   = createHostMirrorCopy(AvgFrazilSaltFlux);
-   AvgFrazilEnergyFluxH = createHostMirrorCopy(AvgFrazilEnergyFlux);
-}
-
-void OcnToCplFields::updateFields(const OceanState *State,
-                                  const Array3DReal &TracerArray,
-                                  const Array1DReal &ExtraEnergy,
-                                  const Frazil *FrazilPtr,
-                                  const Real CouplingTimeStepSeconds,
-                                  const I4 NAccumSteps, const I4 NCellsOwned,
-                                  const I4 NEdgesAll) {
+                                     const Forcing *ForcingState,
+                                     const Frazil *FrazilPtr,
+                                     const VertCoord *VCoord) {
 
    I4 TemperatureIdx, SalinityIdx;
    Tracers::getIndex(TemperatureIdx, "Temperature");
@@ -481,46 +423,48 @@ void OcnToCplFields::updateFields(const OceanState *State,
        Kokkos::subview(TracerArray, SalinityIdx, Kokkos::ALL, Kokkos::ALL);
 
    // current time level is index 0
-   auto NormalVel   = State->getNormalVelocity(0);
-   auto PseudoThick = State->getPseudoThickness(0);
+   auto NormalVel = State->getNormalVelocity(0);
 
-   HorzMesh *DefHorzMesh   = HorzMesh::getDefault();
-   VertCoord *DefVertCoord = VertCoord::getDefault();
-
-   const bool HasFrazil = (FrazilPtr != nullptr);
-   auto FrazilMassFlux  = HasFrazil ? FrazilPtr->FrazilMassFlux : Array1DReal();
-   auto FrazilSaltFlux  = HasFrazil ? FrazilPtr->FrazilSaltFlux : Array1DReal();
+   const bool HasFrazil    = (FrazilPtr != nullptr);
+   const auto &ExtraEnergy = ForcingState->TracerForcing.ExtraEnergyCell;
+   auto FrazilMassFlux = HasFrazil ? FrazilPtr->FrazilMassFlux : Array1DReal();
+   auto FrazilSaltFlux = HasFrazil ? FrazilPtr->FrazilSaltFlux : Array1DReal();
    auto FrazilEnergyFlux =
        HasFrazil ? FrazilPtr->FrazilEnergyFlux : Array1DReal();
-   const EosType EosChoice = Eos::getInstance()->EosChoice;
 
-   OMEGA_SCOPE(LocMinLayerCell, DefVertCoord->MinLayerCell);
-   OMEGA_SCOPE(LocSurfacePressure, DefVertCoord->SurfacePressure);
+   // A local Teos10Eos is constructed here rather than reusing Eos's
+   // instance: calcPtFromCt() needs no config-derived state (fixed
+   // polynomial coefficients only), so this avoids exposing Eos internals.
+   const bool IsTeos10 = (Eos::getInstance()->EosChoice == EosType::Teos10Eos);
+   Teos10Eos LocTeos10(VCoord);
+
+   // Local copy so the lambdas do not capture this
+   const I4 LocNAccumSteps = NAccumSteps;
+
+   OMEGA_SCOPE(LocMinLayerCell, VCoord->MinLayerCell);
    OMEGA_SCOPE(LocAvgSfcSalinity, AvgSfcSalinity);
-   OMEGA_SCOPE(LocAvgSfcTemp, AvgSfcTemperature);
+   OMEGA_SCOPE(LocAvgSfcPotTemp, AvgSfcPotTemp);
    OMEGA_SCOPE(LocAvgExtraEnergy, AvgExtraEnergy);
    OMEGA_SCOPE(LocAvgFrazilMassFlux, AvgFrazilMassFlux);
    OMEGA_SCOPE(LocAvgFrazilSaltFlux, AvgFrazilSaltFlux);
    OMEGA_SCOPE(LocAvgFrazilEnergyFlux, AvgFrazilEnergyFlux);
-   OMEGA_SCOPE(LocMeltPotentialFlux, MeltPotentialFlux);
 
    parallelFor(
        {NCellsOwned}, KOKKOS_LAMBDA(int ICell) {
           const int KSfc = LocMinLayerCell(ICell);
 
-          // 1. SST (CT ~ [C]) and SSS (SA [g/kg]) running averages
-          const Real NewAvgSfcTemp = updateAverage(
-              LocAvgSfcTemp(ICell), Temperature(ICell, KSfc), NAccumSteps);
-          LocAvgSfcTemp(ICell) = NewAvgSfcTemp;
+          const Real Ct = Temperature(ICell, KSfc);
+          const Real Sa = Salinity(ICell, KSfc);
+          const Real Pt = IsTeos10 ? LocTeos10.calcPtFromCt(Sa, Ct) : Ct;
 
-          const Real NewAvgSfcSal = updateAverage(
-              LocAvgSfcSalinity(ICell), Salinity(ICell, KSfc), NAccumSteps);
-          LocAvgSfcSalinity(ICell) = NewAvgSfcSal;
+          LocAvgSfcPotTemp(ICell) =
+              updateAverage(LocAvgSfcPotTemp(ICell), Pt, LocNAccumSteps);
+          LocAvgSfcSalinity(ICell) =
+              updateAverage(LocAvgSfcSalinity(ICell), Sa, LocNAccumSteps);
 
           LocAvgExtraEnergy(ICell) = updateAverage(
-              LocAvgExtraEnergy(ICell), ExtraEnergy(ICell), NAccumSteps);
+              LocAvgExtraEnergy(ICell), ExtraEnergy(ICell), LocNAccumSteps);
 
-          // 2. Frazil fluxes and melt potential
           if (HasFrazil) {
              // Invert FrazilMassFlux and FrazilSaltFlux to match the existing
              // MPAS-O / E3SM export convention (positive out of the ocean).
@@ -529,37 +473,24 @@ void OcnToCplFields::updateFields(const OceanState *State,
              // inversion because frazil ice has negative enthalpy, so frazil
              // formation adds heat energy to the ocean (positive into ocean).
              // TODO: Drop mass/salt negation after E3SM#8928 is merged
-             const Real NewAvgFrazilMassFlux =
+             LocAvgFrazilMassFlux(ICell) =
                  updateAverage(LocAvgFrazilMassFlux(ICell),
-                               -FrazilMassFlux(ICell), NAccumSteps);
-             LocAvgFrazilMassFlux(ICell) = NewAvgFrazilMassFlux;
+                               -FrazilMassFlux(ICell), LocNAccumSteps);
              LocAvgFrazilSaltFlux(ICell) =
                  updateAverage(LocAvgFrazilSaltFlux(ICell),
-                               -FrazilSaltFlux(ICell), NAccumSteps);
+                               -FrazilSaltFlux(ICell), LocNAccumSteps);
              LocAvgFrazilEnergyFlux(ICell) =
                  updateAverage(LocAvgFrazilEnergyFlux(ICell),
-                               FrazilEnergyFlux(ICell), NAccumSteps);
-
-             // Cells with frazil formation can not drive sea ice melting
-             if (NewAvgFrazilMassFlux > Real(0.0)) {
-                LocMeltPotentialFlux(ICell) = Real(0.0);
-             } else {
-                const Real CtFreezing = Eos::calcCtFreezing(
-                    EosChoice, NewAvgSfcSal, LocSurfacePressure(ICell), 0.0);
-                const Real MeltEnergy = RhoSw * Cp0Sw *
-                                        PseudoThick(ICell, KSfc) *
-                                        (CtFreezing - NewAvgSfcTemp);
-                LocMeltPotentialFlux(ICell) =
-                    Math::min(Real(0.0), MeltEnergy) / CouplingTimeStepSeconds;
-             }
+                               FrazilEnergyFlux(ICell), LocNAccumSteps);
           }
        });
 
-   OMEGA_SCOPE(LocCellsOnEdge, DefHorzMesh->CellsOnEdge);
-   OMEGA_SCOPE(LocDcEdge, DefHorzMesh->DcEdge);
-   OMEGA_SCOPE(LocSshCell, DefVertCoord->SshCell);
-   OMEGA_SCOPE(LocMinLayerEdgeBot, DefVertCoord->MinLayerEdgeBot);
-   OMEGA_SCOPE(LocMaxLayerEdgeTop, DefVertCoord->MaxLayerEdgeTop);
+   OMEGA_SCOPE(LocCellsOnEdge, Mesh->CellsOnEdge);
+   OMEGA_SCOPE(LocDcEdge, Mesh->DcEdge);
+   OMEGA_SCOPE(LocSshCell, VCoord->SshCell);
+   OMEGA_SCOPE(LocSurfacePressure, VCoord->SurfacePressure);
+   OMEGA_SCOPE(LocMinLayerEdgeBot, VCoord->MinLayerEdgeBot);
+   OMEGA_SCOPE(LocMaxLayerEdgeTop, VCoord->MaxLayerEdgeTop);
    OMEGA_SCOPE(LocAvgSfcSshGrad, AvgSfcSshGrad);
    OMEGA_SCOPE(LocAvgSfcNormalVel, AvgSfcNormalVelocity);
 
@@ -572,7 +503,7 @@ void OcnToCplFields::updateFields(const OceanState *State,
           if (KMin <= KMax) {
              LocAvgSfcNormalVel(IEdge) =
                  updateAverage(LocAvgSfcNormalVel(IEdge),
-                               NormalVel(IEdge, KMin), NAccumSteps);
+                               NormalVel(IEdge, KMin), LocNAccumSteps);
 
              const int ICell0 = LocCellsOnEdge(IEdge, 0);
              const int ICell1 = LocCellsOnEdge(IEdge, 1);
@@ -584,113 +515,25 @@ void OcnToCplFields::updateFields(const OceanState *State,
 
              const Real SshGrad = (SshCell1 - SshCell0) / LocDcEdge(IEdge);
 
-             LocAvgSfcSshGrad(IEdge) =
-                 updateAverage(LocAvgSfcSshGrad(IEdge), SshGrad, NAccumSteps);
+             LocAvgSfcSshGrad(IEdge) = updateAverage(LocAvgSfcSshGrad(IEdge),
+                                                     SshGrad, LocNAccumSteps);
           }
        });
+
+   NAccumSteps++;
 }
 
-// Conversion from conservative [C] to in-situ [K] temperature is done on
-// the device, as well as conversion from absolute to practical salinity.
-// This allows the expensive unit conversions to be called on device, once
-// per coupling interval. Conversion is written to scratch buffers, to
-// keep units consistent in time. Special care is paid to guard external
-// access to the device arrays, so that inconsistent units between the device
-// and host mirrors are not exposed to the rest of the code.
-void OcnToCplFields::copyToHost() {
-
-   // Convert averaged Conservative Temp to in-situ (approx by potential
-   // temp at P=0) Kelvin, once per coupling interval, on device. Written
-   // into a scratch buffer so AvgSfcTemperature always stays deg C.
-   // A local Teos10Eos is constructed here rather than reusing Eos's
-   // instance: calcPtFromCt() needs no config-derived state (fixed
-   // polynomial coefficients only), so this avoids exposing Eos internals.
-   Eos *DefEos          = Eos::getInstance();
-   EosType LocEosChoice = DefEos->EosChoice;
-   Teos10Eos LocTeos10(VertCoord::getDefault());
-   OMEGA_SCOPE(LocSalinityConv, DefEos->SalinityConv);
-   OMEGA_SCOPE(LocAvgSfcTemp, AvgSfcTemperature);
-   OMEGA_SCOPE(LocAvgSfcSalinity, AvgSfcSalinity);
-   OMEGA_SCOPE(LocInSituTemp, InSituTempScratch);
-   OMEGA_SCOPE(LocPracSalinity, PracSalinityScratch);
-
-   // TEOS-10 conversion is applied once per coupling interval to the averaged
-   // conservative temperature and absolute salinity. Therefore this computes
-   // PtFromCt(mean(Sa), mean(Ct)), not mean(PtFromCt(Sa, Ct)); these are not
-   // generally equivalent because the conversion is nonlinear. A true time
-   // average of the converted quantity would require converting each timestep
-   // before accumulating it. The absolute-to-practical salinity conversion is
-   // affine in each cell, so converting the mean is exact for salinity.
-   parallelFor(
-       {(int)AvgSfcTemperature.extent(0)}, KOKKOS_LAMBDA(int Cell) {
-          const Real Ct       = LocAvgSfcTemp(Cell);
-          const Real Sa       = LocAvgSfcSalinity(Cell);
-          const Real Pt       = LocEosChoice == EosType::Teos10Eos
-                                    ? LocTeos10.calcPtFromCt(Sa, Ct)
-                                    : Ct;
-          LocInSituTemp(Cell) = Pt + TkFrz; // C to K temperature conversion
-          // The Baltic Sea offset is negative, so very fresh water there
-          // would convert to negative Practical Salinity, which sea ice
-          // cannot handle
-          LocPracSalinity(Cell) =
-              Math::max(LocSalinityConv.calcSpFromSa(Cell, Sa), Real(0.0));
-       });
-
-   deepCopy(AvgSfcTemperatureH, InSituTempScratch);
-   deepCopy(AvgSfcSalinityH, PracSalinityScratch);
-   deepCopy(AvgExtraEnergyH, AvgExtraEnergy);
-   deepCopy(MeltPotentialFluxH, MeltPotentialFlux);
-   deepCopy(AvgFrazilMassFluxH, AvgFrazilMassFlux);
-   deepCopy(AvgFrazilSaltFluxH, AvgFrazilSaltFlux);
-   deepCopy(AvgFrazilEnergyFluxH, AvgFrazilEnergyFlux);
-
-   // Retrieve the default horizontal mesh
-   HorzMesh *DefHorzMesh = HorzMesh::getDefault();
-
-   OMEGA_SCOPE(LocNormalVelocity, AvgSfcNormalVelocity);
-   OMEGA_SCOPE(LocSshGradEdge, AvgSfcSshGrad);
-   OMEGA_SCOPE(LocReconZonal, ReconZonalScratch);
-   OMEGA_SCOPE(LocReconMerid, ReconMeridScratch);
-
-   VectorReconOnCell ReconCell(DefHorzMesh);
-
-   parallelFor(
-       {DefHorzMesh->NCellsOwned}, KOKKOS_LAMBDA(int ICell) {
-          ReconCell(LocReconZonal, LocReconMerid, ICell, LocNormalVelocity);
-       });
-
-   deepCopy(AvgSfcVelocityZonalH, ReconZonalScratch);
-   deepCopy(AvgSfcVelocityMeridH, ReconMeridScratch);
-
-   // Reuse the same scratch arrays; VectorReconOnCell overwrites every cell
-   parallelFor(
-       {DefHorzMesh->NCellsOwned}, KOKKOS_LAMBDA(int ICell) {
-          ReconCell(LocReconZonal, LocReconMerid, ICell, LocSshGradEdge);
-       });
-
-   deepCopy(AvgSfcSshGradZonalH, ReconZonalScratch);
-   deepCopy(AvgSfcSshGradMeridH, ReconMeridScratch);
-
-   // SSH is an instantaneous field, so we don't bother with a device mirror of
-   // our own. Instead, copy from the VertCoord, which owns SSH, host array.
-   VertCoord *DefVertCoord = VertCoord::getDefault();
-
-   auto SSHCellOwned = Kokkos::subview(
-       DefVertCoord->SshCell, std::make_pair(0, (int)InstSshCellH.extent(0)));
-
-   deepCopy(InstSshCellH, SSHCellOwned);
-}
-
-// OcnToCpl fields need to begin a coupling interval with all values set to 0.
-void OcnToCplFields::resetFields() {
-   deepCopy(AvgSfcTemperature, 0.0_Real);
+void SfcCoupling::resetAccumulators() {
+   // Reset fields to 0 for the next coupling interval
+   deepCopy(AvgSfcPotTemp, 0.0_Real);
    deepCopy(AvgSfcSalinity, 0.0_Real);
-   deepCopy(MeltPotentialFlux, 0.0_Real);
    deepCopy(AvgFrazilMassFlux, 0.0_Real);
    deepCopy(AvgFrazilSaltFlux, 0.0_Real);
    deepCopy(AvgFrazilEnergyFlux, 0.0_Real);
    deepCopy(AvgSfcNormalVelocity, 0.0_Real);
    deepCopy(AvgSfcSshGrad, 0.0_Real);
    deepCopy(AvgExtraEnergy, 0.0_Real);
+
+   NAccumSteps = 0; // Reset step counter for the next coupling interval
 }
 } // namespace OMEGA
