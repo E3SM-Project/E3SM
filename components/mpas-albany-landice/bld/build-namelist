@@ -451,7 +451,6 @@ if ($MALI_PROGNOSTIC_MODE eq 'PROGNOSTIC') {
 } else {
     add_default($nl, 'config_velocity_solver', 'val'=>"none");
 }
-add_default($nl, 'config_fem_prune_unanchored_ice');
 add_default($nl, 'config_fem_extension_method');
 add_default($nl, 'config_fem_flat_cliff_slope_limit');
 add_default($nl, 'config_fem_flat_cliff_mixed_ramp');
@@ -460,6 +459,7 @@ add_default($nl, 'config_fem_flat_cliff_freeboard_ramp_end');
 add_default($nl, 'config_fem_land_wall_velocity');
 add_default($nl, 'config_fem_land_wall_slope');
 add_default($nl, 'config_fem_land_downhill_slope_max');
+add_default($nl, 'config_fem_prune_unanchored_ice');
 add_default($nl, 'config_sia_tangent_slope_calculation');
 add_default($nl, 'config_flowParamA_calculation');
 add_default($nl, 'config_do_velocity_reconstruction_for_external_dycore');
@@ -490,6 +490,7 @@ if ($GLC_TWO_WAY_COUPLING eq 'True') {
     add_default($nl, 'config_smb_source', 'val'=>"file");
 }
 add_default($nl, 'config_zero_sfcMassBalApplied_over_bare_land');
+add_default($nl, 'config_apply_smb_sat_lapse_rate');
 
 ##############################
 # Namelist group: solidearth #
@@ -560,6 +561,7 @@ add_default($nl, 'config_preserve_damage');
 add_default($nl, 'config_calculate_damage');
 add_default($nl, 'config_damage_preserve_threshold');
 add_default($nl, 'config_damage_calving_threshold');
+add_default($nl, 'config_damage_calving_threshold_source');
 add_default($nl, 'config_damage_stiffness_min');
 add_default($nl, 'config_damage_rheology_coupling');
 add_default($nl, 'config_damage_gl_setting');
@@ -609,6 +611,10 @@ if ($MALI_PROGNOSTIC_MODE eq 'PROGNOSTIC') {
 } else {
     add_default($nl, 'config_basal_mass_bal_float', 'val'=>"none");
 }
+add_default($nl, 'config_ismip7_melt_sin_slope');
+add_default($nl, 'config_ismip7_melt_salinity_source');
+add_default($nl, 'config_ismip7_melt_salinity');
+add_default($nl, 'config_ismip7_melt_coriolis');
 add_default($nl, 'config_bmlt_float_flux');
 add_default($nl, 'config_bmlt_float_xlimit');
 add_default($nl, 'config_basal_mass_bal_seroussi_amplitude');

@@ -60,17 +60,9 @@ Valid values: 'sia', 'L1L2', 'FO', 'Stokes', 'simple', 'none'
 Default: Defined in namelist_defaults.xml
 </entry>
 
-<entry id="config_fem_prune_unanchored_ice" type="logical"
-	category="velocity_solver" group="velocity_solver">
-If true, FE triangles of floating ice that is not anchored are left out of the FE grid of external FEM velocity solvers (e.g. 'FO').  A triangle is anchored if at least two of its nodes are grounded ice, have a Dirichlet velocity condition, or are land walls pinned by config_fem_land_wall_velocity = 'zero' (one is not enough: the ice could rotate about it), and anchoring spreads to neighboring dynamic triangles through shared edges with at least one node thicker than config_dynamic_thickness and no node that is dynamic but no longer that thick (e.g. melted out during an RK stage); margin extension nodes may be on such an edge.  A triangle all of whose nodes belong to anchored triangles is kept as well.  Floating ice that is not anchored has no resistance to rigid-body motion, which makes the FE problem singular and the velocity solve fail; it can remain after the MPAS masks and cleanup, e.g. a single floating dynamic cell surrounded by non-dynamic ice, or, in intermediate Runge-Kutta stages, a floating region joined to the rest only through cells the stage geometry has thinned to (almost) nothing.  The check uses the current thickness and bed, not only the masks, and runs before every solve; the FE grid is rebuilt whenever its result changes.  Ice left out gets zero velocity for that solve; the MPAS cleanup (e.g. iceberg removal) still handles it.
-
-Valid values: .true. or .false.
-Default: Defined in namelist_defaults.xml
-</entry>
-
 <entry id="config_fem_extension_method" type="char*1024"
 	category="velocity_solver" group="velocity_solver">
-Selection of the method used to extend thickness and elevation fields from dynamic FE vertices onto adjacent ice-free/inactive marine and terrestrial margin vertices for FEM velocity solvers (e.g. 'FO'). 'ismip6-era' is the extension scheme used prior to the ismip7-era margin-extension revisions. 'ismip7-era' is the revised scheme, which avoids smearing ice up terrestrial cliffs and ramps thickness to zero at extended marine margins that are in contact with both grounded and floating ice. 'flat-cliff' uses the 'ismip7-era' rules at terrestrial margins. At marine margins it continues the ice flat with no ramp, so the cliff force is carried by the calving-front boundary condition. The surface is the lowest dynamic-neighbor surface, but no more than config_fem_flat_cliff_slope_limit times the distance between cell centers below the neighbors' mean surface. The thickness is the neighbors' mean thickness, limited by the natural bed and by flotation. Where the thickness limit gives a column whose base is above the natural bed (a grounded cliff), the FEM bed (not the MPAS bed) is raised to the base of the column. 'ismip6-era-landcap' uses the 'ismip6-era' rules at marine margins and the 'ismip7-era' rules at terrestrial margins (the FEM bed of an extension cell is capped at the highest neighboring ice surface, so ice is not smeared up fjord walls and nunataks). 'auto' resolves to whichever of 'ismip6-era'/'ismip7-era'/'flat-cliff'/'ismip6-era-landcap' was used to produce this run's initial condition, read from the 'fem_extension_method' global attribute of the input (or restart, if this is a restart run) file; if that attribute is absent, 'auto' falls back to 'ismip6-era'. The method name is stored in the femExtensionMethod registry variable and is recorded in the 'fem_extension_method' global attribute of all restart and output files written by this run.
+Selection of the method used to extend thickness and elevation fields from dynamic FE vertices onto adjacent ice-free/inactive marine and terrestrial margin vertices for FEM velocity solvers (e.g. 'FO').  'ismip6-era' is the extension scheme used prior to the ismip7-era margin-extension revisions.  'ismip7-era' is the revised scheme, which avoids smearing ice up terrestrial cliffs and ramps thickness to zero at extended marine margins that are in contact with both grounded and floating ice.  'flat-cliff' uses the 'ismip7-era' rules at terrestrial margins.  At marine margins it continues the ice flat with no ramp, so the cliff force is carried by the calving-front boundary condition.  The surface is the lowest dynamic-neighbor surface, but no more than config_fem_flat_cliff_slope_limit times the distance between cell centers below the neighbors' mean surface.  The thickness is the neighbors' mean thickness, limited by the natural bed and by flotation.  Where the thickness limit gives a column whose base is above the natural bed (a grounded cliff), the FEM bed (not the MPAS bed) is raised to the base of the column.  'ismip6-era-landcap' uses the 'ismip6-era' rules at marine margins and the 'ismip7-era' rules at terrestrial margins (the FEM bed of an extension cell is capped at the highest neighboring ice surface, so ice is not smeared up fjord walls and nunataks).  'auto' resolves to whichever of 'ismip6-era'/'ismip7-era'/'flat-cliff'/'ismip6-era-landcap' was used to produce this run's initial condition, read from the 'fem_extension_method' global attribute of the input (or restart, if this is a restart run) file; if that attribute is absent, 'auto' falls back to 'ismip6-era'.  The method name is stored in the femExtensionMethod registry variable and is recorded in the 'fem_extension_method' global attribute of all restart and output files written by this run.
 
 Valid values: 'ismip6-era', 'ismip7-era', 'flat-cliff', 'ismip6-era-landcap', 'auto'
 Default: Defined in namelist_defaults.xml
@@ -78,7 +70,7 @@ Default: Defined in namelist_defaults.xml
 
 <entry id="config_fem_flat_cliff_slope_limit" type="real"
 	category="velocity_solver" group="velocity_solver">
-Only used when config_fem_extension_method is 'flat-cliff'. The surface of a marine extension node is the lowest surface of its dynamic neighbors, but it may lie no more than this slope times the mean distance to their cell centers below their mean surface. Where the neighbors have similar surfaces (most calving fronts) this has no effect and there is no reverse slope toward any neighbor. Where they differ a lot (e.g. steep grounded ice next to an ice shelf), it moves the extension surface toward the neighbors' mean, so the surface step between them is not directed out through the open corner. Smaller values approach the neighbors' mean surface everywhere; very large values recover the lowest neighbor surface everywhere.
+Only used when config_fem_extension_method is 'flat-cliff'.  The surface of a marine extension node is the lowest surface of its dynamic neighbors, but it may lie no more than this slope times the mean distance to their cell centers below their mean surface.  Where the neighbors have similar surfaces (most calving fronts) this has no effect and there is no reverse slope toward any neighbor.  Where they differ a lot (e.g. steep grounded ice next to an ice shelf), it moves the extension surface toward the neighbors' mean, so the surface step between them is not directed out through the open corner.  Smaller values approach the neighbors' mean surface everywhere; very large values recover the lowest neighbor surface everywhere.
 
 Valid values: Any non-negative real value
 Default: Defined in namelist_defaults.xml
@@ -86,7 +78,7 @@ Default: Defined in namelist_defaults.xml
 
 <entry id="config_fem_flat_cliff_mixed_ramp" type="logical"
 	category="velocity_solver" group="velocity_solver">
-Only used when config_fem_extension_method is 'flat-cliff'. If true, after the 'flat-cliff' marine extension, apply the 'ismip7-era' second pass: a marine extension node that touches both grounded and floating ice in the FE mesh is ramped to near-zero thickness on its natural bed, instead of continuing the ice. This targets extension nodes whose only dynamic neighbor is a tall grounded cliff, which 'flat-cliff' otherwise copies.
+Only used when config_fem_extension_method is 'flat-cliff'.  If true, after the 'flat-cliff' marine extension, apply the 'ismip7-era' second pass: a marine extension node that touches both grounded and floating ice in the FE mesh is ramped to near-zero thickness on its natural bed, instead of continuing the ice.  This targets extension nodes whose only dynamic neighbor is a tall grounded cliff, which 'flat-cliff' otherwise copies.
 
 Valid values: .true. or .false.
 Default: Defined in namelist_defaults.xml
@@ -94,7 +86,7 @@ Default: Defined in namelist_defaults.xml
 
 <entry id="config_fem_flat_cliff_freeboard_ramp_start" type="real"
 	category="velocity_solver" group="velocity_solver">
-Only used when config_fem_extension_method is 'flat-cliff' and config_fem_flat_cliff_freeboard_ramp_end is positive. A grounded marine extension column is blended toward a floating ramp to near-zero thickness when the tallest marine cliff next to it (a grounded dynamic neighbor on a bed below sea level) has its surface higher above sea level than this, reaching the ramp when that cliff reaches config_fem_flat_cliff_freeboard_ramp_end. Ice on beds above sea level (e.g. thin ice perched on fjord walls) does not count as a marine cliff. Grounded marine cliffs more than about 100 m high are not generally stable (marine ice-cliff instability), so the extension should not present one at the edge of the FE mesh. Must be at least 0 and less than config_fem_flat_cliff_freeboard_ramp_end.
+Only used when config_fem_extension_method is 'flat-cliff' and config_fem_flat_cliff_freeboard_ramp_end is positive.  A grounded marine extension column is blended toward a floating ramp to near-zero thickness when the tallest marine cliff next to it (a grounded dynamic neighbor on a bed below sea level) has its surface higher above sea level than this, reaching the ramp when that cliff reaches config_fem_flat_cliff_freeboard_ramp_end.  Ice on beds above sea level (e.g. thin ice perched on fjord walls) does not count as a marine cliff.  Grounded marine cliffs more than about 100 m high are not generally stable (marine ice-cliff instability), so the extension should not present one at the edge of the FE mesh.  Must be at least 0 and less than config_fem_flat_cliff_freeboard_ramp_end.
 
 Valid values: Any non-negative real value
 Default: Defined in namelist_defaults.xml
@@ -102,7 +94,7 @@ Default: Defined in namelist_defaults.xml
 
 <entry id="config_fem_flat_cliff_freeboard_ramp_end" type="real"
 	category="velocity_solver" group="velocity_solver">
-Surface height above sea level at which a grounded 'flat-cliff' marine extension column becomes a floating ramp to near-zero thickness. See config_fem_flat_cliff_freeboard_ramp_start. 0 (the default) turns the blend off.
+Surface height above sea level at which a grounded 'flat-cliff' marine extension column becomes a floating ramp to near-zero thickness.  See config_fem_flat_cliff_freeboard_ramp_start.  0 (the default) turns the blend off.
 
 Valid values: Any non-negative real value
 Default: Defined in namelist_defaults.xml
@@ -110,7 +102,7 @@ Default: Defined in namelist_defaults.xml
 
 <entry id="config_fem_land_wall_velocity" type="char*1024"
 	category="velocity_solver" group="velocity_solver">
-Velocity condition at FE extension nodes on steep land walls (fjord walls, nunataks), for FEM velocity solvers (e.g. 'FO') with any config_fem_extension_method. A wall node is a non-dynamic FE node with bed at or above sea level (0) whose bed rises toward it, by a slope (bed difference over distance between cell centers) greater than config_fem_land_wall_slope, from at least one neighbor that is either dynamic or marine (bed below sea level, with or without ice). Including marine neighbors means a node beside the fjord floor is classified the same way whether or not the thin ice on the wall next to it is dynamic. Ice pressed against such a wall is held by lateral drag; the extension alone leaves it a free surface, which loses that resistance and can give very fast velocities at the wall and at junctions with the ocean. 'free' applies no condition. 'zero' applies a zero-velocity Dirichlet condition at wall nodes (which then do not get the calving-front boundary condition). Wall nodes are found from the bed and the dynamic-ice mask each time the FE mesh is rebuilt. With config_fem_prune_unanchored_ice, the mesh is also rebuilt when a change of the bed alone changes them. Nodes that already have a Dirichlet condition from dirichletVelocityMask keep it. Wall nodes are labeled as Dirichlet nodes in the Albany ASCII mesh.
+Velocity condition at FE extension nodes on steep land walls (fjord walls, nunataks), for FEM velocity solvers (e.g. 'FO') with any config_fem_extension_method.  A wall node is a non-dynamic FE node with bed at or above sea level (0) whose bed rises toward it, by a slope (bed difference over distance between cell centers) greater than config_fem_land_wall_slope, from at least one neighbor that is either dynamic or marine (bed below sea level, with or without ice).  Including marine neighbors means a node beside the fjord floor is classified the same way whether or not the thin ice on the wall next to it is dynamic.  Ice pressed against such a wall is held by lateral drag; the extension alone leaves it a free surface, which loses that resistance and can give very fast velocities at the wall and at junctions with the ocean.  'free' applies no condition.  'zero' applies a zero-velocity Dirichlet condition at wall nodes (which then do not get the calving-front boundary condition).  Wall nodes are found from the bed and the dynamic-ice mask each time the FE mesh is rebuilt.  With config_fem_prune_unanchored_ice, the mesh is also rebuilt when a change of the bed alone changes them.  Nodes that already have a Dirichlet condition from dirichletVelocityMask keep it.  Wall nodes are labeled as Dirichlet nodes in the Albany ASCII mesh.
 
 Valid values: 'free', 'zero'
 Default: Defined in namelist_defaults.xml
@@ -118,7 +110,7 @@ Default: Defined in namelist_defaults.xml
 
 <entry id="config_fem_land_wall_slope" type="real"
 	category="velocity_solver" group="velocity_solver">
-Bed slope above which a land FE extension node is treated as a wall when config_fem_land_wall_velocity='zero'. See config_fem_land_wall_velocity.
+Bed slope above which a land FE extension node is treated as a wall when config_fem_land_wall_velocity='zero'.  See config_fem_land_wall_velocity.
 
 Valid values: Any non-negative real value
 Default: Defined in namelist_defaults.xml
@@ -126,9 +118,17 @@ Default: Defined in namelist_defaults.xml
 
 <entry id="config_fem_land_downhill_slope_max" type="real"
 	category="velocity_solver" group="velocity_solver">
-Largest surface slope (surface difference over distance between cell centers) from a dynamic neighbor down to a land FE extension node (bed at or above sea level, 0), for FEM velocity solvers (e.g. 'FO') with any config_fem_extension_method. A land extension node gets a thin (1 m) column on its own bed, so where the bed falls away from the ice, e.g. below thin ice on a mountain peak or ridge, the FE surface drops steeply onto a thin node with little basal resistance, which gives very fast velocities there and at the dynamic ice next to it. If this is positive, the FEM bed (not the MPAS bed) of such a node is raised so that its surface is no more than this slope times the distance below the surface of any of its dynamic neighbors. The raised surface is never above the lowest dynamic-neighbor surface, so a node between high and much lower ice (e.g. between peak ice and an outlet glacier) does not become a cliff above the lower ice. This is the downhill counterpart of the cap on the FEM bed that keeps an extension node from being higher than the ice next to it (all methods but 'ismip6-era'). 0 turns it off.
+Largest surface slope (surface difference over distance between cell centers) from a dynamic neighbor down to a land FE extension node (bed at or above sea level, 0), for FEM velocity solvers (e.g. 'FO') with any config_fem_extension_method.  A land extension node gets a thin (1 m) column on its own bed, so where the bed falls away from the ice, e.g. below thin ice on a mountain peak or ridge, the FE surface drops steeply onto a thin node with little basal resistance, which gives very fast velocities there and at the dynamic ice next to it.  If this is positive, the FEM bed (not the MPAS bed) of such a node is raised so that its surface is no more than this slope times the distance below the surface of any of its dynamic neighbors.  The raised surface is never above the lowest dynamic-neighbor surface, so a node between high and much lower ice (e.g. between peak ice and an outlet glacier) does not become a cliff above the lower ice.  This is the downhill counterpart of the cap on the FEM bed that keeps an extension node from being higher than the ice next to it (all methods but 'ismip6-era').  0 turns it off.
 
 Valid values: Any non-negative real value
+Default: Defined in namelist_defaults.xml
+</entry>
+
+<entry id="config_fem_prune_unanchored_ice" type="logical"
+	category="velocity_solver" group="velocity_solver">
+If true, FE triangles of floating ice that is not anchored are left out of the FE grid of external FEM velocity solvers (e.g. 'FO').  A triangle is anchored if at least two of its nodes are grounded ice, have a Dirichlet velocity condition, or are land walls pinned by config_fem_land_wall_velocity = 'zero' (one is not enough: the ice could rotate about it, or, with interpolated basal friction, be held only very weakly; this is a deliberately conservative choice), and anchoring spreads to neighboring dynamic triangles through shared edges with at least one node thicker than config_dynamic_thickness and no node that is dynamic but no longer that thick (e.g. melted out during an RK stage); margin extension nodes may be on such an edge.  A triangle all of whose nodes belong to anchored triangles is kept as well.  Floating ice that is not anchored has no resistance to rigid-body motion, which makes the FE problem singular and the velocity solve fail; it can remain after the MPAS masks and cleanup, e.g. a single floating dynamic cell surrounded by non-dynamic ice, or, in intermediate Runge-Kutta stages, a floating region joined to the rest only through cells the stage geometry has thinned to (almost) nothing.  The check uses the current thickness and bed, not only the masks, and runs before every solve; the FE grid is rebuilt whenever its result changes.  Ice left out gets zero velocity for that solve, and the number, area and volume of the Albany-active cells this leaves without an FE triangle are logged as a warning.  The MPAS cleanup (e.g. iceberg removal) still handles detached ice, but not, e.g., a floating patch held by a single grounded cell, which can then stay at zero velocity.
+
+Valid values: .true. or .false.
 Default: Defined in namelist_defaults.xml
 </entry>
 
@@ -263,6 +263,14 @@ Valid values: .true. or .false.
 Default: Defined in namelist_defaults.xml
 </entry>
 
+<entry id="config_apply_smb_sat_lapse_rate" type="logical"
+	category="advection" group="advection">
+If true, apply SMB and SAT elevation-change (lapse-rate) corrections in MALI using ISMIP6 atmospheric forcing guidance (Atmospheric forcing section): https://theghub.org/groups/ismip6/wiki/MainPage/ISMIP6ProjectionsGreenland?version=3
+
+Valid values: .true. or .false.
+Default: Defined in namelist_defaults.xml
+</entry>
+
 
 <!-- solidearth -->
 
@@ -300,7 +308,7 @@ Default: Defined in namelist_defaults.xml
 
 <entry id="config_fastisostasy_coupling_interval" type="integer"
 	category="solidearth" group="solidearth">
-Time interval at which FastIsostasy is called by MALI. Only integer years are currently supported. The user needs to set config_adaptive_timestep_force_interval to divide evenly into config_fastisostasy_coupling_interval.
+Time interval at which FastIsostasy is called by MALI. Only integer years are currently supported. The user needs to set config_adaptive_timestep_force_interval to divide evenly into config_fastisostasy_coupling_interval. MALI also sets FastIsostasy's dt_diagnostics (elastic and sea-surface update interval) to this value, overriding the parameter file.
 
 Valid values: Any positive integer
 Default: Defined in namelist_defaults.xml
@@ -324,13 +332,7 @@ Default: Defined in namelist_defaults.xml
 
 <entry id="config_fastisostasy_grid_resolution" type="real"
 	category="solidearth" group="solidearth">
-Physical grid spacing (dx=dy; FastIsostasy requires a square grid), in meters, of the regular Cartesian
-target grid that config_MALI_to_FASTISOSTASY_weights_file/config_FASTISOSTASY_to_MALI_weights_file remap
-between. The mapping files only define connectivity and interpolation weights, not the destination grid's
-physical spacing, but FastIsostasy needs a physical spacing to convert its own 'pad' namelist option
-(given in km) into a number of grid cells. This must be set to match whatever resolution was used to
-generate those mapping files; the default of 0.0 is a deliberate invalid sentinel that causes MALI to
-abort with an error if left unset, rather than silently assuming an incorrect spacing.
+Physical grid spacing (dx=dy; FastIsostasy requires a square grid) of the regular Cartesian target grid that config_MALI_to_FASTISOSTASY_weights_file/config_FASTISOSTASY_to_MALI_weights_file remap between. The mapping files only define connectivity and interpolation weights between grids, not the destination grid's physical spacing, but FastIsostasy needs a physical spacing (not just a cell count) to convert its own 'pad' namelist option (given in km) into a number of grid cells to pad its computational domain with. There is currently no way to derive this automatically from the mapping files, so it must be set here to match whatever resolution was used to generate them. The default of 0.0 is a deliberate invalid sentinel: MALI aborts with an error if this is left unset rather than silently falling back to some assumed spacing, since an incorrect value here does not necessarily fail loudly (a too-small value inflates the padded grid to a size that typically exhausts memory during allocation, as a too-large value would silently under-pad the domain instead).
 
 Valid values: Any positive real number matching the resolution used to build the FastIsostasy mapping files
 Default: Defined in namelist_defaults.xml
@@ -346,13 +348,7 @@ Default: Defined in namelist_defaults.xml
 
 <entry id="config_fastisostasy_restart_file" type="char*1024"
 	category="solidearth" group="solidearth">
-Base filename for FastIsostasy isostasy state restart files. On write, the current model time is
-automatically appended to create a timestamped filename matching MALI's restart stream pattern
-(e.g., 'fastisostasy_restart.2026-09-25_00.00.00.nc'). On read during a restart, the same timestamping
-logic constructs the filename to match the current restart time, ensuring FastIsostasy restart files
-automatically align with MALI restart files at the same model time. Specify only the base name here
-(without .nc extension or timestamp). For branching from an older restart, ensure the matching timestamped
-FastIsostasy restart files from that time are available.
+Base filename for FastIsostasy isostasy state restart files. On write, the current model time is automatically appended to create a timestamped filename matching MALI's restart stream pattern (e.g., 'fastisostasy_restart.2026-09-25_00.00.00.nc'). On read during a restart, the same timestamping logic constructs the filename to match the current restart time, ensuring FastIsostasy restart files automatically align with MALI restart files at the same model time. Specify only the base name here (without .nc extension or timestamp). For branching from an older restart, ensure the matching timestamped FastIsostasy restart files from that time are available.
 
 Valid values: Any base filename string (without .nc extension)
 Default: Defined in namelist_defaults.xml
@@ -360,9 +356,7 @@ Default: Defined in namelist_defaults.xml
 
 <entry id="config_fastisostasy_bsl_restart_file" type="char*1024"
 	category="solidearth" group="solidearth">
-Base filename for FastIsostasy barystatic sea level restart files. Naming behavior matches
-config_fastisostasy_restart_file - automatic timestamping on both write and read ensures alignment
-with MALI restart files. Specify only the base name (without .nc extension or timestamp).
+Base filename for FastIsostasy barystatic sea level restart files. Naming behavior matches config_fastisostasy_restart_file - automatic timestamping on both write and read ensures alignment with MALI restart files. Specify only the base name (without .nc extension or timestamp).
 
 Valid values: Any base filename string (without .nc extension)
 Default: Defined in namelist_defaults.xml
@@ -619,6 +613,14 @@ Valid values: real value between 0 and 1
 Default: Defined in namelist_defaults.xml
 </entry>
 
+<entry id="config_damage_calving_threshold_source" type="char*1024"
+	category="calving" group="calving">
+Source of the threshold used by damage-threshold-based calving logic. 'scalar' uses config_damage_calving_threshold uniformly over the domain. 'data' uses the cell-centered damageCalvingThreshold field read from input.
+
+Valid values: 'scalar', 'data'
+Default: Defined in namelist_defaults.xml
+</entry>
+
 <entry id="config_damage_stiffness_min" type="real"
 	category="calving" group="calving">
 The minimum value the 'stiffnessFactor' can take due to evolving damage when 'stiffnessFactor' is calculated from damage (i.e., when 'config_damage_rheology_coupling'=.true.). This is used to prevent unrealistic and/or numerically challenging stiffness values. For example, if damage = 0.9, then 'stiffnessFactor' becomes 1 - damage = 0.1 (a small value that could be challenging for the solver). But if we set 'config_damage_stiffness_min' = 0.5, then 'stiffnessFactor' can only fall as low as 0.5.
@@ -803,9 +805,41 @@ Default: Defined in namelist_defaults.xml
 
 <entry id="config_basal_mass_bal_float" type="char*1024"
 	category="iceshelf_melt" group="iceshelf_melt">
-Selection of the method for computing the basal mass balance of floating ice.  'none' sets the basalMassBal field to 0 everywhere.  'file' uses without modification whatever value was read in through an input or forcing file or the value set by an ESM coupler.  'constant', 'mismip', 'seroussi' use hardcoded fields defined in the code applicable to Thwaites Glacier. 'temperature_profile' generates a depth-melt relation based on an ocean temperature profile and sill depth. ISMIP6 is the method prescribed by ISMIP6.
+Selection of the method for computing the basal mass balance of floating ice.  'none' sets the basalMassBal field to 0 everywhere.  'file' uses without modification whatever value was read in through an input or forcing file or the value set by an ESM coupler.  'constant', 'mismip', 'seroussi' use hardcoded fields defined in the code applicable to Thwaites Glacier. 'temperature_profile' generates a depth-melt relation based on an ocean temperature profile and sill depth. 'ismip6' is the non-local quadratic method prescribed by ISMIP6 (Jourdain et al. 2020). 'ismip7' is the local quadratic method recommended for ISMIP7, revised by Burgard et al. (2022) following Jenkins et al. (2018).  It applies the basin-wide temperature correction ismip6shelfMelt_deltaT, as 'ismip6' does.
 
-Valid values: 'none', 'file', 'constant', 'mismip', 'seroussi', 'temperature_profile', 'ismip6'
+Valid values: 'none', 'file', 'constant', 'mismip', 'seroussi', 'temperature_profile', 'ismip6', 'ismip7'
+Default: Defined in namelist_defaults.xml
+</entry>
+
+<entry id="config_ismip7_melt_sin_slope" type="real"
+	category="iceshelf_melt" group="iceshelf_melt">
+The sin(theta) factor of the ISMIP7 quadratic melt parameterization, where theta is the ice-draft slope angle.  Held constant here, so despite the name it is simply a dimensionless coefficient: it multiplies K, and only the product K*sin(theta) affects the melt.  It is kept as a separate option purely so that K remains comparable with published values, which were calibrated against a stated slope.  PROVISIONAL DEFAULT: the Antarctic-mean value from Bedmap3 on the ISMIP 8 km grid, matching the published calibration.  The mean slope is resolution dependent, so a value computed on the mesh being run should be preferred, and K recalibrated with it.  (Protocol Eq. 1 also permits a locally varying slope; that variant is deliberately not implemented here -- see MALI-Dev/E3SM PR #48, which found a slope-melt feedback that melted holes in ice shelves.)
+
+Valid values: Any positive real value
+Default: Defined in namelist_defaults.xml
+</entry>
+
+<entry id="config_ismip7_melt_salinity_source" type="char*1024"
+	category="iceshelf_melt" group="iceshelf_melt">
+Where the ISMIP7 local quadratic melt parameterization gets the ocean salinity at the ice draft.  'constant' uses config_ismip7_melt_salinity everywhere and does not read the 3-D salinity field; 'data' interpolates ismip7shelfMelt_3dSalinity to the draft, exactly as the thermal forcing is interpolated.  The default is 'constant' because the ISMIP7 ocean forcing distributed for the MALI projections carries thermal forcing only, so a projection has no salinity field to read; calibrating with a spatially varying salinity would tune K for physics the projections cannot run.  Use 'data' when a 3-D salinity field is genuinely available and the calibration was done with one.
+
+Valid values: 'constant', 'data'
+Default: Defined in namelist_defaults.xml
+</entry>
+
+<entry id="config_ismip7_melt_salinity" type="real"
+	category="iceshelf_melt" group="iceshelf_melt">
+Practical salinity at the ice draft used by the ISMIP7 local quadratic melt parameterization when config_ismip7_melt_salinity_source='constant'.  Melt is linear in salinity, so like config_ismip7_melt_sin_slope this is a coefficient multiplying K and only the product affects the melt; it is a separate option so that K stays comparable with published values.  The default is close to the Antarctic ice-shelf mean, whose per-basin spread is about 0.8 percent.  Note that the published K was calibrated against a locally varying salinity, so with a constant value the comparison is approximate at about the 1 percent level.
+
+Valid values: Any positive real value
+Default: Defined in namelist_defaults.xml
+</entry>
+
+<entry id="config_ismip7_melt_coriolis" type="real"
+	category="iceshelf_melt" group="iceshelf_melt">
+Magnitude of the Coriolis parameter used by the ISMIP7 local quadratic melt parameterization.  The protocol writes g/(2|f|) but its reference implementation uses a single constant, whose default here corresponds to about 74 degrees S, near the middle of the range spanned by Antarctic ice shelves.  |f| varies by only about 12 percent across those latitudes.
+
+Valid values: Any positive real value
 Default: Defined in namelist_defaults.xml
 </entry>
 
@@ -1270,6 +1304,7 @@ Interval at which time-averaging accumulators are reset.  If set to a zero inter
 Valid values: Any time interval of the format 'YYYY-MM-DD_HH:MM:SS'
 Default: Defined in namelist_defaults.xml
 </entry>
+
 
 <!-- time_management -->
 
