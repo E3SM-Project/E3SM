@@ -31,6 +31,9 @@
 
 #include <Kokkos_Core.hpp>
 
+#ifndef HOMMEXX_CUDA_MAX_THREADS
+# define HOMMEXX_CUDA_MAX_THREADS 512
+#endif
 #ifdef HOMMEXX_ENABLE_GPU 
 # ifndef HOMMEXX_CUDA_MIN_WARP_PER_TEAM
 #  define HOMMEXX_CUDA_MIN_WARP_PER_TEAM 8

@@ -40,6 +40,18 @@ private:
     ExecViewUnmanaged<Scalar *[NP][NP][NUM_LEV_P]>  dpnh_dp_i;
   };
 
+  // Policies
+#if defined(HOMMEXX_CUDA_MIN_BLOCKS)
+  template<typename Tag>
+  using TeamPolicyType = Kokkos::TeamPolicy<ExecSpace,Kokkos::LaunchBounds<HOMMEXX_CUDA_MAX_THREADS,HOMMEXX_CUDA_MIN_BLOCKS>,Tag>;
+#elif !defined(NDEBUG)
+  template<typename Tag>
+  using TeamPolicyType = Kokkos::TeamPolicy<ExecSpace,Kokkos::LaunchBounds<512,1>,Tag>;
+#else
+  template<typename Tag>
+  using TeamPolicyType = Kokkos::TeamPolicy<ExecSpace,Tag>;
+#endif
+
 //In debug regime with asserts default team sizes are too big.
 #if defined RESOLVE_ISSUE_WITH_ASSERTS
   template <typename FunctorTag>
@@ -275,8 +287,8 @@ private:
   Tracers           m_tracers;
   Buffers           m_buffers;
 
-  Kokkos::TeamPolicy<ExecSpace, DiagScalarsTag>     m_policy_diag_scalars;
-  Kokkos::TeamPolicy<ExecSpace, EnergyHalfTimesTag> m_policy_energy_halftimes;
+  TeamPolicyType<DiagScalarsTag>     m_policy_diag_scalars;
+  TeamPolicyType<EnergyHalfTimesTag> m_policy_energy_halftimes;
   TeamUtils<ExecSpace> m_tu;
 
   int t1,t1_qdp,t2_qdp;

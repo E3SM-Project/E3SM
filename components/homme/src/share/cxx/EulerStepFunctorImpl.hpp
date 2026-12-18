@@ -101,7 +101,15 @@ class EulerStepFunctorImpl {
   EulerStepData         m_data;
   SphereOperators       m_sphere_ops;
 
-  Kokkos::TeamPolicy<ExecSpace> m_tv_policy;
+#if defined(HOMMEXX_CUDA_MIN_BLOCKS)
+  using TeamPolicyType = Kokkos::TeamPolicy<ExecSpace,Kokkos::LaunchBounds<HOMMEXX_CUDA_MAX_THREADS,HOMMEXX_CUDA_MIN_BLOCKS>>;
+#elif !defined(NDEBUG)
+  using TeamPolicyType = Kokkos::TeamPolicy<ExecSpace,Kokkos::LaunchBounds<512,1>>;
+#else
+  using TeamPolicyType = Kokkos::TeamPolicy<ExecSpace>;
+#endif
+
+  TeamPolicyType m_tv_policy;
   TeamUtils<ExecSpace> m_tu_ne, m_tu_ne_qsize;
 
   int m_prev_num_elems, m_prev_qsize;

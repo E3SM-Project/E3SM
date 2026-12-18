@@ -27,6 +27,18 @@
 #include "profiling.hpp"
 
 namespace Homme {
+
+#if defined(HOMMEXX_CUDA_MIN_BLOCKS)
+template<typename Tag>
+using TeamPolicyType = Kokkos::TeamPolicy<ExecSpace,Kokkos::LaunchBounds<HOMMEXX_CUDA_MAX_THREADS,HOMMEXX_CUDA_MIN_BLOCKS>,Tag>;
+#elif !defined(NDEBUG)
+template<typename Tag>
+using TeamPolicyType = Kokkos::TeamPolicy<ExecSpace,Kokkos::LaunchBounds<512,1>,Tag>;
+#else
+template<typename Tag>
+using TeamPolicyType = Kokkos::TeamPolicy<ExecSpace,Tag>;
+#endif
+
 namespace Remap {
 
 // The RemapStateAndThicknessProvider provides states and src/tgt thicknesses
@@ -134,8 +146,8 @@ RemapStateAndThicknessProvider<true> {
 
   struct TagPreProcess  {};
   struct TagPostProcess {};
-  Kokkos::TeamPolicy<ExecSpace,TagPreProcess>  m_policy_pre;
-  Kokkos::TeamPolicy<ExecSpace,TagPostProcess> m_policy_post;
+  TeamPolicyType<TagPreProcess>  m_policy_pre;
+  TeamPolicyType<TagPostProcess> m_policy_post;
 
   TeamUtils<ExecSpace> m_tu;
 
@@ -185,7 +197,6 @@ RemapStateAndThicknessProvider<true> {
     if (m_state_provider.num_states_preprocess()>0) {
       m_np1 = np1;
       Kokkos::parallel_for("Pre-process states",m_policy_pre,*this);
-      Kokkos::fence();
     }
   }
 
@@ -203,7 +214,6 @@ RemapStateAndThicknessProvider<true> {
     if (m_state_provider.num_states_postprocess()>0) {
       m_np1 = np1;
       Kokkos::parallel_for("Post-process states",m_policy_post,*this);
-      Kokkos::fence();
     }
   }
 
@@ -285,8 +295,8 @@ struct RemapFunctor : public Remapper {
   const HybridVCoord m_hvcoord;
   ExecViewManaged<Scalar*[Q_NUM_TIME_LEVELS][QSIZE_D][NP][NP][NUM_LEV]> m_qdp;
 
-  ExecViewManaged<bool *> valid_layer_thickness;
-  typename decltype(valid_layer_thickness)::host_mirror_type host_valid_input;
+  using ErrorFlagView = Kokkos::View<int, Kokkos::SharedHostPinnedSpace>;
+  ErrorFlagView m_invalid_thickness;
 
   RemapType m_remap;
 
@@ -307,27 +317,17 @@ struct RemapFunctor : public Remapper {
    , m_state(elements.m_state)
    , m_hvcoord(hvcoord)
    , m_qdp(tracers.qdp)
+   , m_invalid_thickness("remap_invalid_thickness")
    , m_remap(elements.num_elems(), m_data.capacity)
    // Functor tags are irrelevant below
    , m_tu_ne(remap_team_policy<ComputeThicknessTag>(m_state.num_elems()))
    , m_tu_ne_nsr(remap_team_policy<ComputeThicknessTag>(m_state.num_elems() * m_fields_provider.num_states_remap()))
    , m_tu_ne_ntr(remap_team_policy<ComputeThicknessTag>(m_state.num_elems() * num_to_remap()))
   {
-    // Members used for sanity checks
-    valid_layer_thickness = decltype(valid_layer_thickness)("Check for whether the surface thicknesses are positive",elements.num_elems());
-    host_valid_input = Kokkos::create_mirror_view(valid_layer_thickness);
   }
 
   void input_valid_assert() {
-    Kokkos::deep_copy(host_valid_input, valid_layer_thickness);
-    bool ok = true;
-    for (int ie = 0; ie < m_state.num_elems(); ++ie) {
-      if ( ! host_valid_input(ie)) {
-        ok = false;
-        break;
-      }
-    }
-    if ( ! ok) {
+    if (m_invalid_thickness() != 0) {
       check_print_abort_on_bad_elems(
         "Vertical remap: Negative (or nan) layer thickness detected, aborting!",
         m_data.np1, Errors::err_negative_layer_thickness);
@@ -461,7 +461,6 @@ struct RemapFunctor : public Remapper {
     // If there's nothing to remap, it will only perform the verification
     run_functor<ComputeThicknessTag>("Remap Thickness Functor",
                                      this->m_state.num_elems());
-    this->input_valid_assert();
     if (num_to_remap() > 0) {
       // We don't want the latency of launching an empty kernel
       if (nonzero_rsplit) {
@@ -484,6 +483,8 @@ struct RemapFunctor : public Remapper {
 
     auto update_dp_policy = Kokkos::RangePolicy<ExecSpace,UpdateThicknessTag>(0,m_state.num_elems()*NP*NP*NUM_LEV);
     Kokkos::parallel_for(update_dp_policy, *this);
+    Kokkos::fence();
+    this->input_valid_assert();
   }
 
   void remap1 (
@@ -556,7 +557,7 @@ private:
 
   template <typename FunctorTag>
   typename std::enable_if<OnGpu<ExecSpace>::value == true,
-                          Kokkos::TeamPolicy<ExecSpace, FunctorTag> >::type
+                          TeamPolicyType<FunctorTag> >::type
   remap_team_policy(int num_exec) {
     ThreadPreferences tp;
     tp.max_threads_usable = 16;
@@ -572,7 +573,6 @@ private:
     GPTLstart(functor_name.c_str());
     profiling_resume();
     Kokkos::parallel_for("vertical remap", policy, *this);
-    Kokkos::fence();
     profiling_pause();
     GPTLstop(functor_name.c_str());
   }
@@ -640,7 +640,9 @@ private:
           is_invalid |= (src_layer_thickness(igp, jgp, ilev)[vlev] < 0.0);
         },
         invalid);
-    valid_layer_thickness(kv.ie) = !invalid;
+    if (invalid) {
+      Kokkos::atomic_store(&m_invalid_thickness(), 1);
+    }
   }
 };
 

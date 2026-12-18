@@ -339,7 +339,6 @@ void HyperviscosityFunctorImpl::run (const int np1, const Real dt, const Real et
       });
     });
   });
-  Kokkos::fence();
 
   for (int icycle = 0; icycle < m_data.hypervis_subcycle; ++icycle) {
     GPTLstart("hvf-bhwk");
@@ -357,7 +356,6 @@ void HyperviscosityFunctorImpl::run (const int np1, const Real dt, const Real et
 
     // Update states
     Kokkos::parallel_for(m_policy_update_states, *this);
-    Kokkos::fence();
 
   } //subcycle
 
@@ -376,7 +374,6 @@ void HyperviscosityFunctorImpl::run (const int np1, const Real dt, const Real et
 
       // update states
       Kokkos::parallel_for(m_policy_sgsturb_update_states, *this);
-      Kokkos::fence();
     }
   } // SGS horizontal turbulent diffusion
 
@@ -424,18 +421,16 @@ void HyperviscosityFunctorImpl::run (const int np1, const Real dt, const Real et
     });
   });//conversion back to vtheta
 
-  Kokkos::fence();
-
   // sponge layer 
   if (m_data.nu_top > 0) {
     const int ne = m_geometry.num_elems();
     for (int icycle = 0; icycle < m_data.hypervis_subcycle_tom; ++icycle) {
       // laplace(fields) --> ttens, etc.
       if ( m_data.constsponge ) {
-        auto policy = Homme::get_default_team_policy<ExecSpace,TagNutopLaplaceConst>(ne);
+        TeamPolicyType<TagNutopLaplaceConst> policy = Homme::get_default_team_policy<ExecSpace,TagNutopLaplaceConst>(ne);
         Kokkos::parallel_for(policy, *this);
       } else {
-        auto policy = Homme::get_default_team_policy<ExecSpace,TagNutopLaplaceTensor>(ne);
+        TeamPolicyType<TagNutopLaplaceTensor> policy = Homme::get_default_team_policy<ExecSpace,TagNutopLaplaceTensor>(ne);
         Kokkos::parallel_for(policy, *this);
       }
       Kokkos::fence();
@@ -448,9 +443,9 @@ void HyperviscosityFunctorImpl::run (const int np1, const Real dt, const Real et
       GPTLstop("hvf-bexch");
 
       Kokkos::parallel_for(m_policy_nutop_update_states, *this);
-      Kokkos::fence();
     }
   } // for sponge layer
+  Kokkos::fence();
 } // run()
 
 void HyperviscosityFunctorImpl::biharmonic_wk_theta() const
@@ -470,10 +465,10 @@ void HyperviscosityFunctorImpl::biharmonic_wk_theta() const
   // Compute second laplacian, tensor or const hv
   const int ne = m_geometry.num_elems();
   if ( m_data.consthv ) {
-    auto policy = Homme::get_default_team_policy<ExecSpace,TagSecondLaplaceConstHV>(ne);
+    TeamPolicyType<TagSecondLaplaceConstHV> policy = Homme::get_default_team_policy<ExecSpace,TagSecondLaplaceConstHV>(ne);
     Kokkos::parallel_for(policy, *this);
   }else{
-    auto policy = Homme::get_default_team_policy<ExecSpace,TagSecondLaplaceTensorHV>(ne);
+    TeamPolicyType<TagSecondLaplaceTensorHV> policy = Homme::get_default_team_policy<ExecSpace,TagSecondLaplaceTensorHV>(ne);
     Kokkos::parallel_for(policy, *this);
   }
   Kokkos::fence();
