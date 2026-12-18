@@ -28,7 +28,7 @@ module shr_bounds_mod
 
   use shr_kind_mod   , only: r8 => SHR_KIND_R8, CL => SHR_KIND_CL, CS => SHR_KIND_CS
   use shr_sys_mod    , only: shr_sys_abort, shr_sys_flush
-  use shr_infnan_mod , only: shr_infnan_isnan
+  use shr_infnan_mod , only: shr_infnan_isnan, shr_infnan_isinf
   use shr_const_mod  , only: shr_const_isspval
   use shr_string_mod , only: shr_string_listGetNum, shr_string_listGetName, shr_string_listGetIndexF
   use shr_field_limits_mod
@@ -165,6 +165,9 @@ contains
     ! Check the exchanged array against its limits, update the statistics,
     ! and abort on the first out-of-bounds value if abort_on_violation is
     ! true. NaNs and special values are skipped; NaNs are check_fields' job.
+    ! Infinities are out of bounds for every checked field, also one with a
+    ! single limit. Points where the where_positive field is NaN or a
+    ! special value are skipped.
 
     type(shr_bounds_type), intent(inout) :: bnd
     real(r8)             , intent(in)    :: values(:,:)
@@ -212,6 +215,9 @@ contains
              else
                 w = values(n,kw)
              end if
+             ! screen w first: comparing a NaN raises invalid under FPE trapping
+             if (shr_infnan_isnan(w)) cycle
+             if (shr_const_isspval(w)) cycle
              if (.not. (w > 0.0_r8)) cycle
           end if
 
@@ -224,7 +230,7 @@ contains
              bnd%nmax(k) = n
           end if
 
-          out = .false.
+          out = shr_infnan_isinf(v)
           if (shr_field_limits(i)%has_min) then
              if (shr_field_limits(i)%min_inclusive) then
                 out = out .or. v < shr_field_limits(i)%min_value
