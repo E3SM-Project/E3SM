@@ -101,5 +101,11 @@ inline constexpr bool isKokkosArray = Kokkos::is_view<T>::value;
 
 } // end namespace OMEGA
 
+#if defined(KOKKOS_COMPILER_NVCC) || defined(KOKKOS_COMPILER_NVHPC)
+// nvc++/cudafe++ fail to resolve OMEGA::operator""_Real inside some extended
+// device lambdas, so we bring it into the global namespace for now.
+using OMEGA::operator""_Real;
+#endif
+
 //===----------------------------------------------------------------------===//
 #endif
