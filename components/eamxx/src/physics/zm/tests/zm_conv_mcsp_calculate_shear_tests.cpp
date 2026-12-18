@@ -151,8 +151,8 @@ TEST_CASE("zm_shear_scaling", "[zm]")
 
   // without shear scaling the max efficiency is always used (legacy ke)
   opt.use_shear_scaling_evap = false;
-  REQUIRE(opt.calc_evap_efficiency(0)  == 3.0e-6);
-  REQUIRE(opt.calc_evap_efficiency(20) == 3.0e-6);
+  REQUIRE(opt.calc_evap_efficiency(0)  == opt.evap_efficiency_max);
+  REQUIRE(opt.calc_evap_efficiency(20) == opt.evap_efficiency_max);
 }
 
 } // empty namespace
