@@ -30,8 +30,8 @@ void Functions<S,D>::shoc_assumed_pdf_vv_parameters(
   Pack&       a)
 {
   Skew_w = 0;
-  w1_1 = w_first;
-  w1_2 = w_first;
+  w1_1 = 0;
+  w1_2 = 0;
   w2_1 = 0;
   w2_2 = 0;
   a = 0.5;

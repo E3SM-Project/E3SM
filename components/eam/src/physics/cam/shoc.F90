@@ -2296,8 +2296,8 @@ subroutine shoc_assumed_pdf_vv_parameters(&
 
   if (w_sec .le. w_tol_sqd) then
     Skew_w=0._rtype
-    w1_1=w_first
-    w1_2=w_first
+    w1_1=0._rtype
+    w1_2=0._rtype
     w2_1=0._rtype
     w2_2=0._rtype
     a=0.5_rtype
