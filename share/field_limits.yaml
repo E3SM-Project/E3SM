@@ -271,10 +271,6 @@ field_limits:
     So_dhdx: {component: ocn, units: m m-1, min: -1.0e-3, max: 1.0e-3, owner: ocn}
     So_dhdy: {component: ocn, units: m m-1, min: -1.0e-3, max: 1.0e-3, owner: ocn}
     So_ssh: {component: ocn, units: m, min: -2200.0, max: 30.0, owner: ocn}  # min allows ice-shelf cavities
-    So_blt: {component: ocn, units: C, min: -3.0, max: 40.0, owner: ocn}
-    So_bls: {component: ocn, units: psu, min: -1.0e-10, max: 50.0, owner: ocn}
-    So_htv: {component: ocn, units: m/s, min: 0.0, max: 1.0e-2, owner: ocn}
-    So_stv: {component: ocn, units: m/s, min: 0.0, max: 1.0e-2, owner: ocn}
 
     # ocn: not yet reviewed
     Fioo_q: {component: ocn, units: W m-2, owner: ocn, unbounded: "freeze/melt potential, not an actual flux: negative values scale with how far the water is above freezing; bounded through So_t (alicebarthel, #8775)"}
@@ -307,9 +303,12 @@ field_limits:
     So_zaer4: {component: ocn, units: kg m-3, owner: ocn, status: unreviewed}
     So_zaer5: {component: ocn, units: kg m-3, owner: ocn, status: unreviewed}
     So_zaer6: {component: ocn, units: kg m-3, owner: ocn, status: unreviewed}
-    So_rhoeff: {component: ocn, units: Pa, owner: ocn, status: unreviewed}  # being deprecated; remove this entry with the field
     Faoo_fco2_ocn: {component: ocn, units: moles m-2 s-1, owner: ocn, status: unreviewed}
     Faoo_fdms_ocn: {component: ocn, units: moles m-2 s-1, owner: ocn, status: unreviewed}
+    Foxo_ismf: {component: ocn, units: kg m-2 s-1, owner: ocn, status: unreviewed}
+    Foxo_ismf_h: {component: ocn, units: W m-2, owner: ocn, status: unreviewed}
+    So_tfrz_isf: {component: ocn, units: K, owner: ocn, status: unreviewed}
+    So_liflfrac: {component: ocn, units: '1', owner: ocn, status: unreviewed}
     So_roce_16O: {component: ocn, units: '', owner: ocn, status: unreviewed}
     So_roce_18O: {component: ocn, units: '', owner: ocn, status: unreviewed}
     So_roce_HDO: {component: ocn, units: '', owner: ocn, status: unreviewed}
@@ -360,15 +359,12 @@ field_limits:
     Sg_ice_covered: {component: glc, units: '1', owner: glc, status: unreviewed}
     Sg_topo: {component: glc, units: m, owner: glc, status: unreviewed}
     Flgg_hflx: {component: glc, units: W m-2, owner: glc, status: unreviewed}
-    Fogx_qicelo: {component: glc, units: kg m-2 s-1, owner: glc, status: unreviewed}
-    Fogx_qiceho: {component: glc, units: W m-2, owner: glc, status: unreviewed}
-    Sg_blit: {component: glc, units: C, owner: glc, status: unreviewed}
-    Sg_blis: {component: glc, units: psu, owner: glc, status: unreviewed}
     Sg_lithop: {component: glc, units: Pa, owner: glc, status: unreviewed}
     Sg_icemask_grounded: {component: glc, units: unitless, owner: glc, status: unreviewed}
     Sg_icemask_floating: {component: glc, units: unitless, owner: glc, status: unreviewed}
-    Sg_tbot: {component: glc, units: C, owner: glc, status: unreviewed}
-    Sg_dztbot: {component: glc, units: m, owner: glc, status: unreviewed}
+    Sg_icemask_floating_fluxes: {component: glc, units: unitless, owner: glc, status: unreviewed}
+    Sg_below_sea_level_mask: {component: glc, units: unitless, owner: glc, status: unreviewed}
+    Fogg_hcond: {component: glc, units: W m-2, owner: glc, status: unreviewed}
 
     # wav: not yet reviewed
     Sw_Hs: {component: wav, units: m, owner: wav, status: unreviewed}

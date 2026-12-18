@@ -12,7 +12,7 @@ module shr_field_limits_mod
   private
 
   character(len=*), parameter, public :: shr_field_limits_version = "0.1.0"
-  integer, parameter, public :: shr_field_limits_nflds = 327
+  integer, parameter, public :: shr_field_limits_nflds = 323
 
   type, public :: shr_field_limit_type
      character(len=32) :: name            ! coupler field name; 'base*' matches base followed by digits
@@ -237,10 +237,6 @@ module shr_field_limits_mod
        shr_field_limit_type('So_dhdx', 'ocn', 'm m-1', 'limited', .true., -0.001_r8, .true., .true., 0.001_r8, .true., ''), &
        shr_field_limit_type('So_dhdy', 'ocn', 'm m-1', 'limited', .true., -0.001_r8, .true., .true., 0.001_r8, .true., ''), &
        shr_field_limit_type('So_ssh', 'ocn', 'm', 'limited', .true., -2200.0_r8, .true., .true., 30.0_r8, .true., ''), &
-       shr_field_limit_type('So_blt', 'ocn', 'C', 'limited', .true., -3.0_r8, .true., .true., 40.0_r8, .true., ''), &
-       shr_field_limit_type('So_bls', 'ocn', 'psu', 'limited', .true., -1e-10_r8, .true., .true., 50.0_r8, .true., ''), &
-       shr_field_limit_type('So_htv', 'ocn', 'm/s', 'limited', .true., 0.0_r8, .true., .true., 0.01_r8, .true., ''), &
-       shr_field_limit_type('So_stv', 'ocn', 'm/s', 'limited', .true., 0.0_r8, .true., .true., 0.01_r8, .true., ''), &
        shr_field_limit_type('Fioo_q', 'ocn', 'W m-2', 'unbounded', .false., 0.0_r8, .true., .false., 0.0_r8, .true., ''), &
        shr_field_limit_type('Fioo_frazils', 'ocn', 'kg m-2 s-1', 'unreviewed', .false., 0.0_r8, .true., .false., 0.0_r8, .true., ''), &
        shr_field_limit_type('Fioo_frazilh', 'ocn', 'W m-2', 'unreviewed', .false., 0.0_r8, .true., .false., 0.0_r8, .true., ''), &
@@ -271,9 +267,12 @@ module shr_field_limits_mod
        shr_field_limit_type('So_zaer4', 'ocn', 'kg m-3', 'unreviewed', .false., 0.0_r8, .true., .false., 0.0_r8, .true., ''), &
        shr_field_limit_type('So_zaer5', 'ocn', 'kg m-3', 'unreviewed', .false., 0.0_r8, .true., .false., 0.0_r8, .true., ''), &
        shr_field_limit_type('So_zaer6', 'ocn', 'kg m-3', 'unreviewed', .false., 0.0_r8, .true., .false., 0.0_r8, .true., ''), &
-       shr_field_limit_type('So_rhoeff', 'ocn', 'Pa', 'unreviewed', .false., 0.0_r8, .true., .false., 0.0_r8, .true., ''), &
        shr_field_limit_type('Faoo_fco2_ocn', 'ocn', 'moles m-2 s-1', 'unreviewed', .false., 0.0_r8, .true., .false., 0.0_r8, .true., ''), &
        shr_field_limit_type('Faoo_fdms_ocn', 'ocn', 'moles m-2 s-1', 'unreviewed', .false., 0.0_r8, .true., .false., 0.0_r8, .true., ''), &
+       shr_field_limit_type('Foxo_ismf', 'ocn', 'kg m-2 s-1', 'unreviewed', .false., 0.0_r8, .true., .false., 0.0_r8, .true., ''), &
+       shr_field_limit_type('Foxo_ismf_h', 'ocn', 'W m-2', 'unreviewed', .false., 0.0_r8, .true., .false., 0.0_r8, .true., ''), &
+       shr_field_limit_type('So_tfrz_isf', 'ocn', 'K', 'unreviewed', .false., 0.0_r8, .true., .false., 0.0_r8, .true., ''), &
+       shr_field_limit_type('So_liflfrac', 'ocn', '1', 'unreviewed', .false., 0.0_r8, .true., .false., 0.0_r8, .true., ''), &
        shr_field_limit_type('So_roce_16O', 'ocn', '', 'unreviewed', .false., 0.0_r8, .true., .false., 0.0_r8, .true., ''), &
        shr_field_limit_type('So_roce_18O', 'ocn', '', 'unreviewed', .false., 0.0_r8, .true., .false., 0.0_r8, .true., ''), &
        shr_field_limit_type('So_roce_HDO', 'ocn', '', 'unreviewed', .false., 0.0_r8, .true., .false., 0.0_r8, .true., ''), &
@@ -320,25 +319,22 @@ module shr_field_limits_mod
        shr_field_limit_type('Sg_ice_covered', 'glc', '1', 'unreviewed', .false., 0.0_r8, .true., .false., 0.0_r8, .true., ''), &
        shr_field_limit_type('Sg_topo', 'glc', 'm', 'unreviewed', .false., 0.0_r8, .true., .false., 0.0_r8, .true., ''), &
        shr_field_limit_type('Flgg_hflx', 'glc', 'W m-2', 'unreviewed', .false., 0.0_r8, .true., .false., 0.0_r8, .true., ''), &
-       shr_field_limit_type('Fogx_qicelo', 'glc', 'kg m-2 s-1', 'unreviewed', .false., 0.0_r8, .true., .false., 0.0_r8, .true., ''), &
-       shr_field_limit_type('Fogx_qiceho', 'glc', 'W m-2', 'unreviewed', .false., 0.0_r8, .true., .false., 0.0_r8, .true., ''), &
-       shr_field_limit_type('Sg_blit', 'glc', 'C', 'unreviewed', .false., 0.0_r8, .true., .false., 0.0_r8, .true., ''), &
-       shr_field_limit_type('Sg_blis', 'glc', 'psu', 'unreviewed', .false., 0.0_r8, .true., .false., 0.0_r8, .true., ''), &
        shr_field_limit_type('Sg_lithop', 'glc', 'Pa', 'unreviewed', .false., 0.0_r8, .true., .false., 0.0_r8, .true., ''), &
        shr_field_limit_type('Sg_icemask_grounded', 'glc', 'unitless', 'unreviewed', .false., 0.0_r8, .true., .false., 0.0_r8, .true., ''), &
        shr_field_limit_type('Sg_icemask_floating', 'glc', 'unitless', 'unreviewed', .false., 0.0_r8, .true., .false., 0.0_r8, .true., ''), &
-       shr_field_limit_type('Sg_tbot', 'glc', 'C', 'unreviewed', .false., 0.0_r8, .true., .false., 0.0_r8, .true., ''), &
-       shr_field_limit_type('Sg_dztbot', 'glc', 'm', 'unreviewed', .false., 0.0_r8, .true., .false., 0.0_r8, .true., ''), &
+       shr_field_limit_type('Sg_icemask_floating_fluxes', 'glc', 'unitless', 'unreviewed', .false., 0.0_r8, .true., .false., 0.0_r8, .true., ''), &
+       shr_field_limit_type('Sg_below_sea_level_mask', 'glc', 'unitless', 'unreviewed', .false., 0.0_r8, .true., .false., 0.0_r8, .true., ''), &
+       shr_field_limit_type('Fogg_hcond', 'glc', 'W m-2', 'unreviewed', .false., 0.0_r8, .true., .false., 0.0_r8, .true., ''), &
        shr_field_limit_type('Sw_Hs', 'wav', 'm', 'unreviewed', .false., 0.0_r8, .true., .false., 0.0_r8, .true., ''), &
        shr_field_limit_type('Sw_ustokes_wavenumber_1', 'wav', 'm/s', 'unreviewed', .false., 0.0_r8, .true., .false., 0.0_r8, .true., ''), &
        shr_field_limit_type('Sw_vstokes_wavenumber_1', 'wav', 'm/s', 'unreviewed', .false., 0.0_r8, .true., .false., 0.0_r8, .true., ''), &
-       shr_field_limit_type('Sw_ustokes_wavenumber_2', 'wav', 'm/s', 'unreviewed', .false., 0.0_r8, .true., .false., 0.0_r8, .true., '') ]
-
-  type(shr_field_limit_type), parameter :: limits4(27) = [ &
+       shr_field_limit_type('Sw_ustokes_wavenumber_2', 'wav', 'm/s', 'unreviewed', .false., 0.0_r8, .true., .false., 0.0_r8, .true., ''), &
        shr_field_limit_type('Sw_vstokes_wavenumber_2', 'wav', 'm/s', 'unreviewed', .false., 0.0_r8, .true., .false., 0.0_r8, .true., ''), &
        shr_field_limit_type('Sw_ustokes_wavenumber_3', 'wav', 'm/s', 'unreviewed', .false., 0.0_r8, .true., .false., 0.0_r8, .true., ''), &
        shr_field_limit_type('Sw_vstokes_wavenumber_3', 'wav', 'm/s', 'unreviewed', .false., 0.0_r8, .true., .false., 0.0_r8, .true., ''), &
-       shr_field_limit_type('Sw_ustokes_wavenumber_4', 'wav', 'm/s', 'unreviewed', .false., 0.0_r8, .true., .false., 0.0_r8, .true., ''), &
+       shr_field_limit_type('Sw_ustokes_wavenumber_4', 'wav', 'm/s', 'unreviewed', .false., 0.0_r8, .true., .false., 0.0_r8, .true., '') ]
+
+  type(shr_field_limit_type), parameter :: limits4(23) = [ &
        shr_field_limit_type('Sw_vstokes_wavenumber_4', 'wav', 'm/s', 'unreviewed', .false., 0.0_r8, .true., .false., 0.0_r8, .true., ''), &
        shr_field_limit_type('Sw_ustokes_wavenumber_5', 'wav', 'm/s', 'unreviewed', .false., 0.0_r8, .true., .false., 0.0_r8, .true., ''), &
        shr_field_limit_type('Sw_vstokes_wavenumber_5', 'wav', 'm/s', 'unreviewed', .false., 0.0_r8, .true., .false., 0.0_r8, .true., ''), &
