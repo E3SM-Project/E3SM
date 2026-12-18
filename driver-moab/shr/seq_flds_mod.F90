@@ -121,6 +121,18 @@ module seq_flds_mod
   ! namelist cpl_flds_inparm and are currently triggered by the xml
   ! variables CCSM_VOC, CCSM_BGC and GLC_NEC.
   !====================================================================
+  !
+  !   Physical limits of fields sent to the coupler
+  !
+  !====================================================================
+  ! Every field a component sends to the coupler (added to a2x_states,
+  ! l2x_fluxes, ... below) must have an entry in share/field_limits.yaml:
+  ! min/max, or "unbounded: <reason>". Add the entry when adding the field,
+  ! in this file and in the other driver's seq_flds_mod.F90, then run
+  ! share/gen_field_limits.py and commit the regenerated
+  ! share/util/shr_field_limits_mod.F90. Without an entry the model stops at
+  ! startup (shr_bounds_require), and the field-limits CI check fails.
+  !====================================================================
 
   use shr_kind_mod      , only : CS => shr_kind_CS, CX => shr_kind_CX, CXX => shr_kind_CXX
   use shr_sys_mod       , only : shr_sys_abort

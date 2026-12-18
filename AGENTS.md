@@ -272,6 +272,26 @@ Build types tested: sp (single precision), dbg (debug), fpe (floating point exce
 When modifying files under `components/eamxx/**`, see `components/eamxx/AGENTS.md`
 for standalone testing instructions.
 
+## Adding or Renaming Coupler Fields
+
+Every field a component sends to the coupler (added to `a2x_states`, `l2x_fluxes`,
+etc. in `driver-mct/shr/seq_flds_mod.F90` and `driver-moab/shr/seq_flds_mod.F90`)
+must have an entry in `share/field_limits.yaml`, with `min`/`max` limits or
+`unbounded: <reason>`. A new field may not use `status: unreviewed`. When adding
+or renaming a field:
+
+1. Make the same change in both drivers' `seq_flds_mod.F90`.
+2. Add or rename the entry in `share/field_limits.yaml`. Ask the owning
+   component's developers for the limits if they are not known.
+3. Regenerate the Fortran module and commit both files:
+   ```bash
+   python3 share/gen_field_limits.py
+   python3 share/gen_field_limits.py --check
+   ```
+
+Without an entry, the `field-limits` CI check fails, and the model aborts at
+initialization with `shr_bounds_require ... missing from the limits dictionary`.
+
 ## Rules for pull request (PR) description
 1. PR description should have two parts.  The fist should be a brief description in plain
  text with no markdown or other formatting. Add a line.  The second part should be the full
