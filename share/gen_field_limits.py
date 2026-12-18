@@ -99,12 +99,19 @@ def validate(fields):
                 errors.append(f"{where} '{key}' is not a finite number")
             else:
                 nums[key] = v
-        if len(nums) == 2 and nums["min"] > nums["max"]:
-            errors.append(f"{where} min > max")
+        if len(nums) == 2:
+            if nums["min"] > nums["max"]:
+                errors.append(f"{where} min > max")
+            elif nums["min"] == nums["max"] and not (entry.get("min_inclusive", True) is True
+                                                     and entry.get("max_inclusive", True) is True):
+                errors.append(f"{where} min == max with an exclusive limit allows no value")
 
-        wp = entry.get("where_positive")
-        if wp is not None and (fields.get(wp) or {}).get("component") != comp:
-            errors.append(f"{where} where_positive '{wp}' is not an entry of {comp}")
+        if "where_positive" in entry:
+            wp = entry["where_positive"]
+            if not isinstance(wp, str) or not wp.strip():
+                errors.append(f"{where} 'where_positive' must name a field, got {wp!r}")
+            elif (fields.get(wp) or {}).get("component") != comp:
+                errors.append(f"{where} where_positive '{wp}' is not an entry of {comp}")
     return errors
 
 
