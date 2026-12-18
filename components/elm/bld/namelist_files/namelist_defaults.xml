@@ -274,6 +274,10 @@ lnd/clm2/surfdata_map/surfdata_u03-oi240-lr240_simyr2010_c260829.nc</fsurdat>
 lnd/clm2/surfdata_map/surfdata_u04.oi6to18.lr12p5_simyr1850_c261024.nc</fsurdat>
  <fsurdat hgrid="u04-lr12p5"   sim_year="1950" use_crop=".false." >
 lnd/clm2/surfdata_map/surfdata_u04.oi6to18.lr12p5_simyr1950_c261024.nc</fsurdat>
+ <fsurdat hgrid="u04-lr12p5"   sim_year="2000" use_crop=".false." glc_nec="0" >
+lnd/clm2/surfdata_map/surfdata_u04.oi6to18.lr12p5_simyr2000_c2612202.nc</fsurdat>
+ <fsurdat hgrid="u04-lr12p5"   sim_year="2000" use_crop=".false." glc_nec="10" >
+lnd/clm2/surfdata_map/surfdata_u04.oi6to18.lr12p5_simyr2000_glcmec10_c261025.nc</fsurdat>
  <fsurdat hgrid="u04-lr12p5"   sim_year="2010" use_crop=".false." >
 lnd/clm2/surfdata_map/surfdata_u04.oi6to18.lr12p5_simyr2010_c261024.nc</fsurdat>
 
@@ -696,6 +700,7 @@ this mask will have smb calculated over the entire global land surface
 <fglcmask hgrid="r025"     glc_grid="mpas.gis1to10km">lnd/clm2/griddata/glcmaskdata_r025_GIS_AIS.20240910.nc</fglcmask>
 <fglcmask hgrid="r0125"    glc_grid="mpas.gis1to10km">lnd/clm2/griddata/glcmaskdata_r0125_GIS_AIS.210407.nc</fglcmask>
 <fglcmask hgrid="ne30np4.pg2"  glc_grid="mpas.gis1to10km">lnd/clm2/griddata/glcmaskdata_ne30pg2_GIS_AIS.210407.nc</fglcmask>
+<fglcmask hgrid="u04-lr12p5"  glc_grid="mpas.gis1to10km">lnd/clm2/griddata/glcmaskdata_u04-lr12p5_GIS_AIS_20261202.nc</fglcmask>
 
 <!-- Land topo datasets (when running glc_nec) (relative to {csmdata}) -->
 <flndtopo hgrid="ne30np4"  >lnd/clm2/griddata/topodata_ne30np4_USGS_171002.nc</flndtopo>
@@ -706,7 +711,8 @@ this mask will have smb calculated over the entire global land surface
 <flndtopo hgrid="r05"       use_cn=".true.">lnd/clm2/surfdata_map/surfdata_0.5x0.5_simyr1850_c211019.nc</flndtopo>
 <flndtopo hgrid="r025"      >lnd/clm2/surfdata_map/surfdata_0.25x0.25_simyr1850_c240125.nc</flndtopo>
 <flndtopo hgrid="r0125"     >lnd/clm2/surfdata_map/surfdata_0.125x0.125_simyr1850_c190730.nc</flndtopo>
-<flndtopo hgrid="ne30np4.pg2"      >lnd/clm2/surfdata_map/surfdata_ne30pg2_simyr1850_c210402.nc</flndtopo>
+<flndtopo hgrid="ne30np4.pg2"  >lnd/clm2/surfdata_map/surfdata_ne30pg2_simyr1850_c210402.nc</flndtopo>
+<flndtopo hgrid="u04-lr12p5"   >lnd/clm2/surfdata_map/surfdata_u04.oi6to18.lr12p5_simyr2000_glcmec10_c261025.nc</flndtopo> 
 
 <!-- datasets for TOP solar radiation parameterization -->
 <!--  ***********  Resolution dependent:   *********** -->

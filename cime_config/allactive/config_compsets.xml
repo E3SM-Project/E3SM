@@ -536,6 +536,16 @@
   <lname>1850%CMIP7_SCREAM_ELM%CNPRDCTCBCTOP_MPASSI_OMEGA_MOSART_SGLC_SWAV</lname>
 </compset>
 
+<!-- EAMxx fully coupled with OMEGA ocean and active MALI. NS = no spun-up ICs for omega and mpassi -->
+<compset>
+  <alias>BGWCYCLXX1850NS-OMEGA</alias>
+  <lname>1850%CMIP7_SCREAM%BETA_ELM%CNPRDCTCBCTOP_MPASSI_OMEGA_MOSART_MALI_SWAV</lname>
+</compset>
+
+<compset>
+  <alias>BGWCYCLXX2000NS-OMEGA</alias>
+  <lname>2000SOI%CMIP7_SCREAM%BETA_ELM%CNPRDCTCBCTOP_MPASSI_OMEGA_MOSART_MALI_SWAV_SIAC_SESP</lname>
+</compset>
 
 <!-- OCN + CICE + GLC Only Compsets -->
 <compset>
