@@ -1,0 +1,21 @@
+<?xml version="1.0"?>
+
+<!--
+This defines E3SM-specific CIME system tests that apply to the whole
+coupled model (component="allactive" in config_files.xml).
+-->
+
+<config_test>
+
+  <test NAME="CDV">
+    <DESC>compare MCT and MOAB coupler drivers (default length)</DESC>
+    <INFO_DBUG>1</INFO_DBUG>
+    <BFBFLAG>TRUE</BFBFLAG>
+    <REST_OPTION>never</REST_OPTION>
+    <DOUT_S>FALSE</DOUT_S>
+    <HIST_OPTION>$STOP_OPTION</HIST_OPTION>
+    <HIST_N>$STOP_N</HIST_N>
+    <CONTINUE_RUN>FALSE</CONTINUE_RUN>
+  </test>
+
+</config_test>
