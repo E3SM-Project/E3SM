@@ -6293,7 +6293,7 @@
 </ul>
 </li>
 <li>mam4_aero_microphys::mam4_chlorine_loading_type:<ul>
-<li>description: LINOZ chlorine loading in time. FIXED: interpolate once at mam4_chlorine_loading_ymd and hold the value for the whole run (as EAM's chlorine_loading_type='FIXED'). LINEAR: shift the record dates so mam4_chlorine_loading_ymd lines up with the model start, then interpolate linearly in time every step.</li>
+<li>description: LINOZ chlorine loading in time. FIXED: interpolate once at mam4_chlorine_loading_ymd and hold the value for the whole run (as EAM's chlorine_loading_type='FIXED'). LINEAR: map the model time so the model start lines up with mam4_chlorine_loading_ymd, then interpolate linearly in time every step, using the model calendar.</li>
 <li>type: string</li>
 <li>valid values: FIXED,LINEAR</li>
 </ul>
