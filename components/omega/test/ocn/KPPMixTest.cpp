@@ -23,6 +23,7 @@
 #include "OceanTestCommon.h"
 #include "OmegaKokkos.h"
 #include "Pacer.h"
+#include "SurfaceFlux.h"
 #include "TimeMgr.h"
 #include "VertCoord.h"
 #include "mpi.h"
@@ -521,6 +522,54 @@ void testClampOSBLDepth() {
        NumErrors);
 
    checkResult("OSBL depth clamping", NumErrors);
+}
+
+void testShortWaveTransmissionBelowDepth() {
+   int NumErrors = 0;
+
+   parallelReduce(
+       "KPPMixTest-ShortWaveTransmission", {4},
+       KOKKOS_LAMBDA(int ITest, int &ErrorCount) {
+          const Real NearIrFrac  = 0.58_Real;
+          const Real NearIrCoef  = 2.86_Real;
+          const Real RedFrac     = 0.21_Real;
+          const Real BlueFrac    = 0.21_Real;
+          const Real Kr          = 0.4_Real;
+          const Real Kb          = 0.05_Real;
+          const Real Depth       = 2.0_Real;
+          const Real ColumnDepth = ITest == 0   ? 1.0_Real
+                                   : ITest == 1 ? 2.0_Real
+                                                : 50.0_Real;
+
+          const Real Actual = sfcShortWaveTransmissionBelowDepth(
+              Depth, ColumnDepth, NearIrFrac, NearIrCoef, RedFrac, Kr, BlueFrac,
+              Kb);
+
+          Real Expected = 0.0_Real; // column no deeper than Depth
+          if (ITest >= 2) {
+             Expected = NearIrFrac * Math::exp(-NearIrCoef * Depth) +
+                        RedFrac * Math::exp(-Kr * Depth) +
+                        BlueFrac * Math::exp(-Kb * Depth);
+          }
+          if (ITest == 3) {
+             // At zero depth the transmission equals the sum of the band
+             // fractions
+             const Real AtSurface = sfcShortWaveTransmission(
+                 0.0_Real, NearIrFrac, NearIrCoef, RedFrac, Kr, BlueFrac, Kb);
+             Expected = NearIrFrac + RedFrac + BlueFrac;
+             if (!Math::isApprox(AtSurface, Expected, RTol, ATol))
+                ++ErrorCount;
+             return;
+          }
+
+          if (!Math::isApprox(Actual, Expected, RTol, ATol))
+             ++ErrorCount;
+          if (Actual < 0.0_Real || Actual > 1.0_Real)
+             ++ErrorCount;
+       },
+       NumErrors);
+
+   checkResult("shortwave transmission below depth", NumErrors);
 }
 
 void testOSBLIndex() {
@@ -1120,6 +1169,7 @@ void testConfiguredValues() {
    Real ExpectedLangmuirIce        = 0.0_Real;
    Real ExpectedMinimumOSBLIce     = 0.0_Real;
    Real ExpectedMinimumOSBL        = 0.0_Real;
+   Real ExpectedSfcBuoyDepth       = 0.0_Real;
    std::string ExpectedMatch;
    std::string ExpectedInterp;
    Err += KPPConfig.get("Enable", ExpectedEnabled);
@@ -1133,6 +1183,7 @@ void testConfiguredValues() {
    Err += KPPConfig.get("IceFractionThresholdForMinimumOSBL",
                         ExpectedMinimumOSBLIce);
    Err += KPPConfig.get("MinimumOSBLUnderSeaIce", ExpectedMinimumOSBL);
+   Err += KPPConfig.get("SurfaceBuoyancyDepth", ExpectedSfcBuoyDepth);
    Err += KPPConfig.get("MatchTechnique", ExpectedMatch);
    Err += KPPConfig.get("InterpType2", ExpectedInterp);
    CHECK_ERROR_ABORT(Err, "KPPMixTest: unable to read configured KPP values");
@@ -1159,9 +1210,24 @@ void testConfiguredValues() {
        !Math::isApprox(KPPInstance->IceFractionThresholdForMinimumOSBL,
                        ExpectedMinimumOSBLIce, RTol, ATol) ||
        !Math::isApprox(KPPInstance->MinimumOSBLUnderSeaIce, ExpectedMinimumOSBL,
+                       RTol, ATol) ||
+       !Math::isApprox(KPPInstance->SurfaceBuoyancyDepth, ExpectedSfcBuoyDepth,
                        RTol, ATol)) {
       ++NumErrors;
    }
+
+   // Default.yml matches KPP::SurfaceBuoyancyDepth, so also check that a
+   // non-default value propagates through KPPMix::init.
+   constexpr Real NonDefaultSfcBuoyDepth = 2.5_Real;
+   KPPConfig.set("SurfaceBuoyancyDepth", NonDefaultSfcBuoyDepth);
+   KPPMix::init();
+   if (!Math::isApprox(KPPInstance->SurfaceBuoyancyDepth,
+                       NonDefaultSfcBuoyDepth, RTol, ATol)) {
+      ++NumErrors;
+   }
+   KPPConfig.set("SurfaceBuoyancyDepth", ExpectedSfcBuoyDepth);
+   KPPMix::init();
+
    checkResult("configured values", NumErrors);
 }
 
@@ -2241,6 +2307,107 @@ void testBoundaryLayerSmoothing() {
    checkResult("boundary-layer horizontal smoothing", NumErrors);
 }
 
+void testSurfaceBuoyancyFluxShortwave() {
+   const HorzMesh *Mesh = HorzMesh::getDefault();
+   VertCoord *VCoord    = VertCoord::getDefault();
+   const I4 NVertLayers = VCoord->NVertLayers;
+   setCoefficientTestGeometry();
+
+   Eos::init();
+   Eos *TestEos       = Eos::getInstance();
+   TestEos->EosChoice = EosType::LinearEos;
+
+   const I4 NCells = Mesh->NCellsSize;
+   Array2DReal ConservTemp("KPPMixTest-SfcFrcCt", NCells, NVertLayers);
+   Array2DReal AbsSalinity("KPPMixTest-SfcFrcSa", NCells, NVertLayers);
+   Array2DReal PressureMid("KPPMixTest-SfcFrcP", NCells, NVertLayers);
+   Array2DReal SpecVol("KPPMixTest-SfcFrcSpecVol", NCells, NVertLayers);
+   deepCopy(ConservTemp, 10.0_Real);
+   deepCopy(AbsSalinity, 35.0_Real);
+   deepCopy(PressureMid, 1.0e5_Real);
+   deepCopy(SpecVol, 1.0_Real / RhoSw);
+
+   Array1DReal Zero("KPPMixTest-SfcFrcZero", NCells);
+   Array1DReal ShortWave("KPPMixTest-SfcFrcSW", NCells);
+   Array1DReal ExtRed("KPPMixTest-SfcFrcKr", NCells);
+   Array1DReal ExtBlue("KPPMixTest-SfcFrcKb", NCells);
+   Array1DReal UStar("KPPMixTest-SfcFrcUStar", NCells);
+   Array1DReal B0All("KPPMixTest-SfcFrcB0All", NCells);
+   Array1DReal B0Above("KPPMixTest-SfcFrcB0Above", NCells);
+   deepCopy(Zero, 0.0_Real);
+   const Real ShortWaveVal = 200.0_Real; // W/m^2
+   const Real KrVal        = 0.4_Real;
+   const Real KbVal        = 0.05_Real;
+   deepCopy(ShortWave, ShortWaveVal);
+   deepCopy(ExtRed, KrVal);
+   deepCopy(ExtBlue, KbVal);
+
+   const Real WaterDepth = LayerThickness * NVertLayers;
+   // First depth lies well within the column; the second lies below the
+   // seafloor, so all of the shortwave is absorbed within the column.
+   const Real Depths[2] = {2.5_Real, WaterDepth + 5.0_Real};
+
+   for (int IDepth = 0; IDepth < 2; ++IDepth) {
+      const Real SfcBuoyDepth = Depths[IDepth];
+
+      for (int Mode = 0; Mode < 2; ++Mode) {
+         KPPSurfaceForcingOnCell SurfaceForcing(Mesh, VCoord, TestEos);
+         SurfaceForcing.UseTracerForcing        = true;
+         SurfaceForcing.UsePenetratingShortwave = (Mode == 1);
+         SurfaceForcing.SurfaceBuoyancyDepth    = SfcBuoyDepth;
+         Array1DReal B0                         = (Mode == 1) ? B0Above : B0All;
+
+         OMEGA_SCOPE(LocSurfaceForcing, SurfaceForcing);
+         OMEGA_SCOPE(GeomZInterface, VCoord->GeomZInterface);
+         parallelFor(
+             "KPPMixTest-SurfaceForcing", {Mesh->NCellsOwned},
+             KOKKOS_LAMBDA(I4 ICell) {
+                LocSurfaceForcing(UStar, B0, ICell, ConservTemp, AbsSalinity,
+                                  PressureMid, SpecVol, GeomZInterface, Zero,
+                                  Zero, Zero, Zero, Zero, Zero, Zero, ShortWave,
+                                  Zero, Zero, Zero, Zero, Zero, Zero, Zero,
+                                  ExtRed, ExtBlue);
+             });
+      }
+
+      const Real NearIr = 0.58_Real;
+      const Real NirK   = 2.86_Real;
+      const Real RedF   = 0.21_Real;
+      const Real BlueF  = 0.21_Real;
+      const Real Lin    = TestEos->getLinearDRhodT();
+      int NumErrors     = 0;
+      parallelReduce(
+          "KPPMixTest-CheckSurfaceForcing", {Mesh->NCellsOwned},
+          KOKKOS_LAMBDA(I4 ICell, int &ErrorCount) {
+             Real Trans = 0.0_Real;
+             if (WaterDepth > SfcBuoyDepth) {
+                Trans = NearIr * Math::exp(-NirK * SfcBuoyDepth) +
+                        RedF * Math::exp(-KrVal * SfcBuoyDepth) +
+                        BlueF * Math::exp(-KbVal * SfcBuoyDepth);
+             }
+             const Real Alpha = -Lin / RhoSw;
+             // Buoyancy flux removed by excluding the shortwave that
+             // penetrates below the chosen depth
+             const Real Expected =
+                 Gravity * Alpha * HFluxFac * ShortWaveVal * Trans;
+             const Real Actual = B0All(ICell) - B0Above(ICell);
+             if (!Math::isApprox(Actual, Expected, RTol, ATol))
+                ++ErrorCount;
+             // With all of the shortwave counted the flux must be unchanged
+             // from the no-penetration value, which is nonzero here
+             if (Kokkos::fabs(B0All(ICell)) <= 0.0_Real)
+                ++ErrorCount;
+          },
+          NumErrors);
+      checkResult(IDepth == 0 ? "surface buoyancy flux shortwave (deep column)"
+                              : "surface buoyancy flux shortwave (shallow "
+                                "column, all shortwave counts)",
+                  NumErrors);
+   }
+
+   Eos::destroyInstance();
+}
+
 void testEnabledFullCall() {
    const HorzMesh *Mesh = HorzMesh::getDefault();
    VertCoord *VCoord    = VertCoord::getDefault();
@@ -2428,6 +2595,7 @@ int main(int argc, char *argv[]) {
       testMatchShape();
       testNonLocalCs();
       testClampOSBLDepth();
+      testShortWaveTransmissionBelowDepth();
       testOSBLIndex();
    }
    if (TestGroup == "osbl" || TestGroup == "all") {
@@ -2451,6 +2619,7 @@ int main(int argc, char *argv[]) {
    }
    if (TestGroup == "integration" || TestGroup == "all") {
       testConfiguredValues();
+      testSurfaceBuoyancyFluxShortwave();
       testEnabledFullCall();
       testDisabledFullCall();
    }
