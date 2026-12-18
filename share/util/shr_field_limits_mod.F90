@@ -241,7 +241,7 @@ module shr_field_limits_mod
        shr_field_limit_type('So_bls', 'ocn', 'psu', 'limited', .true., -1e-10_r8, .true., .true., 50.0_r8, .true., ''), &
        shr_field_limit_type('So_htv', 'ocn', 'm/s', 'limited', .true., 0.0_r8, .true., .true., 0.01_r8, .true., ''), &
        shr_field_limit_type('So_stv', 'ocn', 'm/s', 'limited', .true., 0.0_r8, .true., .true., 0.01_r8, .true., ''), &
-       shr_field_limit_type('Fioo_q', 'ocn', 'W m-2', 'unreviewed', .false., 0.0_r8, .true., .false., 0.0_r8, .true., ''), &
+       shr_field_limit_type('Fioo_q', 'ocn', 'W m-2', 'unbounded', .false., 0.0_r8, .true., .false., 0.0_r8, .true., ''), &
        shr_field_limit_type('Fioo_frazils', 'ocn', 'kg m-2 s-1', 'unreviewed', .false., 0.0_r8, .true., .false., 0.0_r8, .true., ''), &
        shr_field_limit_type('Fioo_frazilh', 'ocn', 'W m-2', 'unreviewed', .false., 0.0_r8, .true., .false., 0.0_r8, .true., ''), &
        shr_field_limit_type('Foxo_rrofl', 'ocn', 'kg m-2 s-1', 'unreviewed', .false., 0.0_r8, .true., .false., 0.0_r8, .true., ''), &

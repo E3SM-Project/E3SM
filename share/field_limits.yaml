@@ -277,7 +277,7 @@ field_limits:
     So_stv: {component: ocn, units: m/s, min: 0.0, max: 1.0e-2, owner: ocn}
 
     # ocn: not yet reviewed
-    Fioo_q: {component: ocn, units: W m-2, owner: ocn, status: unreviewed}  # proposed [-2.0e5, 2.0e3]; min seen -1.7e5 (v3.3 SORRM), -1.1e6 (v3.LR); under review
+    Fioo_q: {component: ocn, units: W m-2, owner: ocn, unbounded: "freeze/melt potential, not an actual flux: negative values scale with how far the water is above freezing; bounded through So_t (alicebarthel, #8775)"}
     Fioo_frazils: {component: ocn, units: kg m-2 s-1, owner: ocn, status: unreviewed}
     Fioo_frazilh: {component: ocn, units: W m-2, owner: ocn, status: unreviewed}
     Foxo_rrofl: {component: ocn, units: kg m-2 s-1, owner: ocn, status: unreviewed}
