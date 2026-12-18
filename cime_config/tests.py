@@ -276,7 +276,7 @@ _TESTS = {
         },
 
     "e3sm_developer" : {
-        "inherit" : ("e3sm_land_developer", "e3sm_atm_developer", "e3sm_ice_developer", "e3sm_cryo_developer", "e3sm_omega_developer"),
+        "inherit" : ("e3sm_land_developer", "e3sm_atm_developer", "e3sm_ice_developer", "e3sm_cryo_developer", "e3sm_cxx_developer"),
         "time"    : "0:45:00",
         "tests"   : (
             "ERS.ne4pg2_oQU480_rx1.A",
@@ -290,9 +290,14 @@ _TESTS = {
             "SMS_P12x2.ne4pg2_oQU480.WCYCL1850NS.allactive-mach_mods",
             "ERS_Vmoab.ne4pg2_oQU480.WCYCL1850NS",
             "ERS.ne4pg2_u03-oi240-lr240.WCYCL1850NS",
-            "SMS_Lh4.ne4_ne4.F2010-SCREAMv1.eamxx-output-preset-1--eamxx-fixer_debug_output",
-            "SMS_Lh4.ne4pg2_ne4pg2.F2010-SCREAMv1.eamxx-output-preset-1--eamxx-output-prod",
             )
+        },
+
+    # Developer tests for E3SM's performance-portable (C++/Kokkos) components.
+    # Must pass on both CPU and GPU machines: e3sm_developer inherits this suite,
+    # and GPU machines can run it on its own.
+    "e3sm_cxx_developer" : {
+        "inherit" : ("e3sm_eamxx_developer", "e3sm_omega_developer"),
         },
 
     "homme_integration" : {
@@ -629,6 +634,18 @@ _TESTS = {
             )
     },
 
+    # Low-res EAMxx tests for e3sm_developer and GPU nightly testing (via e3sm_cxx_developer).
+    # Must pass on CPU and GPU machines. Curated by the EAMxx team.
+    "e3sm_eamxx_developer" : {
+        "time"  : "0:45:00",
+        "tests" : (
+            "SMS_Lh4.ne4_ne4.F2010-SCREAMv1.eamxx-output-preset-1--eamxx-fixer_debug_output",
+            "SMS_Lh4.ne4pg2_ne4pg2.F2010-SCREAMv1.eamxx-output-preset-1--eamxx-output-prod",
+            "ERP_Ln9.ne4pg2_ne4pg2.F2010-SCREAMv1",
+            "ERS.ne4pg2_oQU480.F2010-EAMxx-MAM4xx.eamxx-L72",
+            )
+    },
+
     "e3sm_eamxx_v1" : {
         "inherit" : ("e3sm_eamxx_v1_lowres", "e3sm_eamxx_v1_lowres_debug",
                      "e3sm_eamxx_v1_medres", "e3sm_eamxx_v1_mpassi_debug"),
@@ -924,6 +941,9 @@ _TESTS = {
                  )
     },
 
+    # Deprecated: superseded by e3sm_cxx_developer (the ne30 test is also in
+    # e3sm_eamxx_v1_medres). Remove this suite, and drop it from e3sm_gpuall, once
+    # the pm-gpu, aurora, polaris and jlse Jenkins jobs no longer run it.
     "e3sm_gpucxx" : {
         "tests"    : (
             "ERP_Ln9.ne4pg2_ne4pg2.F2010-SCREAMv1",
