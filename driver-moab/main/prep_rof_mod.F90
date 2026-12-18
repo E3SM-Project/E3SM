@@ -1105,8 +1105,8 @@ subroutine prep_rof_accum_ocn_moab(timer)
      iMOAB_SetDoubleTagStorage, iMOAB_WriteMesh
      use seq_comm_mct, only : num_moab_exports ! for debug
 
-    type(seq_infodata_type) , intent(in)    :: infodata
-    character(len=*)        , intent(in)    :: timer_mrg
+    type(seq_infodata_type) , intent(in)    :: infodata ! driver component configuration metadata [-]
+    character(len=*)        , intent(in)    :: timer_mrg ! merge timer name [-]
 
     ! type(mct_aVect)         , intent(in)    :: fractions_rx(:) they should have been saved as tags on rof coupler component
     !-----------------------------------------------------------------------

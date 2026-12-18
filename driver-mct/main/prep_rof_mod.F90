@@ -498,12 +498,12 @@ contains
     ! Merge land rof and ice forcing for rof input
     !
     ! Arguments
-    type(mct_aVect),intent(in)    :: l2x_r
-    type(mct_aVect),intent(in)    :: a2x_r
-    type(mct_aVect),intent(in)    :: fractions_r
-    type(mct_aVect),intent(inout) :: x2r_r
-    character(len=*)        , intent(in)    :: cime_model
-    type(mct_aVect),intent(in),optional  :: o2x_r
+    type(mct_aVect),intent(in)    :: l2x_r ! mapped land export fields on the river grid [units per field]
+    type(mct_aVect),intent(in)    :: a2x_r ! mapped atmosphere export fields on the river grid [units per field]
+    type(mct_aVect),intent(in)    :: fractions_r ! component area fractions on the river grid [-]
+    type(mct_aVect),intent(inout) :: x2r_r ! merged driver-to-river fields [units per field]
+    character(len=*)        , intent(in)    :: cime_model ! model configuration name [-]
+    type(mct_aVect),intent(in),optional  :: o2x_r ! mapped ocean export fields on the river grid [units per field]
     !
     ! Local variables
     integer       :: i
