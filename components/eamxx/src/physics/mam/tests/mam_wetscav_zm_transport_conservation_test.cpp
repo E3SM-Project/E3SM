@@ -27,8 +27,6 @@
 #include <string>
 #include <vector>
 
-#ifdef EAMXX_HAS_ZM
-
 namespace {
 
 using namespace scream;
@@ -304,5 +302,3 @@ TEST_CASE("mam_wetscav_zm_transport_gas_mass_conservation",
           "[mam][wetscav][zm]") {
   run_zm_transport_conservation();
 }
-
-#endif  // EAMXX_HAS_ZM

@@ -1,6 +1,6 @@
 #include "physics/mam/eamxx_mam_wetscav_process_interface.hpp"
 
-// ZM convective tracer transport helpers (empty unless EAMXX_HAS_ZM)
+// ZM convective tracer transport helpers
 #include "physics/mam/eamxx_mam_wetscav_functions.hpp"
 
 #include <ekat_team_policy_utils.hpp>
@@ -40,11 +40,6 @@ MAMWetscav::MAMWetscav(const ekat::Comm &comm, const ekat::ParameterList &params
   // they are transported by ZM when zm_tracer_transport is true.
   do_convproc_ = convproc_do_aer_;
   zm_tracer_transport_ = m_params.get<bool>("zm_tracer_transport", false);
-#ifndef EAMXX_HAS_ZM
-  EKAT_REQUIRE_MSG(!zm_tracer_transport_,
-                   "Error! mam4_wetscav: zm_tracer_transport=true requires the ZM "
-                   "deep convection library (EAMXX_HAS_ZM), which is not built.\n");
-#endif
 }
 
 // ================================================================
@@ -267,16 +262,8 @@ int MAMWetscav::get_len_temporary_views() {
   // Only allocate if convection processing is enabled
   const int work_convproc_len = do_convproc_ ? mam4::convproc::get_scratch1d_work_len(nlev_) * ncol_ : 0;
   // Work length for ZM convective tracer transport (only if enabled)
-  const int work_zm_transport_len = zm_tracer_transport_ ? get_zm_transport_work_len() * ncol_ : 0;
+  const int work_zm_transport_len = zm_tracer_transport_ ? zm_tracer_transport_work_len(nlev_) * ncol_ : 0;
   return work_len + work_convproc_len + work_zm_transport_len;
-}
-
-int MAMWetscav::get_zm_transport_work_len() const {
-#ifdef EAMXX_HAS_ZM
-  return zm_tracer_transport_work_len(nlev_);
-#else
-  return 0;
-#endif
 }
 
 void MAMWetscav::init_temporary_views() {
@@ -296,7 +283,7 @@ void MAMWetscav::init_temporary_views() {
 
   // Allocate work array for ZM convective tracer transport
   if(zm_tracer_transport_) {
-    const int work_zm_transport_len = get_zm_transport_work_len();
+    const int work_zm_transport_len = zm_tracer_transport_work_len(nlev_);
     zm_transport_work_ = view_2d(work_ptr, ncol_, work_zm_transport_len);
     work_ptr += ncol_ * work_zm_transport_len;
   }
@@ -464,7 +451,6 @@ void MAMWetscav::initialize_impl(const RunType run_type) {
   Kokkos::deep_copy(species_class_device_, species_class_host);
   Kokkos::deep_copy(mmtoo_prevap_resusp_device_, mmtoo_prevap_resusp_host);
 
-#ifdef EAMXX_HAS_ZM
   if(zm_tracer_transport_) {
     constexpr int pcnst = mam4::aero_model::pcnst;
     // Build the doconvtran mask, mirroring EAM zm_conv_tend_2:
@@ -496,7 +482,6 @@ void MAMWetscav::initialize_impl(const RunType run_type) {
     const auto policy = TPF::get_default_team_policy(ncol_, nlev_);
     zm_wsm_ = std::make_shared<ZMF::WorkspaceManager>(pcnst * nlev_, 10, policy);
   }
-#endif
 }
 
 // ================================================================
@@ -715,9 +700,7 @@ void MAMWetscav::run_impl(const double dt) {
   }
 
   // ZM convective tracer transport inputs (enabled=false if turned off)
-#ifdef EAMXX_HAS_ZM
   const ZmTransportInputs zm_tr = get_zm_transport_inputs();
-#endif
 
   // Loop over atmosphere columns
   Kokkos::parallel_for("MAMWetscav::run_impl::aero_model_wetdep",
@@ -862,7 +845,6 @@ void MAMWetscav::run_impl(const double dt) {
   post_process(wet_aero_, dry_aero_, dry_atm_);
   Kokkos::fence();  // wait before returning to calling function
 
-#ifdef EAMXX_HAS_ZM
   // -------------------------------------------------------------------------
   // ZM convective tracer transport (EAM: convect_deep_tend_2 ->
   // zm_conv_tend_2 -> zm_transport_tracer), applied after wet deposition so
@@ -885,7 +867,6 @@ void MAMWetscav::run_impl(const double dt) {
         });
     Kokkos::fence();
   }
-#endif
 }
 
 // =========================================================================================

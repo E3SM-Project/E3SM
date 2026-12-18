@@ -7,10 +7,8 @@
 // For declaring wetscav class derived from atm process class
 #include <physics/mam/eamxx_mam_generic_process_interface.hpp>
 
-// For ZM convective tracer transport (only available when ZM is built)
-#ifdef EAMXX_HAS_ZM
+// For ZM convective tracer transport
 #include <physics/zm/zm_functions.hpp>
-#endif
 
 // For component name
 #include <memory>
@@ -191,10 +189,7 @@ private:
   // Per-column scratch for the transport call, carved from the MAM buffer:
   //   [ q (nlev*pcnst) | dqdt (nlev*pcnst) | mu | md | dp ] (last 3: nlev)
   view_2d zm_transport_work_;
-  // Length (in Reals) of the per-column scratch above; 0 without ZM
-  int get_zm_transport_work_len() const;
 
-#ifdef EAMXX_HAS_ZM
 public:
   // NOTE: the ZM helpers below are public because CUDA does not allow
   // extended (KOKKOS_LAMBDA) lambdas inside private member functions.
@@ -250,7 +245,6 @@ private:
   view_2d zm_fracis_;
   // workspace for the 10 internal (pcnst x nlev) arrays of zm_transport_tracer
   std::shared_ptr<ZMF::WorkspaceManager> zm_wsm_;
-#endif
 
 }; // class MAMWetscav
 

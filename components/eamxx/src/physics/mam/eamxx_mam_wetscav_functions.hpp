@@ -3,8 +3,6 @@
 
 // MAMWetscav member helpers for ZM convective tracer transport
 // (EAM: convect_deep_tend_2 -> zm_conv_tend_2 -> zm_transport_tracer).
-// Only available when the ZM deep convection library is built.
-#ifdef EAMXX_HAS_ZM
 
 #include <physics/mam/eamxx_mam_wetscav_process_interface.hpp>
 
@@ -194,5 +192,4 @@ void MAMWetscav::zm_tracer_transport_column(const ThreadTeam &team,
 
 }  // namespace scream
 
-#endif  // EAMXX_HAS_ZM
 #endif  // EAMXX_MAM_WETSCAV_FUNCTIONS_HPP

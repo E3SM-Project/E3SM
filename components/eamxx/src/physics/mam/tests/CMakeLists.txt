@@ -17,8 +17,7 @@ if (NOT SCREAM_ONLY_GENERATE_BASELINES)
 endif()
 
 # Gas-mass conservation of the ZM convective tracer transport in mam4_wetscav.
-# The zm library is only built in double precision.
-if (TARGET zm AND NOT SCREAM_ONLY_GENERATE_BASELINES)
+if (NOT SCREAM_ONLY_GENERATE_BASELINES)
   CreateUnitTest(mam_wetscav_zm_transport_conservation_test
     SOURCES mam_wetscav_zm_transport_conservation_test.cpp
     LIBS mam zm
