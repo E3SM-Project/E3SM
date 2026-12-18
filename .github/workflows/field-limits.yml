@@ -1,9 +1,10 @@
 name: field-limits
 
-# If the limits dictionary is touched in a PR, check its entries, that the
-# generated Fortran module is up to date, and that no new field is added as
-# unreviewed. Whether every field sent to the coupler has an entry is checked by
-# the model at startup (shr_bounds_require).
+# If the limits dictionary or the drivers' field lists are touched in a PR, check
+# the dictionary's entries, that every field seq_flds_mod.F90 sends to the
+# coupler has an entry, that the generated Fortran module is up to date, and that
+# no new field is added as unreviewed. Field names built at run time are checked
+# by the model at startup (shr_bounds_require).
 
 on:
   pull_request:
@@ -12,6 +13,8 @@ on:
       - 'share/field_limits.yaml'
       - 'share/gen_field_limits.py'
       - 'share/util/shr_field_limits_mod.F90'
+      - 'driver-mct/shr/seq_flds_mod.F90'
+      - 'driver-moab/shr/seq_flds_mod.F90'
       - '.github/workflows/field-limits.yml'
 
 concurrency:

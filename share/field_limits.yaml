@@ -38,8 +38,10 @@
 #
 #   python share/gen_field_limits.py
 #
-# The generator checks each entry's keys and limits. With --base, it also fails
-# if a field is unreviewed here but not in the base file.
+# The generator checks each entry's keys and limits, and that every field
+# seq_flds_mod.F90 (MCT and MOAB drivers) sends to the coupler has an entry.
+# With --base, it also fails if a field is unreviewed here but not in the base
+# file.
 
 field_limits:
   version_number: 0.1.0
