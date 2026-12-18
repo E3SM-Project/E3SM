@@ -81,6 +81,12 @@ module micro_p3
 
   public  :: p3_init,p3_main
 
+  ! Cloud-droplet sedimentation switch (2026-11-12; same as the p3/scream copy). The GCSS
+  ! DYCOMS-RF01 LES has no droplet sedimentation; .false. lets the SCM match it. Set once by
+  ! micro_p3_readnl (namelist micro_p3_cldliq_sed) before the first p3_main call and only
+  ! read afterwards, so it is safe inside the threaded chunk loop.
+  logical(btype), public :: do_cldliq_sed = .true.
+
   ! protected items should be treated as private for everyone except tests
 
   real(rtype), protected, dimension(densize,rimsize,isize,ice_table_size) :: ice_table_vals   !ice lookup table values
@@ -1583,13 +1589,19 @@ end function bfb_expm1
 
        !------------------------------------------------------------------------------------------!
        ! Cloud sedimentation:  (adaptive substepping)
-       p3_tend_out(i,:,36) = qc(i,:) ! Liq. sedimentation tendency, initialize
-       p3_tend_out(i,:,37) = nc(i,:) ! Liq. # sedimentation tendency, initialize
+       ! With do_cldliq_sed = .false. the droplets do not fall: qc and nc keep their
+       ! values, precip_liq_surf keeps the zero set at the top of p3_main (rain is
+       ! added below), cflx keeps its zero initialisation (no cloud-droplet flux),
+       ! and tendencies 36/37 keep their zero initialisation.
+       if (do_cldliq_sed) then
+          p3_tend_out(i,:,36) = qc(i,:) ! Liq. sedimentation tendency, initialize
+          p3_tend_out(i,:,37) = nc(i,:) ! Liq. # sedimentation tendency, initialize
 
-       call cloud_sedimentation(kts,kte,ktop,kbot,kdir, &
-         qc_incld(i,:),rho(i,:),inv_rho(i,:),cld_frac_l(i,:),acn(i,:),inv_dz(i,:), &
-         dt,inv_dt,dnu,do_predict_nc, &
-         qc(i,:),nc(i,:),nc_incld(i,:),mu_c(i,:),lamc(i,:),precip_liq_surf(i),cflx(i,:),p3_tend_out(i,:,36),p3_tend_out(i,:,37))
+          call cloud_sedimentation(kts,kte,ktop,kbot,kdir, &
+            qc_incld(i,:),rho(i,:),inv_rho(i,:),cld_frac_l(i,:),acn(i,:),inv_dz(i,:), &
+            dt,inv_dt,dnu,do_predict_nc, &
+            qc(i,:),nc(i,:),nc_incld(i,:),mu_c(i,:),lamc(i,:),precip_liq_surf(i),cflx(i,:),p3_tend_out(i,:,36),p3_tend_out(i,:,37))
+       end if
 
        !------------------------------------------------------------------------------------------!
        ! Rain sedimentation:  (adaptive substepping)
