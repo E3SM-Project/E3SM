@@ -128,8 +128,6 @@ public:
   Real m_ch4vmr;
   Real m_f11vmr;
   Real m_f12vmr;
-  Real m_n2vmr;
-  Real m_covmr;
 
   // Rad frequency in number of steps
   int m_rad_freq_in_steps;
