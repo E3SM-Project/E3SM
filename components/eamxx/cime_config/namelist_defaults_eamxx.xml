@@ -779,6 +779,8 @@ be lost if SCREAM_HACK_XML is not enabled.
       <cosp_frequency>1</cosp_frequency>
       <cosp_frequency_units valid_values="steps,hours">hours</cosp_frequency_units>
       <cosp_impl valid_values="fortran,cxx" doc="COSP implementation: original Fortran library, or the C++/Kokkos port (in progress)">fortran</cosp_impl>
+      <!-- update defaults for BETA config only -->
+      <cosp_impl COMPSET=".*SCREAM%BETA.*" >cxx</cosp_impl>
     </cosp>
 
     <!-- Turbulent Mountain Stress -->
@@ -789,6 +791,7 @@ be lost if SCREAM_HACK_XML is not enabled.
       <roughness_length_max    type="real" doc="Maximum effective roughness length">100.0</roughness_length_max>
       <ri_shear_sqr_min        type="real" doc="Minimum squared wind shear between the lowest two levels for TMS Richardson number [m2/s2]">0.01</ri_shear_sqr_min>
       <drag_scaling_factor     type="real" doc="Scaling factor for TMS drag coefficient and stress">1.0</drag_scaling_factor>
+      <!-- update defaults for BETA config only -->
       <drag_scaling_factor COMPSET=".*SCREAM%BETA.*">0.1</drag_scaling_factor>
     </tms>
 
@@ -797,6 +800,8 @@ be lost if SCREAM_HACK_XML is not enabled.
       <rayleigh_friction_vertical_level type="integer" doc="Vertical level (1-based, 1=model top) at which the Rayleigh friction profile is centered">4</rayleigh_friction_vertical_level>
       <rayleigh_friction_range type="real" doc="Width of the Rayleigh friction profile in levels. If 0, set to (rayleigh_friction_vertical_level-1)/2">0.0</rayleigh_friction_range>
       <rayleigh_friction_decay_time type="real" doc="Approximate Rayleigh friction decay time at model top [days]. If 0, no Rayleigh friction is applied">2.0</rayleigh_friction_decay_time>
+      <!-- update defaults for BETA config only -->
+      <rayleigh_friction_decay_time COMPSET=".*SCREAM%BETA.*" >5.0</rayleigh_friction_decay_time>
     </rayleigh_friction>
 
     <physics inherit="atm_proc_group">
@@ -906,8 +911,6 @@ be lost if SCREAM_HACK_XML is not enabled.
         <eddy_diff_heat    >0.0</eddy_diff_heat>
         <eddy_diff_mom_horiz>0.0</eddy_diff_mom_horiz>
         <eddy_diff_heat_horiz>0.0</eddy_diff_heat_horiz>
-        <T_prev_micro_step >0.0</T_prev_micro_step>
-        <qv_prev_micro_step>0.0</qv_prev_micro_step>
         <!-- Initialize microphysics fields not on IC to zero; note that this is consistent with EAM init -->
         <qr                >0.0</qr>
         <nr                >0.0</nr>
