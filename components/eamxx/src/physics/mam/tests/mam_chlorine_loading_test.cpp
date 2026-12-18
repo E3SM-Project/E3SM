@@ -10,13 +10,16 @@
 
 // Tests for the LINOZ chlorine loading (mam4_chlorine_loading_type).
 // FIXED follows EAM's chlorine_loading_type = 'FIXED' mode
-// (chlorine_loading_data.F90); LINEAR interpolates in time every step.
+// (chlorine_loading_data.F90); LINEAR interpolates in time every step,
+// using the model calendar.
 namespace {
 
 using scream::Real;
-using scream::mam_coupling::chlorine_loading_advance;
 using scream::mam_coupling::chlorine_loading_fixed_value;
-using scream::mam_coupling::compute_number_days_from_zero;
+using scream::mam_coupling::chlorine_loading_linear_time;
+using scream::mam_coupling::chlorine_loading_linear_value;
+using scream::mam_coupling::convert_date;
+using scream::util::TimeStamp;
 
 // Records from Linoz_Chlorine_Loading_CMIP6_0003-2017_c20171114.nc,
 // which stores chlorine_loading as 32-bit floats dated 1 July each year.
@@ -91,26 +94,73 @@ TEST_CASE("chlorine_loading_fixed", "[mam][linoz]") {
 }
 
 TEST_CASE("chlorine_loading_linear", "[mam][linoz]") {
-  const scream::util::TimeStamp ts(2010, 1, 1, 0, 0, 0);
-  const int now = compute_number_days_from_zero(ts);
-  std::vector<Real> v = {values[0], values[1]};
+  scream::set_use_leap_year(false);
+  const std::vector<TimeStamp> times = {convert_date(dates[0]),
+                                        convert_date(dates[1]),
+                                        convert_date(dates[2])};
+  auto expected = [](const double alpha) {
+    return values[0] + alpha * (values[1] - values[0]);
+  };
 
-  SECTION("interpolates between the records around the model time") {
-    std::vector<int> t = {now - 100, now + 300};
-    const Real expected = values[0] + Real(0.25) * (values[1] - values[0]);
-    REQUIRE(close(chlorine_loading_advance(ts, v, t), expected));
+  SECTION("weight uses the model calendar") {
+    // 2010-01-01 is 184 days after 2009-07-01, in a 365-day interval.
+    REQUIRE(close(chlorine_loading_linear_value(times, values,
+                                                convert_date(20100101)),
+                  expected(184.0 / 365.0)));
+  }
+
+  SECTION("month ends are distinct days") {
+    const Real jan31 =
+        chlorine_loading_linear_value(times, values, convert_date(20100131));
+    const Real feb01 =
+        chlorine_loading_linear_value(times, values, convert_date(20100201));
+    REQUIRE(close(jan31, expected(214.0 / 365.0)));
+    REQUIRE(close(feb01, expected(215.0 / 365.0)));
+  }
+
+  SECTION("the value changes within a day") {
+    REQUIRE(close(chlorine_loading_linear_value(
+                      times, values, convert_date(20100101, 43200)),
+                  expected(184.5 / 365.0)));
+  }
+
+  SECTION("record datesec is used") {
+    const std::vector<TimeStamp> t = {convert_date(20090701, 43200),
+                                      convert_date(20100701, 43200)};
+    const std::vector<Real> v = {values[0], values[1]};
+    REQUIRE(close(chlorine_loading_linear_value(t, v, convert_date(20100101)),
+                  expected(183.5 / 365.0)));
+  }
+
+  SECTION("on a record, the record value is returned") {
+    REQUIRE(chlorine_loading_linear_value(times, values, times[1]) ==
+            values[1]);
   }
 
   SECTION("holds the first and last values outside the data") {
-    std::vector<int> after = {now + 10, now + 20};
-    REQUIRE(chlorine_loading_advance(ts, v, after) == values[0]);
-    std::vector<int> before = {now - 20, now - 10};
-    REQUIRE(chlorine_loading_advance(ts, v, before) == values[1]);
+    REQUIRE(chlorine_loading_linear_value(times, values,
+                                          convert_date(20000101)) ==
+            values.front());
+    REQUIRE(chlorine_loading_linear_value(times, values,
+                                          convert_date(20200101)) ==
+            values.back());
   }
 
   SECTION("a single record is returned unchanged") {
-    std::vector<Real> v1 = {values[0]};
-    std::vector<int> t1  = {now + 5};
-    REQUIRE(chlorine_loading_advance(ts, v1, t1) == values[0]);
+    REQUIRE(chlorine_loading_linear_value({times[0]}, {values[0]},
+                                          convert_date(20100101)) ==
+            values[0]);
+  }
+
+  SECTION("model time is mapped onto the data time line") {
+    // Model starts at 0001-01-01 and lines up with 2010-01-01.
+    const TimeStamp start(1, 1, 1, 0, 0, 0);
+    const TimeStamp ymd_ts = convert_date(20100101);
+    REQUIRE(chlorine_loading_linear_time(start, ymd_ts, start) == ymd_ts);
+    const TimeStamp now(1, 3, 2, 6, 0, 0);  // 60 days and 6 hours later
+    REQUIRE(chlorine_loading_linear_time(start, ymd_ts, now) ==
+            TimeStamp(2010, 3, 2, 6, 0, 0));
+    // A time before the model start is an error.
+    REQUIRE_THROWS(chlorine_loading_linear_time(now, ymd_ts, start));
   }
 }

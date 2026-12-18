@@ -408,7 +408,7 @@ be lost if SCREAM_HACK_XML is not enabled.
       <!--Invariants-->
       <mam4_oxid_file_name  type="file" doc="File containing oxidants data">${DIN_LOC_ROOT}/atm/scream/mam4xx/invariants/ne30pg2/oxid_1.9x2.5_L26_2015_ne30pg2_c20250813.nc</mam4_oxid_file_name>
       <mam4_oxid_file_name  hgrid="ne4np4.pg2" type="file" doc="File containing oxidants data">${DIN_LOC_ROOT}/atm/scream/mam4xx/invariants/ne4pg2/oxid_1.9x2.5_L26_2015_ne4pg2_c20250813.nc</mam4_oxid_file_name>
-      <mam4_chlorine_loading_type type="string" valid_values="FIXED,LINEAR" doc="LINOZ chlorine loading in time. FIXED: interpolate once at mam4_chlorine_loading_ymd and hold the value for the whole run (as EAM's chlorine_loading_type='FIXED'). LINEAR: shift the record dates so mam4_chlorine_loading_ymd lines up with the model start, then interpolate linearly in time every step.">FIXED</mam4_chlorine_loading_type>
+      <mam4_chlorine_loading_type type="string" valid_values="FIXED,LINEAR" doc="LINOZ chlorine loading in time. FIXED: interpolate once at mam4_chlorine_loading_ymd and hold the value for the whole run (as EAM's chlorine_loading_type='FIXED'). LINEAR: map the model time so the model start lines up with mam4_chlorine_loading_ymd, then interpolate linearly in time every step, using the model calendar.">FIXED</mam4_chlorine_loading_type>
       <mam4_chlorine_loading_ymd type="integer" doc="Date (YYYYMMDD) for the chlorine loading: the fixed date for FIXED, the date matched to the model start for LINEAR"> 20100101 </mam4_chlorine_loading_ymd>
       <mam4_linoz_chlorine_file type="file" doc="File containing chlorine data"> ${DIN_LOC_ROOT}/atm/scream/mam4xx/linoz/Linoz_Chlorine_Loading_CMIP6_0003-2017_c20171114.nc</mam4_linoz_chlorine_file>
       <!--Photolysis-->

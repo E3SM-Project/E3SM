@@ -116,8 +116,10 @@ class MAMMicrophysics final : public MAMGenericInterface {
   //  FIXED: one value, set in initialize; LINEAR: records used every step
   bool chlorine_loading_fixed_ = true;
   Real chlorine_loading_ = 0;
-  std::vector<Real> chlorine_values_;
-  std::vector<int> chlorine_time_secs_;
+  std::vector<Real> chlorine_values_;            // LINEAR: record values
+  std::vector<util::TimeStamp> chlorine_times_;  // LINEAR: record times
+  util::TimeStamp chlorine_model_start_;         // LINEAR: model start, and
+  util::TimeStamp chlorine_ymd_ts_;              // the date it lines up with
   view_3d photo_rates_;
   // names of oxi variants
   std::vector<std::string> var_names_oxi_;

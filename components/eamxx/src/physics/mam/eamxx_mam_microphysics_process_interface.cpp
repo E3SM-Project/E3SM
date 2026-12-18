@@ -762,9 +762,9 @@ void MAMMicrophysics::initialize_impl(const RunType run_type) {
     //  - FIXED (default): as in EAM's chlorine_loading_type = 'FIXED', the
     //    value is interpolated once, at mam4_chlorine_loading_ymd, and held
     //    constant for the whole run.
-    //  - LINEAR: the record dates are shifted so that
-    //    mam4_chlorine_loading_ymd lines up with the model start, and the
-    //    value is interpolated linearly in time at every step.
+    //  - LINEAR: the model time is mapped so that the model start lines up
+    //    with mam4_chlorine_loading_ymd, and the value is interpolated
+    //    linearly in time at every step, using the model calendar.
     const std::string linoz_chlorine_file =
         m_params.get<std::string>("mam4_linoz_chlorine_file");
     const int chlorine_loading_ymd =
@@ -785,9 +785,17 @@ void MAMMicrophysics::initialize_impl(const RunType run_type) {
               linoz_chlorine_file, chlorine_loading_ymd);
       ss << ": " << chlorine_loading_;
     } else {
-      scream::mam_coupling::create_linoz_chlorine_reader(
-          linoz_chlorine_file, start_of_step_ts(), chlorine_loading_ymd,
-          chlorine_values_, chlorine_time_secs_);
+      std::vector<int> dates, datesecs;
+      scream::mam_coupling::read_linoz_chlorine_records(
+          linoz_chlorine_file, dates, datesecs, chlorine_values_);
+      chlorine_times_.clear();
+      for(size_t i = 0; i < dates.size(); ++i) {
+        chlorine_times_.push_back(
+            scream::mam_coupling::convert_date(dates[i], datesecs[i]));
+      }
+      chlorine_model_start_ = start_of_step_ts();
+      chlorine_ymd_ts_ =
+          scream::mam_coupling::convert_date(chlorine_loading_ymd);
     }
     m_atm_logger->info(ss.str());
   }
@@ -842,8 +850,11 @@ void MAMMicrophysics::run_impl(const double dt) {
     config_.linoz.chlorine_loading =
         chlorine_loading_fixed_
             ? chlorine_loading_
-            : scream::mam_coupling::chlorine_loading_advance(
-                  end_of_step_ts(), chlorine_values_, chlorine_time_secs_);
+            : scream::mam_coupling::chlorine_loading_linear_value(
+                  chlorine_times_, chlorine_values_,
+                  scream::mam_coupling::chlorine_loading_linear_time(
+                      chlorine_model_start_, chlorine_ymd_ts_,
+                      end_of_step_ts()));
     data_interp_linoz_->run(end_of_step_ts());
   }
 
