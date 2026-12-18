@@ -36,6 +36,7 @@ void Functions<S,D>::compute_cape_from_parcel(
   Int& eql_klev, // index of equilibrium level (i.e. cloud top)
   Real& cape) // convective available potential energy
 {
+  static constexpr Real zero = 0.0;
   // Allocate temporary arrays
   uview_1d<Real> buoyancy, cape_tmp, eql_klev_tmpf;
   workspace.template take_many_contiguous_unsafe<3>(
@@ -112,7 +113,7 @@ void Functions<S,D>::compute_cape_from_parcel(
     }
 
     // Apply limiter to ensure CAPE is positive
-    cape = Kokkos::max(cape, Real(0));
+    cape = Kokkos::max(cape, zero);
   });
 
   workspace.template release_many_contiguous<3>(

@@ -154,8 +154,10 @@ void ZMDeepConvection::initialize_impl (const RunType)
 } // ZMDeepConvection::initialize_impl
 
 /*------------------------------------------------------------------------------------------------*/
-void ZMDeepConvection::run_impl (const double dt)
+void ZMDeepConvection::run_impl (const double dt_in)
 {
+  // time step in model precision, so tendency updates stay in Real
+  const Real dt = dt_in;
   const int nlev_mid = m_nlev;
   const int nlev_int = m_nlev+1;
 
@@ -630,8 +632,9 @@ void ZMDeepConvection::run_impl (const double dt)
   // accumulate surface precipitation fluxes
   Kokkos::parallel_for("zm_update_precip",
     KT::RangePolicy(0, m_ncol), KOKKOS_LAMBDA (const int i) {
+    static constexpr Real zero = 0.0;
     auto prec_liq = loc_zm_output_prec(i) - loc_zm_output_snow(i);
-    precip_liq_surf_mass(i) += Kokkos::max(Real(0),prec_liq) * PC::RHO_H2O.value * dt;
+    precip_liq_surf_mass(i) += Kokkos::max(zero,prec_liq) * PC::RHO_H2O.value * dt;
     precip_ice_surf_mass(i) += loc_zm_output_snow(i) * PC::RHO_H2O.value * dt;
   });
 
@@ -645,6 +648,9 @@ void ZMDeepConvection::run_impl (const double dt)
     KT::RangePolicy(0, m_ncol*nlev_mid), KOKKOS_LAMBDA (const int idx) {
     const int i = idx/nlev_mid;
     const int k = idx%nlev_mid;
+    static constexpr Real zero  = 0.0;
+    static constexpr Real three = 3.0;
+    static constexpr Real four  = 4.0;
     // partition detrained cloud water (dlf) into liquid and ice by temperature
     // (this method is equivalent to how ZM dlf was applied in CLUBB for EAMv2)
     Real ice_frac;
@@ -653,14 +659,14 @@ void ZMDeepConvection::run_impl (const double dt)
     else               ice_frac = (ZMF::ZMC::dlf_tk1 - T_mid(i,k))
                                  /(ZMF::ZMC::dlf_tk1 - ZMF::ZMC::dlf_tk2);
     // liq/ice mass detrainment tendencies
-    zm_detr_qc(i,k) = (1 - ice_frac) * Kokkos::max(loc_zm_output_dlf(i,k), Real(0));
-    zm_detr_qi(i,k) = ice_frac       * Kokkos::max(loc_zm_output_dlf(i,k), Real(0));
+    zm_detr_qc(i,k) = (1 - ice_frac) * Kokkos::max(loc_zm_output_dlf(i,k), zero);
+    zm_detr_qi(i,k) = ice_frac       * Kokkos::max(loc_zm_output_dlf(i,k), zero);
     // liq/ice number detrainment tendencies
-    zm_detr_nc(i,k) = zm_detr_qc(i,k) / ( 4.0/3.0*PC::Pi
-                                          * Kokkos::pow(ZMF::ZMC::cld_liq_radius,3.0)
+    zm_detr_nc(i,k) = zm_detr_qc(i,k) / ( four/three*PC::Pi
+                                          * Kokkos::pow(ZMF::ZMC::cld_liq_radius,three)
                                           * ZMF::ZMC::cld_liq_density);
-    zm_detr_ni(i,k) = zm_detr_qi(i,k) / ( 4.0/3.0*PC::Pi
-                                          * Kokkos::pow(ZMF::ZMC::cld_ice_radius,3.0)
+    zm_detr_ni(i,k) = zm_detr_qi(i,k) / ( four/three*PC::Pi
+                                          * Kokkos::pow(ZMF::ZMC::cld_ice_radius,three)
                                           * ZMF::ZMC::cld_ice_density);
     // convert dry static energy tendency to temperature tendency
     loc_zm_output_tend_out_t(i,k) = loc_zm_output_tend_out_s(i,k)/PC::CP.value;
