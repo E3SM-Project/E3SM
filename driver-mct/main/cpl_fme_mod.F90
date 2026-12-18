@@ -53,7 +53,7 @@ module cpl_fme_mod
   use shr_sys_mod,         only: shr_sys_abort, shr_sys_flush
   use shr_mpi_mod,         only: shr_mpi_max, shr_mpi_sum
   use shr_cal_mod,         only: shr_cal_date2ymd, shr_cal_advDateInt
-  use shr_pio_mod,         only: shr_pio_getiosys, shr_pio_getiotype
+  use shr_pio_mod,         only: shr_pio_getiosys, shr_pio_getiotype, shr_pio_getioformat
   use shr_horiz_remap_mod, only: shr_horiz_remap_t, SHR_FILL_VALUE
   use mct_mod
   use seq_comm_mct,        only: CPLID, seq_comm_setptrs, seq_comm_iamin, logunit
@@ -199,6 +199,7 @@ module cpl_fme_mod
   logical                        :: active        = .false.  ! any stream on?
   type(iosystem_desc_t), pointer :: cpl_iosys => null()
   integer :: cpl_iotype = 0
+  integer :: cpl_ioformat = 0   ! PIO_NETCDF_FORMAT of the coupler (e.g. PIO_64BIT_DATA)
   integer :: cpl_mpicom = 0, cpl_iam = -1, cpl_npes = 0
   logical :: iamin_cpl = .false.
 
@@ -420,6 +421,7 @@ CONTAINS
     ! coupler PIO + MPI context
     cpl_iosys  => shr_pio_getiosys(CPLID)
     cpl_iotype =  shr_pio_getiotype(CPLID)
+    cpl_ioformat = shr_pio_getioformat(CPLID)
     call seq_comm_setptrs(CPLID, iam=cpl_iam, mpicom=cpl_mpicom, npes=cpl_npes)
 
     is_restart_run = read_restart
@@ -1277,7 +1279,7 @@ CONTAINS
        end if
     else
        fh%reopened = .false.
-       rc = pio_createfile(cpl_iosys, fh%pio_file, cpl_iotype, trim(fname), PIO_CLOBBER)
+       rc = pio_createfile(cpl_iosys, fh%pio_file, cpl_iotype, trim(fname), ior(PIO_CLOBBER, cpl_ioformat))
        call pio_chk(rc, subname//': createfile '//trim(fname))
        call cpl_fme_file_define(st)
        fh%time_record = 0
@@ -1496,7 +1498,7 @@ CONTAINS
 
     call cpl_fme_sidecar_name(st, rest_ymd, rest_tod, fname)
 
-    rc = pio_createfile(cpl_iosys, pf, cpl_iotype, trim(fname), PIO_CLOBBER)
+    rc = pio_createfile(cpl_iosys, pf, cpl_iotype, trim(fname), ior(PIO_CLOBBER, cpl_ioformat))
     call pio_chk(rc, subname//': create '//trim(fname))
     rc = pio_def_dim(pf, 'ncol', st%src_gsize, dim_ncol)
     do f = 1, st%nflds

@@ -37,7 +37,7 @@ module seaice_fme_horiz_remap
                   pio_get_att, pio_get_var, &
                   pio_inq_dimid, pio_inq_varid, pio_inq_dimlen, &
                   pio_initdecomp, pio_setframe, pio_syncfile, &
-                  PIO_IOTYPE_PNETCDF, PIO_CLOBBER, PIO_WRITE, PIO_NOWRITE, &
+                  PIO_IOTYPE_PNETCDF, PIO_CLOBBER, PIO_64BIT_DATA, PIO_WRITE, PIO_NOWRITE, &
                   PIO_REAL, PIO_DOUBLE, PIO_INT, &
                   PIO_OFFSET_KIND, PIO_GLOBAL, PIO_NOERR, &
                   PIO_UNLIMITED
@@ -716,7 +716,7 @@ contains
       end if
 
 200   continue
-      ierr = pio_createfile(pio_sys, pio_file, PIO_IOTYPE_PNETCDF, trim(filename), PIO_CLOBBER)
+      ierr = pio_createfile(pio_sys, pio_file, PIO_IOTYPE_PNETCDF, trim(filename), ior(PIO_CLOBBER, PIO_64BIT_DATA))
       if (ierr /= PIO_NOERR) then; err = ierr; return; end if
 
       call check_pio_si('def_dim lon',  pio_def_dim(pio_file, 'lon',  remap_data%nlon, dim_lon_id), err)
@@ -1203,7 +1203,7 @@ contains
       call seaice_fme_accum_filename(trim(amName), filename)
 
       ierr = pio_createfile(pio_sys, pio_acc_file, PIO_IOTYPE_PNETCDF, &
-           trim(filename), PIO_CLOBBER)
+           trim(filename), ior(PIO_CLOBBER, PIO_64BIT_DATA))
       if (ierr /= PIO_NOERR) then
          call mpas_log_write('seaice_fme_write_accum: failed to create ' &
               // trim(filename), messageType=MPAS_LOG_WARN)
@@ -1523,7 +1523,7 @@ contains
 
 300   continue
       ierr = pio_createfile(pio_sys, pio_file_5D, PIO_IOTYPE_PNETCDF, &
-           trim(filename), PIO_CLOBBER)
+           trim(filename), ior(PIO_CLOBBER, PIO_64BIT_DATA))
       if (ierr /= PIO_NOERR) then; err = ierr; return; end if
 
       call check_pio_si('5D def_dim lon',  pio_def_dim(pio_file_5D, 'lon',  remap_data%nlon, dim_lon_id_5D), err)

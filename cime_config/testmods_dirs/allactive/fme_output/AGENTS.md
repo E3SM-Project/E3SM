@@ -2287,6 +2287,25 @@ month file that a mid-month restart will reopen.
 ~half a day after the day-4 restart, resume with `CONTINUE_RUN=TRUE`, and
 compare every history file record-by-record with an uninterrupted run.
 
+### gotcha #68 — FME writers create CDF5 files (ADDED 2026-12-18)
+
+`pio_createfile(..., PIO_CLOBBER)` with no format flag makes PnetCDF write
+CDF1 (classic): every variable must begin within the first 2 GiB of the
+file. The HR depth-coarsening file already starts its last variable at
+~823 MiB, so a few more coarsened fields would make the write fail. The case
+asks for CDF5 anyway (`PIO_NETCDF_FORMAT=64bit_data`), and EAM, ELM and the
+coupler's own files follow it.
+- MPAS-O/SI remap writers, the MPAS-SI 5-day file and both accumulator
+  sidecars: `ior(PIO_CLOBBER, PIO_64BIT_DATA)`. They hard-code
+  `PIO_IOTYPE_PNETCDF`, so CDF5 is always available.
+- Coupler FME writer: `ior(PIO_CLOBBER, cpl_ioformat)` with
+  `cpl_ioformat = shr_pio_getioformat(CPLID)`, i.e. the case setting.
+- MPAS buildnml: the six FME stream blocks use `io_type_str`
+  (`pnetcdf,cdf5` for `64bit_data`), like the other streams.
+- Old CDF1 sidecars still read: PnetCDF detects the format on open.
+- Not changed: MOSART writes every file as CDF2 (`RtmIO.F90`,
+  `PIO_64BIT_OFFSET`). That predates FME and affects all MOSART output.
+
 ### Production-readiness assessment (as of 2026-04-30)
 
 After the 2026-04-30 verify-script edits (gotchas #19-#26) plus the

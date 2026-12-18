@@ -55,7 +55,7 @@ module ocn_fme_horiz_remap
                   pio_initdecomp, pio_freedecomp, pio_setframe, &
                   pio_syncfile, &
                   PIO_IOTYPE_PNETCDF, PIO_IOTYPE_NETCDF4P, &
-                  PIO_CLOBBER, PIO_WRITE, PIO_NOWRITE, PIO_REAL, PIO_DOUBLE, PIO_INT, &
+                  PIO_CLOBBER, PIO_64BIT_DATA, PIO_WRITE, PIO_NOWRITE, PIO_REAL, PIO_DOUBLE, PIO_INT, &
                   PIO_OFFSET_KIND, PIO_GLOBAL, PIO_NOERR, &
                   PIO_UNLIMITED
 
@@ -922,7 +922,7 @@ contains
       ! --- Fresh create -------------------------------------------------
 100   continue
       ierr = pio_createfile(pio_sys, self%pio_file, PIO_IOTYPE_PNETCDF, &
-           trim(filename), PIO_CLOBBER)
+           trim(filename), ior(PIO_CLOBBER, PIO_64BIT_DATA))
       if (ierr /= PIO_NOERR) then
          call mpas_log_write('ocn_fme_remap_file: failed to create ' // trim(filename), &
               messageType=MPAS_LOG_ERR)
@@ -1702,7 +1702,7 @@ contains
       call fme_accum_filename(trim(amName), filename)
 
       ierr = pio_createfile(pio_sys, pio_acc_file, PIO_IOTYPE_PNETCDF, &
-           trim(filename), PIO_CLOBBER)
+           trim(filename), ior(PIO_CLOBBER, PIO_64BIT_DATA))
       if (ierr /= PIO_NOERR) then
          call mpas_log_write('ocn_fme_write_accum: failed to create ' &
               // trim(filename), messageType=MPAS_LOG_WARN)
