@@ -92,7 +92,7 @@ static void qsat_hPa(
   const Real& p,    // Pressure                     [hPa]
   // Outputs
   Real& es,         // Saturation vapor pressure    [hPa]
-  Real& qm)         // Saturation mass mixing ratio [kg/kg] (vapor mass over dry mass)
+  Real& qm)         // Saturation specific humidity [kg/kg] (vapor mass over moist air mass)
 {
   es = goffgratch_svp_water(t);
 
@@ -120,7 +120,7 @@ static void qsat(
   const ZmRuntimeOpt& runtime_opt,
   // Outputs
   Real& es,         // Saturation vapor pressure    [Pa]
-  Real& qs)         // Saturation mass mixing ratio [kg/kg] (vapor mass over dry mass)
+  Real& qs)         // Saturation specific humidity [kg/kg] (vapor mass over moist air mass)
 {
   constexpr Real mmin = 0.0;
   constexpr Real tmin = ZMC::tmin;

@@ -72,6 +72,8 @@ struct Functions {
     static inline constexpr Real cpwv             = 1.810e3;  // specific heat of water vapor (J/K/kg)
     // iteration limits
     static inline constexpr Int LOOPMAX           = 100;      // Max number of iteration loops for invert_entropy
+    static inline constexpr Real bracket_dt       = 10;       // invert_entropy bracket half-width and first expansion step [K] (steps double)
+    static inline constexpr Int bracket_max_expand = 4;       // max number of invert_entropy bracket expansions
     static inline constexpr Int nit_lheat         = 2;        // Number of iterations for condensation/freezing loop
     // miscellaneous tolerance values
     static inline constexpr Real omeps            = 1 - PC::ep_2.value;
@@ -186,6 +188,11 @@ struct Functions {
       c0_ocn              = params.get<Real>("c0_ocn",              ZMC::c0);
       num_cin             = params.get<int>("num_cin",              1);
       mx_bot_lyr_adj      = params.get<int>("mx_bot_lyr_adj",       1);
+      EKAT_REQUIRE_MSG(num_cin >= 1,
+        "Error! ZmRuntimeOpt: num_cin (number of candidate equilibrium levels) must be >= 1, but got "
+        << num_cin << "\n");
+      EKAT_REQUIRE_MSG(mx_bot_lyr_adj >= 0,
+        "Error! ZmRuntimeOpt: mx_bot_lyr_adj must be >= 0, but got " << mx_bot_lyr_adj << "\n");
       trig_dcape          = params.get<bool>("trig_dcape",          true);
       trig_ull            = params.get<bool>("trig_ull",            true);
       clos_dyn_adj        = params.get<bool>("clos_dyn_adj",        false);
@@ -287,7 +294,7 @@ struct Functions {
       const auto ps0 = PC::P0.value;
       limcnv = -1;
       if (ps0*hyai_h(0) + ps0*hybi_h(0) >= upper_limit_pref) {
-        limcnv = 0;
+        limcnv = 1;
       } else {
         for (int k = 0; k < nlev; ++k) {
           Real pk0 = ps0*hyai_h(k)   + ps0*hybi_h(k);
@@ -299,6 +306,9 @@ struct Functions {
         }
         if (limcnv == -1) { limcnv = nlev+1; }
       }
+      // limcnv=0 would give msg=-1 and negative indices in zm_conv_main and its
+      // callees, so keep convection below the top level
+      limcnv = std::max(limcnv, 1);
     }
 
     // -------------------------------------------------------------------------
@@ -465,7 +475,7 @@ struct Functions {
     Real tiedke_add;        // tunable temperature perturbation
     Real c0_lnd;            // autoconversion coefficient over land
     Real c0_ocn;            // autoconversion coefficient over ocean
-    int num_cin;            // num of neg buoyancy regions allowed before the conv top and CAPE calc are completed
+    int num_cin;            // num of candidate equilibrium levels above the LCL (tolerates num_cin-1 negative buoyancy layers)
     Real upper_limit_pref;  // pressure limit above which deep convection is not allowed [Pa] (used to set limcnv)
     int limcnv;             // upper pressure interface level to limit deep convection
     int mx_bot_lyr_adj;     // bot layer index adjustment for launch level search
@@ -530,14 +540,14 @@ struct Functions {
     uview_2d<     Real>   z_del;    // altitude thickness           [m]
     uview_2d<     Real>   z_int;    // interface level altitude     [m]
     // variables we get from the field manager
-    view_1d<const Scalar> phis;     // surface geopotential height  [m2/s]
+    view_1d<const Scalar> phis;     // surface geopotential         [m2/s2]
     view_1d<const Scalar> pblh;     // PBL height                   [m]
     view_1d<const Scalar> landfrac; // land area fraction           [frac]
     view_2d<const Real>   p_mid;    // mid-point level pressure     [Pa]
     view_2d<const Real>   p_int;    // interface level pressure     [Pa]
     view_2d<const Real>   p_del;    // pressure thickness           [Pa]
     view_2d<      Real>   T_mid;    // temperature                  [K]
-    view_2d<      Real>   qv;       // water vapor mixing ratio     [kg/kg]
+    view_2d<      Real>   qv;       // specific humidity            [kg/kg]
     view_2d<const Real>   qc;       // cloud liquid water           [kg/kg]
     view_2d<      Real>   uwind;    // zonal wind                   [m/s]
     view_2d<      Real>   vwind;    // meridional wind              [m/s]
@@ -545,9 +555,9 @@ struct Functions {
     view_2d<const Real>   cldfrac;  // total cloud fraction         [frac]
     view_2d<const Real>   thl_sec;  // thetal variance from SHOC    [K^2]
     // intermediate state variables updated with intermediate tendencies
-    uview_2d<     Real>   tmp_s_mid;// dry static energy            [J]
+    uview_2d<     Real>   tmp_s_mid;// dry static energy            [J/kg]
     uview_2d<     Real>   tmp_T_mid;// temperature                  [K]
-    uview_2d<     Real>   tmp_qv;   // water vapor mixing ratio     [kg/kg]
+    uview_2d<     Real>   tmp_qv;   // specific humidity            [kg/kg]
     uview_3d<     Real>   tmp_winds;// horizontal winds (ncol,nwind,nlev) [m/s]
     // variables only needed for calling the C++ version of ZM
     view_2d<      Real>   t_prev;   // DCAPE T from previous time step [K]
@@ -642,11 +652,11 @@ struct Functions {
     uview_1d<Scalar> snow;           // surface snow                            [m/s]
     uview_1d<Scalar> cape;           // convective available potential energy   [J/kg]
     uview_2d<Real>   tend_out_t;     // output tendency of temperature          [K/s]
-    uview_2d<Real>   tend_out_s;     // output tendency of dry static energy    [J/s]
+    uview_2d<Real>   tend_out_s;     // output tendency of dry static energy    [J/kg/s]
     uview_2d<Real>   tend_out_qv;    // output tendency of water vapor          [kg/kg/s]
     uview_2d<Real>   tend_out_u;     // output tendency of zonal wind           [m/s/s]
     uview_2d<Real>   tend_out_v;     // output tendency of meridional wind      [m/s/s]
-    uview_2d<Real>   tend_tmp_s;     // temporary tendency of dry static energy [J/s]
+    uview_2d<Real>   tend_tmp_s;     // temporary tendency of dry static energy [J/kg/s]
     uview_2d<Real>   tend_tmp_qv;    // temporary tendency of water vapor       [kg/kg/s]
     uview_3d<Real>   tend_tmp_winds; // temporary wind tendency (ncol,nwind,nlev) - used by MCSP and momentum transport [m/s/s]
     uview_2d<Real>   tend_s_snwprd;  // Heating rate of snow production         [J/kg/s]
@@ -665,7 +675,7 @@ struct Functions {
     uview_1d<Int>    cldtop_klev;    // top level index of convection
     Int              ktm = 0;        // highest cloud-top level index over active columns
     Int              kbm = 0;        // highest cloud-base level index over active columns
-    uview_1d<Scalar> dcape;          // CAPE generated by dycor (dCAPE)         [J/kg/s]
+    uview_1d<Scalar> dcape;          // CAPE change from non-ZM processes       [J/kg/s]
     uview_2d<Real>   zdu;            // detraining mass flux                    [1/s]
     uview_2d<Real>   mflx_up;        // updraft mass flux                       [mb/s]
     uview_2d<Real>   entr_up;        // updraft entrainment                     [1/s]
@@ -674,17 +684,17 @@ struct Functions {
     uview_2d<Real>   entr_dn;        // downdraft entrainment                   [1/s]
     uview_2d<Real>   p_del_mb;       // layer thickness                         [mb]
     uview_1d<Scalar> dsubcld;        // thickness between lcl and msemax_klev   [mb]
-    uview_2d<Real>   ql;             // cloud liquid water for chem/wetdep      [?]
+    uview_2d<Real>   ql;             // in-cloud liquid water for chem/wetdep   [kg/kg]
     uview_1d<Scalar> rliq;           // reserved liquid (not yet in cldliq) for energy integrals
     uview_1d<Scalar> shear_u;        // zonal component of storm-relative shear      [m/s]
     uview_1d<Scalar> shear_v;        // meridional component of storm-relative shear [m/s]
     uview_2d<Real>   dlf;            // detrainment rate of cloud liquid water  [kg/kg/s]
     // MCSP diagnostic outputs
-    view_2d<Real>    mcsp_ds_out;    // MCSP tendency for DSE
+    view_2d<Real>    mcsp_ds_out;    // MCSP tendency for DSE, output as T      [K/s]
     view_2d<Real>    mcsp_dq_out;    // MCSP tendency for qv
     view_2d<Real>    mcsp_du_out;    // MCSP tendency for u wind
     view_2d<Real>    mcsp_dv_out;    // MCSP tendency for v wind
-    view_1d<Real>    mcsp_freq;      // MSCP frequency for output
+    view_1d<Real>    mcsp_freq;      // MCSP frequency for output
     view_1d<Real>    mcsp_shear;     // MCSP shear used to check against threshold
     view_1d<Real>    zm_depth;       // MCSP pressure depth of ZM heating
     // autoconversion (c0) scaling diagnostic outputs

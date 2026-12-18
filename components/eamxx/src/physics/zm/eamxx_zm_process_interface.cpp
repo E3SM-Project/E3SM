@@ -76,9 +76,17 @@ void ZMDeepConvection::create_requests ()
   add_field <Updated>("precip_liq_surf_mass", scalar2d,     kg/m2,  grid_name, "ACCUMULATED");
   add_field <Updated>("precip_ice_surf_mass", scalar2d,     kg/m2,  grid_name, "ACCUMULATED");
 
-  // T/qv from previous time step for DCAPE
-  add_field<Updated>("zm_t_prev",             scalar3d_mid, K,      grid_name, pack_size);
-  add_field<Updated>("zm_q_prev",             scalar3d_mid, kg/kg,  grid_name, pack_size);
+  // T/qv from previous time step for DCAPE. Only used by ZM, so keep them internal (not
+  // in the IC file, not shared with other processes), but restarted. They are set from
+  // T_mid/qv on the first step of an initial run (see run_impl).
+  for (const auto& [name,units] : {std::make_pair("zm_t_prev",K),
+                                   std::make_pair("zm_q_prev",kg/kg)}) {
+    FieldIdentifier fid(name,scalar3d_mid,units,grid_name);
+    Field f(fid);
+    f.get_header().get_alloc_properties().request_allocation(pack_size);
+    f.allocate_view();
+    add_internal_field(f,{"RESTART"});
+  }
 
   // temperature tendency needed for convective GWD scheme
   add_field<Computed>("deep_conv_t_tend",            scalar3d_mid, K/s,    grid_name, pack_size);
@@ -194,8 +202,8 @@ void ZMDeepConvection::run_impl (const double dt_in)
   const auto  winds_v  = winds_f.get_view<Real***>();
   const auto& uwind    = winds_f.get_component(0).get_view<Real**>();
   const auto& vwind    = winds_f.get_component(1).get_view<Real**>();
-  const auto& t_prev   = get_field_out("zm_t_prev")  .get_view<Real**>();
-  const auto& q_prev   = get_field_out("zm_q_prev")  .get_view<Real**>();
+  const auto  t_prev   = get_internal_field("zm_t_prev").get_view<Real**>();
+  const auto  q_prev   = get_internal_field("zm_q_prev").get_view<Real**>();
 
   zm_input.T_mid = T_mid;
   zm_input.qv    = qv;
@@ -502,6 +510,10 @@ void ZMDeepConvection::run_impl (const double dt_in)
       });
     });
 
+  } else {
+    // keep the MCSP diagnostics defined when MCSP is disabled
+    Kokkos::deep_copy(zm_output.mcsp_freq, 0);
+    Kokkos::deep_copy(zm_output.zm_depth,  0);
   }
 
   //--------------------------------------------------------------------------
@@ -570,7 +582,7 @@ void ZMDeepConvection::run_impl (const double dt_in)
     Kokkos::parallel_for(Kokkos::TeamVectorRange(team, nlev_mid), [&] (const int k) {
       tend_out_s_i(k)  += tend_tmp_s_i(k);
       tend_out_qv_i(k) += tend_tmp_qv_i(k);
-      evap_ds_out_i(k) = tend_tmp_s_i(k);
+      evap_ds_out_i(k) = tend_tmp_s_i(k) / PC::CP.value; // DSE tendency [J/kg/s] -> [K/s]
       evap_dq_out_i(k) = tend_tmp_qv_i(k);
     });
 
@@ -686,9 +698,13 @@ void ZMDeepConvection::run_impl (const double dt_in)
     }
     winds_v(i,0,k) += loc_zm_output_tend_out_u (i,k) * dt;
     winds_v(i,1,k) += loc_zm_output_tend_out_v (i,k) * dt;
-    // update "previous" T/qv variabiables for DCAPE
+    // update "previous" T/qv variables for DCAPE
+    // NOTE: saving these right after ZM is intentional (W. Hannah), so dCAPE is the
+    // CAPE change from all non-ZM processes, not just the dynamics as in EAM.
     t_prev(i,k) = T_mid(i,k);
-    q_prev(i,k) = qv   (i,k);
+    // floor at the lower bound of the qv invariant check (initialize_impl), since
+    // that repair is applied after run_impl and would not reach this copy
+    q_prev(i,k) = Kokkos::max(qv(i,k), Real(1e-13));
     // save temperature tend for convective GWD
     deep_conv_t_tend(i,k) = loc_zm_output_tend_out_t(i,k);
   });

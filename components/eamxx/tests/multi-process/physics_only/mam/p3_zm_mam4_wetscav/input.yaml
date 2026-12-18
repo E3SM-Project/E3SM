@@ -66,9 +66,7 @@ initial_conditions:
       hetfrz_deposition_nucleation_tend: 0.1
       z_mam4_int : 0.0
       
-      # Variables required by ZM (from previous timestep)
-      zm_t_prev: 300.0  # Temperature from previous timestep [K]
-      zm_q_prev: 0.001  # Water vapor from previous timestep [kg/kg]
+      # Variables required by ZM
       landfrac : 0.0
       thl_sec : 1e-3
 

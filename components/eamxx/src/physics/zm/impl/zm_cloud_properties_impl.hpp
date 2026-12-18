@@ -50,7 +50,7 @@ void Functions<S,D>::zm_cloud_properties(
   const uview_1d<Real>& ql, // updraft liq water
   const uview_1d<Real>& s_dnd, // dndraft dry static energy [K] (normalized)
   const uview_1d<Real>& q_dnd, // dndraft specific humidity [kg/kg]
-  const uview_1d<Real>& qst, // env saturation mixing ratio
+  const uview_1d<Real>& qst, // env saturation specific humidity
   const uview_1d<Real>& cu, // condensation rate
   const uview_1d<Real>& evp, // evaporation rate
   const uview_1d<Real>& pflx, // precipitation flux thru layer (pverp-sized)
