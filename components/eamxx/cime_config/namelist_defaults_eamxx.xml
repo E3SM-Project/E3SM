@@ -708,6 +708,13 @@ be lost if SCREAM_HACK_XML is not enabled.
       >
         true
       </do_asym_vis_nir_split>
+      <extra_rad_layer_above_model_top
+        type="logical"
+        doc="If true, add one radiation layer above the model top, from the model-top interface to p_extra_rad_layer_top, isothermal at the top layer's temperature with its gas concentrations and no cloud or aerosol (as in EAM). Its heating is discarded; fluxes are reported at the model levels"
+      >
+        false
+      </extra_rad_layer_above_model_top>
+      <p_extra_rad_layer_top type="real" doc="Pressure (Pa) at the top of the extra radiation layer above the model top">1.01</p_extra_rad_layer_top>
       <do_subcol_sampling type="logical" doc="Flag to turn on/off subcolumn sampling of optical properties; if false treat cells as either completely clear or cloudy">
           true
       </do_subcol_sampling>
