@@ -78,12 +78,18 @@ public:
   // (only Qdp is in the restart file, to save space).
   void finish_dyn_state_restart ();
 
-  // Setup the remapper between the dyn (GLL) grid and the FV physics grid, with pgN x pgN
-  // physics cells per element. Must be called after Homme's init1 phase has completed.
-  void init_fv_phys (const int pgN);
+  // Set the name of the physics grid. If it is a FV grid, of the form "physics_pgN", this sets the
+  // N in pgN (the number of physics cells per element is N x N); otherwise FV physics is not in use.
+  void set_phys_grid_name (const std::string& grid_name);
 
-  // The N in pgN, or -1 if the FV physics grid is not in use
-  int get_fv_phys_pgN () const { return m_pgN; }
+  // Is the physics grid a FV one? If so, what is the N in pgN, and the grid name?
+  bool fv_phys_active () const { return m_pgN>0; }
+  int  get_fv_phys_pgN () const { return m_pgN; }
+  const std::string& get_phys_grid_name () const { return m_phys_grid_name; }
+
+  // Setup the remapper between the dyn (GLL) grid and the FV physics grid.
+  // Must be called after Homme's init1 phase has completed, and only if FV physics is in use.
+  void init_fv_phys ();
 
   // Remap the Homme state at the current n0 time level to the FV physics grid.
   // All the input fields are outputs of this method, and they live on the FV physics grid.
@@ -97,6 +103,12 @@ public:
                              const Field& T, const Field& omega,
                              const Field& uv, const Field& q,
                              const Field& dp, const Field& strain3d_fv = Field());
+
+  // Remap a single 3d scalar field at the current n0 time level, from the dyn (DGLL) grid
+  // to the FV physics grid, as Homme would remap a tracer.
+  //  - f_dgll: (EL,GP,GP,LEV)
+  //  - f_phys: (COL,LEV), output
+  void remap_tracer_dyn_to_fv_phys (const Field& f_dgll, const Field& f_phys);
 
   // Remap the forcing fields from the FV physics grid to the dyn grid, into Homme's
   // forcing data structures, and DSS the result.
@@ -113,7 +125,8 @@ public:
 private:
   HommeInstance () = default;
 
-  // The N in pgN. Negative if the FV physics grid is not in use.
+  // The physics grid name, and the N in pgN. Negative if the FV physics grid is not in use.
+  std::string m_phys_grid_name;
   int m_pgN = -1;
 
   // The fields on the dynamics grid

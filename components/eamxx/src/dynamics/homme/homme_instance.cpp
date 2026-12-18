@@ -411,10 +411,25 @@ void HommeInstance::finish_dyn_state_restart ()
   });
 }
 
-void HommeInstance::init_fv_phys (const int pgN)
+void HommeInstance::set_phys_grid_name (const std::string& grid_name)
 {
-  EKAT_REQUIRE_MSG (pgN>0, "Error! Invalid pgN value: " + std::to_string(pgN) + "\n");
-  m_pgN = pgN;
+  m_phys_grid_name = grid_name;
+  m_pgN = -1;
+
+  // Parse a name of the form "physics_pgN"
+  const std::string prefix = "physics_pg";
+  if (grid_name.size()>prefix.size() and grid_name.substr(0,prefix.size())==prefix) {
+    try {
+      m_pgN = std::stoi(grid_name.substr(prefix.size()));
+    } catch (...) {
+      m_pgN = -1;
+    }
+  }
+}
+
+void HommeInstance::init_fv_phys ()
+{
+  EKAT_REQUIRE_MSG (m_pgN>0, "Error! The physics grid is not a FV one.\n");
 
   using namespace Homme;
   auto& c = Context::singleton();
@@ -465,6 +480,42 @@ remap_dyn_to_fv_phys (const Field& ps, const Field& phis,
                            nullptr, nullptr, uv_p, q_p, &dp_p);
   }
   Kokkos::fence();
+}
+
+void HommeInstance::
+remap_tracer_dyn_to_fv_phys (const Field& f_dgll, const Field& f_phys)
+{
+  EKAT_REQUIRE_MSG (m_pgN>0, "Error! The FV physics grid was not setup in HommeInstance.\n");
+
+  const auto& c = Homme::Context::singleton();
+  auto& gfr = c.get<Homme::GllFvRemap>();
+  const auto time_idx = c.get<Homme::TimeLevel>().n0;
+  constexpr int NGP = HOMMEXX_NP;
+  constexpr int ngll = NGP*NGP;
+  const int npg = m_pgN*m_pgN;
+
+  // The remap views the fields as packs of Homme's pack size, so the (padded) extent of the
+  // last dimension must be a multiple of it. The input is, since we allocated it, but the
+  // allocation of the pg field depends on its users (Homme does not request it). So remap into
+  // a temporary that is padded as needed, and copy.
+  Field f_tmp (f_phys.get_header().get_identifier());
+  f_tmp.get_header().get_alloc_properties().request_allocation(HOMMEXX_PACK_SIZE);
+  f_tmp.allocate_view();
+
+  const auto& v_dgll = f_dgll.get_view<const Real****>();
+  const auto& v_phys = f_tmp.get_view<Real**>();
+  const int nelem = v_dgll.extent_int(0);
+  assert(v_dgll.extent_int(1)*v_dgll.extent_int(2) == ngll);
+  assert(nelem*npg == v_phys.extent_int(0));
+
+  const auto in_dgll = Homme::GllFvRemap::CPhys3T(
+    v_dgll.data(), nelem, 1, ngll, v_dgll.extent_int(3));
+  const auto out_phys = Homme::GllFvRemap::Phys3T(
+    v_phys.data(), nelem, npg, 1, v_phys.extent_int(1));
+  gfr.remap_tracer_dyn_to_fv_phys(time_idx, 1, in_dgll, out_phys);
+  Kokkos::fence();
+
+  f_phys.deep_copy(f_tmp);
 }
 
 void HommeInstance::
