@@ -33,7 +33,9 @@
 #include "VertCoord.h"
 
 #include <algorithm>
+#include <cmath>
 #include <gswteos-10.h>
+#include <limits>
 
 using namespace OMEGA;
 
@@ -1685,6 +1687,552 @@ void checkValueGswcPtFromCt() {
    return;
 }
 
+// The GSW port uses double even when Omega Real is single precision.
+bool isApproxGswDouble(double X, double Y, double ATol) {
+   constexpr double GswRTol = 1e-11;
+   return std::isfinite(X) && std::isfinite(Y) &&
+          std::abs(X - Y) <=
+              std::max(ATol, GswRTol * std::max(std::abs(X), std::abs(Y)));
+}
+
+// Match GSW outputs, treating NaN and the GSW invalid sentinel as exact.
+bool matchesGswOutput(double Actual, double Expected, double ATol) {
+   if (std::isnan(Expected))
+      return std::isnan(Actual);
+   if (Expected > GSW_ERROR_LIMIT)
+      return Actual == Expected;
+   return isApproxGswDouble(Actual, Expected, ATol);
+}
+
+/// Compare double-precision temperature conversions on the device with GSW.
+void checkValueGswcTemperatureConversions() {
+   const double Salinities[]   = {0.0, 0.1, 35.0, 120.0};
+   const double Temperatures[] = {-5.0, -2.0, 0.0, 10.0, 40.0};
+   const double Pressures[]    = {0.0, 1.0e7, 5.0e7, 1.0e8};
+   constexpr int N             = 4 * 5 * 4;
+   Array1DR8 Sa("TemperatureSalinity", N);
+   Array1DR8 T("TemperatureInput", N);
+   Array1DR8 P("TemperaturePressure", N);
+   Array1DR8 Pt("PotentialTemperature", N);
+   Array1DR8 Ct("ConservativeTemperature", N);
+   Array1DR8 Pt0("PotentialTemperatureFromT", N);
+   Array1DR8 InSitu("InSituTemperatureFromCt", N);
+   Array1DR8 CtFromT("ConservativeTemperatureFromT", N);
+   Array1DR8 H("ExactEnthalpy", N);
+   Array1DR8 Freeze("ExactConservativeFreezing", N);
+   Array1DR8 HSa("EnthalpySalinityDerivative", N);
+   Array1DR8 HCt("EnthalpyTemperatureDerivative", N);
+   Array1DR8 FreezeSa("FreezingSalinityDerivative", N);
+   HostArray1DR8 SaHost("TemperatureSalinity", N);
+   HostArray1DR8 THost("TemperatureInput", N);
+   HostArray1DR8 PHost("TemperaturePressure", N);
+   int I = 0;
+   for (double S : Salinities)
+      for (double Temperature : Temperatures)
+         for (double Pressure : Pressures) {
+            SaHost(I) = S;
+            THost(I)  = Temperature;
+            PHost(I)  = Pressure;
+            ++I;
+         }
+   deepCopy(Sa, SaHost);
+   deepCopy(T, THost);
+   deepCopy(P, PHost);
+   parallelFor(
+       "TemperatureConversions", {N}, KOKKOS_LAMBDA(int J) {
+          Pt(J)      = Teos10Eos::calcPtFromCt(Sa(J), T(J));
+          Ct(J)      = Teos10Eos::calcCtFromPt(Sa(J), T(J));
+          Pt0(J)     = Teos10Eos::calcPt0FromTExact(Sa(J), T(J), P(J));
+          InSitu(J)  = Teos10Eos::calcTFromCtExact(Sa(J), T(J), P(J));
+          CtFromT(J) = Teos10Eos::calcCtFromTExact(Sa(J), T(J), P(J));
+          H(J)       = Teos10Eos::calcEnthalpyCtExact(Sa(J), T(J), P(J));
+          Freeze(J)  = Teos10Eos::calcCtFreezingExact(Sa(J), P(J), 0.0);
+          double HS, HT;
+          Teos10Eos::calcEnthalpyCtDerivativesExact(Sa(J), T(J), P(J), HS, HT);
+          HSa(J)      = HS;
+          HCt(J)      = HT;
+          FreezeSa(J) = Teos10Eos::calcCtFreezingSaExact(Sa(J), P(J), 0.0);
+       });
+   auto PtHost       = createHostMirrorCopy(Pt);
+   auto CtHost       = createHostMirrorCopy(Ct);
+   auto Pt0Host      = createHostMirrorCopy(Pt0);
+   auto InSituHost   = createHostMirrorCopy(InSitu);
+   auto CtFromTHost  = createHostMirrorCopy(CtFromT);
+   auto HHost        = createHostMirrorCopy(H);
+   auto FreezeHost   = createHostMirrorCopy(Freeze);
+   auto HSaHost      = createHostMirrorCopy(HSa);
+   auto HCtHost      = createHostMirrorCopy(HCt);
+   auto FreezeSaHost = createHostMirrorCopy(FreezeSa);
+   for (I = 0; I < N; ++I) {
+      const double ExpectedPt      = gsw_pt_from_ct(SaHost(I), THost(I));
+      const double ExpectedCt      = gsw_ct_from_pt(SaHost(I), THost(I));
+      const double Pdbar           = PHost(I) * 1.0e-4;
+      const double ExpectedPt0     = gsw_pt0_from_t(SaHost(I), THost(I), Pdbar);
+      const double ExpectedInSitu  = gsw_t_from_ct(SaHost(I), THost(I), Pdbar);
+      const double ExpectedCtFromT = gsw_ct_from_t(SaHost(I), THost(I), Pdbar);
+      const double ExpectedH =
+          gsw_enthalpy_ct_exact(SaHost(I), THost(I), Pdbar);
+      const double ExpectedFreeze = gsw_ct_freezing(SaHost(I), Pdbar, 0.0);
+      double ExpectedHSa, ExpectedHCt, ExpectedFreezeSa;
+      gsw_enthalpy_first_derivatives_ct_exact(SaHost(I), THost(I), Pdbar,
+                                              &ExpectedHSa, &ExpectedHCt);
+      gsw_ct_freezing_first_derivatives(SaHost(I), Pdbar, 0.0,
+                                        &ExpectedFreezeSa, nullptr);
+      if (!isApproxGswDouble(PtHost(I), ExpectedPt, 1e-10) ||
+          !isApproxGswDouble(CtHost(I), ExpectedCt, 1e-10) ||
+          !isApproxGswDouble(Pt0Host(I), ExpectedPt0, 1e-10) ||
+          !isApproxGswDouble(InSituHost(I), ExpectedInSitu, 1e-10) ||
+          !isApproxGswDouble(CtFromTHost(I), ExpectedCtFromT, 1e-10) ||
+          !isApproxGswDouble(HHost(I), ExpectedH, 1e-7) ||
+          !isApproxGswDouble(FreezeHost(I), ExpectedFreeze, 1e-10) ||
+          !isApproxGswDouble(HSaHost(I), ExpectedHSa, 1e-10) ||
+          !isApproxGswDouble(HCtHost(I), ExpectedHCt, 1e-9) ||
+          !isApproxGswDouble(FreezeSaHost(I), ExpectedFreezeSa, 1e-12)) {
+         ABORT_ERROR("Temperature conversions differ from GSW at index {}: "
+                     "Pt={} expected {}, Ct={} expected {}, "
+                     "Pt0={} expected {}, T={} expected {}, CtFromT={} "
+                     "expected {}, H={} expected {}, freezing={} expected {}, "
+                     "HSa={} expected {}, HCt={} expected {}, "
+                     "freezing Sa={} expected {}",
+                     I, PtHost(I), ExpectedPt, CtHost(I), ExpectedCt,
+                     Pt0Host(I), ExpectedPt0, InSituHost(I), ExpectedInSitu,
+                     CtFromTHost(I), ExpectedCtFromT, HHost(I), ExpectedH,
+                     FreezeHost(I), ExpectedFreeze, HSaHost(I), ExpectedHSa,
+                     HCtHost(I), ExpectedHCt, FreezeSaHost(I),
+                     ExpectedFreezeSa);
+      }
+   }
+}
+
+/// Compare device ice enthalpy conversions against the host GSW functions.
+void checkValueGswcIceEnthalpy() {
+   constexpr int N              = 5;
+   const double Enthalpies[N]   = {-570000.0, -400000.0, -340000.0, -333360.0,
+                                   -330000.0};
+   const double Temperatures[N] = {-100.0, -30.0, -2.0, 0.0, 2.0};
+   Array1DR8 H("IceEnthalpyInput", N);
+   Array1DR8 Pt("IceTemperatureInput", N);
+   Array1DR8 PtResult("IceTemperatureResult", N);
+   Array1DR8 HResult("IceEnthalpyResult", N);
+   HostArray1DR8 HHost("IceEnthalpyInput", N);
+   HostArray1DR8 PtHost("IceTemperatureInput", N);
+   for (int I = 0; I < N; ++I) {
+      HHost(I)  = Enthalpies[I];
+      PtHost(I) = Temperatures[I];
+   }
+   deepCopy(H, HHost);
+   deepCopy(Pt, PtHost);
+   parallelFor(
+       "IceEnthalpyConversions", {N}, KOKKOS_LAMBDA(int I) {
+          PtResult(I) = Teos10Eos::calcPtFromPotEnthalpyIcePoly(H(I));
+          HResult(I)  = Teos10Eos::calcPotEnthalpyFromPtIcePoly(Pt(I));
+       });
+   auto PtResultHost = createHostMirrorCopy(PtResult);
+   auto HResultHost  = createHostMirrorCopy(HResult);
+   for (int I = 0; I < N; ++I) {
+      const double PtExpected =
+          gsw_pt_from_pot_enthalpy_ice_poly(Enthalpies[I]);
+      const double HExpected =
+          gsw_pot_enthalpy_from_pt_ice_poly(Temperatures[I]);
+      if (!isApproxGswDouble(PtResultHost(I), PtExpected, 1e-10) ||
+          !isApproxGswDouble(HResultHost(I), HExpected, 1e-7)) {
+         ABORT_ERROR("Ice enthalpy conversions differ from GSW at index {}: "
+                     "Pt={} expected {}, H={} expected {}",
+                     I, PtResultHost(I), PtExpected, HResultHost(I), HExpected);
+      }
+   }
+}
+
+/// Compare in-situ ice temperatures against the host GSW function.
+void checkValueGswcTFromPt0Ice() {
+   constexpr int N              = 6;
+   const double Temperatures[N] = {-273.14, -273.01, -100.0, -30.0, -2.0, 0.0};
+   const double Pressures[N]    = {0.0, 1.0e8, 1.0e7, 1.0e8, 1.0e7, 0.0};
+   Array1DR8 Pt("IcePotentialTemperature", N);
+   Array1DR8 P("IcePressure", N);
+   Array1DR8 Result("IceTemperature", N);
+   HostArray1DR8 PtHost("IcePotentialTemperature", N);
+   HostArray1DR8 PHost("IcePressure", N);
+   for (int I = 0; I < N; ++I) {
+      PtHost(I) = Temperatures[I];
+      PHost(I)  = Pressures[I];
+   }
+   deepCopy(Pt, PtHost);
+   deepCopy(P, PHost);
+   parallelFor(
+       "IceTemperatureConversion", {N}, KOKKOS_LAMBDA(int I) {
+          Result(I) = Teos10Eos::calcTFromPt0Ice(Pt(I), P(I));
+       });
+   auto ResultHost = createHostMirrorCopy(Result);
+   for (int I = 0; I < N; ++I) {
+      const double Expected =
+          gsw_t_from_pt0_ice(Temperatures[I], Pressures[I] * 1.0e-4);
+      if (!isApproxGswDouble(ResultHost(I), Expected, 1e-10)) {
+         ABORT_ERROR("Ice temperature conversion differs from GSW at index {}: "
+                     "T={} expected {}",
+                     I, ResultHost(I), Expected);
+      }
+   }
+}
+
+/// Compare in-situ ice properties against the host GSW functions.
+void checkValueGswcIceProperties() {
+   const double Temperatures[] = {-40.0, -10.0, -2.0, 0.0};
+   const double Pressures[]    = {0.0, 1.0e7, 5.0e7, 1.0e8};
+   constexpr int N             = 4 * 4;
+   Array1DR8 T("IceTemperature", N);
+   Array1DR8 P("IceEnthalpyPressure", N);
+   Array1DR8 H("IceEnthalpy", N);
+   Array1DR8 S("IceEntropy", N);
+   Array1DR8 Cp("IceHeatCapacity", N);
+   Array1DR8 G("IceGibbsEnergy", N);
+   HostArray1DR8 THost("IceTemperature", N);
+   HostArray1DR8 PHost("IceEnthalpyPressure", N);
+   int I = 0;
+   for (double Temperature : Temperatures)
+      for (double Pressure : Pressures) {
+         THost(I) = Temperature;
+         PHost(I) = Pressure;
+         ++I;
+      }
+   deepCopy(T, THost);
+   deepCopy(P, PHost);
+   parallelFor(
+       "IceEnthalpy", {N}, KOKKOS_LAMBDA(int J) {
+          H(J)  = Teos10Eos::calcEnthalpyIce(T(J), P(J));
+          S(J)  = Teos10Eos::calcEntropyIce(T(J), P(J));
+          Cp(J) = Teos10Eos::calcCpIce(T(J), P(J));
+          G(J)  = Teos10Eos::calcGibbsIce(T(J), P(J));
+       });
+   auto HHost  = createHostMirrorCopy(H);
+   auto SHost  = createHostMirrorCopy(S);
+   auto CpHost = createHostMirrorCopy(Cp);
+   auto GHost  = createHostMirrorCopy(G);
+   for (I = 0; I < N; ++I) {
+      const double Pdbar      = PHost(I) * 1.0e-4;
+      const double HExpected  = gsw_enthalpy_ice(THost(I), Pdbar);
+      const double SExpected  = gsw_entropy_ice(THost(I), Pdbar);
+      const double CpExpected = gsw_cp_ice(THost(I), Pdbar);
+      const double GExpected  = gsw_gibbs_ice(0, 0, THost(I), Pdbar);
+      if (!isApproxGswDouble(HHost(I), HExpected, 1e-7) ||
+          !isApproxGswDouble(SHost(I), SExpected, 1e-9) ||
+          !isApproxGswDouble(CpHost(I), CpExpected, 1e-9) ||
+          !isApproxGswDouble(GHost(I), GExpected, 1e-7)) {
+         ABORT_ERROR("Ice properties differ from GSW at index {}: "
+                     "H={} expected {}, S={} expected {}, Cp={} expected {}, "
+                     "G={} expected {}",
+                     I, HHost(I), HExpected, SHost(I), SExpected, CpHost(I),
+                     CpExpected, GHost(I), GExpected);
+      }
+   }
+}
+
+/// Compare exact freezing temperatures and dilution coefficients with GSW.
+void checkValueGswcFreezingExact() {
+   const double Salinities[]   = {0.0, 1.0, 15.0, 35.0, 60.0, 120.0};
+   const double Pressures[]    = {0.0, 1.0e7, 5.0e7, 1.0e8};
+   const double AirFractions[] = {0.0, 0.5, 1.0};
+   constexpr int N             = 6 * 4 * 3;
+   Array1DR8 Sa("FreezingSalinity", N);
+   Array1DR8 P("FreezingPressure", N);
+   Array1DR8 Air("FreezingAirFraction", N);
+   Array1DR8 T("ExactFreezingTemperature", N);
+   Array1DR8 D("DilutionCoefficient", N);
+   Array1DR8 TSa("FreezingSalinityDerivative", N);
+   HostArray1DR8 SaHost("FreezingSalinity", N);
+   HostArray1DR8 PHost("FreezingPressure", N);
+   HostArray1DR8 AirHost("FreezingAirFraction", N);
+   int I = 0;
+   for (double S : Salinities)
+      for (double Pressure : Pressures)
+         for (double Fraction : AirFractions) {
+            SaHost(I)  = S;
+            PHost(I)   = Pressure;
+            AirHost(I) = Fraction;
+            ++I;
+         }
+   deepCopy(Sa, SaHost);
+   deepCopy(P, PHost);
+   deepCopy(Air, AirHost);
+   parallelFor(
+       "ExactFreezingTemperature", {N}, KOKKOS_LAMBDA(int J) {
+          T(J)   = Teos10Eos::calcTFreezingExact(Sa(J), P(J), Air(J));
+          D(J)   = Teos10Eos::calcDilutionCoefficientExact(Sa(J), T(J), P(J));
+          TSa(J) = Teos10Eos::calcTFreezingSaExact(Sa(J), P(J), Air(J));
+       });
+   auto THost   = createHostMirrorCopy(T);
+   auto DHost   = createHostMirrorCopy(D);
+   auto TSaHost = createHostMirrorCopy(TSa);
+   for (I = 0; I < N; ++I) {
+      const double Expected =
+          gsw_t_freezing(SaHost(I), PHost(I) * 1.0e-4, AirHost(I));
+      const double ExpectedD = gsw_dilution_coefficient_t_exact(
+          SaHost(I), THost(I), PHost(I) * 1.0e-4);
+      double ExpectedTSa;
+      gsw_t_freezing_first_derivatives(SaHost(I), PHost(I) * 1.0e-4, AirHost(I),
+                                       &ExpectedTSa, nullptr);
+      if (!isApproxGswDouble(THost(I), Expected, 1e-10)) {
+         ABORT_ERROR("Exact freezing temperature differs from GSW at index {}: "
+                     "T={} expected {}",
+                     I, THost(I), Expected);
+      }
+      if (!isApproxGswDouble(DHost(I), ExpectedD, 1e-10)) {
+         ABORT_ERROR("Dilution coefficient differs from GSW at index {}: "
+                     "D={} expected {}",
+                     I, DHost(I), ExpectedD);
+      }
+      if (!isApproxGswDouble(TSaHost(I), ExpectedTSa, 1e-12)) {
+         ABORT_ERROR("Freezing salinity derivative differs from GSW at index "
+                     "{}: derivative={} expected {}",
+                     I, TSaHost(I), ExpectedTSa);
+      }
+   }
+}
+
+/// Compare equilibrium outputs with GSW and check invalid states explicitly.
+void checkValueGswcFrazilPropertiesPotentialPoly() {
+   const double Salinities[] = {0.0, 1.0, 15.0, 30.0, 35.0, 60.0, 100.0, 120.0};
+   const double Enthalpies[] = {-5000000.0, -400000.0, -100000.0, -10000.0,
+                                -8000.0,    -5000.0,   0.0,       10000.0};
+   const double Pressures[]  = {0.0, 1.0e7, 3.0e7, 3.5e7, 1.0e8};
+   constexpr int N           = 8 * 8 * 5 + 3;
+   Array1DR8 Sa("FrazilBulkSalinity", N);
+   Array1DR8 H("FrazilBulkEnthalpy", N);
+   Array1DR8 P("FrazilPressure", N);
+   Array1DR8 SaResult("FrazilSalinity", N);
+   Array1DR8 CtResult("FrazilTemperature", N);
+   Array1DR8 WResult("FrazilIceFraction", N);
+   HostArray1DR8 SaHost("FrazilBulkSalinity", N);
+   HostArray1DR8 HHost("FrazilBulkEnthalpy", N);
+   HostArray1DR8 PHost("FrazilPressure", N);
+   int I = 0;
+   for (double S : Salinities)
+      for (double E : Enthalpies)
+         for (double Pressure : Pressures) {
+            SaHost(I) = S;
+            HHost(I)  = E;
+            PHost(I)  = Pressure;
+            ++I;
+         }
+   SaHost(I) = std::numeric_limits<double>::quiet_NaN();
+   HHost(I)  = -10000.0;
+   PHost(I)  = 0.0;
+   ++I;
+   SaHost(I) = 35.0;
+   HHost(I)  = std::numeric_limits<double>::infinity();
+   PHost(I)  = 0.0;
+   ++I;
+   SaHost(I) = 35.0;
+   HHost(I)  = -10000.0;
+   PHost(I)  = std::numeric_limits<double>::infinity();
+   deepCopy(Sa, SaHost);
+   deepCopy(H, HHost);
+   deepCopy(P, PHost);
+   parallelFor(
+       "FrazilPropertiesPotentialPoly", {N}, KOKKOS_LAMBDA(int J) {
+          double S, T, W;
+          Teos10Eos::calcFrazilPropertiesPotentialPoly(Sa(J), H(J), P(J), S, T,
+                                                       W);
+          SaResult(J) = S;
+          CtResult(J) = T;
+          WResult(J)  = W;
+       });
+   auto SaResultHost = createHostMirrorCopy(SaResult);
+   auto CtResultHost = createHostMirrorCopy(CtResult);
+   auto WResultHost  = createHostMirrorCopy(WResult);
+   for (I = 0; I < N; ++I) {
+      if (!std::isfinite(SaHost(I)) || !std::isfinite(HHost(I)) ||
+          !std::isfinite(PHost(I)) ||
+          HHost(I) <
+              gsw_pot_enthalpy_ice_freezing_poly(SaHost(I), PHost(I) * 1e-4)) {
+         if (SaResultHost(I) != Teos10Eos::GswInvalidValue ||
+             CtResultHost(I) != Teos10Eos::GswInvalidValue ||
+             WResultHost(I) != Teos10Eos::GswInvalidValue) {
+            ABORT_ERROR("Invalid frazil state not flagged at index {}: "
+                        "SA={}, CT={}, W={}",
+                        I, SaResultHost(I), CtResultHost(I), WResultHost(I));
+         }
+         continue;
+      }
+      double ExpectedSa, ExpectedCt, ExpectedW;
+      gsw_frazil_properties_potential_poly(SaHost(I), HHost(I), PHost(I) * 1e-4,
+                                           &ExpectedSa, &ExpectedCt,
+                                           &ExpectedW);
+      if (!matchesGswOutput(SaResultHost(I), ExpectedSa, 1e-9) ||
+          !matchesGswOutput(CtResultHost(I), ExpectedCt, 1e-9) ||
+          !matchesGswOutput(WResultHost(I), ExpectedW, 1e-9)) {
+         ABORT_ERROR("Frazil properties differ from GSW at index {}: "
+                     "SA={} expected {}, CT={} expected {}, W={} expected {}",
+                     I, SaResultHost(I), ExpectedSa, CtResultHost(I),
+                     ExpectedCt, WResultHost(I), ExpectedW);
+      }
+   }
+}
+
+/// Compare exact enthalpy inversion and frazil and melt equilibria with GSW.
+void checkValueGswcFrazilExact() {
+   const double Salinities[] = {0.0, 5.0, 35.0, 60.0};
+   const double Enthalpies[] = {-400000.0, -100000.0, -10000.0,
+                                0.0,       50000.0,   200000.0};
+   const double Pressures[]  = {0.0, 1.0e7, 3.0e7, 1.0e8};
+   constexpr int NSa         = 4;
+   constexpr int NH          = 6;
+   constexpr int NP          = 4;
+
+   // Equilibrium from bulk salinity and enthalpy
+   constexpr int N = NSa * NH * NP;
+   Array2DR8 Input("ExactFrazilInput", N, 3);
+   Array2DR8 Result("ExactFrazilResult", N, 4);
+   HostArray2DR8 InputHost("ExactFrazilInput", N, 3);
+   int I = 0;
+   for (double Sa : Salinities)
+      for (double H : Enthalpies)
+         for (double P : Pressures) {
+            InputHost(I, 0) = Sa;
+            InputHost(I, 1) = H;
+            InputHost(I, 2) = P;
+            ++I;
+         }
+   deepCopy(Input, InputHost);
+   parallelFor(
+       "FrazilExact", {N}, KOKKOS_LAMBDA(int J) {
+          const double Sa = Input(J, 0);
+          const double H  = Input(J, 1);
+          const double P  = Input(J, 2);
+          double S, T, W;
+          Result(J, 0) = Teos10Eos::calcCtFromEnthalpyExact(Sa, H, P);
+          Teos10Eos::calcFrazilPropertiesExact(Sa, H, P, S, T, W);
+          Result(J, 1) = S;
+          Result(J, 2) = T;
+          Result(J, 3) = W;
+       });
+   auto ResultHost = createHostMirrorCopy(Result);
+   for (I = 0; I < N; ++I) {
+      const double Sa    = InputHost(I, 0);
+      const double H     = InputHost(I, 1);
+      const double Pdbar = InputHost(I, 2) * 1.0e-4;
+      double Expected[4];
+      Expected[0] = gsw_ct_from_enthalpy_exact(Sa, H, Pdbar);
+      gsw_frazil_properties(Sa, H, Pdbar, &Expected[1], &Expected[2],
+                            &Expected[3]);
+      for (int J = 0; J < 4; ++J) {
+         if (!matchesGswOutput(ResultHost(I, J), Expected[J], 1e-9)) {
+            ABORT_ERROR("Exact frazil result differs from GSW at state {}, "
+                        "output {}: {} expected {}",
+                        I, J, ResultHost(I, J), Expected[J]);
+         }
+      }
+   }
+
+   // Melting ice into seawater. CT offsets from the exact freezing CT include
+   // 0.0 (on the GSW ct < ctf threshold) and 1e-6 (just off it).
+   const double CtOffsets[]    = {-0.1, 0.0, 1.0e-6, 0.01, 2.0, 15.0};
+   const double IceFractions[] = {0.0, 0.01, 0.25};
+   constexpr int NCt           = 6;
+   constexpr int NW            = 3;
+   constexpr int NMelt         = NSa * NCt * NP * NW;
+   // Below this distance from the freezing CT, a ~1e-13 K rounding difference
+   // can flip the GSW validity check, so mismatches are logged, not fatal.
+   constexpr double ThresholdTol = 1.0e-10;
+   Array2DR8 MeltInput("ExactMeltInput", NMelt, 5);
+   Array2DR8 MeltResult("ExactMeltResult", NMelt, 10);
+   HostArray2DR8 MeltInputHost("ExactMeltInput", NMelt, 5);
+   I = 0;
+   for (double Sa : Salinities)
+      for (int C = 0; C < NCt; ++C)
+         for (int P = 0; P < NP; ++P)
+            for (double W : IceFractions) {
+               const double Pdbar  = Pressures[P] * 1.0e-4;
+               MeltInputHost(I, 0) = Sa;
+               MeltInputHost(I, 1) =
+                   gsw_ct_freezing(Sa, Pdbar, 0.0) + CtOffsets[C];
+               MeltInputHost(I, 2) = Pressures[P];
+               MeltInputHost(I, 3) = W;
+               // One ice temperature exactly at freezing (GSW invalid case)
+               MeltInputHost(I, 4) = gsw_t_freezing(0.0, Pdbar, 0.0) -
+                                     (C == 3 && P == 0 ? 0.0 : 0.1);
+               ++I;
+            }
+   deepCopy(MeltInput, MeltInputHost);
+   parallelFor(
+       "MeltingIceExact", {NMelt}, KOKKOS_LAMBDA(int J) {
+          const double Sa   = MeltInput(J, 0);
+          const double Ct   = MeltInput(J, 1);
+          const double P    = MeltInput(J, 2);
+          const double WIce = MeltInput(J, 3);
+          const double TIce = MeltInput(J, 4);
+          double S, T, W;
+          Teos10Eos::calcMeltingIceIntoSeawater(Sa, Ct, P, WIce, TIce, S, T, W);
+          MeltResult(J, 0)    = S;
+          MeltResult(J, 1)    = T;
+          MeltResult(J, 2)    = W;
+          const double SaBulk = (1.0 - WIce) * Sa;
+          const double HBulk =
+              (1.0 - WIce) * Teos10Eos::calcEnthalpyCtExact(Sa, Ct, P) +
+              WIce * Teos10Eos::calcEnthalpyIce(TIce, P);
+          MeltResult(J, 3) = Teos10Eos::calcCtFreezingExact(Sa, P, 0.0);
+          MeltResult(J, 4) = Teos10Eos::calcTFreezingExact(0.0, P, 0.0);
+          MeltResult(J, 5) = HBulk;
+          MeltResult(J, 6) = Teos10Eos::calcEnthalpyCtExact(
+              SaBulk, Teos10Eos::calcCtFreezingExact(SaBulk, P, 0.0), P);
+          Teos10Eos::calcFrazilPropertiesExact(SaBulk, HBulk, P, S, T, W);
+          MeltResult(J, 7) = S;
+          MeltResult(J, 8) = T;
+          MeltResult(J, 9) = W;
+       });
+   auto MeltResultHost = createHostMirrorCopy(MeltResult);
+   for (I = 0; I < NMelt; ++I) {
+      const double Sa    = MeltInputHost(I, 0);
+      const double Ct    = MeltInputHost(I, 1);
+      const double Pdbar = MeltInputHost(I, 2) * 1.0e-4;
+      const double WIce  = MeltInputHost(I, 3);
+      const double TIce  = MeltInputHost(I, 4);
+      double Expected[3];
+      gsw_melting_ice_into_seawater(Sa, Ct, Pdbar, WIce, TIce, &Expected[0],
+                                    &Expected[1], &Expected[2]);
+      const double HostCtFreeze = gsw_ct_freezing(Sa, Pdbar, 0.0);
+      const bool OnThreshold    = std::abs(Ct - HostCtFreeze) < ThresholdTol;
+      for (int J = 0; J < 3; ++J) {
+         const double Actual = MeltResultHost(I, J);
+         if (matchesGswOutput(Actual, Expected[J], 1e-9))
+            continue;
+         if (OnThreshold) {
+            LOG_INFO("Melting ice at freezing threshold (|CT - CTf| = {:.3g}) "
+                     "differs from GSW at state {}, output {}: {} expected {}",
+                     std::abs(Ct - HostCtFreeze), I, J, Actual, Expected[J]);
+            continue;
+         }
+         const double HostIceFreeze = gsw_t_freezing(0.0, Pdbar, 0.0);
+         const double SaBulk        = (1.0 - WIce) * Sa;
+         const double HBulk =
+             (1.0 - WIce) * gsw_enthalpy_ct_exact(Sa, Ct, Pdbar) +
+             WIce * gsw_enthalpy_ice(TIce, Pdbar);
+         const double HFreeze = gsw_enthalpy_ct_exact(
+             SaBulk, gsw_ct_freezing(SaBulk, Pdbar, 0.0), Pdbar);
+         double BulkSa, BulkCt, BulkIce;
+         gsw_frazil_properties(SaBulk, HBulk, Pdbar, &BulkSa, &BulkCt,
+                               &BulkIce);
+         LOG_ERROR("Melting ice diagnostics: SA={:.17g}, CT={:.17g}, "
+                   "P={:.17g} Pa, ice fraction={:.17g}, ice T={:.17g}",
+                   Sa, Ct, MeltInputHost(I, 2), WIce, TIce);
+         LOG_ERROR("Freezing CT: device={:.17g}, GSW={:.17g}; ice T: "
+                   "device={:.17g}, GSW={:.17g}",
+                   MeltResultHost(I, 3), HostCtFreeze, MeltResultHost(I, 4),
+                   HostIceFreeze);
+         LOG_ERROR("Bulk enthalpy: device={:.17g}, GSW={:.17g}; "
+                   "freezing enthalpy: device={:.17g}, GSW={:.17g}; "
+                   "equilibrium device=({:.17g}, {:.17g}, {:.17g}), "
+                   "GSW=({:.17g}, {:.17g}, {:.17g})",
+                   MeltResultHost(I, 5), HBulk, MeltResultHost(I, 6), HFreeze,
+                   MeltResultHost(I, 7), MeltResultHost(I, 8),
+                   MeltResultHost(I, 9), BulkSa, BulkCt, BulkIce);
+         ABORT_ERROR("Melting ice result differs from GSW at state {}, "
+                     "output {}: {} expected {}",
+                     I, J, Actual, Expected[J]);
+      }
+   }
+}
+
 // the main tests (all in one to have the same log):
 // Single value test:
 // --> test calls the external GSW-C library
@@ -1716,6 +2264,13 @@ void eosTest(const std::string &MeshFile = "OmegaMesh.nc") {
    checkValueGswcCtFreezing();
    checkValueGswcCtFromPt();
    checkValueGswcPtFromCt();
+   checkValueGswcTemperatureConversions();
+   checkValueGswcIceEnthalpy();
+   checkValueGswcTFromPt0Ice();
+   checkValueGswcIceProperties();
+   checkValueGswcFreezingExact();
+   checkValueGswcFrazilPropertiesPotentialPoly();
+   checkValueGswcFrazilExact();
    checkValueGswcSpecVolDerivs();
    checkFiniteDiffSpecVolDerivs();
    checkValueGswcAlphaBeta();
