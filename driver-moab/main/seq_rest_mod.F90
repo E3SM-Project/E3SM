@@ -85,6 +85,8 @@ module seq_rest_mod
   use prep_glc_mod, only: prep_glc_get_l2gacc_lm_cnt
   use prep_glc_mod, only: prep_glc_get_l2gacc_lm
   use prep_glc_mod, only: prep_glc_get_sharedFieldsLndGlc
+  use prep_glc_mod, only: prep_glc_get_x2gacc_gm, prep_glc_get_x2gacc_gm_cnt, prep_glc_get_shelfFieldsX2g
+  use prep_glc_mod, only: prep_glc_have_x2gacc_gm
   implicit none
 
   private
@@ -197,6 +199,8 @@ subroutine seq_rest_mb_read(rest_file, infodata, samegrid_al, samegrid_lr)
     real(r8), dimension(:,:), pointer  :: p_x2oacc_om
     real(r8), dimension(:,:), pointer  :: p_o2racc_om
     real(r8), dimension(:,:), pointer  :: p_l2racc_lm
+    real(r8), dimension(:,:), pointer  :: p_x2gacc_gm   ! ice-shelf accumulator (moab)
+    integer(in), pointer    :: x2gacc_gm_cnt
     real(r8), dimension(:,:), pointer  :: p_l2gacc_lm
 
     character(len=*), parameter :: subname = "(seq_rest_mb_read) "
@@ -347,14 +351,16 @@ subroutine seq_rest_mb_read(rest_file, infodata, samegrid_al, samegrid_lr)
              call seq_io_read(rest_file, l2gacc_lm_cnt ,'l2gacc_lx_cnt')
        end if
 
-! MOABTODO (deferred with the rest of the ocn<->glc coupling)
-!        if (ocn_c2_glcshelf) then
-!           gsmap         => component_get_gsmap_cx(glc(1))
-!           x2gacc_gx     => prep_glc_get_x2gacc_gx()
-!           x2gacc_gx_cnt => prep_glc_get_x2gacc_gx_cnt()
-!           call seq_io_read(rest_file, gsmap, x2gacc_gx, 'x2gacc_gx')
-!           call seq_io_read(rest_file, x2gacc_gx_cnt ,'x2gacc_gx_cnt')
-!        end if
+       ! ice-shelf inputs accumulated at the ocean frequency (one block per ensemble member)
+       if (ocn_c2_glcshelf .and. glc_present) then
+          if (prep_glc_have_x2gacc_gm()) then
+             p_x2gacc_gm => prep_glc_get_x2gacc_gm()
+             x2gacc_gm_cnt => prep_glc_get_x2gacc_gm_cnt()
+             call seq_io_read(moab_rest_file, mbgxid, 'x2gacc_gx', &
+                  trim(prep_glc_get_shelfFieldsX2g()), matrix = p_x2gacc_gm)
+             call seq_io_read(rest_file, x2gacc_gm_cnt ,'x2gacc_gx_cnt')
+          endif
+       end if
 
        if (ocn_present) then
            call seq_io_read(moab_rest_file, mboxid,  'fractions_ox', &
@@ -513,6 +519,8 @@ subroutine seq_rest_mb_read(rest_file, infodata, samegrid_al, samegrid_lr)
     real(r8), dimension(:,:), pointer  :: p_x2oacc_om
     real(r8), dimension(:,:), pointer  :: p_o2racc_om
     real(r8), dimension(:,:), pointer  :: p_l2racc_lm
+    real(r8), dimension(:,:), pointer  :: p_x2gacc_gm   ! ice-shelf accumulator (moab)
+    integer(in), pointer    :: x2gacc_gm_cnt
     real(r8), dimension(:,:), pointer  :: p_l2gacc_lm
     character(len=*),parameter :: subname = "(seq_rest_mb_write) "
 
@@ -785,16 +793,18 @@ subroutine seq_rest_mb_read(rest_file, infodata, samegrid_al, samegrid_lr)
              call seq_io_write(rest_file, l2gacc_lm_cnt, 'l2gacc_lx_cnt', &
                   whead=whead, wdata=wdata)
           end if
-! MOABTODO (deferred with the rest of the ocn<->glc coupling)
-!           if (ocn_c2_glcshelf) then
-!              gsmap         => component_get_gsmap_cx(glc(1))
-!              x2gacc_gx => prep_glc_get_x2gacc_gx()
-!              x2gacc_gx_cnt => prep_glc_get_x2gacc_gx_cnt()
-!              call seq_io_write(rest_file, gsmap, x2gacc_gx , 'x2gacc_gx', &
-!                   whead=whead, wdata=wdata)
-!              call seq_io_write(rest_file, x2gacc_gx_cnt, 'x2gacc_gx_cnt', &
-!                   whead=whead, wdata=wdata)
-!           end if
+          ! ice-shelf inputs accumulated at the ocean frequency (one block per ensemble member)
+          if (ocn_c2_glcshelf .and. glc_present) then
+             if (prep_glc_have_x2gacc_gm()) then
+                p_x2gacc_gm => prep_glc_get_x2gacc_gm()
+                x2gacc_gm_cnt => prep_glc_get_x2gacc_gm_cnt()
+                call seq_io_write(rest_file, mbgxid, 'x2gacc_gx', &
+                     trim(prep_glc_get_shelfFieldsX2g()), &
+                     whead=whead, wdata=wdata, matrix = p_x2gacc_gm)
+                call seq_io_write(rest_file, x2gacc_gm_cnt, 'x2gacc_gx_cnt', &
+                     whead=whead, wdata=wdata)
+             endif
+          end if
 
          if (ocn_present) then
 
