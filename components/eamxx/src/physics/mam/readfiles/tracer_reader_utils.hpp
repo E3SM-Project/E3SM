@@ -1,6 +1,7 @@
 #ifndef EAMXX_MAM_TRACER_READER_UTILS
 #define EAMXX_MAM_TRACER_READER_UTILS
 
+#include "physics/mam/mam_coupling.hpp"
 #include "share/scorpio_interface/eamxx_scorpio_interface.hpp"
 #include "share/field/field_reader.hpp"
 #include "share/util/eamxx_time_stamp.hpp"
