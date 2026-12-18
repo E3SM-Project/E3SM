@@ -849,6 +849,10 @@ be lost if SCREAM_HACK_XML is not enabled.
     <filename hgrid="ne1024np4" vgrid="L128v4" >${DIN_LOC_ROOT}/atm/scream/init/eamxxi_ne1024np4L128v4_ERA5-20190101_c20260922.nc</filename>
     <filename hgrid="ne1024np4" vgrid="L128v4" COMPSET=".*SCREAM%DYAMOND-2">${DIN_LOC_ROOT}/atm/scream/init/eamxxi_ne1024np4L128v4_ERA5-20200120_c20260922.nc</filename>
 
+    <!-- L128v4 July 1 initial conditions (e.g. the July season of the RCS test) -->
+    <filename hgrid="ne4np4"    vgrid="L128v4" RUN_STARTDATE="[0-9]+-07-01$">${DIN_LOC_ROOT}/atm/scream/init/eamxxi_ne4np4L128v4_ERA5-20190701_c20261218.nc</filename>
+    <filename hgrid="ne30np4"   vgrid="L128v4" RUN_STARTDATE="[0-9]+-07-01$">${DIN_LOC_ROOT}/atm/scream/init/eamxxi_ne30np4L128v4_ERA5-20190701_c20261218.nc</filename>
+
     <!-- old L128 (original for SCREAM) -->
     <filename hgrid="ne4np4"    vgrid="L128v1" >${DIN_LOC_ROOT}/atm/scream/init/screami_ne4np4L128_20260813.nc</filename>
     <filename hgrid="ne30np4"   vgrid="L128v1" >${DIN_LOC_ROOT}/atm/scream/init/screami_ne30np4L128_20260813.nc</filename>

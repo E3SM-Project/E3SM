@@ -56,6 +56,7 @@ https://docs.scipy.org/doc/scipy/reference/stats.html
 import os
 import glob
 import json
+import re
 import sys
 import logging
 import warnings
@@ -113,7 +114,9 @@ class StatisticalTest(ABC):
                 "reason": "Insufficient samples",
             }
 
-        if np.allclose(a, b, equal_nan=True):
+        # Only exactly equal samples skip the test. A tolerance such as allclose's 1e-8 would
+        # treat small fields (e.g. tracer means near 1e-10) as identical even when disjoint.
+        if np.array_equal(a, b):
             return {
                 "statistic": 0.0,
                 "pvalue": 1.0,
@@ -656,6 +659,7 @@ def run_stats_comparison(
     magnitude_threshold=None,
     run_file_pattern=None,
     base_file_pattern=None,
+    regions=None,
 ):
     """
     Compare ensembles using configurable statistical tests.
@@ -688,6 +692,10 @@ def run_stats_comparison(
         base_file_pattern: File pattern for baseline ensemble files.
                           Use '????' as placeholder for instance number
                           (default: '*.scream_????.h.AVERAGE.*.nc')
+        regions: Sequence of (name, lat_min, lat_max). With analysis_type
+                 'allmean' or 'spatiotemporal', each variable is area-averaged
+                 over every region and each region is tested separately, keyed
+                 'var|region'. None keeps the single global mean per variable.
 
     Note: Anderson-Darling is significantly more sensitive than K-S and will
           detect smaller distributional differences. It uses a stricter default
@@ -820,6 +828,15 @@ def run_stats_comparison(
 
     sample_ds = list(ensemble_1.values())[0]
     test_vars = _get_testable_variables(sample_ds)
+    # Fields the first run member lacks but another member has are still tested, so a field
+    # missing from that member fails as invalid instead of being skipped
+    skip_extra = {"time", "time_bnds", "lat", "lon", "ncol", "lev", "ilev", "area"}
+    extra = sorted({
+        v for ds in coll_from_dict(ensemble_1) + coll_from_dict(ensemble_2)
+        for v in ds.data_vars
+        if v not in sample_ds and v not in skip_extra and "time" in ds[v].dims
+    })
+    test_vars += extra
 
     comments.extend([
         "",
@@ -837,18 +854,68 @@ def run_stats_comparison(
                         magnitude_threshold=MAGNITUDE_THRESHOLD)
     results = {}
 
+    use_regions = bool(regions) and analysis_type in ("spatiotemporal", "allmean")
+    if use_regions:
+        regions = tuple(tuple(r) for r in regions)
+        if "area" not in sample_ds or "lat" not in sample_ds:
+            raise KeyError("Output files need 'area' and 'lat' for regional means")
+        area = _strip_time(sample_ds["area"]).values
+        masks = region_masks(_strip_time(sample_ds["lat"]).values, regions)
+        # Regional means need a column field; this drops e.g. time_bnds(time, dim2)
+        all_ds = coll_from_dict(ensemble_1) + coll_from_dict(ensemble_2)
+        test_vars = [
+            v for v in test_vars
+            if "ncol" in next(ds[v].dims for ds in all_ds if v in ds)
+        ]
+        skip = region_skip_suffixes(regions)
+        if skip:
+            test_vars = [v for v in test_vars if not v.endswith(skip)]
+        comments.extend([
+            "Regions: " + ", ".join(f"{n} [{lo:g},{hi:g}]" for n, lo, hi in regions),
+            f"Sub-tests: {len(test_vars)} variables x {len(regions)} regions"
+            + (" (fields ending in " + ", ".join(skip) + " are left out)" if skip else ""),
+            "",
+        ])
+
+    # Sub-tests that cannot be compared (too few finite values on a side, a non-finite p-value,
+    # or a field missing or unreadable on one side) go to invalid and fail the test. Sub-tests
+    # with no finite values on either side (e.g. a field that is all fill in one band) go to
+    # empty and are left out. Neither enters the multiple-testing correction.
+    invalid, empty = {}, []
+
+    def _compare(key, a, b):
+        n_a = int(np.isfinite(np.asarray(a, dtype=float)).sum())
+        n_b = int(np.isfinite(np.asarray(b, dtype=float)).sum())
+        if n_a == 0 and n_b == 0:
+            empty.append(key)
+            return
+        res = test_obj.compare(a, b)
+        if n_a < 2 or n_b < 2 or not np.isfinite(res["pvalue"]):
+            res["hypothesis"] = "INVALID"
+            res["reason"] = f"Cannot compare: {n_a} finite run values, {n_b} baseline"
+            invalid[key] = res
+        else:
+            results[key] = res
+
     # Simplified test loop
     for var in test_vars:
         try:
+            if use_regions:
+                for reg, (a, b) in _extract_regional_data_for_var(
+                    var, ensemble_1, ensemble_2, area, masks,
+                    time_mean=analysis_type == "allmean",
+                ).items():
+                    _compare(f"{var}|{reg}", a, b)
+                continue
             a, b = _extract_data_for_var(
                 var, ensemble_1, ensemble_2, analysis_type, area_weights
             )
-            results[var] = test_obj.compare(a, b)
+            _compare(var, a, b)
         except (ValueError, KeyError, OSError, IndexError, TypeError) as e:
-            # Log expected data- or IO-related errors and continue testing
-            # other variables; allow truly unexpected exceptions to propagate
-            # for visibility.
+            # Expected data- or IO-related errors (e.g. a field missing on one side) make the
+            # variable invalid; truly unexpected exceptions propagate for visibility.
             logger.warning("Error testing %s: %s", var, e)
+            invalid[var] = {"hypothesis": "INVALID", "reason": f"Error: {e}"}
 
     # Apply multiple testing correction if requested
     if CORRECTION_METHOD != "none":
@@ -863,9 +930,10 @@ def run_stats_comparison(
     comments.append("\n" + "=" * 70)
     comments.append("TEST RESULTS SUMMARY")
     comments.append("=" * 70)
+    n_results = max(len(results), 1)
     comments.append(
         f"Variables Passed: {len(passed)} "
-        f"({100.0 * len(passed) / len(results):.1f}%)"
+        f"({100.0 * len(passed) / n_results:.1f}%)"
     )
     comments.append(
         "  (Variables where null hypothesis was NOT rejected)"
@@ -873,7 +941,7 @@ def run_stats_comparison(
     comments.append("")
     comments.append(
         f"Variables Failed: {len(failed)} "
-        f"({100.0 * len(failed) / len(results):.1f}%)"
+        f"({100.0 * len(failed) / n_results:.1f}%)"
     )
     comments.append(
         "  (Variables where distributions are statistically different)"
@@ -933,7 +1001,23 @@ def run_stats_comparison(
                 f"Δmean={diff.get('mean_diff_pct', np.nan):+.2f}%"
             )
 
-    test_status = "PASS" if len(failed) <= MAX_FAILED_VARS else "FAIL"
+    if invalid:
+        comments.append("\n" + "=" * 70)
+        comments.append(f"INVALID SUB-TESTS: {len(invalid)} (cannot compare, test fails)")
+        comments.append("=" * 70)
+        for key in list(invalid)[:25]:
+            comments.append(f"  {key}: {invalid[key]['reason']}")
+        if len(invalid) > 25:
+            comments.append(f"  ... and {len(invalid) - 25} more")
+    if empty:
+        comments.append(f"\nSub-tests with no finite values on either side (left out): "
+                        f"{len(empty)}")
+    if not results and not invalid:
+        comments.append("\nERROR: no sub-tests were run")
+
+    test_status = (
+        "PASS" if results and not invalid and len(failed) <= MAX_FAILED_VARS else "FAIL"
+    )
 
     output_file = os.path.join(run_dir, f"{test_type}_test_results.json")
     with open(output_file, "w", encoding="utf-8") as f:
@@ -950,11 +1034,15 @@ def run_stats_comparison(
                 "passed": len(passed),
                 "failed": len(failed),
                 "total": len(results),
+                "invalid": len(invalid),
+                "empty": len(empty),
                 "test_status": test_status,
             },
             "failed_variables": failed,
             "passed_variables": passed,
             "details": results,
+            "invalid_details": invalid,
+            "empty_subtests": empty,
         }
         if MAGNITUDE_THRESHOLD is not None:
             output_data["configuration"]["magnitude_threshold"] = MAGNITUDE_THRESHOLD
@@ -1057,7 +1145,8 @@ def _extract_data_for_var(var, ensemble_1, ensemble_2, analysis_type, area_weigh
     for ens, coll in ((ensemble_1, data1), (ensemble_2, data2)):
         for ds in coll_from_dict(ens):
             if var not in ds:
-                continue
+                # A member that stopped writing the field would otherwise shrink the sample
+                raise ValueError(f"{var} is missing from a member")
             v = _prepare_variable_data(ds[var])
 
             if analysis_type in ["spatiotemporal", "allmean"]:
@@ -1122,6 +1211,41 @@ def _extract_data_for_var(var, ensemble_1, ensemble_2, analysis_type, area_weigh
         return np.concatenate(data1), np.concatenate(data2)
 
 
+def _extract_regional_data_for_var(var, ensemble_1, ensemble_2, area, masks, time_mean=False):
+    """
+    Return {region: (run_values, base_values)} of area-weighted regional means.
+
+    Each member contributes one value per time snapshot, or with time_mean (the 'allmean'
+    analysis) one value that averages its snapshots. Columns where the field is NaN drop out of
+    both the numerator and the denominator of the weighted mean.
+    """
+    out = {name: ([], []) for name in masks}
+    for side, ens in enumerate((ensemble_1, ensemble_2)):
+        for ds in coll_from_dict(ens):
+            if var not in ds:
+                # A member that stopped writing the field would otherwise shrink the sample
+                raise ValueError(f"{var} is missing from a member")
+            vals = np.atleast_2d(np.asarray(_prepare_variable_data(ds[var]).values, dtype=float))
+            finite = np.isfinite(vals)
+            filled = np.where(finite, vals, 0.0)
+            for name, mask in masks.items():
+                w = finite * (area * mask)[None, :]
+                den = w.sum(axis=1)
+                with np.errstate(invalid="ignore", divide="ignore"):
+                    mean = np.where(den > 0, (filled * w).sum(axis=1) / den, np.nan)
+                if time_mean:
+                    with warnings.catch_warnings():
+                        warnings.filterwarnings("ignore", "Mean of empty slice")
+                        mean = np.atleast_1d(np.nanmean(mean))
+                out[name][side].append(mean)
+    result = {}
+    for name, (run_list, base_list) in out.items():
+        if not run_list or not base_list:
+            raise ValueError(f"No valid data for variable {var}")
+        result[name] = (np.concatenate(run_list), np.concatenate(base_list))
+    return result
+
+
 def coll_from_dict(d):
     """Helper for dataset iteration."""
     return [ds for _, ds in sorted(d.items())]
@@ -1155,6 +1279,623 @@ def _prepare_variable_data(var):
     if "ilev" in var.dims:
         var = var.mean(dim="ilev", skipna=True)
     return var
+
+
+# --------------------------------------------------------------------------------------------------
+# Regions and the seasonal design
+#
+# Regional means: both designs can average each field over latitude bands and test each band
+# separately, so a regional change that cancels in the global mean is still seen. Regions are
+# never pooled into one sample.
+#
+# Seasonal design: the monthly design above either stacks every member-month into one sample
+# ('spatiotemporal'), which mixes twelve seasonal distributions, or averages each member over
+# a full year ('allmean'), which needs a 12-month run per member. The seasonal design builds
+# one value per member per season instead: each member is run for a short window starting in a
+# fixed month, the first averaging chunks are discarded as spin-up, and the remaining chunks
+# are averaged into a single number per region. Across members those numbers are iid draws
+# from one distribution, which is what K-S and the t-test assume. Every (variable, season,
+# region, test) combination is one sub-test, and the PASS/FAIL decision is made on the whole
+# family with one multiple-testing correction.
+# --------------------------------------------------------------------------------------------------
+
+# Default latitude bands. Each entry is (name, lat_min, lat_max). A band includes lat_min and
+# excludes lat_max, except that a band ending at 90 includes the pole.
+DEFAULT_REGIONS = (
+    ("global", -90.0, 90.0),
+    ("sh_polar", -90.0, -60.0),
+    ("sh_midlat", -60.0, -30.0),
+    ("tropics", -30.0, 30.0),
+    ("nh_midlat", 30.0, 60.0),
+    ("nh_polar", 60.0, 90.0),
+)
+
+DEFAULT_FAMILY_TESTS = ("ks", "ttest")
+
+# Fields left out when latitude bands are tested. 1000 hPa is below ground over much of the globe,
+# so a member's band mean can be all fill values (e.g. sh_polar). Global means are unaffected.
+REGION_SKIP_SUFFIXES = ("_at_1000hPa",)
+
+CORRECTION_DESCRIPTIONS = {
+    "bonferroni": "Bonferroni (family-wise error rate, valid under any dependence)",
+    "fdr": "Benjamini-Hochberg FDR (equals FWER control when every null is true)",
+    "by": "Benjamini-Yekutieli FDR (BH made valid under any dependence)",
+    "none": "None (each sub-test at the raw alpha)",
+}
+
+
+# ------------------------------------------------------------------------------
+# Multiple-testing correction over a flat family of p-values
+# ------------------------------------------------------------------------------
+def adjust_pvalues(pvalues, method="fdr"):
+    """
+    Return adjusted p-values for a family of tests.
+
+    A sub-test is rejected when its adjusted p-value is <= alpha. NaN p-values are left as NaN
+    and do not count toward the family size.
+
+    Methods:
+        bonferroni : p * m, capped at 1
+        fdr        : Benjamini-Hochberg step-up
+        by         : Benjamini-Yekutieli step-up, BH scaled by sum(1/i, i=1..m)
+        none       : raw p-values
+    """
+    p = np.asarray(pvalues, dtype=float)
+    out = np.full(p.shape, np.nan)
+    ok = np.isfinite(p)
+    m = int(ok.sum())
+    if m == 0:
+        return out
+    pv = p[ok]
+
+    method = method.lower()
+    if method == "none":
+        adj = pv.copy()
+    elif method == "bonferroni":
+        adj = np.minimum(pv * m, 1.0)
+    elif method in ("fdr", "bh", "by"):
+        scale = np.sum(1.0 / np.arange(1, m + 1)) if method == "by" else 1.0
+        order = np.argsort(pv)
+        ranked = pv[order] * m * scale / np.arange(1, m + 1)
+        # Step-up: running minimum from the largest p-value down
+        ranked = np.minimum.accumulate(ranked[::-1])[::-1]
+        adj = np.empty(m)
+        adj[order] = np.minimum(ranked, 1.0)
+    else:
+        raise ValueError(f"Unknown correction method: {method}")
+
+    out[ok] = adj
+    return out
+
+
+# ------------------------------------------------------------------------------
+# Region masks and area-weighted regional means
+# ------------------------------------------------------------------------------
+def region_masks(lat, regions=DEFAULT_REGIONS):
+    """Return {region_name: bool mask over columns} for the given latitude bands."""
+    lat = np.asarray(lat, dtype=float)
+    masks = {}
+    for name, lo, hi in regions:
+        if hi >= 90.0:
+            masks[name] = (lat >= lo) & (lat <= hi)
+        else:
+            masks[name] = (lat >= lo) & (lat < hi)
+    return masks
+
+
+def regional_means(values, area, masks):
+    """
+    Area-weighted mean of a per-column field over each region.
+
+    Columns where the field is NaN (masked or fill values) drop out of both the numerator and
+    the denominator, so a field that only exists over ocean is averaged over ocean area only.
+    """
+    values = np.asarray(values, dtype=float)
+    area = np.asarray(area, dtype=float)
+    finite = np.isfinite(values)
+    out = {}
+    for name, mask in masks.items():
+        valid = mask & finite
+        wsum = np.sum(area[valid])
+        out[name] = float(np.sum(values[valid] * area[valid]) / wsum) if wsum > 0 else np.nan
+    return out
+
+
+# ------------------------------------------------------------------------------
+# File discovery and per-member reduction
+# ------------------------------------------------------------------------------
+def _glob_piece_to_regex(piece):
+    """Translate a glob fragment (only * and ? are special) into a regex fragment."""
+    out = []
+    for ch in piece:
+        if ch == "*":
+            out.append(".*")
+        elif ch == "?":
+            out.append(".")
+        else:
+            out.append(re.escape(ch))
+    return "".join(out)
+
+
+def group_files_by_member(directory, pattern):
+    """
+    Return {instance_string: [files]} for files in directory matching pattern.
+
+    The pattern must hold exactly one '????' placeholder for the 4-digit instance number.
+    """
+    parts = pattern.split("????")
+    if len(parts) != 2:
+        raise ValueError(f"Pattern must contain exactly one '????' placeholder: {pattern}")
+    regex = re.compile(
+        "^" + _glob_piece_to_regex(parts[0]) + r"(\d{4})" + _glob_piece_to_regex(parts[1]) + "$"
+    )
+    groups = {}
+    for path in sorted(glob.glob(os.path.join(str(directory), pattern))):
+        match = regex.match(os.path.basename(path))
+        if match:
+            groups.setdefault(match.group(1), []).append(path)
+    return groups
+
+
+def _strip_time(da):
+    """Drop a time dimension from a static field such as area or lat."""
+    return da.isel(time=0) if "time" in da.dims else da
+
+
+def region_skip_suffixes(regions):
+    """REGION_SKIP_SUFFIXES when any region is narrower than the globe, otherwise ()."""
+    if all(lo <= -90.0 and hi >= 90.0 for _, lo, hi in regions):
+        return ()
+    return REGION_SKIP_SUFFIXES
+
+
+def _candidate_variables(ds, skip_suffixes=REGION_SKIP_SUFFIXES):
+    """Data variables with a time dimension and a column dimension."""
+    skip = {"time", "time_bnds", "lat", "lon", "ncol", "lev", "ilev", "area", "hyam", "hybm"}
+    out = []
+    for name in ds.data_vars:
+        dims = ds[name].dims
+        if name in skip or "time" not in dims or "ncol" not in dims:
+            continue
+        if skip_suffixes and name.endswith(skip_suffixes):
+            continue
+        extra = [d for d in dims if d not in ("time", "ncol", "lev", "ilev")]
+        if extra:
+            logger.warning("Skipping %s: unsupported extra dimensions %s", name, extra)
+            continue
+        out.append(name)
+    return out
+
+
+def reduce_member(files, n_discard, regions=DEFAULT_REGIONS, var_names=None):
+    """
+    Reduce one ensemble member to {var: {region: scalar}}.
+
+    The member's snapshots are sorted by time, the first n_discard are dropped as spin-up, the
+    remaining snapshots are averaged in time per column, any vertical dimension is averaged
+    away, and the result is area-weighted over each region.
+
+    Returns (reduced, n_kept, times) where n_kept is the number of snapshots that went into the
+    mean and times is (units, calendar, sorted snapshot times) for the member, spin-up included.
+    The units carry the time origin ("days since <case start>"), so windows that start on
+    different dates are told apart even when the offsets match.
+    """
+    datasets = [xr.open_dataset(f, decode_times=False) for f in files]
+    try:
+        first = datasets[0]
+        if "area" not in first or "lat" not in first:
+            raise KeyError(
+                "Output files need 'area' and 'lat' for regional means; "
+                f"missing in {files[0]}"
+            )
+        area = _strip_time(first["area"]).values
+        masks = region_masks(_strip_time(first["lat"]).values, regions)
+
+        if var_names is None:
+            var_names = _candidate_variables(first, region_skip_suffixes(regions))
+
+        # Order every snapshot of this member by time and drop the spin-up snapshots
+        times = np.concatenate([np.atleast_1d(ds["time"].values) for ds in datasets])
+        order = np.argsort(times, kind="stable")
+        keep = order[n_discard:]
+        if keep.size == 0:
+            raise ValueError(
+                f"Only {times.size} snapshots found, cannot discard {n_discard} "
+                f"(first file: {files[0]})"
+            )
+
+        reduced = {}
+        for var in var_names:
+            if var not in first:
+                continue
+            stacked = xr.concat([ds[var] for ds in datasets], dim="time").values
+            da = xr.DataArray(stacked[keep], dims=first[var].dims)
+            da = _prepare_variable_data(da)
+            with warnings.catch_warnings():
+                warnings.filterwarnings("ignore", "Mean of empty slice")
+                col_mean = np.nanmean(da.values, axis=0)
+            reduced[var] = regional_means(col_mean, area, masks)
+        origins = {
+            (ds["time"].attrs.get("units", ""), ds["time"].attrs.get("calendar", ""))
+            for ds in datasets
+        }
+        if len(origins) > 1:
+            raise ValueError(f"Mixed time units or calendars within one member: {sorted(origins)}")
+        units, calendar = origins.pop()
+        return reduced, int(keep.size), (units, calendar, times[order])
+    finally:
+        for ds in datasets:
+            ds.close()
+
+
+def build_samples(directory, pattern, n_discard, regions=DEFAULT_REGIONS, var_names=None):
+    """
+    Build {var: {region: array over members}} for one ensemble and one season.
+
+    Returns (samples, instances, n_kept_by_member, incomplete, times_by_member), where
+    times_by_member holds each member's sorted snapshot times and incomplete maps a variable
+    that some members did not write to the list of those members. Present fields keep NaN for
+    masked regions; a missing field is reported instead of being treated as masked.
+    """
+    groups = group_files_by_member(directory, pattern)
+    if not groups:
+        raise FileNotFoundError(f"No files matching {pattern} in {directory}")
+
+    per_member = {}
+    n_kept, times = {}, {}
+    for inst, files in sorted(groups.items()):
+        per_member[inst], n_kept[inst], times[inst] = reduce_member(
+            files, n_discard, regions, var_names
+        )
+
+    instances = sorted(per_member)
+    all_vars = sorted(set().union(*(set(r) for r in per_member.values())))
+    incomplete = {
+        var: [i for i in instances if var not in per_member[i]]
+        for var in all_vars
+        if any(var not in per_member[i] for i in instances)
+    }
+    samples = {}
+    for var in all_vars:
+        samples[var] = {}
+        for name, _, _ in regions:
+            samples[var][name] = np.array(
+                [per_member[i].get(var, {}).get(name, np.nan) for i in instances]
+            )
+    return samples, instances, n_kept, incomplete, times
+
+
+def check_windows(run_times, base_times, n_chunks=None):
+    """
+    Check that every member of both ensembles averaged over the same windows.
+
+    run_times and base_times map a member to (units, calendar, sorted snapshot times). Every
+    member on both sides must share the time units, which hold the origin, and the calendar.
+    Each member must have n_chunks snapshots (when given) at an even spacing, and the same
+    times as every other member. That catches a missing chunk, a baseline made with another run
+    length or cadence, and a run started on another date. Returns a list of error strings,
+    empty when all is well.
+    """
+    errors = []
+    ref_side, ref_inst, ref = None, None, None
+    for side, by_member in (("run", run_times), ("baseline", base_times)):
+        for inst, (units, calendar, t) in sorted(by_member.items()):
+            t = np.asarray(t, dtype=float)
+            if n_chunks is not None and t.size != n_chunks:
+                errors.append(f"{side} {inst}: {t.size} averaging snapshots, expected {n_chunks}")
+                continue
+            step = np.diff(t)
+            if step.size and not np.allclose(step, step[0], rtol=1e-6, atol=0.0):
+                errors.append(f"{side} {inst}: uneven snapshot spacing {step.tolist()}")
+                continue
+            if ref is None:
+                ref_side, ref_inst, ref = side, inst, (units, calendar, t)
+                continue
+            if (units, calendar) != ref[:2]:
+                errors.append(
+                    f"{side} {inst}: time units/calendar '{units}'/'{calendar}' differ from "
+                    f"{ref_side} {ref_inst} '{ref[0]}'/'{ref[1]}'"
+                )
+            elif t.shape != ref[2].shape or not np.allclose(t, ref[2], rtol=1e-9, atol=1e-6):
+                errors.append(
+                    f"{side} {inst}: snapshot times {t.tolist()} differ from "
+                    f"{ref_side} {ref_inst} {ref[2].tolist()}"
+                )
+    return errors
+
+
+def check_members(found, expected):
+    """Return the expected member ids that are absent from found, as a sorted list."""
+    if expected is None:
+        return []
+    return sorted(set(expected) - set(found))
+
+
+# ------------------------------------------------------------------------------
+# Family of sub-tests and the overall decision
+# ------------------------------------------------------------------------------
+def run_family_tests(run_samples, base_samples, tests=DEFAULT_FAMILY_TESTS,
+                     alpha=0.01, correction="fdr"):
+    """
+    Run every test on every matching key and apply one correction over the whole family.
+
+    run_samples and base_samples map a key (any hashable, normally (season, var, region)) to a
+    1-D array with one value per member. Keys present on only one side are reported as missing
+    and are not tested (family_decision fails on them). A key with no finite values on either
+    side (e.g. a field that is all fill values in one band for every member) is left out as
+    empty on both sides.
+
+    A record is valid when both sides have at least 2 finite values and the test returned a
+    finite p-value. Only valid records enter the correction and can be rejected; the family
+    decision treats any invalid record as a failure to compare.
+
+    Returns (records, missing, empty). Each record is a dict with the key, the test name, the
+    raw and adjusted p-values, descriptive statistics, and booleans 'valid' and 'reject'.
+    """
+    records, empty = [], []
+    keys = [k for k in run_samples if k in base_samples]
+    missing = sorted(
+        [("run_only", k) for k in run_samples if k not in base_samples]
+        + [("baseline_only", k) for k in base_samples if k not in run_samples],
+        key=str,
+    )
+    for key in keys:
+        n_run = int(np.isfinite(np.asarray(run_samples[key], dtype=float)).sum())
+        n_base = int(np.isfinite(np.asarray(base_samples[key], dtype=float)).sum())
+        if n_run == 0 and n_base == 0:
+            empty.append(key)
+            continue
+        for test_name in tests:
+            # alpha here only sets the per-test label, which is overwritten below
+            res = get_test(test_name, alpha=alpha).compare(run_samples[key], base_samples[key])
+            res["key"] = key
+            res["test"] = test_name
+            res["n_run"], res["n_base"] = n_run, n_base
+            res["valid"] = bool(n_run >= 2 and n_base >= 2 and np.isfinite(res["pvalue"]))
+            records.append(res)
+
+    # The correction runs over valid records only, invalid ones are counted by family_decision
+    pvals = np.array([r["pvalue"] if r["valid"] else np.nan for r in records], dtype=float)
+    padj = adjust_pvalues(pvals, correction)
+    for rec, pa in zip(records, padj):
+        rec["pvalue_adjusted"] = float(pa) if np.isfinite(pa) else np.nan
+        rec["reject"] = bool(rec["valid"] and np.isfinite(pa) and pa <= alpha)
+        if not rec["valid"]:
+            rec["hypothesis"] = "INVALID"
+        else:
+            rec["hypothesis"] = "FAIL" if rec["reject"] else "PASS"
+    return records, missing, empty
+
+
+def family_decision(records, max_failed=0, n_one_sided=0):
+    """
+    PASS when every sub-test is valid and the number of rejected ones is <= max_failed.
+
+    A family with no sub-tests, or with any invalid sub-test (too few finite members on a side,
+    or a non-finite p-value), is a FAIL, so the test cannot pass without actually comparing.
+    n_one_sided counts samples present in only one of run and baseline, plus fields missing from
+    some members and mismatched averaging windows. Any is a FAIL, so missing or incompatible
+    output cannot shrink or skew the family.
+    """
+    if not records or n_one_sided or not all(r.get("valid", True) for r in records):
+        return "FAIL", sum(1 for r in records if r["reject"])
+    n_fail = sum(1 for r in records if r["reject"])
+    return ("PASS" if n_fail <= max_failed else "FAIL"), n_fail
+
+
+# ------------------------------------------------------------------------------
+# Main entry for the seasonal, regional design
+# ------------------------------------------------------------------------------
+# pylint: disable=too-many-locals, too-many-arguments, too-many-positional-arguments
+def run_seasonal_comparison(
+    run_dir,
+    base_dir,
+    season_tags,
+    file_pattern="*.scream_{tag}_????.h.AVERAGE.*.nc",
+    n_discard=1,
+    regions=DEFAULT_REGIONS,
+    tests=DEFAULT_FAMILY_TESTS,
+    alpha=0.01,
+    correction="fdr",
+    max_failed=0,
+    n_chunks=None,
+    expected_members=None,
+):
+    """
+    Compare two ensembles using one iid sample per season and region.
+
+    Args:
+        run_dir, base_dir: directories holding the run and baseline output
+        season_tags: tags that identify each seasonal ensemble, e.g. ["m01", "m07"]
+        file_pattern: glob with '{tag}' for the season and '????' for the instance number
+        n_discard: number of averaging snapshots dropped at the start of each run
+        regions: sequence of (name, lat_min, lat_max)
+        tests: two-sample tests run on every (season, var, region)
+        alpha: family-wide significance level
+        correction: 'fdr' (default), 'bonferroni', 'by' or 'none'
+        max_failed: number of rejected sub-tests tolerated before the test fails
+        n_chunks: averaging snapshots each member must have, spin-up included (None skips the
+            count check; times must still match across members and sides)
+        expected_members: {"run": ids, "baseline": {tag: ids}} with 4-digit instance strings;
+            any listed member without output fails the test. Either side, or a tag on the
+            baseline side, may be left out to skip that check.
+
+    Returns (comments, status).
+    """
+    correction = correction.lower()
+    regions = tuple(tuple(r) for r in regions)
+    run_samples, base_samples, ens_info = {}, {}, {}
+    incomplete, window_errors, missing_members = [], [], []
+
+    for tag in season_tags:
+        pattern = file_pattern.replace("{tag}", tag)
+        r_s, r_inst, r_kept, r_inc, r_t = build_samples(run_dir, pattern, n_discard, regions)
+        b_s, b_inst, b_kept, b_inc, b_t = build_samples(base_dir, pattern, n_discard, regions)
+        window_errors += [f"{tag} {e}" for e in check_windows(r_t, b_t, n_chunks)]
+        exp = expected_members or {}
+        for side, found, ids in (
+            ("run", r_inst, exp.get("run")),
+            ("baseline", b_inst, (exp.get("baseline") or {}).get(tag)),
+        ):
+            absent = check_members(found, ids)
+            if absent:
+                missing_members.append(f"{side} {tag}: members {', '.join(absent)}")
+        incomplete += [("run", tag, v, m) for v, m in r_inc.items()]
+        incomplete += [("baseline", tag, v, m) for v, m in b_inc.items()]
+        ens_info[tag] = {
+            "run_members": len(r_inst),
+            "base_members": len(b_inst),
+            "run_snapshots_kept": sorted(set(r_kept.values())),
+            "base_snapshots_kept": sorted(set(b_kept.values())),
+        }
+        for var, by_region in r_s.items():
+            for reg, arr in by_region.items():
+                run_samples[(tag, var, reg)] = arr
+        for var, by_region in b_s.items():
+            for reg, arr in by_region.items():
+                base_samples[(tag, var, reg)] = arr
+
+    records, missing, empty = run_family_tests(
+        run_samples, base_samples, tests=tests, alpha=alpha, correction=correction
+    )
+    status, n_fail = family_decision(
+        records, max_failed,
+        len(missing) + len(incomplete) + len(window_errors) + len(missing_members),
+    )
+    n_vars = len({k[1] for k in run_samples if k in base_samples})
+
+    # --------------------------------------------------------------------------
+    # Report
+    # --------------------------------------------------------------------------
+    bar = "=" * 70
+    comments = [
+        "",
+        bar,
+        "TEST CONFIGURATION (seasonal, regional, iid design)",
+        bar,
+        f"Seasons (start-month tags): {', '.join(season_tags)}",
+        f"Spin-up snapshots discarded per run: {n_discard}",
+        "Regions: " + ", ".join(f"{n} [{lo:g},{hi:g}]" for n, lo, hi in regions),
+        f"Tests per sample: {', '.join(tests)}",
+        f"Family-wide alpha: {alpha}",
+        f"Correction: {CORRECTION_DESCRIPTIONS.get(correction, correction)}",
+        f"Max rejected sub-tests: {max_failed}",
+        "",
+        bar,
+        "ENSEMBLES",
+        bar,
+    ]
+    for tag, info in ens_info.items():
+        comments.append(
+            f"{tag}: run {info['run_members']} members, baseline {info['base_members']} "
+            f"members, snapshots kept run {info['run_snapshots_kept']} "
+            f"baseline {info['base_snapshots_kept']}"
+        )
+        if info["run_members"] < 2 or info["base_members"] < 2:
+            comments.append(f"  WARNING: {tag} has fewer than 2 members on one side")
+
+    comments += [
+        "",
+        f"Variables tested: {n_vars}",
+        f"Sub-tests in family: {len(records)} "
+        f"({n_vars} vars x {len(season_tags)} seasons x {len(regions)} regions "
+        f"x {len(tests)} tests)",
+    ]
+    if missing:
+        comments.append(f"ERROR: samples present on one side only (test fails): {len(missing)}")
+        for side, key in missing[:10]:
+            comments.append(f"  {side}: {key}")
+        if len(missing) > 10:
+            comments.append(f"  ... and {len(missing) - 10} more")
+    if missing_members:
+        comments.append(f"ERROR: ensemble members with no output (test fails): "
+                        f"{len(missing_members)}")
+        comments += [f"  {m}" for m in missing_members]
+    if window_errors:
+        comments.append(f"ERROR: averaging windows do not match (test fails): {len(window_errors)}")
+        comments += [f"  {e}" for e in window_errors[:10]]
+        if len(window_errors) > 10:
+            comments.append(f"  ... and {len(window_errors) - 10} more")
+    if incomplete:
+        comments.append(f"ERROR: fields missing from some members (test fails): {len(incomplete)}")
+        for side, tag, var, members in incomplete[:10]:
+            comments.append(f"  {side} {tag} {var}: members {', '.join(members)}")
+    if empty:
+        comments.append(f"Samples with no finite values on either side (not tested): {len(empty)}")
+        for key in empty[:10]:
+            comments.append(f"  {key}")
+
+    failed = sorted((r for r in records if r["reject"]), key=lambda r: r["pvalue"])
+    if failed:
+        comments += ["", bar, "REJECTED SUB-TESTS (smallest p first)", bar]
+        for rec in failed[:25]:
+            tag, var, reg = rec["key"]
+            diff = rec.get("difference", {})
+            comments.append(
+                f"{var:45s} {tag:4s} {reg:10s} {rec['test']:6s} "
+                f"p={rec['pvalue']:.2e} p_adj={rec['pvalue_adjusted']:.2e} "
+                f"dmean={diff.get('mean_diff_pct', np.nan):+.3f}% "
+                f"std_ratio={diff.get('std_ratio', np.nan):.2f}"
+            )
+        if len(failed) > 25:
+            comments.append(f"  ... and {len(failed) - 25} more")
+
+    invalid = [r for r in records if not r.get("valid", True)]
+    if not records:
+        comments += ["", "ERROR: no sub-tests were run (no variables common to both ensembles)"]
+    if invalid:
+        comments += ["", bar, f"INVALID SUB-TESTS: {len(invalid)} (cannot compare, test fails)",
+                     bar]
+        for rec in invalid[:25]:
+            tag, var, reg = rec["key"]
+            comments.append(
+                f"{var:45s} {tag:4s} {reg:10s} {rec['test']:6s} "
+                f"finite members run {rec['n_run']} baseline {rec['n_base']}"
+            )
+        if len(invalid) > 25:
+            comments.append(f"  ... and {len(invalid) - 25} more")
+    comments += ["", f"Rejected sub-tests: {n_fail} of {len(records)} -> {status}"]
+
+    output_file = os.path.join(run_dir, "rcs_seasonal_results.json")
+    with open(output_file, "w", encoding="utf-8") as f:
+        json.dump(
+            {
+                "design": "seasonal",
+                "configuration": {
+                    "season_tags": list(season_tags),
+                    "n_discard": n_discard,
+                    "regions": [list(r) for r in regions],
+                    "tests": list(tests),
+                    "alpha": alpha,
+                    "correction": correction,
+                    "max_failed": max_failed,
+                    "n_chunks": n_chunks,
+                },
+                "ensembles": ens_info,
+                "summary": {
+                    "n_subtests": len(records),
+                    "n_rejected": n_fail,
+                    "n_invalid": len(invalid),
+                    "test_status": status,
+                },
+                "details": [
+                    {**{k: v for k, v in r.items() if k != "key"},
+                     "season": r["key"][0], "variable": r["key"][1], "region": r["key"][2]}
+                    for r in records
+                ],
+                "missing": [[side, list(key)] for side, key in missing],
+                "empty": [list(key) for key in empty],
+                "incomplete": [list(x) for x in incomplete],
+                "window_errors": window_errors,
+                "missing_members": missing_members,
+            },
+            f,
+            indent=1,
+            default=float,
+        )
+    comments.append(f"Detailed results saved to: {output_file}")
+
+    return "\n".join(comments), status
 
 
 ###############################################################################
@@ -1259,10 +2000,11 @@ OR
     parser.add_argument(
         "--correction_method",
         type=str,
-        default="bonferroni",
-        choices=["bonferroni", "fdr", "none"],
+        default=None,
+        choices=["bonferroni", "fdr", "by", "none"],
         help="Multiple testing correction: bonferroni (conservative), "
-        "fdr (Benjamini-Hochberg), or none (default: bonferroni)",
+        "fdr (Benjamini-Hochberg), by (Benjamini-Yekutieli, seasonal design "
+        "only), or none (default: bonferroni for monthly, fdr for seasonal)",
     )
     parser.add_argument(
         "--max_failed_vars",
@@ -1292,15 +2034,86 @@ OR
         "number, default: *.scream_????.h.AVERAGE.*.nc)",
     )
 
+    parser.add_argument(
+        "--design",
+        type=str,
+        default="monthly",
+        choices=["monthly", "seasonal"],
+        help="monthly: 12-month runs, see --analysis_type. seasonal: one iid "
+        "sample per member and season from 40-day runs (default: monthly)",
+    )
+    parser.add_argument(
+        "--regions",
+        type=str,
+        default="bands",
+        choices=["bands", "global"],
+        help="bands: global plus five latitude bands, each tested separately. "
+        "global: global means only (default: bands)",
+    )
+    parser.add_argument(
+        "--season_tags",
+        type=str,
+        default="m01,m07",
+        help="Comma-separated season tags for the seasonal design (default: m01,m07)",
+    )
+    parser.add_argument(
+        "--n_discard",
+        type=int,
+        default=1,
+        help="Averaging snapshots discarded as spin-up per run, seasonal design (default: 1)",
+    )
+    parser.add_argument(
+        "--n_chunks",
+        type=int,
+        default=None,
+        help="Averaging snapshots each member must have, seasonal design (default: not checked)",
+    )
+    parser.add_argument(
+        "--tests",
+        type=str,
+        default="ks,ttest",
+        help="Comma-separated tests for the seasonal design (default: ks,ttest)",
+    )
+    parser.add_argument(
+        "--seasonal_file_pattern",
+        type=str,
+        default="*.scream_{tag}_????.h.AVERAGE.*.nc",
+        help="File pattern for the seasonal design, with {tag} and ???? placeholders",
+    )
+
     return parser.parse_args(args[1:])
 
 
 ###############################################################################
 def _main_func(description):
 ###############################################################################
-    cli_comments, cli_status = run_stats_comparison(
-        **vars(parse_command_line(sys.argv, description))
-    )
+    args = vars(parse_command_line(sys.argv, description))
+    design = args.pop("design")
+    season_tags = args.pop("season_tags").split(",")
+    n_discard = args.pop("n_discard")
+    n_chunks = args.pop("n_chunks")
+    tests = args.pop("tests").split(",")
+    seasonal_pattern = args.pop("seasonal_file_pattern")
+    regions = DEFAULT_REGIONS if args.pop("regions") == "bands" else (("global", -90.0, 90.0),)
+    if design == "seasonal":
+        cli_comments, cli_status = run_seasonal_comparison(
+            args["run_dir"],
+            args["base_dir"],
+            season_tags,
+            file_pattern=seasonal_pattern,
+            n_discard=n_discard,
+            regions=regions,
+            tests=tests,
+            alpha=args["alpha"] if args["alpha"] is not None else 0.01,
+            correction=args["correction_method"] or "fdr",
+            max_failed=args["max_failed_vars"],
+            n_chunks=n_chunks,
+        )
+    else:
+        args["correction_method"] = args["correction_method"] or "bonferroni"
+        if args["correction_method"] == "by":
+            raise ValueError("--correction_method by is only available with --design seasonal")
+        cli_comments, cli_status = run_stats_comparison(**args, regions=regions)
 
     print("\n")
     print("=" * 70)
