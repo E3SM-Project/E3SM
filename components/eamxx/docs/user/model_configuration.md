@@ -233,6 +233,9 @@ $ ./atmquery --grep number_of_subcycles
 For the SHOC-HOMME 3D turbulence option and its user-facing parameters, see
 [SHOC-HOMME 3D Turbulence](shoc_homme_3d_turbulence.md).
 
+For the SHOC Richardson-number diffusion-damping option and its user-facing
+parameters, see [SHOC Richardson-Number Diffusion Damping](shoc_ri_damping.md).
+
 In addition, "ANY" can be used in a "scoped" string, to limit the set of matches:
 
 ``` {.shell .copy}
