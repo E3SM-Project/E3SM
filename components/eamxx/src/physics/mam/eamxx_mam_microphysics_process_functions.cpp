@@ -1,6 +1,7 @@
 #include <mam4xx/mam4.hpp>
 #include <physics/mam/eamxx_mam_microphysics_process_interface.hpp>
 #include <ekat_team_policy_utils.hpp>
+#include "share/physics/physics_constants.hpp"
 
 namespace scream {
 
@@ -10,6 +11,8 @@ void MAMMicrophysics::run_microphysics_kernels(const double dt, const double ecc
   const auto policy =
       TPF::get_default_team_policy(ncol_, nlev_);
   const int nlev = nlev_;
+  // density of liquid water [kg/m3]
+  const Real rho_h2o = physics::Constants<Real>::RHO_H2O.value;
   constexpr int num_oxidants = mam4::mo_setinv::num_tracer_cnst;
 
   // Ensure configuration provides exactly the expected number of oxidant fields.
@@ -358,9 +361,11 @@ void MAMMicrophysics::run_microphysics_kernels(const double dt, const double ecc
       const Real wind_speed =
             mam4::sqrt(u_wind(icol, surface_lev) * u_wind(icol, surface_lev) +
                        v_wind(icol, surface_lev) * v_wind(icol, surface_lev));
-      // Total rain at the surface
+      // Total precipitation rate at the surface [m/s]: convert the
+      // step-accumulated surface precip mass [kg/m2] to a rate.
       const Real rain =
-            precip_liq_surf_mass(icol) + precip_ice_surf_mass(icol);
+            (precip_liq_surf_mass(icol) + precip_ice_surf_mass(icol)) /
+            (dt * rho_h2o);
       // Downwelling solar flux at the surface (value at interface) [w/m2]
       const Real solar_flux = sw_flux_dn(icol, surface_lev + 1);
       const auto qq_icol = ekat::subview(qq,icol);
@@ -378,7 +383,7 @@ void MAMMicrophysics::run_microphysics_kernels(const double dt, const double ecc
         pressure_10m,     // 10-meter pressure [Pa]
         spec_hum,         // specific humidity [kg/kg]
         wind_speed,       // 10-meter wind speed [m/s]
-        rain,             // rain content [??]
+        rain,             // surface precipitation rate [m/s]
         solar_flux,       // direct shortwave surface radiation [W/m^2]
         qq_sfc.data(),               // constituent MMRs [kg/kg]
         dvel_col.data(),             // deposition velocity [1/cm/s]
