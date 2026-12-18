@@ -201,6 +201,14 @@ void RRTMGPRadiation::create_requests() {
   // Set computed (output) fields
   add_field<Updated >("T_mid"     , scalar3d_mid, K  , grid_name);
   add_field<Computed>("SW_flux_dn", scalar3d_int, W/m2, grid_name);
+  // Fluxes at the top of the radiation column: the true TOA when the extra
+  // layer above the model top is used, otherwise the same as the model-top
+  // values of the 3d fluxes
+  add_field<Computed>("SW_flux_dn_toa", scalar2d, W/m2, grid_name);
+  add_field<Computed>("SW_flux_up_toa", scalar2d, W/m2, grid_name);
+  add_field<Computed>("LW_flux_up_toa", scalar2d, W/m2, grid_name);
+  add_field<Computed>("SW_clrsky_flux_up_toa", scalar2d, W/m2, grid_name);
+  add_field<Computed>("LW_clrsky_flux_up_toa", scalar2d, W/m2, grid_name);
   add_field<Computed>("SW_flux_up", scalar3d_int, W/m2, grid_name);
   add_field<Computed>("SW_flux_dn_dir", scalar3d_int, W/m2, grid_name);
   add_field<Computed>("LW_flux_up", scalar3d_int, W/m2, grid_name);
@@ -650,6 +658,11 @@ void RRTMGPRadiation::run_impl (const double dt) {
   auto d_dtau067 = get_field_out("dtau067").get_view<Real**>();
   auto d_dtau105 = get_field_out("dtau105").get_view<Real**>();
   auto d_sunlit = get_field_out("sunlit_mask").get_view<int*>();
+  auto d_sw_flux_dn_toa = get_field_out("SW_flux_dn_toa").get_view<Real*>();
+  auto d_sw_flux_up_toa = get_field_out("SW_flux_up_toa").get_view<Real*>();
+  auto d_lw_flux_up_toa = get_field_out("LW_flux_up_toa").get_view<Real*>();
+  auto d_sw_clrsky_flux_up_toa = get_field_out("SW_clrsky_flux_up_toa").get_view<Real*>();
+  auto d_lw_clrsky_flux_up_toa = get_field_out("LW_clrsky_flux_up_toa").get_view<Real*>();
 
   // Outputs for AeroCom cloud-top diagnostics
   auto d_T_mid_at_cldtop = get_field_out("T_mid_at_cldtop").get_view<Real *>();
@@ -1113,7 +1126,7 @@ void RRTMGPRadiation::run_impl (const double dt) {
         lw_clnsky_flux_up_k, lw_clnsky_flux_dn_k,
         sw_bnd_flux_up_k, sw_bnd_flux_dn_k, sw_bnd_flux_dir_k, lw_bnd_flux_up_k, lw_bnd_flux_dn_k,
         eccf, m_atm_logger,
-        m_extra_clnclrsky_diag, m_extra_clnsky_diag
+        m_extra_clnclrsky_diag, m_extra_clnsky_diag, m_ktop
       );
                    );
 
@@ -1213,6 +1226,11 @@ void RRTMGPRadiation::run_impl (const double dt) {
         const int icol = i + beg;
         d_sfc_flux_sw_net(icol)  = sw_flux_dn_k(i,kbot_k) - sw_flux_up_k(i,kbot_k);
         d_sfc_flux_lw_dn(icol)   = lw_flux_dn_k(i,kbot_k);
+        d_sw_flux_dn_toa(icol)        = sw_flux_dn_k(i,0);
+        d_sw_flux_up_toa(icol)        = sw_flux_up_k(i,0);
+        d_lw_flux_up_toa(icol)        = lw_flux_up_k(i,0);
+        d_sw_clrsky_flux_up_toa(icol) = sw_clrsky_flux_up_k(i,0);
+        d_lw_clrsky_flux_up_toa(icol) = lw_clrsky_flux_up_k(i,0);
 #ifdef RRTMGP_LAYOUT_LEFT
         // Copy from layout left buffer views back to layout right fields
         Kokkos::parallel_for(Kokkos::TeamVectorRange(team, nlay+1), [&] (const int& k) {
