@@ -116,6 +116,9 @@ protected:
   // Some helper fields.
   std::map<std::string,Field> m_helper_fields;
 
+  // Dry-air mass fraction q_dry = 1 - qv - q_cond (with water loading only)
+  Field m_q_dry;
+
   // Struct which contains local variables
   Buffer m_buffer;
 

@@ -160,6 +160,9 @@ void MAMConstituentFluxes::run_impl(const double dt) {
   // NOTE: We cannot pass a member of the interface class (in this case,
   // MAMConstituentFluxes) inside a parallel_for. Instead, we must create a soft
   // copy of each member.
+  // Condensate water loading: update the dry-air mass fraction
+  update_q_dry();
+
   const auto &wet_atm = wet_atm_;
   const auto &dry_atm = dry_atm_;
 
