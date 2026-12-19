@@ -279,8 +279,12 @@ static void rrtmgp_main(
   const real3dk &lw_bnd_flux_up, const real3dk &lw_bnd_flux_dn,
   const Real tsi_scaling,
   const std::shared_ptr<spdlog::logger>& logger,
-  const bool extra_clnclrsky_diag = false, const bool extra_clnsky_diag = false)
+  const bool extra_clnclrsky_diag = false, const bool extra_clnsky_diag = false,
+  const int ktop = 0)
 {
+  // ktop: number of extra radiation layers added above the model top (0 or 1).
+  // It is used only to keep the MCICA random numbers of the model layers
+  // independent of whether such layers are present.
   const int sw_nband = k_dist_sw_k->get_nband();
   const int lw_nband = k_dist_lw_k->get_nband();
   const int sw_ngpt = k_dist_sw_k->get_ngpt();
@@ -413,11 +417,11 @@ static void rrtmgp_main(
   // This implements the Monte Carlo Independing Column Approximation by mapping only a single
   // subcolumn (cloud state) to each gpoint.
   auto nswgpts = k_dist_sw_k->get_ngpt();
-  auto clouds_sw_gpt = get_subsampled_clouds(ncol, nlay, nswbands, nswgpts, clouds_sw, *k_dist_sw_k, cldfrac, p_lay, sw_subcloud_band2gpt_mem, sw_subcloud_gpt2band_mem, sw_subcloud_tau_mem, sw_subcloud_ssa_mem, sw_subcloud_g_mem);
+  auto clouds_sw_gpt = get_subsampled_clouds(ncol, nlay, nswbands, nswgpts, clouds_sw, *k_dist_sw_k, cldfrac, p_lay, sw_subcloud_band2gpt_mem, sw_subcloud_gpt2band_mem, sw_subcloud_tau_mem, sw_subcloud_ssa_mem, sw_subcloud_g_mem, ktop);
 
   // Longwave
   auto nlwgpts = k_dist_lw_k->get_ngpt();
-  auto clouds_lw_gpt = get_subsampled_clouds(ncol, nlay, nlwbands, nlwgpts, clouds_lw, *k_dist_lw_k, cldfrac, p_lay, lw_subcloud_band2gpt_mem, lw_subcloud_gpt2band_mem, lw_subcloud_tau_mem);
+  auto clouds_lw_gpt = get_subsampled_clouds(ncol, nlay, nlwbands, nlwgpts, clouds_lw, *k_dist_lw_k, cldfrac, p_lay, lw_subcloud_band2gpt_mem, lw_subcloud_gpt2band_mem, lw_subcloud_tau_mem, ktop);
 
   // Copy cloud properties to outputs (is this needed, or can we just use pointers?)
   // Alternatively, just compute and output a subcolumn cloud mask
@@ -1037,7 +1041,7 @@ static void rrtmgp_lw(
  * Return a subcolumn mask consistent with a specified overlap assumption
  */
 template <typename CldfT, typename SeedsT, typename SubcT>
-static void get_subcolumn_mask(const int ncol, const int nlay, const int ngpt, const CldfT &cldf, const int overlap_option, const SeedsT &seeds, const SubcT& subcolumn_mask)
+static void get_subcolumn_mask(const int ncol, const int nlay, const int ngpt, const CldfT &cldf, const int overlap_option, const SeedsT &seeds, const SubcT& subcolumn_mask, const int ktop = 0)
 {
   // Subcolumn generators are a means for producing a variable x(i,j,k), where
   //
@@ -1085,7 +1089,10 @@ static void get_subcolumn_mask(const int ncol, const int nlay, const int ngpt, c
     //     }
     //   });
     TIMED_KERNEL(FLATTEN_MD_KERNEL3(ncol, nlay, ngpt, icol, ilay, igpt,
-      conv::Random rand(seeds(icol) + ilay*ngpt + igpt);
+      // Index layers relative to the model top (ilay - ktop), so that adding
+      // radiation layers above the model top does not change the random
+      // numbers of the model layers
+      conv::Random rand(seeds(icol) + (ilay-ktop)*ngpt + igpt);
       cldx(icol,ilay,igpt) = rand.genFP<RealT>();
     ));
 
@@ -1412,7 +1419,8 @@ static optical_props1_t get_cloud_optics_lw(
 static optical_props2_t get_subsampled_clouds(
   const int ncol, const int nlay, const int nbnd, const int ngpt,
   optical_props2_t &cloud_optics, gas_optics_t &kdist, const real2dk &cld, const creal2dk &p_lay,
-  const int2dk& sw_band2gpt_mem, const int1dk& sw_gpt2band_mem, const real3dk& sw_tau_mem, const real3dk& sw_ssa_mem, const real3dk& sw_g_mem) {
+  const int2dk& sw_band2gpt_mem, const int1dk& sw_gpt2band_mem, const real3dk& sw_tau_mem, const real3dk& sw_ssa_mem, const real3dk& sw_g_mem,
+  const int ktop = 0) {
   // Initialized subsampled optics
   optical_props2_t subsampled_optics;
   subsampled_optics.init_no_alloc(kdist.get_band_lims_wavenumber(), kdist.get_band_lims_gpoint(), sw_band2gpt_mem, sw_gpt2band_mem, "subsampled_optics");
@@ -1447,7 +1455,7 @@ static optical_props2_t get_subsampled_clouds(
   TIMED_KERNEL(Kokkos::parallel_for(ncol, KOKKOS_LAMBDA(int icol) {
     seeds(icol) = 1e9 * (p_lay(icol,nlay-1) - int(p_lay(icol,nlay-1)));
   }));
-  get_subcolumn_mask(ncol, nlay, ngpt, cldfrac_rad, overlap, seeds, cldmask);
+  get_subcolumn_mask(ncol, nlay, ngpt, cldfrac_rad, overlap, seeds, cldmask, ktop);
 
   // Assign optical properties to subcolumns (note this implements MCICA)
   auto gpoint_bands = kdist.get_gpoint_bands();
@@ -1474,7 +1482,8 @@ static optical_props2_t get_subsampled_clouds(
 static optical_props1_t get_subsampled_clouds(
   const int ncol, const int nlay, const int nbnd, const int ngpt,
   optical_props1_t &cloud_optics, gas_optics_t &kdist, const real2dk &cld, const creal2dk &p_lay,
-  const int2dk& lw_band2gpt_mem, const int1dk& lw_gpt2band_mem, const real3dk& lw_tau_mem) {
+  const int2dk& lw_band2gpt_mem, const int1dk& lw_gpt2band_mem, const real3dk& lw_tau_mem,
+  const int ktop = 0) {
 
   // Initialized subsampled optics
   optical_props1_t subsampled_optics;
@@ -1506,7 +1515,7 @@ static optical_props1_t get_subsampled_clouds(
   TIMED_KERNEL(Kokkos::parallel_for(ncol, KOKKOS_LAMBDA(int icol) {
     seeds(icol) = 1e9 * (p_lay(icol,nlay-2) - int(p_lay(icol,nlay-2)));
   }));
-  get_subcolumn_mask(ncol, nlay, ngpt, cldfrac_rad, overlap, seeds, cldmask);
+  get_subcolumn_mask(ncol, nlay, ngpt, cldfrac_rad, overlap, seeds, cldmask, ktop);
   // Assign optical properties to subcolumns (note this implements MCICA)
   auto gpoint_bands = kdist.get_gpoint_bands();
   TIMED_KERNEL(FLATTEN_MD_KERNEL3(ncol,nlay,ngpt, icol, ilay, igpt,
