@@ -49,6 +49,10 @@ module seaice_geographical_vectors
 
 !***********************************************************************
 
+   ! static per-vertex trigonometric factors for the vector rotations
+   real(kind=RKIND), dimension(:), allocatable :: &
+        sinLonP, cosLonP, sinLatP, cosLatP, sinLon, cosLon, sinLat, cosLat
+
 contains
 
 !***********************************************************************
@@ -363,91 +367,19 @@ contains
          call MPAS_pool_get_array(geographicalVectorsAMPool, "vOceanVelocityVertexGeo", vOceanVelocityVertexGeo)
 
          ! perform rotations
+         ! (same arithmetic as seaice_latlon_vector_rotation_backward, with the
+         !  static per-vertex trigonometric factors computed once)
+         call init_rotation_factors(nVerticesSolve, latVertex, lonVertex, xVertex, yVertex, zVertex, &
+              sphereRadius, rotateCartesianGrid)
+
          do iVertex = 1, nVerticesSolve
 
-            ! ice velocity
-            call seaice_latlon_vector_rotation_backward(&
-                 uVelocityGeo(iVertex), &
-                 vVelocityGeo(iVertex), &
-                 uVelocity(iVertex), &
-                 vVelocity(iVertex), &
-                 latVertex(iVertex), &
-                 lonVertex(iVertex), &
-                 xVertex(iVertex), &
-                 yVertex(iVertex), &
-                 zVertex(iVertex), &
-                 sphereRadius, &
-                 rotateCartesianGrid)
-
-            ! stress divergence
-            call seaice_latlon_vector_rotation_backward(&
-                 stressDivergenceUGeo(iVertex), &
-                 stressDivergenceVGeo(iVertex), &
-                 stressDivergenceU(iVertex), &
-                 stressDivergenceV(iVertex), &
-                 latVertex(iVertex), &
-                 lonVertex(iVertex), &
-                 xVertex(iVertex), &
-                 yVertex(iVertex), &
-                 zVertex(iVertex), &
-                 sphereRadius, &
-                 rotateCartesianGrid)
-
-            ! air stress
-            call seaice_latlon_vector_rotation_backward(&
-                 airStressVertexUGeo(iVertex), &
-                 airStressVertexVGeo(iVertex), &
-                 airStressVertexU(iVertex), &
-                 airStressVertexV(iVertex), &
-                 latVertex(iVertex), &
-                 lonVertex(iVertex), &
-                 xVertex(iVertex), &
-                 yVertex(iVertex), &
-                 zVertex(iVertex), &
-                 sphereRadius, &
-                 rotateCartesianGrid)
-
-            ! ocean stress
-            call seaice_latlon_vector_rotation_backward(&
-                 oceanStressUGeo(iVertex), &
-                 oceanStressVGeo(iVertex), &
-                 oceanStressU(iVertex), &
-                 oceanStressV(iVertex), &
-                 latVertex(iVertex), &
-                 lonVertex(iVertex), &
-                 xVertex(iVertex), &
-                 yVertex(iVertex), &
-                 zVertex(iVertex), &
-                 sphereRadius, &
-                 rotateCartesianGrid)
-
-            ! surface tilt
-            call seaice_latlon_vector_rotation_backward(&
-                 surfaceTiltForceUGeo(iVertex), &
-                 surfaceTiltForceVGeo(iVertex), &
-                 surfaceTiltForceU(iVertex), &
-                 surfaceTiltForceV(iVertex), &
-                 latVertex(iVertex), &
-                 lonVertex(iVertex), &
-                 xVertex(iVertex), &
-                 yVertex(iVertex), &
-                 zVertex(iVertex), &
-                 sphereRadius, &
-                 rotateCartesianGrid)
-
-            ! ocean velocity
-            call seaice_latlon_vector_rotation_backward(&
-                 uOceanVelocityVertexGeo(iVertex), &
-                 vOceanVelocityVertexGeo(iVertex), &
-                 uOceanVelocityVertex(iVertex), &
-                 vOceanVelocityVertex(iVertex), &
-                 latVertex(iVertex), &
-                 lonVertex(iVertex), &
-                 xVertex(iVertex), &
-                 yVertex(iVertex), &
-                 zVertex(iVertex), &
-                 sphereRadius, &
-                 rotateCartesianGrid)
+            call rotate_backward(uVelocityGeo(iVertex), vVelocityGeo(iVertex), uVelocity(iVertex), vVelocity(iVertex), iVertex, rotateCartesianGrid)
+            call rotate_backward(stressDivergenceUGeo(iVertex), stressDivergenceVGeo(iVertex), stressDivergenceU(iVertex), stressDivergenceV(iVertex), iVertex, rotateCartesianGrid)
+            call rotate_backward(airStressVertexUGeo(iVertex), airStressVertexVGeo(iVertex), airStressVertexU(iVertex), airStressVertexV(iVertex), iVertex, rotateCartesianGrid)
+            call rotate_backward(oceanStressUGeo(iVertex), oceanStressVGeo(iVertex), oceanStressU(iVertex), oceanStressV(iVertex), iVertex, rotateCartesianGrid)
+            call rotate_backward(surfaceTiltForceUGeo(iVertex), surfaceTiltForceVGeo(iVertex), surfaceTiltForceU(iVertex), surfaceTiltForceV(iVertex), iVertex, rotateCartesianGrid)
+            call rotate_backward(uOceanVelocityVertexGeo(iVertex), vOceanVelocityVertexGeo(iVertex), uOceanVelocityVertex(iVertex), vOceanVelocityVertex(iVertex), iVertex, rotateCartesianGrid)
 
          enddo ! iVertex
 
@@ -555,6 +487,85 @@ contains
    end subroutine seaice_finalize_geographical_vectors!}}}
 
 !-----------------------------------------------------------------------
+
+
+   subroutine init_rotation_factors(nVerticesSolve, latVertex, lonVertex, xVertex, yVertex, zVertex, &
+        sphereRadius, rotateCartesianGrid)!{{{
+
+      integer, intent(in) :: nVerticesSolve
+      real(kind=RKIND), dimension(:), intent(in) :: latVertex, lonVertex, xVertex, yVertex, zVertex
+      real(kind=RKIND), intent(in) :: sphereRadius
+      logical, intent(in) :: rotateCartesianGrid
+
+      real(kind=RKIND) :: xp, yp, zp, latp, lonp
+      integer :: iVertex
+
+      if (allocated(sinLonP)) then
+         if (size(sinLonP) == nVerticesSolve) return
+         deallocate(sinLonP, cosLonP, sinLatP, cosLatP, sinLon, cosLon, sinLat, cosLat)
+      endif
+
+      allocate(sinLonP(nVerticesSolve), cosLonP(nVerticesSolve), sinLatP(nVerticesSolve), cosLatP(nVerticesSolve))
+      allocate(sinLon(nVerticesSolve), cosLon(nVerticesSolve), sinLat(nVerticesSolve), cosLat(nVerticesSolve))
+
+      do iVertex = 1, nVerticesSolve
+         if (rotateCartesianGrid) then
+            xp = -zVertex(iVertex)
+            yp = yVertex(iVertex)
+            zp = xVertex(iVertex)
+         else
+            xp = xVertex(iVertex)
+            yp = yVertex(iVertex)
+            zp = zVertex(iVertex)
+         endif
+         lonp = atan2(yp, xp)
+         latp = asin(zp/sphereRadius)
+         sinLonP(iVertex) = sin(lonp)
+         cosLonP(iVertex) = cos(lonp)
+         sinLatP(iVertex) = sin(latp)
+         cosLatP(iVertex) = cos(latp)
+         sinLon(iVertex) = sin(lonVertex(iVertex))
+         cosLon(iVertex) = cos(lonVertex(iVertex))
+         sinLat(iVertex) = sin(latVertex(iVertex))
+         cosLat(iVertex) = cos(latVertex(iVertex))
+      enddo
+
+   end subroutine init_rotation_factors!}}}
+
+   subroutine rotate_backward(u, v, up, vp, iVertex, rotateCartesianGrid)!{{{
+
+      real(kind=RKIND), intent(out) :: u, v
+      real(kind=RKIND), intent(in) :: up, vp
+      integer, intent(in) :: iVertex
+      logical, intent(in) :: rotateCartesianGrid
+
+      real(kind=RKIND) :: vxp, vyp, vzp, vx, vy, vz
+
+      ! latlon_vector_to_xyz_vector on the rotated grid
+      vxp = (-up) * sinLonP(iVertex) - vp * sinLatP(iVertex) * cosLonP(iVertex)
+      vyp =   up  * cosLonP(iVertex) - vp * sinLatP(iVertex) * sinLonP(iVertex)
+      vzp =                            vp * cosLatP(iVertex)
+
+      ! xyz_vector_rotation_backward
+      if (rotateCartesianGrid) then
+         vx =  vzp
+         vy =  vyp
+         vz = -vxp
+      else
+         vx = vxp
+         vy = vyp
+         vz = vzp
+      endif
+
+      ! xyz_vector_to_latlon_vector on the geographical grid
+      u = (-sinLon(iVertex)) * vx + &
+            cosLon(iVertex)  * vy
+
+      v = (-sinLat(iVertex)) * cosLon(iVertex) * vx + &
+          (-sinLat(iVertex)) * sinLon(iVertex) * vy + &
+            cosLat(iVertex)  * vz
+
+   end subroutine rotate_backward!}}}
 
 end module seaice_geographical_vectors
 
