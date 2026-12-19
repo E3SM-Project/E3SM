@@ -5,6 +5,7 @@ from omega_buildnml.read_write import (
     _read_yaml_file,
     _unwrap_omega_section,
     read_user_overrides,
+    write_input_data_list,
 )
 
 
@@ -156,3 +157,33 @@ def test_user_overrides_that_are_not_a_mapping_are_rejected(user_nl):
 def test_a_missing_user_nl_omega_is_reported(tmp_path):
     with pytest.raises(FileNotFoundError, match="does not exist"):
         read_user_overrides(tmp_path / "user_nl_omega")
+
+
+def test_read_user_overrides_passes_continue_run(user_nl, tmp_path):
+    missing = str(tmp_path / "missing_ic.nc")
+    nl_path = user_nl({"IOStreams": {"InitialState": {"Filename": missing}}})
+
+    with pytest.raises(ValueError, match="does not exist"):
+        read_user_overrides(nl_path, continue_run=False)
+
+    assert read_user_overrides(nl_path, continue_run=True) == {
+        "IOStreams": {"InitialState": {"Filename": missing}}
+    }
+
+
+def test_write_input_data_list_excludes_user_overridden_streams(tmp_path):
+    streams_files = {
+        "HorzMeshIn": "/din/mesh.nc",
+        "InitialVertCoord": "/din/mesh.nc",
+        "InitialState": "/din/default_ic.nc",
+    }
+    user_overrides = {
+        "IOStreams": {"InitialState": {"Filename": "/user/custom_ic.nc"}}
+    }
+
+    write_input_data_list(
+        streams_files, tmp_path, user_overrides=user_overrides
+    )
+
+    contents = (tmp_path / "omega.input_data_list").read_text(encoding="utf-8")
+    assert contents == "omega_input_1 = /din/mesh.nc\n"

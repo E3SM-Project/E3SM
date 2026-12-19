@@ -46,6 +46,15 @@ conda activate omega_dev
 pre-commit install
 ```
 
+## User input files
+
+Users may set `IOStreams.InitialState.Filename` and
+`IOStreams.InitialVertCoord.Filename` in `user_nl_omega` to absolute file
+paths. Other settings in these streams remain controlled by CIME.
+`InitialVertCoord` is checked for existence on all runs, while `InitialState`
+is checked on initial (`CONTINUE_RUN=FALSE`) runs. File contents are not
+validated; ensure they match the case mesh and use compatible vertical layers.
+
 ## Testing
 
 To validate the configuration files and run unit tests, do:
