@@ -36,8 +36,8 @@ module seaice_fme_horiz_remap
                   pio_put_att, pio_put_var, pio_write_darray, pio_read_darray, &
                   pio_get_att, pio_get_var, &
                   pio_inq_dimid, pio_inq_varid, pio_inq_dimlen, &
-                  pio_initdecomp, pio_setframe, &
-                  PIO_IOTYPE_PNETCDF, PIO_CLOBBER, PIO_WRITE, &
+                  pio_initdecomp, pio_setframe, pio_syncfile, &
+                  PIO_IOTYPE_PNETCDF, PIO_CLOBBER, PIO_64BIT_DATA, PIO_WRITE, PIO_NOWRITE, &
                   PIO_REAL, PIO_DOUBLE, PIO_INT, &
                   PIO_OFFSET_KIND, PIO_GLOBAL, PIO_NOERR, &
                   PIO_UNLIMITED
@@ -75,6 +75,7 @@ module seaice_fme_horiz_remap
    public :: seaice_fme_horiz_remap_read_accum_5D
    public :: remap_stream_name_5D, file_is_open_5D
    public :: seaice_fme_horiz_remap_set_rewind
+   public :: seaice_fme_horiz_remap_sync_all
 
    type(shr_horiz_remap_t) :: remap_data
    integer, allocatable :: send_local_cell(:)
@@ -85,6 +86,11 @@ module seaice_fme_horiz_remap
    ! warm restart; cold start always clobber-creates, defending against
    ! stale `.remapped.nc` left behind by a prior CIME compare-copy.
    logical :: is_restart_run = .false.
+
+   ! Clock used to stamp accumulator sidecars with the restart time (set at
+   ! init); MPAS_NOW at the restart write and at restart init is the
+   ! restart point, the same stamp the mpassi.rst file carries.
+   type(MPAS_Clock_type), pointer :: clock_ref => null()
 
    ! Set by the seaice AM's *_read_restart when it detects a branch/rewind
    ! restart (persisted avg_last_output_time later than MPAS_NOW). When
@@ -386,6 +392,7 @@ contains
          end if
       end block
 
+      clock_ref => domain % clock
       is_initialized = .true.
    end subroutine seaice_fme_horiz_remap_init!}}}
 
@@ -506,13 +513,16 @@ contains
       success = .false.
       epoch_str = ''
       if (.not. is_initialized) return
+      ! Only a warm restart continues an existing time axis; on an initial
+      ! or hybrid start a sidecar here belongs to another run (e.g. a
+      ! parent case's file symlinked in by GET_REFCASE).
+      if (.not. is_restart_run) return
 
-      call seaice_fme_accum_filename(trim(amName), filename)
-      inquire(file=trim(filename), exist=file_exists)
+      call seaice_fme_accum_read_filename(trim(amName), filename, file_exists)
       if (.not. file_exists) return
 
       ierr = pio_openfile(pio_sys, pio_acc_file, PIO_IOTYPE_PNETCDF, &
-           trim(filename), PIO_WRITE)
+           trim(filename), PIO_NOWRITE)
       if (ierr /= PIO_NOERR) return
 
       ierr = pio_get_att(pio_acc_file, PIO_GLOBAL, 'time_reference_date', &
@@ -706,7 +716,7 @@ contains
       end if
 
 200   continue
-      ierr = pio_createfile(pio_sys, pio_file, PIO_IOTYPE_PNETCDF, trim(filename), PIO_CLOBBER)
+      ierr = pio_createfile(pio_sys, pio_file, PIO_IOTYPE_PNETCDF, trim(filename), ior(PIO_CLOBBER, PIO_64BIT_DATA))
       if (ierr /= PIO_NOERR) then; err = ierr; return; end if
 
       call check_pio_si('def_dim lon',  pio_def_dim(pio_file, 'lon',  remap_data%nlon, dim_lon_id), err)
@@ -822,10 +832,15 @@ contains
       if (existing_file_reopened) then
          ierr = pio_inq_varid(pio_file, trim(varname), pio_var_descs(n_pio_vars))
          if (ierr /= PIO_NOERR) then
-            call mpas_log_write('seaice_fme_horiz_remap: pio_inq_varid failed for ' &
-                 // trim(varname) // ' (code $i)', messageType=MPAS_LOG_ERR, &
-                 intArgs=(/ierr/))
-            err = ierr; return
+            ! The reopened file predates this field (a case switched builds
+            ! mid-month): skip it for this file rather than keep a slot with
+            ! an undefined descriptor. The next monthly file is created with it.
+            call mpas_log_write('seaice_fme_horiz_remap: ' // trim(varname) // &
+                 ' is not in the reopened monthly file; skipped until the next file', &
+                 messageType=MPAS_LOG_WARN)
+            pio_var_names(n_pio_vars) = ''
+            n_pio_vars = n_pio_vars - 1
+            err = 0; return
          end if
          return
       end if
@@ -1096,10 +1111,67 @@ contains
 !***********************************************************************
 
    subroutine seaice_fme_accum_filename(amName, filename)!{{{
+   !> Accumulator sidecar stamped with the restart point (MPAS_NOW, same
+   !> stamp as mpassi.rst), e.g. fmeSeaiceDerivedFields.fme_accum_restart.
+   !> 0001-01-04_00000.nc. A leg resubmitted from an older restart set reads
+   !> only the sidecar of its own restart point, never a newer one left in
+   !> the run dir. See the ocean module for the full rationale.
+      character(len=*), intent(in)  :: amName
+      character(len=*), intent(out) :: filename
+      type(MPAS_Time_Type) :: now
+      integer :: yr, mo, dy, hr, mn, sc, ierr
+      character(len=32) :: stamp
+      if (.not. associated(clock_ref)) then
+         call seaice_fme_accum_legacy_filename(amName, filename)
+         return
+      end if
+      now = mpas_get_clock_time(clock_ref, MPAS_NOW, ierr)
+      call mpas_get_time(now, YYYY=yr, MM=mo, DD=dy, H=hr, M=mn, S=sc, ierr=ierr)
+      write(stamp, '(i4.4,a,i2.2,a,i2.2,a,i5.5)') yr, '-', mo, '-', dy, '_', &
+           hr*3600 + mn*60 + sc
+      filename = trim(amName) // '.fme_accum_restart.' // trim(stamp) // '.nc'
+   end subroutine seaice_fme_accum_filename!}}}
+
+   subroutine seaice_fme_accum_legacy_filename(amName, filename)!{{{
+   !> Undated sidecar name written by builds before restart-stamped sidecars.
       character(len=*), intent(in)  :: amName
       character(len=*), intent(out) :: filename
       filename = trim(amName) // '.fme_accum_restart.nc'
-   end subroutine seaice_fme_accum_filename!}}}
+   end subroutine seaice_fme_accum_legacy_filename!}}}
+
+   subroutine seaice_fme_accum_read_filename(amName, filename, found)!{{{
+   !> Sidecar to read at this restart: the restart-stamped one, else (with a
+   !> warning) the legacy undated file. found=.false. when neither exists.
+      character(len=*), intent(in)  :: amName
+      character(len=*), intent(out) :: filename
+      logical,          intent(out) :: found
+      call seaice_fme_accum_filename(amName, filename)
+      inquire(file=trim(filename), exist=found)
+      if (found) return
+      call seaice_fme_accum_legacy_filename(amName, filename)
+      inquire(file=trim(filename), exist=found)
+      if (found) then
+         call mpas_log_write('seaice_fme_horiz_remap: no restart-stamped ' // &
+              'sidecar for ' // trim(amName) // '; reading legacy undated ' // &
+              trim(filename) // ' (cannot be checked against the restart time)', &
+              messageType=MPAS_LOG_WARN)
+      end if
+   end subroutine seaice_fme_accum_read_filename!}}}
+
+   subroutine seaice_fme_horiz_remap_sync_all()!{{{
+   !> Flush the open FME output files (daily and 5-day) to disk on the
+   !> coupler restart alarm. PIO buffers pio_write_darray output until the
+   !> file is synced or closed, and these monthly files otherwise stay open
+   !> until month rotation or run end, so without this a job killed after
+   !> the restart point loses the month's records written so far --
+   !> including pre-restart ones the resubmitted leg cannot regenerate.
+      ! Only files in data mode: a freshly created file stays in define mode
+      ! until its first record, and has nothing to flush before then.
+      if (file_is_open .and. (time_record > 0 .or. existing_file_reopened)) &
+           call pio_syncfile(pio_file)
+      if (file_is_open_5D .and. (time_record_5D > 0 .or. existing_file_reopened_5D)) &
+           call pio_syncfile(pio_file_5D)
+   end subroutine seaice_fme_horiz_remap_sync_all!}}}
 
 !***********************************************************************
 
@@ -1131,7 +1203,7 @@ contains
       call seaice_fme_accum_filename(trim(amName), filename)
 
       ierr = pio_createfile(pio_sys, pio_acc_file, PIO_IOTYPE_PNETCDF, &
-           trim(filename), PIO_CLOBBER)
+           trim(filename), ior(PIO_CLOBBER, PIO_64BIT_DATA))
       if (ierr /= PIO_NOERR) then
          call mpas_log_write('seaice_fme_write_accum: failed to create ' &
               // trim(filename), messageType=MPAS_LOG_WARN)
@@ -1231,12 +1303,11 @@ contains
       avg_last_output_time_str = ''
       if (.not. is_initialized) return
 
-      call seaice_fme_accum_filename(trim(amName), filename)
-      inquire(file=trim(filename), exist=file_exists)
+      call seaice_fme_accum_read_filename(trim(amName), filename, file_exists)
       if (.not. file_exists) return
 
       ierr = pio_openfile(pio_sys, pio_acc_file, PIO_IOTYPE_PNETCDF, &
-           trim(filename), PIO_WRITE)
+           trim(filename), PIO_NOWRITE)
       if (ierr /= PIO_NOERR) then
          call mpas_log_write('seaice_fme_read_accum: pio_openfile failed for ' &
               // trim(filename), messageType=MPAS_LOG_WARN)
@@ -1452,7 +1523,7 @@ contains
 
 300   continue
       ierr = pio_createfile(pio_sys, pio_file_5D, PIO_IOTYPE_PNETCDF, &
-           trim(filename), PIO_CLOBBER)
+           trim(filename), ior(PIO_CLOBBER, PIO_64BIT_DATA))
       if (ierr /= PIO_NOERR) then; err = ierr; return; end if
 
       call check_pio_si('5D def_dim lon',  pio_def_dim(pio_file_5D, 'lon',  remap_data%nlon, dim_lon_id_5D), err)
@@ -1552,7 +1623,15 @@ contains
 
       if (existing_file_reopened_5D) then
          ierr = pio_inq_varid(pio_file_5D, trim(varname), pio_var_descs_5D(n_pio_vars_5D))
-         if (ierr /= PIO_NOERR) then; err = ierr; return; end if
+         if (ierr /= PIO_NOERR) then
+            ! see the primary-stream def_var: older file without this field
+            call mpas_log_write('seaice_fme_horiz_remap: ' // trim(varname) // &
+                 ' is not in the reopened 5-day file; skipped until the next file', &
+                 messageType=MPAS_LOG_WARN)
+            pio_var_names_5D(n_pio_vars_5D) = ''
+            n_pio_vars_5D = n_pio_vars_5D - 1
+            err = 0; return
+         end if
          return
       end if
 

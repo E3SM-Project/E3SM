@@ -842,7 +842,7 @@ def buildnml(case, caseroot, compname):
             # block must remain registered (just inert).
             lines.append('<stream name="fmeSeaiceDerivedFieldsOutput"')
             lines.append('        type="output"')
-            lines.append('        io_type="{}"'.format(ice_pio_typename))
+            lines.append('        io_type="{}"'.format(io_type_str))
             lines.append('        precision="single"')
             lines.append('        filename_template="{}.mpassi{}.hist.am.fmeSeaiceDerivedFields.$Y-$M.nc"'.format(casename, inst_string))
             lines.append('        filename_interval="00-01-00_00:00:00"')
@@ -868,7 +868,7 @@ def buildnml(case, caseroot, compname):
             # 'none' so MPAS skips writing the native ne30 file).
             lines.append('<stream name="fmeSeaiceDerivedFieldsOutput5D"')
             lines.append('        type="output"')
-            lines.append('        io_type="{}"'.format(ice_pio_typename))
+            lines.append('        io_type="{}"'.format(io_type_str))
             lines.append('        precision="single"')
             lines.append('        filename_template="{}.mpassi{}.hist.am.fmeSeaiceDerivedFields5D.$Y-$M.nc"'.format(casename, inst_string))
             lines.append('        filename_interval="00-01-00_00:00:00"')

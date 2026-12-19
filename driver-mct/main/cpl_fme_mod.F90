@@ -4,9 +4,17 @@ module cpl_fme_mod
   ! Coupler-native FME (Full Model Emulation) output.
   !
   ! Emits the merged, post-coupler forcing that each component actually
-  ! integrates (x2o / x2i / xao) as horizontally-remapped lat-lon monthly
-  ! NetCDF files.  This is the one quantity no component history tape can
-  ! provide: it exists only on the mediator after the coupler merge.
+  ! integrates -- and the export each component hands back -- as horizontally
+  ! remapped lat-lon monthly NetCDF files.  This is the one quantity no
+  ! component history tape can provide: it exists only on the mediator after
+  ! the coupler merge.
+  !
+  ! Bundles, by direction (imports = what the component integrates, exports =
+  ! what it produces):
+  !   ocean mesh : x2o / o2x, x2i / i2x, xao (coupler-computed bulk fluxes)
+  !   atm grid   : x2a / a2x
+  !   lnd grid   : x2l / l2x   -- a land emulator's inputs and outputs
+  !   rof grid   : x2r / r2x   -- a river emulator's inputs and outputs
   !
   ! This module mirrors the MPAS-Ocean FME analysis-member pattern
   ! (components/mpas-ocean/src/shared/mpas_ocn_fme_horiz_remap.F):
@@ -43,8 +51,9 @@ module cpl_fme_mod
                                  CL => shr_kind_cl, CS => shr_kind_cs, &
                                  CXX => shr_kind_cxx
   use shr_sys_mod,         only: shr_sys_abort, shr_sys_flush
-  use shr_cal_mod,         only: shr_cal_date2ymd
-  use shr_pio_mod,         only: shr_pio_getiosys, shr_pio_getiotype
+  use shr_mpi_mod,         only: shr_mpi_max, shr_mpi_sum
+  use shr_cal_mod,         only: shr_cal_date2ymd, shr_cal_advDateInt
+  use shr_pio_mod,         only: shr_pio_getiosys, shr_pio_getiotype, shr_pio_getioformat
   use shr_horiz_remap_mod, only: shr_horiz_remap_t, SHR_FILL_VALUE
   use mct_mod
   use seq_comm_mct,        only: CPLID, seq_comm_setptrs, seq_comm_iamin, logunit
@@ -64,7 +73,7 @@ module cpl_fme_mod
                                  pio_get_var, pio_initdecomp, pio_freedecomp, &
                                  pio_write_darray, pio_read_darray, &
                                  pio_setframe, pio_inq_dimid, pio_inq_varid, &
-                                 pio_inq_dimlen, &
+                                 pio_inq_dimlen, pio_syncfile, &
                                  PIO_CLOBBER, PIO_WRITE, PIO_NOWRITE, &
                                  PIO_REAL, PIO_DOUBLE, PIO_INT, PIO_GLOBAL, &
                                  PIO_UNLIMITED, PIO_OFFSET_KIND, PIO_NOERR
@@ -90,6 +99,31 @@ module cpl_fme_mod
   integer, parameter, public :: CPL_FME_PHASE_OCN = 1  ! after prep_ocn_accum_avg
   integer, parameter, public :: CPL_FME_PHASE_ICE = 2  ! after prep_ice_mrg
   integer, parameter, public :: CPL_FME_PHASE_ATM = 3  ! after prep_atm_mrg
+  integer, parameter, public :: CPL_FME_PHASE_LND = 4  ! after prep_lnd_mrg
+  integer, parameter, public :: CPL_FME_PHASE_ROF = 5  ! after prep_rof_mrg
+  ! The land and river EXPORTS get their own post-run phases rather than
+  ! riding the ocean hook the way o2x/i2x/a2x do.  Those three are safe to
+  ! sample one step late because seq_rest writes o2x_ox / i2x_ix / a2x_ax to
+  ! the coupler restart, so a warm-restart leg reads back exactly what the
+  ! continuous run had.  l2x_lx is NOT in the coupler restart (seq_rest_mod
+  ! writes r2x_rx but no l2x): sampling it before the land has run would take
+  ! the init-time export on the first step of a warm leg and the previous
+  ! step's export on a continuous run -- the gotcha #51 failure mode again.
+  ! Sampling both exports after their component has run this step makes every
+  ! sample freshly computed, so cold and warm legs accumulate identically.
+  integer, parameter, public :: CPL_FME_PHASE_L2X = 6  ! after the lnd runs (LNDPOST)
+  integer, parameter, public :: CPL_FME_PHASE_R2X = 7  ! after the rof runs (ROFRUNPOST)
+  ! a2x / i2x / o2x also get their own post-run phases.  They used to ride the
+  ! ocean hook (CPL_FME_PHASE_OCN), which is correct for a prognostic ocean but
+  ! silently loses them otherwise: the OCNPREP block that carries the ocean hook
+  ! is guarded by `ocn_prognostic`, so in any data-ocean compset (DOCN%DOM, i.e.
+  ! every F case) it never executes and the atmosphere and sea-ice EXPORTS never
+  ! accumulate -- no file, no warning, nstreams still reported ACTIVE.  Sampling
+  ! each export right after its own component has run is both ocean-independent
+  ! and fresher, matching the l2x/r2x treatment above.
+  integer, parameter, public :: CPL_FME_PHASE_A2X = 8  ! after the atm runs (ATMPOST)
+  integer, parameter, public :: CPL_FME_PHASE_I2X = 9  ! after the ice runs (ICEPOST)
+  integer, parameter, public :: CPL_FME_PHASE_O2X = 10 ! after the ocn runs (OCNPOSTT)
 
   !-----------------------------------------------------------------------------
   ! Per-stream monthly lat-lon PIO output file (2D, time-averaged records).
@@ -156,7 +190,7 @@ module cpl_fme_mod
      logical            :: reopen_pending = .true.     ! gotcha #29/#44 latch
   end type cpl_fme_stream_t
 
-  integer, parameter :: max_streams = 16
+  integer, parameter :: max_streams = 24
   type(cpl_fme_stream_t) :: streams(max_streams)
   integer :: nstreams = 0
 
@@ -165,6 +199,7 @@ module cpl_fme_mod
   logical                        :: active        = .false.  ! any stream on?
   type(iosystem_desc_t), pointer :: cpl_iosys => null()
   integer :: cpl_iotype = 0
+  integer :: cpl_ioformat = 0   ! PIO_NETCDF_FORMAT of the coupler (e.g. PIO_64BIT_DATA)
   integer :: cpl_mpicom = 0, cpl_iam = -1, cpl_npes = 0
   logical :: iamin_cpl = .false.
 
@@ -186,9 +221,13 @@ module cpl_fme_mod
   type(mct_gsMap), pointer :: ocn_gsmap => null()
   type(mct_gsMap), pointer :: ice_gsmap => null()
   type(mct_gsMap), pointer :: atm_gsmap => null()
+  type(mct_gsMap), pointer :: lnd_gsmap => null()
+  type(mct_gsMap), pointer :: rof_gsmap => null()
   integer :: lsize_ocn = 0, gsize_ocn = 0
   integer :: lsize_ice = 0, gsize_ice = 0
   integer :: lsize_atm = 0, gsize_atm = 0
+  integer :: lsize_lnd = 0, gsize_lnd = 0
+  integer :: lsize_rof = 0, gsize_rof = 0
   type(mct_aVect), pointer :: b_x2o => null()   ! ocn merged window-mean (x2oacc)
   type(mct_aVect), pointer :: b_xao => null()   ! atm-ocn bulk fluxes (Faox_*)
   type(mct_aVect), pointer :: b_x2i => null()   ! ice merged import (x2i)
@@ -196,6 +235,10 @@ module cpl_fme_mod
   type(mct_aVect), pointer :: b_i2x => null()   ! ice export
   type(mct_aVect), pointer :: b_x2a => null()   ! atm merged import (ACE forcing)
   type(mct_aVect), pointer :: b_a2x => null()   ! atm export (ACE forcing out)
+  type(mct_aVect), pointer :: b_x2l => null()   ! lnd merged import (what ELM integrates)
+  type(mct_aVect), pointer :: b_l2x => null()   ! lnd export (ELM state + fluxes out)
+  type(mct_aVect), pointer :: b_x2r => null()   ! rof merged import (what MOSART integrates)
+  type(mct_aVect), pointer :: b_r2x => null()   ! rof export (discharge + storage out)
 
   real(r8), parameter :: SCHED_EPS  = 1.0e-9_r8   ! day-boundary tolerance
   real(r8), parameter :: FILL_DETECT = SHR_FILL_VALUE * 0.1_r8
@@ -275,11 +318,64 @@ module cpl_fme_mod
        'Faxa_snowc      ', 'Faxa_snowl      ', 'Faxa_swndr      ', &
        'Faxa_swvdr      ', 'Faxa_swndf      ', 'Faxa_swvdf      ' /)
 
+  ! x2l : land import -- the merged lower-boundary forcing ELM integrates.
+  ! These are the INPUTS of a land emulator, on the LND grid (r05 in the
+  ! production configuration) -> needs cpl_fme_lnd_map.  The Flrr_* entries
+  ! are the river feedback into the land (flood, channel volume, supply).
+  integer, parameter :: n_x2l_default = 22
+  character(len=16), parameter :: x2l_default(n_x2l_default) = (/ &
+       'Sa_z            ', 'Sa_topo         ', 'Sa_u            ', &
+       'Sa_v            ', 'Sa_tbot         ', 'Sa_ptem         ', &
+       'Sa_shum         ', 'Sa_pbot         ', 'Faxa_rainc      ', &
+       'Faxa_rainl      ', 'Faxa_snowc      ', 'Faxa_snowl      ', &
+       'Faxa_lwdn       ', 'Faxa_swndr      ', 'Faxa_swvdr      ', &
+       'Faxa_swndf      ', 'Faxa_swvdf      ', 'Flrr_flood      ', &
+       'Flrr_volr       ', 'Flrr_volrmch    ', 'Flrr_supply     ', &
+       'Flrr_deficit    ' /)
+
+  ! l2x : land export -- albedos, reference-height state, surface turbulent
+  ! and radiative fluxes, and the runoff the land hands to the river.
+  ! These are the OUTPUTS of a land emulator.
+  integer, parameter :: n_l2x_default = 23
+  character(len=16), parameter :: l2x_default(n_l2x_default) = (/ &
+       'Sl_avsdr        ', 'Sl_anidr        ', 'Sl_avsdf        ', &
+       'Sl_anidf        ', 'Sl_tref         ', 'Sl_qref         ', &
+       'Sl_t            ', 'Sl_fv           ', 'Sl_ram1         ', &
+       'Sl_snowh        ', 'Sl_u10          ', 'Fall_taux       ', &
+       'Fall_tauy       ', 'Fall_lat        ', 'Fall_sen        ', &
+       'Fall_lwup       ', 'Fall_evap       ', 'Fall_swnet      ', &
+       'Flrl_rofsur     ', 'Flrl_rofgwl     ', 'Flrl_rofsub     ', &
+       'Flrl_rofdto     ', 'Flrl_rofi       ' /)
+
+  ! x2r : river import -- the runoff MOSART routes, on the ROF grid (r05)
+  ! -> needs cpl_fme_rof_map.  Flrl_Tq* are only present with the MOSART heat
+  ! option; absent fields are skipped+warned at setup.
+  integer, parameter :: n_x2r_default = 8
+  character(len=16), parameter :: x2r_default(n_x2r_default) = (/ &
+       'Flrl_rofsur     ', 'Flrl_rofgwl     ', 'Flrl_rofsub     ', &
+       'Flrl_rofdto     ', 'Flrl_rofi       ', 'Flrl_demand     ', &
+       'Flrl_Tqsur      ', 'Flrl_Tqsub      ' /)
+
+  ! r2x : river export -- discharge to the ocean/ice and the channel state
+  ! the land sees back.  These are the OUTPUTS of a river emulator.
+  ! NOTE these are per-cell rates/volumes as the coupler exchanges them; see
+  ! the conservation note in AGENTS.md gotcha #58 before summing them on the
+  ! remapped grid.  Flrr_volr / Flrr_volrmch are channel STORAGE terms that
+  ! seq_flds classifies as fluxes ('F' prefix), so they are written as window
+  ! means rather than snapshots -- mean channel storage over the window, which
+  ! is what a river emulator wants anyway.
+  integer, parameter :: n_r2x_default = 8
+  character(len=16), parameter :: r2x_default(n_r2x_default) = (/ &
+       'Forr_rofl       ', 'Forr_rofi       ', 'Firr_rofi       ', &
+       'Flrr_flood      ', 'Flrr_volr       ', 'Flrr_volrmch    ', &
+       'Flrr_supply     ', 'Flrr_deficit    ' /)
+
 CONTAINS
 
   !=============================================================================
   subroutine cpl_fme_init(infodata, EClock, ocn, ocn_present, ice, ice_present, &
-       atm, atm_present, read_restart, ocn_cpl_dt)
+       atm, atm_present, lnd, lnd_present, rof, rof_present, &
+       read_restart, ocn_cpl_dt, rof_cpl_dt)
     !---------------------------------------------------------------------------
     ! One-time setup.  Reads the cpl_fme_inparm namelist group from drv_in,
     ! loads maps, builds remap comm patterns + decompositions, allocates the
@@ -299,10 +395,16 @@ CONTAINS
     logical,                 intent(in)    :: ice_present
     type(component_type),    intent(in)    :: atm(:)
     logical,                 intent(in)    :: atm_present
+    type(component_type),    intent(in)    :: lnd(:)
+    logical,                 intent(in)    :: lnd_present
+    type(component_type),    intent(in)    :: rof(:)
+    logical,                 intent(in)    :: rof_present
     logical,                 intent(in)    :: read_restart
     integer,                 intent(in)    :: ocn_cpl_dt
+    integer,                 intent(in)    :: rof_cpl_dt
 
     integer :: s, ierr, base_dt
+    logical :: locn_prognostic   ! is the ocean component prognostic?
     type(mct_aVect), pointer :: avp(:)
     character(len=*), parameter :: subname = '(cpl_fme_init)'
 
@@ -312,12 +414,14 @@ CONTAINS
     iamin_cpl = seq_comm_iamin(CPLID)
     if (.not. iamin_cpl) return
 
-    ! all current streams ride the ocn/ice merged forcing; nothing without ocn
-    if (.not. ocn_present) return
+    ! The ocean/ice/atm streams need an ocean; the land and river streams do
+    ! not, so a land-only configuration can still emit x2l/l2x/x2r/r2x.
+    if (.not. (ocn_present .or. lnd_present .or. rof_present)) return
 
     ! coupler PIO + MPI context
     cpl_iosys  => shr_pio_getiosys(CPLID)
     cpl_iotype =  shr_pio_getiotype(CPLID)
+    cpl_ioformat = shr_pio_getioformat(CPLID)
     call seq_comm_setptrs(CPLID, iam=cpl_iam, mpicom=cpl_mpicom, npes=cpl_npes)
 
     is_restart_run = read_restart
@@ -333,12 +437,14 @@ CONTAINS
 
     ! ocean source decomposition + live bundle pointers (stable targets).
     ! x2o : merged window-mean (import); o2x : ocean export (state out).
-    ocn_gsmap => component_get_gsmap_cx(ocn(1))
-    gsize_ocn =  mct_gsMap_gsize(ocn_gsmap)
-    lsize_ocn =  mct_gsMap_lsize(ocn_gsmap, cpl_mpicom)
-    avp => prep_ocn_get_x2oacc_ox()   ; if (associated(avp)) b_x2o => avp(1)
-    avp => prep_aoflux_get_xao_ox()   ; if (associated(avp)) b_xao => avp(1)
-    b_o2x => component_get_c2x_cx(ocn(1))
+    if (ocn_present) then
+       ocn_gsmap => component_get_gsmap_cx(ocn(1))
+       gsize_ocn =  mct_gsMap_gsize(ocn_gsmap)
+       lsize_ocn =  mct_gsMap_lsize(ocn_gsmap, cpl_mpicom)
+       avp => prep_ocn_get_x2oacc_ox()   ; if (associated(avp)) b_x2o => avp(1)
+       avp => prep_aoflux_get_xao_ox()   ; if (associated(avp)) b_xao => avp(1)
+       b_o2x => component_get_c2x_cx(ocn(1))
+    end if
 
     ! ice source decomposition + merged-import + export bundles (shares the
     ! ocean mesh, hence the same map file, but a distinct gsmap)
@@ -359,13 +465,43 @@ CONTAINS
        b_a2x     => component_get_c2x_cx(atm(1))   ! atm export (out of atm)
     end if
 
+    ! land source decomposition + merged-import + export bundles (LND grid ->
+    ! cpl_fme_lnd_map)
+    if (lnd_present) then
+       lnd_gsmap => component_get_gsmap_cx(lnd(1))
+       gsize_lnd =  mct_gsMap_gsize(lnd_gsmap)
+       lsize_lnd =  mct_gsMap_lsize(lnd_gsmap, cpl_mpicom)
+       b_x2l     => component_get_x2c_cx(lnd(1))   ! merged import (into lnd)
+       b_l2x     => component_get_c2x_cx(lnd(1))   ! lnd export (out of lnd)
+    end if
+
+    ! river source decomposition + merged-import + export bundles (ROF grid ->
+    ! cpl_fme_rof_map; the same r05 map as the land in the production setup,
+    ! but a distinct gsmap and potentially a distinct grid)
+    if (rof_present) then
+       rof_gsmap => component_get_gsmap_cx(rof(1))
+       gsize_rof =  mct_gsMap_gsize(rof_gsmap)
+       lsize_rof =  mct_gsMap_lsize(rof_gsmap, cpl_mpicom)
+       b_x2r     => component_get_x2c_cx(rof(1))   ! merged import (into rof)
+       b_r2x     => component_get_c2x_cx(rof(1))   ! rof export (out of rof)
+    end if
+
     ! read namelist + populate streams(:) (default: all disabled)
     call cpl_fme_read_namelist()
+
+    locn_prognostic = .false.
 
     active = .false.
     do s = 1, nstreams
        if (.not. streams(s)%enabled) cycle
        call cpl_fme_stream_setup(streams(s), EClock, ierr)
+       ! Defence in depth.  cpl_fme_stream_setup already agrees on ierr at each
+       ! point where a rank-local check precedes a collective, but streams(s)%
+       ! enabled must be identical on every rank regardless: if it ever differs,
+       ! the subset that kept the stream enabled deadlocks in the first
+       ! cpl_fme_accum/flush collective of the run.
+       call cpl_fme_agree_ierr(ierr, trim(streams(s)%name), 'stream setup', &
+            announce=.false.)
        if (ierr /= 0) then
           if (cpl_iam == 0) write(logunit,*) subname, &
                ': WARNING disabling stream ', trim(streams(s)%name), &
@@ -388,6 +524,25 @@ CONTAINS
             'nstreams=', count(streams(1:nstreams)%enabled)
     end if
 
+    ! x2o and xao are assembled by prep_ocn_accum_avg, which the driver only
+    ! calls when the ocean is prognostic.  With a data ocean (DOCN%DOM) they can
+    ! never be sampled, so say so plainly rather than leaving the user to work
+    ! out why two of the enabled streams produced no file.
+    call seq_infodata_GetData(infodata, ocn_prognostic=locn_prognostic)
+    if (cpl_iam == 0 .and. .not. locn_prognostic) then
+       do s = 1, nstreams
+          if (.not. streams(s)%enabled) cycle
+          if (trim(streams(s)%bundle) == 'x2o' .or. &
+              trim(streams(s)%bundle) == 'xao') then
+             write(logunit,*) subname, ': WARNING stream ', &
+                  trim(streams(s)%name), ' (bundle ', trim(streams(s)%bundle), &
+                  ') cannot be written because the ocean is not prognostic', &
+                  ' (data ocean): prep_ocn_accum_avg never runs, so this', &
+                  ' bundle is never formed. No file will be produced for it.'
+          end if
+       end do
+    end if
+
     ! Cadence sanity (gotcha #52): the cpl-FME reductions assume the ocean
     ! couples every driver step (OCN_NCPL == ATM_NCPL).  If the ocean couples
     ! COARSER than the base step, the coupler's x2oacc accumulator pre-averages
@@ -405,9 +560,38 @@ CONTAINS
                'ocean-coupling-window mean rather than a true instant, and ', &
                'x2a/a2x means undersample. See AGENTS.md gotcha #52.'
        end if
+       ! The river normally couples coarser than the base step (ROF_NCPL=8 vs
+       ! ATM_NCPL=48 in WCYCL), which is fine -- the x2r/r2x hooks only run on
+       ! river coupling steps, so the window mean is over those samples. What
+       ! is NOT fine is a river step that does not divide the output window:
+       ! the flush then fires on the first river step PAST the boundary, so
+       ! records land late and drift relative to the other streams.
+       if (rof_cpl_dt > 0) then
+          if (mod(nint(streams_rof_interval_days() * 86400.0_r8), rof_cpl_dt) /= 0) then
+             write(logunit,*) subname, ': WARNING the river coupling step (', &
+                  rof_cpl_dt, 's) does not divide the cpl-FME river output ', &
+                  'window evenly; x2r/r2x records will flush on the first ', &
+                  'river step past each boundary rather than on it. Pick a ', &
+                  'cpl_fme_rof_interval that is a multiple of ROF_NCPL.'
+          end if
+       end if
     end if
 
   end subroutine cpl_fme_init
+
+  !=============================================================================
+  real(r8) function streams_rof_interval_days()
+    ! Output window (days) of the enabled river streams; 0 when none is on.
+    integer :: s
+    streams_rof_interval_days = 0.0_r8
+    do s = 1, nstreams
+       if (.not. streams(s)%enabled) cycle
+       if (trim(streams(s)%bundle) == 'x2r' .or. trim(streams(s)%bundle) == 'r2x') then
+          streams_rof_interval_days = streams(s)%interval
+          return
+       end if
+    end do
+  end function streams_rof_interval_days
 
   !=============================================================================
   subroutine cpl_fme_read_namelist()
@@ -429,9 +613,13 @@ CONTAINS
     logical           :: cpl_fme_o2x_enable, cpl_fme_o2x_5d_enable
     logical           :: cpl_fme_i2x_enable, cpl_fme_i2x_5d_enable
     logical           :: cpl_fme_x2a_enable, cpl_fme_a2x_enable
+    logical           :: cpl_fme_x2l_enable, cpl_fme_l2x_enable
+    logical           :: cpl_fme_x2r_enable, cpl_fme_r2x_enable
     character(len=CL) :: cpl_fme_ocn_map, cpl_fme_atm_map
+    character(len=CL) :: cpl_fme_lnd_map, cpl_fme_rof_map
     real(r8)          :: cpl_fme_ocn_interval, cpl_fme_ocn_5d_interval
     real(r8)          :: cpl_fme_atm_interval
+    real(r8)          :: cpl_fme_lnd_interval, cpl_fme_rof_interval
 
     namelist /cpl_fme_inparm/ cpl_fme_x2o_enable, cpl_fme_x2o_5d_enable, &
          cpl_fme_xao_enable, cpl_fme_xao_5d_enable, &
@@ -439,9 +627,13 @@ CONTAINS
          cpl_fme_o2x_enable, cpl_fme_o2x_5d_enable, &
          cpl_fme_i2x_enable, cpl_fme_i2x_5d_enable, &
          cpl_fme_x2a_enable, cpl_fme_a2x_enable, &
+         cpl_fme_x2l_enable, cpl_fme_l2x_enable, &
+         cpl_fme_x2r_enable, cpl_fme_r2x_enable, &
          cpl_fme_ocn_map, cpl_fme_atm_map, &
+         cpl_fme_lnd_map, cpl_fme_rof_map, &
          cpl_fme_ocn_interval, cpl_fme_ocn_5d_interval, &
-         cpl_fme_atm_interval
+         cpl_fme_atm_interval, &
+         cpl_fme_lnd_interval, cpl_fme_rof_interval
 
     ! defaults: everything off
     cpl_fme_x2o_enable      = .false. ; cpl_fme_x2o_5d_enable = .false.
@@ -450,11 +642,17 @@ CONTAINS
     cpl_fme_o2x_enable      = .false. ; cpl_fme_o2x_5d_enable = .false.
     cpl_fme_i2x_enable      = .false. ; cpl_fme_i2x_5d_enable = .false.
     cpl_fme_x2a_enable      = .false. ; cpl_fme_a2x_enable    = .false.
+    cpl_fme_x2l_enable      = .false. ; cpl_fme_l2x_enable    = .false.
+    cpl_fme_x2r_enable      = .false. ; cpl_fme_r2x_enable    = .false.
     cpl_fme_ocn_map         = ''
     cpl_fme_atm_map         = ''
+    cpl_fme_lnd_map         = ''
+    cpl_fme_rof_map         = ''
     cpl_fme_ocn_interval    = 1.0_r8
     cpl_fme_ocn_5d_interval = 5.0_r8
     cpl_fme_atm_interval    = 0.25_r8   ! 6 h (atm import/export cadence)
+    cpl_fme_lnd_interval    = 1.0_r8    ! daily (lnd import/export cadence)
+    cpl_fme_rof_interval    = 1.0_r8    ! daily (rof import/export cadence)
 
     inquire(file='drv_in', exist=exists)
     if (exists) then
@@ -487,6 +685,16 @@ CONTAINS
     !   a2x = atm export the coupler redistributes to ocn/ice.
     call add_stream(cpl_fme_x2a_enable, 'x2a', 'x2a', cpl_fme_atm_map, cpl_fme_atm_interval)
     call add_stream(cpl_fme_a2x_enable, 'a2x', 'a2x', cpl_fme_atm_map, cpl_fme_atm_interval)
+    ! land streams (LND grid -> lnd map) at a configurable cadence
+    ! (cpl_fme_lnd_interval, default daily), following the x2a/a2x pattern:
+    !   x2l = coupler merged import ELM integrates (a land emulator's inputs);
+    !   l2x = land export the coupler redistributes to atm/rof/glc.
+    call add_stream(cpl_fme_x2l_enable, 'x2l', 'x2l', cpl_fme_lnd_map, cpl_fme_lnd_interval)
+    call add_stream(cpl_fme_l2x_enable, 'l2x', 'l2x', cpl_fme_lnd_map, cpl_fme_lnd_interval)
+    ! river streams (ROF grid -> rof map) at cpl_fme_rof_interval:
+    !   x2r = runoff MOSART routes; r2x = discharge + channel state it returns.
+    call add_stream(cpl_fme_x2r_enable, 'x2r', 'x2r', cpl_fme_rof_map, cpl_fme_rof_interval)
+    call add_stream(cpl_fme_r2x_enable, 'r2x', 'r2x', cpl_fme_rof_map, cpl_fme_rof_interval)
 
   contains
     subroutine add_stream(en, nm, bn, mf, iv)
@@ -502,14 +710,73 @@ CONTAINS
       ! Sample the merged IMPORT bundles right after their own merge (gotcha
       ! #51): x2i after prep_ice_mrg, x2a after prep_atm_mrg.  All other
       ! bundles are valid at the ocean hook.
+      ! The land/river EXPORTS sample after their component has run this step
+      ! (l2x_lx is not in the coupler restart -- see the phase constants).
       select case (trim(bn))
       case ('x2i') ; streams(nstreams)%phase = CPL_FME_PHASE_ICE
       case ('x2a') ; streams(nstreams)%phase = CPL_FME_PHASE_ATM
+      case ('x2l') ; streams(nstreams)%phase = CPL_FME_PHASE_LND
+      case ('l2x') ; streams(nstreams)%phase = CPL_FME_PHASE_L2X
+      case ('x2r') ; streams(nstreams)%phase = CPL_FME_PHASE_ROF
+      case ('r2x') ; streams(nstreams)%phase = CPL_FME_PHASE_R2X
+      case ('a2x') ; streams(nstreams)%phase = CPL_FME_PHASE_A2X
+      case ('i2x') ; streams(nstreams)%phase = CPL_FME_PHASE_I2X
+      case ('o2x') ; streams(nstreams)%phase = CPL_FME_PHASE_O2X
+      ! Only x2o and xao are left on the ocean hook: both are built inside
+      ! prep_ocn_accum_avg, so they genuinely do not exist without a
+      ! prognostic ocean (warned about in cpl_fme_init).
       case default ; streams(nstreams)%phase = CPL_FME_PHASE_OCN
       end select
     end subroutine add_stream
 
   end subroutine cpl_fme_read_namelist
+
+  !=============================================================================
+  subroutine cpl_fme_agree_ierr(ierr, stname, stage, announce)
+    !---------------------------------------------------------------------------
+    ! Turn a possibly rank-local setup failure into a global one.
+    !
+    ! cpl_fme_stream_setup interleaves collectives (map read, build_comm,
+    ! pio_initdecomp) with checks that can fail on only some ranks.  If one rank
+    ! returns early while the rest go on, the rest block forever in the next
+    ! collective -- and silently, because the diagnostics are gated on
+    ! cpl_iam == 0 and the failing rank need not be rank 0.  Every such check is
+    ! therefore followed by this agreement.
+    !
+    ! On return ierr holds the same value (the max over cpl_mpicom) everywhere,
+    ! so callers either all continue or all return.
+    !---------------------------------------------------------------------------
+    integer,          intent(inout) :: ierr
+    character(len=*), intent(in)    :: stname   ! stream name, for the message
+    character(len=*), intent(in)    :: stage    ! which check failed
+    logical, optional, intent(in)   :: announce ! default .true.
+
+    integer :: ierr_g, nfail, nfail_g
+    logical :: lannounce
+    character(len=*), parameter :: subname = '(cpl_fme_agree_ierr)'
+
+    call shr_mpi_max(ierr, ierr_g, cpl_mpicom, subname, all=.true.)
+    if (ierr_g == 0) then
+       ierr = 0
+       return
+    end if
+
+    lannounce = .true.
+    if (present(announce)) lannounce = announce
+
+    if (lannounce) then
+       nfail = 0
+       if (ierr /= 0) nfail = 1
+       call shr_mpi_sum(nfail, nfail_g, cpl_mpicom, subname, all=.true.)
+       if (cpl_iam == 0) write(logunit,*) subname, ': ERROR ', trim(stage), &
+            ' failed on ', nfail_g, ' of ', cpl_npes, ' coupler ranks ', &
+            '(ierr=', ierr_g, ') for stream ', trim(stname), &
+            ' -- disabling it on all ranks'
+    end if
+
+    ierr = ierr_g
+
+  end subroutine cpl_fme_agree_ierr
 
   !=============================================================================
   subroutine cpl_fme_stream_setup(st, EClock, ierr)
@@ -580,9 +847,26 @@ CONTAINS
           gcol_to_rank(st%src_gsmap%start(s) + j) = st%src_gsmap%pe_loc(s)
        end do
     end do
+    ! Partial source coverage.  ELM's gsmap covers only the land cells of the
+    ! source grid while the map file is built against the full grid, so a
+    ! target cell can need a source column that no rank owns.  Left at -1 those
+    ! columns make shr_horiz_remap_build_comm refuse the map -- via a
+    ! RANK-LOCAL return taken before its MPI_Allgather, which deadlocks every
+    ! rank that did not trip it.  Give each unowned column a deterministic
+    ! virtual owner, exactly as shr_horiz_remap_col_mod does for ELM's own
+    ! history remap.  A virtual column gets local index 0 below and is packed
+    ! with mask 0, i.e. excluded from its target cell's average, so a
+    ! part-land target cell reports the mean over its land part.
+    do i = 1, st%map%n_a
+       if (gcol_to_rank(i) < 0) gcol_to_rank(i) = mod(i - 1, cpl_npes)
+    end do
     call st%map%build_comm(gcol_to_rank, cpl_mpicom, cpl_iam, cpl_npes, &
          send_gcol_list, ierr)
     deallocate(gcol_to_rank)
+    ! Everything below here is collective over cpl_mpicom (pio_initdecomp in
+    ! particular), so a failure must be agreed on before anyone returns: a
+    ! subset returning early strands the rest in a collective forever.
+    call cpl_fme_agree_ierr(ierr, trim(st%name), 'build_comm')
     if (ierr /= 0) return
 
     ! --- send-side packing: global send gcol -> local aVect column ----------
@@ -598,16 +882,14 @@ CONTAINS
     st%n_send = st%map%n_send_total
     allocate(st%send_local_idx(max(1, st%n_send)))
     do i = 1, st%n_send
+       ! Zero is legal and means "virtual column": this rank was handed a
+       ! source column that no rank owns (see the gcol_to_rank fill-in above).
+       ! It carries no data and is packed with mask 0 in cpl_fme_flush.
        st%send_local_idx(i) = gcol_to_myidx(send_gcol_list(i))
-       if (st%send_local_idx(i) == 0) then
-          if (cpl_iam == 0) write(logunit,*) subname, &
-               ': ERROR send gcol not owned by this rank (map/mesh mismatch)'
-          ierr = 3
-          deallocate(gcol_to_myidx, dof, send_gcol_list)
-          return
-       end if
     end do
     deallocate(gcol_to_myidx, dof, send_gcol_list)
+    call cpl_fme_agree_ierr(ierr, trim(st%name), 'send-side packing')
+    if (ierr /= 0) return
     allocate(st%send_buf(max(1, st%n_send * 2)))   ! numlev=1 -> (val,mask)
 
     ! --- resolve field list against the live source bundle ------------------
@@ -632,10 +914,9 @@ CONTAINS
                ' absent from ', trim(st%bundle), ' -- skipped'
        end if
     end do
-    if (st%nflds == 0) then
-       ierr = 4
-       return
-    end if
+    if (st%nflds == 0) ierr = 4
+    call cpl_fme_agree_ierr(ierr, trim(st%name), 'field-list resolution')
+    if (ierr /= 0) return
 
     ! --- source-space accumulator aVect (one slot per selected field) -------
     call cpl_fme_build_accum_avect(st)
@@ -711,6 +992,18 @@ CONTAINS
     case ('a2x')
        st%src_bundle => b_a2x ; st%src_gsmap => atm_gsmap
        st%src_lsize = lsize_atm ; st%src_gsize = gsize_atm
+    case ('x2l')
+       st%src_bundle => b_x2l ; st%src_gsmap => lnd_gsmap
+       st%src_lsize = lsize_lnd ; st%src_gsize = gsize_lnd
+    case ('l2x')
+       st%src_bundle => b_l2x ; st%src_gsmap => lnd_gsmap
+       st%src_lsize = lsize_lnd ; st%src_gsize = gsize_lnd
+    case ('x2r')
+       st%src_bundle => b_x2r ; st%src_gsmap => rof_gsmap
+       st%src_lsize = lsize_rof ; st%src_gsize = gsize_rof
+    case ('r2x')
+       st%src_bundle => b_r2x ; st%src_gsmap => rof_gsmap
+       st%src_lsize = lsize_rof ; st%src_gsize = gsize_rof
     case default
        ierr = 5
        return
@@ -733,6 +1026,10 @@ CONTAINS
     case ('i2x') ; n = n_i2x_default ; names(1:n) = i2x_default
     case ('x2a') ; n = n_x2a_default ; names(1:n) = x2a_default
     case ('a2x') ; n = n_a2x_default ; names(1:n) = a2x_default
+    case ('x2l') ; n = n_x2l_default ; names(1:n) = x2l_default
+    case ('l2x') ; n = n_l2x_default ; names(1:n) = l2x_default
+    case ('x2r') ; n = n_x2r_default ; names(1:n) = x2r_default
+    case ('r2x') ; n = n_r2x_default ; names(1:n) = r2x_default
     case default ; n = 0
     end select
   end subroutine cpl_fme_field_list
@@ -742,15 +1039,25 @@ CONTAINS
     !---------------------------------------------------------------------------
     ! Sample the merged forcing into each enabled stream's source-space
     ! accumulator, then flush+remap+write any stream whose output window has
-    ! elapsed.  Called once per coupling step at EACH of three phases
-    ! (gotcha #51): CPL_FME_PHASE_OCN right after prep_ocn_accum_avg (x2o
-    ! window-mean + xao/o2x/i2x/a2x), CPL_FME_PHASE_ICE right after
-    ! prep_ice_mrg (x2i, freshly merged), CPL_FME_PHASE_ATM right after
-    ! prep_atm_mrg (x2a, freshly merged).  Each stream is processed at exactly
-    ! one phase (streams(s)%phase) so it samples its bundle when validly
-    ! populated -- this is what makes x2i/x2a warm-restart BFB.  All three
-    ! phases see the same curr_time (the driver clock advances once per step,
-    ! before any prep), so the drift-free flush schedule stays consistent.
+    ! elapsed.  Called at each of seven phases (gotcha #51):
+    !   CPL_FME_PHASE_OCN  after prep_ocn_accum_avg  -- x2o window-mean, xao,
+    !                                                   o2x/i2x/a2x exports
+    !   CPL_FME_PHASE_ICE  after prep_ice_mrg        -- x2i, freshly merged
+    !   CPL_FME_PHASE_ATM  after prep_atm_mrg        -- x2a, freshly merged
+    !   CPL_FME_PHASE_LND  after prep_lnd_mrg        -- x2l, freshly merged
+    !   CPL_FME_PHASE_ROF  after prep_rof_mrg        -- x2r, freshly merged
+    !   CPL_FME_PHASE_L2X  after the lnd has run     -- l2x, freshly computed
+    !   CPL_FME_PHASE_R2X  after the rof has run     -- r2x, freshly computed
+    ! Each stream is processed at exactly one phase (streams(s)%phase) so it
+    ! samples its bundle when validly populated -- this is what makes
+    ! x2i/x2a/x2l/x2r and the l2x/r2x exports warm-restart BFB.  All phases
+    ! see the same curr_time (the driver clock advances once per step, before
+    ! any prep), so the drift-free flush schedule stays consistent.
+    !
+    ! A phase that runs on a coarser alarm than the base step (ROF_NCPL <
+    ! ATM_NCPL is the normal case) simply contributes fewer samples per
+    ! window; the mean is over the river coupling steps, which is the right
+    ! answer for a river emulator. See the cadence WARN in cpl_fme_init.
     !---------------------------------------------------------------------------
     type(ESMF_Clock), intent(in) :: EClock
     integer,          intent(in) :: phase
@@ -805,7 +1112,7 @@ CONTAINS
     type(ESMF_Clock),       intent(in)    :: EClock
     real(r8),               intent(in)    :: curr_time
 
-    integer :: f, i, ierr, curr_ymd, curr_tod
+    integer :: f, i, ierr, curr_ymd, curr_tod, lag_s, nom_ymd, nom_tod
     real(r8) :: rinv, fred, tlo, thi
     real(r8), allocatable :: fld_out(:,:)
     character(len=*), parameter :: subname = '(cpl_fme_flush)'
@@ -817,6 +1124,26 @@ CONTAINS
     rinv = 1.0_r8 / real(st%nAccum, r8)
     tlo  = st%last_output_time
     thi  = curr_time
+    ! Stamp the record with the window's nominal end (the schedule boundary)
+    ! rather than the clock time of the flush step. Streams sampled at a hook
+    ! that only runs after the boundary -- the river hooks fire at the end of
+    ! the driver step that follows each river step -- otherwise got records
+    ! stamped one driver step late (e.g. 06:15 at ne120) with overlapping
+    ! time_bnds ([0, 6.25 h], [6, 12.25 h], ...). Streams that flush exactly
+    ! on the boundary are unchanged (lag 0).
+    if (curr_time >= st%next_output_time - SCHED_EPS .and. &
+        curr_time - st%next_output_time < st%interval) then
+       thi   = st%next_output_time
+       lag_s = nint((curr_time - thi) * 86400.0_r8)
+       if (lag_s > 0) then
+          ! separate output arguments: passing curr_ymd/curr_tod as both the
+          ! intent(in) and intent(out) arguments would alias them
+          call shr_cal_advDateInt(-lag_s, 'seconds', curr_ymd, curr_tod, &
+               nom_ymd, nom_tod, trim(calendar))
+          curr_ymd = nom_ymd
+          curr_tod = nom_tod
+       end if
+    end if
 
     ! rotate to the correct monthly file and (re)define vars as needed
     call cpl_fme_file_rotate(st, curr_ymd, ierr)
@@ -836,8 +1163,17 @@ CONTAINS
           fred = rinv          ! flux: divide the running sum by nAccum
        end if
        do i = 1, st%n_send
-          st%send_buf((i-1)*2 + 1) = st%accum%rAttr(f, st%send_local_idx(i)) * fred
-          st%send_buf((i-1)*2 + 2) = 1.0_r8
+          if (st%send_local_idx(i) > 0) then
+             st%send_buf((i-1)*2 + 1) = &
+                  st%accum%rAttr(f, st%send_local_idx(i)) * fred
+             st%send_buf((i-1)*2 + 2) = 1.0_r8
+          else
+             ! Virtual column: no source data on any rank.  Mask 0 keeps it out
+             ! of the target cell's weighted average rather than contributing a
+             ! spurious zero.
+             st%send_buf((i-1)*2 + 1) = 0.0_r8
+             st%send_buf((i-1)*2 + 2) = 0.0_r8
+          end if
        end do
        call st%map%apply_masked(st%send_buf, 1, fld_out, cpl_mpicom, &
             cpl_npes, ierr)
@@ -943,7 +1279,7 @@ CONTAINS
        end if
     else
        fh%reopened = .false.
-       rc = pio_createfile(cpl_iosys, fh%pio_file, cpl_iotype, trim(fname), PIO_CLOBBER)
+       rc = pio_createfile(cpl_iosys, fh%pio_file, cpl_iotype, trim(fname), ior(PIO_CLOBBER, cpl_ioformat))
        call pio_chk(rc, subname//': createfile '//trim(fname))
        call cpl_fme_file_define(st)
        fh%time_record = 0
@@ -1101,20 +1437,56 @@ CONTAINS
     ! only this 1D/5D super-accumulator layer is ours to persist.
     !---------------------------------------------------------------------------
     type(ESMF_Clock), intent(in) :: EClock
-    integer :: s
+    integer :: s, curr_ymd, curr_tod, rc
     if (.not. active) return
     if (.not. iamin_cpl) return
+    ! Flush every open monthly output file FIRST.  pio_write_darray buffers
+    ! records until the file is synced or closed, and these files otherwise
+    ! stay open until month rotation or the end of the run.  Without the sync
+    ! a job killed after this restart point loses every record of the current
+    ! month written so far -- including those BEFORE the restart, which the
+    ! resubmitted leg cannot regenerate (it resumes from here).  EAM, ELM and
+    ! MOSART get the same guarantee by closing/reopening their tapes on rstwr.
     do s = 1, nstreams
-       if (streams(s)%enabled) call cpl_fme_write_sidecar(streams(s))
+       if (streams(s)%enabled .and. streams(s)%outfile%is_open) then
+          call pio_syncfile(streams(s)%outfile%pio_file)
+       end if
+    end do
+    ! Sidecars are stamped with the restart time (same stamp as cpl.r) so a
+    ! leg restarted from an older restart set can never pick up accumulator
+    ! state written at a later restart point.
+    call seq_timemgr_EClockGetData(EClock, curr_ymd=curr_ymd, curr_tod=curr_tod)
+    do s = 1, nstreams
+       if (streams(s)%enabled) call cpl_fme_write_sidecar(streams(s), curr_ymd, curr_tod)
     end do
   end subroutine cpl_fme_restart_write
 
   !=============================================================================
-  subroutine cpl_fme_write_sidecar(st)
-    ! Write <case>.cpl.fme.<stream>.accum.nc: per-field source-space sums on
-    ! the ocean decomposition + nAccum + schedule + epoch.  Direct PIO with a
-    ! 1D ocean-grid decomposition (built here, freed at close).
+  subroutine cpl_fme_sidecar_name(st, ymd, tod, fname)
+    ! Dated sidecar name for the restart point (ymd, tod), e.g.
+    ! <case>.cpl.fme.x2a.accum.0001-01-04-00000.nc.  Pass ymd < 0 for the
+    ! legacy undated name written by builds before restart-stamped sidecars.
+    type(cpl_fme_stream_t), intent(in)  :: st
+    integer,                intent(in)  :: ymd, tod
+    character(len=*),       intent(out) :: fname
+    integer :: yy, mm, dd
+    if (ymd < 0) then
+       write(fname, '(a,a,a,a)') trim(case_name), '.cpl.fme.', trim(st%name), '.accum.nc'
+    else
+       call shr_cal_date2ymd(ymd, yy, mm, dd)
+       write(fname, '(a,a,a,a,i4.4,a,i2.2,a,i2.2,a,i5.5,a)') trim(case_name), &
+            '.cpl.fme.', trim(st%name), '.accum.', yy, '-', mm, '-', dd, '-', tod, '.nc'
+    end if
+  end subroutine cpl_fme_sidecar_name
+
+  !=============================================================================
+  subroutine cpl_fme_write_sidecar(st, rest_ymd, rest_tod)
+    ! Write <case>.cpl.fme.<stream>.accum.<YYYY-MM-DD-SSSSS>.nc: per-field
+    ! source-space sums on the ocean decomposition + nAccum + schedule + epoch,
+    ! stamped with the restart point it belongs to.  Direct PIO with a 1D
+    ! ocean-grid decomposition (built here, freed at close).
     type(cpl_fme_stream_t), intent(inout) :: st
+    integer,                intent(in)    :: rest_ymd, rest_tod
     type(file_desc_t) :: pf
     type(io_desc_t)   :: iod
     type(var_desc_t)  :: vd(max_fme_vars)
@@ -1124,9 +1496,9 @@ CONTAINS
     character(len=CL) :: fname
     character(len=*), parameter :: subname = '(cpl_fme_write_sidecar)'
 
-    write(fname, '(a,a,a,a)') trim(case_name), '.cpl.fme.', trim(st%name), '.accum.nc'
+    call cpl_fme_sidecar_name(st, rest_ymd, rest_tod, fname)
 
-    rc = pio_createfile(cpl_iosys, pf, cpl_iotype, trim(fname), PIO_CLOBBER)
+    rc = pio_createfile(cpl_iosys, pf, cpl_iotype, trim(fname), ior(PIO_CLOBBER, cpl_ioformat))
     call pio_chk(rc, subname//': create '//trim(fname))
     rc = pio_def_dim(pf, 'ncol', st%src_gsize, dim_ncol)
     do f = 1, st%nflds
@@ -1138,6 +1510,9 @@ CONTAINS
     rc = pio_put_att(pf, PIO_GLOBAL, 'last_output_time', st%last_output_time)
     rc = pio_put_att(pf, PIO_GLOBAL, 'next_output_time', st%next_output_time)
     rc = pio_put_att(pf, PIO_GLOBAL, 'time_reference_date', trim(seq_io_date2yyyymmdd(epoch_ymd)))
+    rc = pio_put_att(pf, PIO_GLOBAL, 'restart_ymd', rest_ymd)
+    rc = pio_put_att(pf, PIO_GLOBAL, 'restart_tod', rest_tod)
+    rc = pio_put_att(pf, PIO_GLOBAL, 'nflds', st%nflds)
     rc = pio_enddef(pf)
 
     call mct_gsMap_OrderedPoints(st%src_gsmap, cpl_iam, dofs)
@@ -1164,35 +1539,94 @@ CONTAINS
     type(file_desc_t) :: pf
     type(io_desc_t)   :: iod
     type(var_desc_t)  :: vd
-    integer :: rc, f, na
+    integer :: rc, f, na, curr_ymd, curr_tod, sc_ymd, sc_tod, dimid, ncol
     integer, pointer  :: dofs(:) => null()
     real(r8), allocatable :: slab(:)
     real(r8) :: lot, not_, curr_time
-    logical :: exists
+    logical :: exists, legacy
     character(len=CL) :: fname
     character(len=*), parameter :: subname = '(cpl_fme_read_sidecar)'
 
-    write(fname, '(a,a,a,a)') trim(case_name), '.cpl.fme.', trim(st%name), '.accum.nc'
+    ! Only the sidecar stamped with THIS restart point is valid.  A sidecar
+    ! from any other restart point (e.g. a newer one left in the run dir when
+    ! the leg is resubmitted from an older restart set, or the rpointer .prev
+    ! fallback after a kill during the restart write) is never read.
+    call seq_timemgr_EClockGetData(EClock, curr_ymd=curr_ymd, curr_tod=curr_tod, &
+         curr_time=curr_time)
+    legacy = .false.
+    call cpl_fme_sidecar_name(st, curr_ymd, curr_tod, fname)
     inquire(file=trim(fname), exist=exists)
     if (.not. exists) then
-       if (cpl_iam == 0) write(logunit,*) subname, ': WARN no sidecar ', &
-            trim(fname), ' on warm restart -- cold-starting accumulator for ', &
-            trim(st%name)
+       ! Backward compatibility: a case restarted from a restart set written
+       ! by a build that predates stamped sidecars has only the undated file.
+       ! It cannot be validated against the restart time; the rewind check
+       ! below is the only protection, as before.
+       call cpl_fme_sidecar_name(st, -1, 0, fname)
+       inquire(file=trim(fname), exist=exists)
+       legacy = exists
+       if (legacy .and. cpl_iam == 0) write(logunit,*) subname, &
+            ': WARN no restart-stamped sidecar for ', trim(st%name), &
+            '; reading legacy undated ', trim(fname)
+    end if
+    if (.not. exists) then
+       if (cpl_iam == 0) write(logunit,*) subname, ': WARN no sidecar for ', &
+            trim(st%name), ' at this restart point -- cold-starting accumulator'
        return
     end if
 
     rc = pio_openfile(cpl_iosys, pf, cpl_iotype, trim(fname), PIO_NOWRITE)
     call pio_chk(rc, subname//': open '//trim(fname))
+    if (.not. legacy) then
+       rc = pio_get_att(pf, PIO_GLOBAL, 'restart_ymd', sc_ymd)
+       call pio_chk(rc, subname//': restart_ymd in '//trim(fname))
+       rc = pio_get_att(pf, PIO_GLOBAL, 'restart_tod', sc_tod)
+       call pio_chk(rc, subname//': restart_tod in '//trim(fname))
+       if (sc_ymd /= curr_ymd .or. sc_tod /= curr_tod) then
+          call pio_chk(-1, subname//': '//trim(fname)// &
+               ' was written for a different restart time than this restart')
+       end if
+    end if
     rc = pio_get_att(pf, PIO_GLOBAL, 'nAccum', na)
+    call pio_chk(rc, subname//': nAccum in '//trim(fname))
     rc = pio_get_att(pf, PIO_GLOBAL, 'last_output_time', lot)
+    call pio_chk(rc, subname//': last_output_time in '//trim(fname))
     rc = pio_get_att(pf, PIO_GLOBAL, 'next_output_time', not_)
+    call pio_chk(rc, subname//': next_output_time in '//trim(fname))
+    ! A legacy undated sidecar is the last one the old build wrote, which is
+    ! not necessarily this restart's: e.g. a stream that was off for months
+    ! and is now re-enabled still has its pre-upgrade file. Use it only if its
+    ! averaging window contains this restart time; otherwise its sums and
+    ! schedule are stale and would put months of history into the first
+    ! record (and emit catch-up records each step), so cold-start instead.
+    if (legacy .and. .not. (lot <= curr_time + SCHED_EPS .and. &
+                            curr_time <= not_ + SCHED_EPS)) then
+       if (cpl_iam == 0) write(logunit,*) subname, ': WARN legacy sidecar ', &
+            trim(fname), ' is from another window (last/next output ', lot, not_, &
+            ' vs now ', curr_time, ') -- cold-starting accumulator for ', trim(st%name)
+       call pio_closefile(pf)
+       return
+    end if
+    rc = pio_inq_dimid(pf, 'ncol', dimid)
+    call pio_chk(rc, subname//': ncol dim in '//trim(fname))
+    rc = pio_inq_dimlen(pf, dimid, ncol)
+    call pio_chk(rc, subname//': ncol length in '//trim(fname))
+    if (ncol /= st%src_gsize) then
+       call pio_chk(-1, subname//': '//trim(fname)// &
+            ' grid size does not match this run (remove it to cold-start the window)')
+    end if
 
     call mct_gsMap_OrderedPoints(st%src_gsmap, cpl_iam, dofs)
     call pio_initdecomp(cpl_iosys, PIO_DOUBLE, (/st%src_gsize/), dofs, iod)
     allocate(slab(size(dofs)))
     do f = 1, st%nflds
+       ! A field missing from the sidecar (field list changed between legs)
+       ! must abort: silently keeping the previous descriptor would copy
+       ! another field's sums into this slot.
        rc = pio_inq_varid(pf, 'accum_'//trim(st%fldnames(f)), vd)
+       call pio_chk(rc, subname//': accum_'//trim(st%fldnames(f))//' missing from '// &
+            trim(fname)//' (field list changed? remove it to cold-start the window)')
        call pio_read_darray(pf, vd, iod, slab, rc)
+       call pio_chk(rc, subname//': read accum_'//trim(st%fldnames(f))//' from '//trim(fname))
        st%accum%rAttr(f, :) = slab(:)
     end do
     deallocate(slab, dofs)
@@ -1205,8 +1639,9 @@ CONTAINS
 
     ! rewind detection (gotcha #45): strict '>' keeps an exact same-point warm
     ! restart byte-identical (BFB), but a rewind (schedule in the future) is
-    ! reset and the re-crossed monthly files are clobber-created.
-    call seq_timemgr_EClockGetData(EClock, curr_time=curr_time)
+    ! reset and the re-crossed monthly files are clobber-created.  With a
+    ! restart-stamped sidecar the schedule can never be in the future, so
+    ! this only fires for a legacy undated sidecar.
     if (st%last_output_time > curr_time + SCHED_EPS) then
        if (cpl_iam == 0) write(logunit,*) subname, &
             ': rewind restart detected for ', trim(st%name), &

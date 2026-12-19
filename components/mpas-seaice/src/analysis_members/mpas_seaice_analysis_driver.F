@@ -37,6 +37,7 @@ module seaice_analysis_driver
    use seaice_unit_conversion
    use seaice_ice_shelves
    use seaice_fme_derived_fields
+   use seaice_fme_horiz_remap, only: seaice_fme_horiz_remap_sync_all
 !   use seaice_TEM_PLATE
 
    implicit none
@@ -875,6 +876,10 @@ contains
 
       err = 0
       err_tmp = 0
+
+      ! Flush the open FME monthly output files so the records written so
+      ! far survive a job killed after this restart point.
+      call seaice_fme_horiz_remap_sync_all()
 
       call mpas_pool_get_config(domain % configs, &
            'config_AM_fmeSeaiceDerivedFields_enable', enable_si)
