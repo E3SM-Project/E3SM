@@ -65,21 +65,21 @@ fields:
     - PotentialTemperature_at_700hPa := PotentialTemperature.interp(p_mid=700,units='hPa')
     - PotentialTemperature_at_850hPa := PotentialTemperature.interp(p_mid=850,units='hPa')
     - PotentialTemperature_at_1000hPa := PotentialTemperature.interp(p_mid=1000,units='hPa')
-    - PotentialTemperature_at_2m_above_surface := PotentialTemperature.interp(z_mid=2,reference='surface')
+    - PotentialTemperature_at_2m_above_surface := PotentialTemperature.interp(height_mid=2)
     - omega_at_500hPa := omega.interp(p_mid=500,units='hPa')
     - omega_at_700hPa := omega.interp(p_mid=700,units='hPa')
     - omega_at_850hPa := omega.interp(p_mid=850,units='hPa')
     - RelativeHumidity_at_700hPa := RelativeHumidity.interp(p_mid=700,units='hPa')
     - RelativeHumidity_at_1000hPa := RelativeHumidity.interp(p_mid=1000,units='hPa')
-    - RelativeHumidity_at_2m_above_surface := RelativeHumidity.interp(z_mid=2,reference='surface')
+    - RelativeHumidity_at_2m_above_surface := RelativeHumidity.interp(height_mid=2)
     - wind_speed_10m
     - z_mid_at_700hPa := z_mid.interp(p_mid=700,units='hPa')
     - z_mid_at_1000hPa := z_mid.interp(p_mid=1000,units='hPa')
     - T_mid_at_850hPa := T_mid.interp(p_mid=850,units='hPa')
     - T_mid_at_700hPa := T_mid.interp(p_mid=700,units='hPa')
     # For SST advection
-    - U_at_10m_above_surface := U.interp(z_mid=10,reference='surface')
-    - V_at_10m_above_surface := V.interp(z_mid=10,reference='surface')
+    - U_at_10m_above_surface := U.interp(height_mid=10)
+    - V_at_10m_above_surface := V.interp(height_mid=10)
     # COSP
     - isccp_ctptau
     - modis_ctptau

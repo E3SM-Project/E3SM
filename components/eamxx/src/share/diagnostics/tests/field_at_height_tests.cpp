@@ -119,7 +119,10 @@ TEST_CASE("field_at_height")
     const std::string coord = surf_ref=="sealevel" ? "z"
                             : surf_ref=="surface"  ? "height"
                             : surf_ref;
+    // The coordinate is the one named like z (z_mid, height_int, ...): its layer is the one of z
+    const std::string layer = z.name().substr(z.name().size()-3)=="mid" ? "mid" : "int";
     pl.set("vertical_coordinate",coord);
+    pl.set("vertical_layer",layer);
     pl.set("value",std::to_string(h));
     pl.set("units",std::string("m"));
     pl.set("field_name",f.name());
@@ -133,7 +136,6 @@ TEST_CASE("field_at_height")
     // and feed it in, since this test builds the diag by hand (rather
     // than through the io-stream machinery, which resolves such
     // dependencies automatically).
-    const std::string layer = z.name().substr(z.name().size()-3)=="mid" ? "mid" : "int";
     ekat::ParameterList idx_pl;
     idx_pl.set("vertical_coordinate",coord);
     idx_pl.set("value",std::to_string(h));
@@ -204,6 +206,12 @@ TEST_CASE("field_at_height")
   print(" -> Testing throws error with unsupported reference height...\n");
   {
     REQUIRE_THROWS(run_diag (s_mid,h_mid,1.0,"foobar"));
+  }
+  print(" -> Testing throws error with a coordinate that does not have the layout of the field...\n");
+  {
+    // A midpoint field with an interface coordinate, and the other way around
+    REQUIRE_THROWS(run_diag (s_mid,h_int,1.0,"surface"));
+    REQUIRE_THROWS(run_diag (s_int,h_mid,1.0,"surface"));
   }
   print(" -> Testing throws error with unsupported reference height... OK\n");
 

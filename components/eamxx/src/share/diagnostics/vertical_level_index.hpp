@@ -26,7 +26,7 @@ namespace scream
  *  - A target beyond the bottom entry (k==nlevs):
  *     - for the height above the surface, it is valid, and consumers are expected to
  *       extrapolate using the closest (bottom) level. This is what makes something like
- *       wind_speed.interp(z_mid=2,reference='surface') well-defined even when the lowest
+ *       wind_speed.interp(height_mid=2) well-defined even when the lowest
  *       model level is well above 2m. Every column has a surface, after all.
  *     - for the pressure and the height above sea level, it is flagged as invalid
  *       (e.g., a target elevation below a mountain's surface is not well defined).

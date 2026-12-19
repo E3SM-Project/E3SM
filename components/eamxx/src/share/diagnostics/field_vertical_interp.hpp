@@ -23,6 +23,8 @@ namespace scream
  *    either LEV or ILEV.
  *  - vertical_coordinate: 'p' (pressure), 'z' (height above sea level) or 'height'
  *    (height above surface)
+ *  - vertical_layer: 'mid' or 'int'. The coordinate is the field p_<layer>, z_<layer> or
+ *    height_<layer>, which must be on the layout of the field: LEV for 'mid', ILEV for 'int'
  *  - value: the value of the target
  *  - units: the units of the value ('mb', 'hPa' or 'Pa' for 'p', and 'm' otherwise)
  */
@@ -49,13 +51,13 @@ protected:
   std::string    m_diag_name;
   std::string    m_field_name;
 
-  // The vertical target. It tells the names of the (mid/int) coordinate and level-index fields
-  // we depend on, and whether a valid column past the bottom entry extrapolates (see
-  // VerticalLevelIndex).
+  // The vertical target, and whether a valid column past the bottom entry extrapolates (see
+  // VerticalLevelIndex)
   level_index_utils::VerticalTarget m_target;
 
-  // The coordinate and level-index fields we use. They are the mid or int ones, which we only
-  // know in initialize_impl, once we know whether the input field lives on LEV or ILEV.
+  // The layer (mid or int) of the coordinate the request names, and the coordinate and
+  // level-index fields it makes us depend on. The layer must be the one of the interpolated field.
+  std::string    m_layer;
   std::string    m_coord_name;
   std::string    m_index_name;
 };
