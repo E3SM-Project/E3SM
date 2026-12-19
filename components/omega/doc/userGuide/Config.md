@@ -148,5 +148,6 @@ Omega:
 
 Attempting to set a blocked option is a `case.setup` error. For
 `InitialVertCoord` and `InitialState`, `Filename` must be an absolute path to
-an existing file for runs that use it. The file contents are not checked;
-ensure they match the case mesh and have compatible vertical layers.
+an existing file (`InitialState` is only checked on initial runs). The file
+contents are not checked; ensure they match the case mesh and have compatible
+vertical layers.

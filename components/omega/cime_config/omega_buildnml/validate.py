@@ -233,7 +233,9 @@ def validate_config_overrides(
 
 
 def validate_user_overrides(
-    user_overrides: YamlMapping, defaults: YamlMapping
+    user_overrides: YamlMapping,
+    defaults: YamlMapping,
+    continue_run: bool = False,
 ) -> YamlMapping:
     """
     Validate the contents of a case's ``user_nl_omega`` file.
@@ -250,6 +252,9 @@ def validate_user_overrides(
         Parsed content of the case's ``user_nl_omega``.
     defaults : dict[str, Any]
         Default configuration values, loaded from configs/Default.yml.
+    continue_run : bool, optional
+        Whether the run is continuing from a restart. When ``True``, file
+        existence is not checked for ``InitialState``.
 
     Returns:
     --------
@@ -259,7 +264,8 @@ def validate_user_overrides(
     Raises:
     -------
     ValueError
-        If any unknown or blocked options are set.
+        If any unknown or blocked options are set, or if any user-specified
+        input filenames are invalid or missing.
     """
     if not isinstance(user_overrides, dict):
         err_msg = "`user_nl_omega` is not a mapping."
@@ -267,24 +273,32 @@ def validate_user_overrides(
 
     errors = validate_overrides(user_overrides, defaults, "user overrides")
     errors.extend(validate_blocked_options(user_overrides, "user overrides"))
-    errors.extend(_validate_user_input_filenames(user_overrides))
+    errors.extend(
+        _validate_user_input_filenames(
+            user_overrides, continue_run=continue_run
+        )
+    )
 
     _raise(errors, "user_nl_omega")
 
     return user_overrides
 
 
-def _validate_user_input_filenames(user_overrides: YamlMapping) -> list[str]:
+def _validate_user_input_filenames(
+    user_overrides: YamlMapping, continue_run: bool = False
+) -> list[str]:
     """
     Validate the input filenames a user may set in ``user_nl_omega``.
 
-    Only the form of the path is checked here. File existence is checked in
-    buildnml for runs that use these files.
+    ``InitialVertCoord`` is read on every run so its file must always exist,
+    while ``InitialState`` is only read when ``continue_run`` is ``False``.
 
     Parameters:
     -----------
     user_overrides : dict[str, Any]
         Parsed content of the case's ``user_nl_omega``.
+    continue_run : bool, optional
+        Whether the run is continuing from a restart.
 
     Returns:
     --------
@@ -304,6 +318,7 @@ def _validate_user_input_filenames(user_overrides: YamlMapping) -> list[str]:
 
         filename = config["Filename"]
         option = f"IOStreams.{stream}.Filename"
+        check_exists = stream != "InitialState" or not continue_run
 
         if not isinstance(filename, str) or not filename.strip():
             errors.append(f"{option} must be a non-empty string.")
@@ -311,29 +326,12 @@ def _validate_user_input_filenames(user_overrides: YamlMapping) -> list[str]:
             errors.append(
                 f"{option} must be an absolute path, got '{filename}'."
             )
+        elif check_exists and not Path(filename).is_file():
+            errors.append(
+                f"{option} '{filename}' does not exist or is not a file."
+            )
 
     return errors
-
-
-def get_user_input_files(user_overrides: YamlMapping) -> dict[str, str]:
-    """Find the initial condition filenames set in validated user overrides."""
-    io_streams = user_overrides.get("IOStreams") or {}
-    return {
-        stream: io_streams[stream]["Filename"]
-        for stream in USER_INPUT_STREAMS
-        if isinstance(io_streams.get(stream), dict)
-        and "Filename" in io_streams[stream]
-    }
-
-
-def check_user_input_files(user_files: dict[str, str]) -> None:
-    """Check that user-specified initial condition files exist."""
-    errors = [
-        f"IOStreams.{stream}.Filename '{path}' does not exist or is not a file."
-        for stream, path in user_files.items()
-        if not Path(path).is_file()
-    ]
-    _raise(errors, "user_nl_omega")
 
 
 def _raise(errors: list[str], config_path: str) -> None:
