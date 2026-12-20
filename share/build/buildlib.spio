@@ -108,6 +108,8 @@ def buildlib(bldroot, installpath, case):
         os.environ["ADIOS2_DIR"] = os.environ["ADIOS2_ROOT"]
     if "BLOSC2_ROOT" in os.environ:
         os.environ["Blosc2_DIR"] = os.environ["BLOSC2_ROOT"]
+    if "Blosc2_ROOT" in os.environ:
+        os.environ["Blosc2_DIR"] = os.environ["Blosc2_ROOT"]
     if "H5Z_BLOSC2_ROOT" in os.environ:
         os.environ["H5Z_BLOSC2_DIR"] = os.environ["H5Z_BLOSC2_ROOT"]
     if "ZFP_ROOT" in os.environ:
