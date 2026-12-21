@@ -1,5 +1,7 @@
 #include "catch2/catch.hpp"
 
+#include <cmath>
+
 #include "share/core/eamxx_types.hpp"
 #include "physics/zm/zm_functions.hpp"
 #include "physics/zm/tests/infra/zm_test_data.hpp"
@@ -75,6 +77,24 @@ struct UnitWrap::UnitTest<D>::TestIentropy : public UnitWrap::UnitTest<D>::Base 
     }
   } // run_bfb
 
+  //----------------------------------------------------------------------------
+  // Zero and slightly negative total water (e.g. unrepaired qv in the dCAPE
+  // reference state) used to give 0*log(0) = NaN entropy. Check that entropy
+  // stays finite and that invert_entropy still recovers the temperature.
+  void run_nonpositive_humidity()
+  {
+    using Functions = typename UnitWrap::UnitTest<D>::Functions;
+    const Real p_in = 1000, t_target = 285, tfg = 270;
+    for (const Real qt_in : {Real(0), Real(-1e-6)}) {
+      const Real s_in = Functions::entropy(t_target, p_in, qt_in);
+      REQUIRE(std::isfinite(s_in));
+      IentropyData d(s_in, p_in, qt_in, tfg, 0, 0);
+      ientropy(d);
+      REQUIRE(std::isfinite(d.t));
+      REQUIRE(d.t == Approx(t_target).margin(0.01));
+    }
+  } // run_nonpositive_humidity
+
 };
 
 } // namespace unit_test
@@ -89,6 +109,14 @@ TEST_CASE("ientropy_bfb", "[zm]")
 
   TestStruct t;
   t.run_bfb();
+}
+
+TEST_CASE("ientropy_nonpositive_humidity", "[zm]")
+{
+  using TestStruct = scream::zm::unit_test::UnitWrap::UnitTest<scream::DefaultDevice>::TestIentropy;
+
+  TestStruct t;
+  t.run_nonpositive_humidity();
 }
 
 } // empty namespace
