@@ -77,6 +77,19 @@ TEST_CASE("chlorine_loading_fixed", "[mam][linoz]") {
                                          0) == values[1]);
   }
 
+  SECTION("the second interval is used, not only the first") {
+    // 2011-01-01 is 184 days after 2010-07-01, in a 365-day interval to
+    // 2011-07-01. A search that always used the first interval would
+    // extrapolate from 2009-07-01 and 2010-07-01 instead.
+    double delt = 184.0 / 365.0;
+    delt = static_cast<double>(static_cast<long long>(delt * 86400 + 0.5)) /
+           86400;
+    const Real expected = values[1] + delt * (values[2] - values[1]);
+    REQUIRE(close(
+        chlorine_loading_fixed_value(dates, datesecs, values, 20110101, 0),
+        expected));
+  }
+
   SECTION("dates outside the data are an error, as in EAM") {
     REQUIRE_THROWS(
         chlorine_loading_fixed_value(dates, datesecs, values, 20090101, 0));
@@ -135,6 +148,17 @@ TEST_CASE("chlorine_loading_linear", "[mam][linoz]") {
   SECTION("on a record, the record value is returned") {
     REQUIRE(chlorine_loading_linear_value(times, values, times[1]) ==
             values[1]);
+  }
+
+  SECTION("the second interval is used, not only the first") {
+    // 2011-01-01 is 184 days after 2010-07-01, in a 365-day interval to
+    // 2011-07-01. A search that always used the first interval would
+    // extrapolate from 2009-07-01 and 2010-07-01 instead.
+    const Real expected =
+        values[1] + (184.0 / 365.0) * (values[2] - values[1]);
+    REQUIRE(close(chlorine_loading_linear_value(times, values,
+                                                convert_date(20110101)),
+                  expected));
   }
 
   SECTION("holds the first and last values outside the data") {
