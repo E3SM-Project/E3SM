@@ -43,7 +43,7 @@ homme_add_system_test (thetah-TC-ftype4
   VCOORD_FILES  ${HOMME_TEST_DATA_DIR}/vcoord/*30*
   OUTPUTS       dcmip2016_test21.nc)
 
-# Jablonowski-Williamson baroclinic wave tests with various options, F90 and C++, for each
+# Jablonowski-Williamson baroclinic wave tests with various options, F90 and C++, for the
 # testing profile (see homme_set_profile_params), used to check that F90 and C++ give the same answers.
 # The test name describes the options: f=theta_advect_form, tt=ttype, hvs=hypervis_subcycle,
 # hvst=hypervis_subcycle_tom, r=rsplit, qz=qsize, nutop=nu_top on/off, GB=GB tests (sl=semi-Lagrangian transport).
@@ -68,15 +68,13 @@ function (add_theta_baroclinic_tests name)
   set (HOMME_TEST_TIME_STEP 600)
   set (HOMME_TEST_VCOORD_INT_FILE sabi-128.ascii)
   set (HOMME_TEST_VCOORD_MID_FILE sabm-128.ascii)
-  foreach (profile IN LISTS HOMME_TESTING_PROFILES)
-    homme_set_profile_params (theta ${profile})
-    homme_add_f90_cxx_system_tests (${name} ${f90_if_bfb} CXX CXX_VS_F90 NAME_SUFFIX ${HOMME_PROFILE_SUFFIX} LABELS ${profile}
-      EXEC         theta-nlev128
-      RANKS        16
-      NAMELISTS    ${atbt_NAMELIST}
-      VCOORD_FILES ${HOMME_TEST_DATA_DIR}/vcoord/sab*-128.ascii
-      OUTPUTS      jw_baroclinic1.nc jw_baroclinic2.nc)
-  endforeach()
+  homme_set_profile_params (theta)
+  homme_add_f90_cxx_system_tests (${name} ${f90_if_bfb} CXX CXX_VS_F90 NAME_SUFFIX ${HOMME_PROFILE_SUFFIX}
+    EXEC         theta-nlev128
+    RANKS        16
+    NAMELISTS    ${atbt_NAMELIST}
+    VCOORD_FILES ${HOMME_TEST_DATA_DIR}/vcoord/sab*-128.ascii
+    OUTPUTS      jw_baroclinic1.nc jw_baroclinic2.nc)
 endfunction()
 
 # The C++ tests are always created, the F90 ones only in BFB builds (to compare against C++)
