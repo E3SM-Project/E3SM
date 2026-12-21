@@ -31,7 +31,6 @@ if (CASE_USES_KOKKOS)
   string(APPEND CMAKE_CXX_FLAGS     " -noacc")
   string(APPEND CMAKE_Fortran_FLAGS " -noacc")
   string(APPEND KOKKOS_OPTIONS " -DKokkos_ARCH_AMPERE80=On -DKokkos_ENABLE_CUDA=On -DKokkos_ENABLE_CUDA_LAMBDA=On -DKokkos_ENABLE_SERIAL=ON -DKokkos_ENABLE_OPENMP=Off -DKokkos_ENABLE_IMPL_CUDA_MALLOC_ASYNC=OFF -DCMAKE_CXX_FLAGS=-noacc -DCMAKE_C_FLAGS=-noacc")
-  set(KOKKOS_USE_EKAT_MACH_FILE "FALSE")
   # NVHPC embeds __acc_compiled in every object file unless compiled with -noacc.
   # EKAT objects (e.g. libekat_yamlparser) may reference this symbol, so we must
   # satisfy it at link time via libacchost.
