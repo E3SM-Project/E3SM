@@ -1,9 +1,13 @@
 #_______________________________________________________________________
 # create executable needed by DCMIP2016_test3 (interpolated output)
 
-thetal_setup()
-#              name                 target NP NC PLEV USE_PIO WITH_ENERGY QSIZE_D
-createTestExec(theta-nlev128         theta-l  4  4  128  ${PREQX_USE_PIO}   FALSE       10)
+# Use native grid output only if requested by the user
+if (NOT PREQX_USE_PIO)
+  set (PREQX_USE_PIO FALSE)
+endif()
+
+#                    name                 target NP NC PLEV USE_PIO WITH_ENERGY QSIZE_D
+homme_add_model_exec(theta-nlev128         theta-l  4  4  128  ${PREQX_USE_PIO}   FALSE       10)
 
 # Setting HOMME_TESTS_* variables, so the namelist.nl file in the exec 
 # directory is usable. Since that namelist should be used for development
