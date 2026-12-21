@@ -72,6 +72,8 @@ void Functions<S,D>::momentum_energy_conservation(
     dsdt(k) -= dE;
     ttgw(k) -= dE;
   });
+
+  team.team_barrier();
 }
 
 } // namespace gw
