@@ -33,7 +33,7 @@ string(APPEND CMAKE_EXE_LINKER_FLAGS " -L$ENV{ROCM_PATH}/lib -lamdhip64")
 if (compile_threaded)
   string(APPEND CMAKE_C_FLAGS " -fopenmp")
   string(APPEND CMAKE_Fortran_FLAGS " -fopenmp")
-  string(APPEND CMAKE_CXX_FLAGS " -fopenmp=libgomp")
+  string(APPEND CMAKE_CXX_FLAGS " -fopenmp")
   string(APPEND CMAKE_EXE_LINKER_FLAGS " -fopenmp")
 endif()
 
