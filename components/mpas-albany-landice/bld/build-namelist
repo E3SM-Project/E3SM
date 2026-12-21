@@ -512,7 +512,7 @@ add_default($nl, 'config_fastisostasy_bsl_restart_file');
 ###########################
 
 if ($MALI_PROGNOSTIC_MODE eq 'PROGNOSTIC') {
-    if ($GLC_GRID eq 'mpas.gis4to40km' || $GLC_GRID eq 'mpas.gis1to10kmR2') {
+    if ($GLC_GRID eq 'mpas.gis4to40km' || $GLC_GRID eq 'mpas.gis1to10kmR2' || $GLC_GRID eq 'mpas.gis1to10kmR3') {
          add_default($nl, 'config_calving', 'val'=>"crevasse_depth");
     } else {
          add_default($nl, 'config_calving');
