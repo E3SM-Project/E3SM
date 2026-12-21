@@ -222,7 +222,7 @@ contains
      integer :: irrigated_ppg(bounds%begg:bounds%endg)        ! irrigated pft per grid
      integer :: gg
      real(r8) :: grid_request(bounds%begg:bounds%endg)      ! patch-weighted lagged surface request [mm/s per gridcell area]
-     real(r8) :: nonlake_area(bounds%begg:bounds%endg)      ! summed gridcell weight of active non-lake patches [-]
+     real(r8) :: recipient_area(bounds%begg:bounds%endg)    ! summed gridcell weight of active non-lake, non-urban patches [-]
      real(r8) :: unmatched_supply(bounds%begg:bounds%endg)  ! river supply in a gridcell with no request [mm/s per gridcell area]
      real(r8) :: allocated_surface, allocated_groundwater
 
@@ -316,13 +316,16 @@ contains
           endif
        end do
        grid_request = 0._r8
-       nonlake_area = 0._r8
+       recipient_area = 0._r8
        do f = 1, num_nolakep
           p = filter_nolakep(f)
           g = pgridcell(p)
           c = pcolumn(p)
           if (.not. col_pp%active(c) .or. pgwgt(p) <= 0._r8) cycle
-          nonlake_area(g) = nonlake_area(g) + pgwgt(p)
+          ! Urban columns are excluded: lnd2atm scales urban wall and road runoff
+          ! (urbanf), so a uniform per-area rate there would export more water
+          ! than was supplied.
+          if (.not. urbpoi(plandunit(p))) recipient_area(g) = recipient_area(g) + pgwgt(p)
           if ((col_pp%is_soil(c) .or. col_pp%is_crop(c)) .and. irrigated(veg_pp%itype(p)) == 1) then
              grid_request(g) = grid_request(g) + pgwgt(p)*veg_wf%irrig_demand_lag(p)
           end if
@@ -330,15 +333,15 @@ contains
        ! The river extracts no more than the land requested, so all of the supply
        ! is applied to the requesting patches. Supply that arrives in a gridcell
        ! with no request (patch weights changed since the request was made, or
-       ! the land and river grids differ) becomes surface runoff of the non-lake
-       ! columns and flows back to the river with the rest of the runoff.
+       ! the land and river grids differ) becomes surface runoff of the non-lake,
+       ! non-urban columns and flows back to the river with the rest of the runoff.
        unmatched_supply = 0._r8
        if (irrigate .and. tw_irr) then
           do g = bounds%begg, bounds%endg
              if (grid_request(g) <= 0._r8) then
                 unmatched_supply(g) = max(0._r8, atm2lnd_vars%supply_grc(g))
-                if (unmatched_supply(g) > 0._r8 .and. nonlake_area(g) <= 0._r8) then
-                   call endrun('Irrigation supply has no non-lake area to receive it')
+                if (unmatched_supply(g) > 0._r8 .and. recipient_area(g) <= 0._r8) then
+                   call endrun('Irrigation supply has no non-lake, non-urban area to receive it')
                 end if
              end if
           end do
@@ -466,8 +469,9 @@ contains
                qflx_surf_irrig(p) = 0._r8
                qflx_grnd_irrig(p) = 0._r8
                qflx_over_supply(p) = 0._r8
-               if (col_pp%active(c) .and. pgwgt(p) > 0._r8 .and. unmatched_supply(g) > 0._r8) then
-                  qflx_over_supply(p) = unmatched_supply(g)/nonlake_area(g)
+               if (col_pp%active(c) .and. pgwgt(p) > 0._r8 .and. unmatched_supply(g) > 0._r8 .and. &
+                    .not. urbpoi(plandunit(p))) then
+                  qflx_over_supply(p) = unmatched_supply(g)/recipient_area(g)
                end if
                if (col_pp%active(c) .and. pgwgt(p) > 0._r8 .and. &
                     (col_pp%is_soil(c) .or. col_pp%is_crop(c))) then
