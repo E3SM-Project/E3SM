@@ -275,7 +275,7 @@ lnd/clm2/surfdata_map/surfdata_u04.oi6to18.lr12p5_simyr1850_c261024.nc</fsurdat>
  <fsurdat hgrid="u04-lr12p5"   sim_year="1950" use_crop=".false." >
 lnd/clm2/surfdata_map/surfdata_u04.oi6to18.lr12p5_simyr1950_c261024.nc</fsurdat>
  <fsurdat hgrid="u04-lr12p5"   sim_year="2000" use_crop=".false." glc_nec="0" >
-lnd/clm2/surfdata_map/surfdata_u04.oi6to18.lr12p5_simyr2000_c2612202.nc</fsurdat>
+lnd/clm2/surfdata_map/surfdata_u04.oi6to18.lr12p5_simyr2000_c261202.nc</fsurdat>
  <fsurdat hgrid="u04-lr12p5"   sim_year="2000" use_crop=".false." glc_nec="10" >
 lnd/clm2/surfdata_map/surfdata_u04.oi6to18.lr12p5_simyr2000_glcmec10_c261025.nc</fsurdat>
  <fsurdat hgrid="u04-lr12p5"   sim_year="2010" use_crop=".false." >
