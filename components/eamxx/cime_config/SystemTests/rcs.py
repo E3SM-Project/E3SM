@@ -168,6 +168,17 @@ class RCS(SystemTestsCommon):
             "(dividing specified pelayout among # instances)."
         )
 
+        # the run length is part of the design, set in run_phase; a _L option in the test name
+        # would be silently overwritten there, so refuse it rather than imply it had an effect
+        case_opts = CIME.utils.parse_test_name(self._casebaseid)[1] or []
+        length_opts = [opt for opt in case_opts if opt.startswith("L")]
+        expect(
+            not length_opts,
+            f"RCS does not accept a run length option in the test name ({length_opts[0]}). "
+            "The run length is fixed by the RCS design in RCS_DEFAULTS in rcs.py."
+            if length_opts else "",
+        )
+
     def run_phase(self):
         """Run one ensemble per season (seasonal) or one 12-month ensemble (monthly)."""
         cfg = RCS_DEFAULTS
@@ -312,6 +323,15 @@ class RCS(SystemTestsCommon):
             }
         return expected
 
+    @staticmethod
+    def _baseline_design(base_dir):
+        """The design recorded in the baseline's seed log, or None if it has none."""
+        base_file = Path(base_dir) / SEEDS_FILE_NAME
+        if not base_file.is_file():
+            return None
+        with open(base_file, "r", encoding="utf-8") as f:
+            return json.load(f).get("design")
+
     def compare_baseline_phase(self):
         """compare phase implementation"""
         # if we are resubmitting, then we don't do the comparison
@@ -325,6 +345,18 @@ class RCS(SystemTestsCommon):
         baseline_root = Path(self._case.get_value("BASELINE_ROOT"))
         basecmp_case = self._case.get_value("BASECMP_CASE")
         base_dir = baseline_root / basecmp_case
+
+        # a baseline made with the other design has different files and samples, so stop with
+        # a clear message rather than a missing-files error (skipped for a baseline without
+        # a seed log, or with one written before the design was recorded)
+        base_design = self._baseline_design(base_dir)
+        if base_design is not None and base_design != cfg["design"]:
+            comments = (
+                f"RCS design mismatch: the baseline in {base_dir} was generated with the "
+                f"'{base_design}' design, but this test uses the '{cfg['design']}' design. "
+                "Generate a new baseline with the current design."
+            )
+            return False, "", comments
 
         # note be extra safe and import whole file
         # because we want to avoid import errors of needed pkgs
