@@ -273,7 +273,7 @@ void run_zm_transport_conservation() {
   // ---------------------------------------------------------------------
   // Check column-integrated gas mass before/after transport
   // ---------------------------------------------------------------------
-  const Real tol = 1e-10;
+  const Real tol = sizeof(Real) == sizeof(float) ? Real(1e-5) : Real(1e-10);
   for(int g = 0; g < ngas; ++g) {
     Real M0 = 0, M1 = 0, max_change = 0;
     for(int k = 0; k < nlev; ++k) {
