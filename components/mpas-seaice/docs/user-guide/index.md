@@ -16,31 +16,31 @@ including type, category (``seaice_model``), group, valid values and a brief des
 
 Related namelist variables are grouped according to their application.
 
-| Namelist Groups     | Relevant application |
-| ------------------- | -------------------- |
-| ``seaice_model``    |  general options     |
-| ``io``              |  input/output        |
-| ``decomposition``   | mesh parallelization |
-| ``restart``         | restarting the code  |
-| ``dimensions``      | column physics dimensions (layers, categories)  |
-| ``initialize``      | initialization       |
-| ``use_sections``    | turn entire parameterizations on and off |
-| ``forcing``         | forcing for standalone configurations    |
+| Namelist Groups     | Relevant application                                                |
+| ------------------- | --------------------                                                |
+| ``seaice_model``    | general options                                                     |
+| ``io``              | input/output                                                        |
+| ``decomposition``   | mesh parallelization                                                |
+| ``restart``         | restarting the code                                                 |
+| ``dimensions``      | column physics dimensions (layers, categories)                      |
+| ``initialize``      | initialization                                                      |
+| ``use_sections``    | turn entire parameterizations on and off                            |
+| ``forcing``         | forcing for standalone configurations                               |
 | ``velocity_solver`` | algorithms for solving the dynamics (velocity and stress) equations |
-| ``advection``       | advection                                |
-| ``column_package``  | general column package software configurations  |
-| ``biogeochemistry`` | biogeochemistry                          |
-| ``shortwave``       | radiation                                |
-| ``snow``            | advanced snow physics                    |
-| ``meltponds``       | melt pond parameterization flags and parameters |
-| ``thermodynamics``  | basic thermodynamics                     |
-| ``itd``             | ice thickness distribution               |
-| ``floesize``        | floe size distribution                   |
-| ``ridging``         | mechanical redistribution                |
-| ``atmosphere``      | atmospheric boundary layer and coupling  |
-| ``ocean``           | oceanic boundary layer and coupling      |
-| ``diagnostics``     | diagnostic output                        |
-| ``prescribed_ice``  | for testing atmosphere simulations       |
+| ``advection``       | advection                                                           |
+| ``column_package``  | general column package software configurations                      |
+| ``biogeochemistry`` | biogeochemistry                                                     |
+| ``shortwave``       | radiation                                                           |
+| ``snow``            | advanced snow physics                                               |
+| ``meltponds``       | melt pond parameterization flags and parameters                     |
+| ``thermodynamics``  | basic thermodynamics                                                |
+| ``itd``             | ice thickness distribution                                          |
+| ``floesize``        | floe size distribution                                              |
+| ``ridging``         | mechanical redistribution                                           |
+| ``atmosphere``      | atmospheric boundary layer and coupling                             |
+| ``ocean``           | oceanic boundary layer and coupling                                 |
+| ``diagnostics``     | diagnostic output                                                   |
+| ``prescribed_ice``  | for testing atmosphere simulations                                  |
 
 ## Icepack
 
