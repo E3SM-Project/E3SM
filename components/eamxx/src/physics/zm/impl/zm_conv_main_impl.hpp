@@ -371,7 +371,7 @@ void Functions<S,D>::zm_conv_main(
                         ekat::subview(s_int, i), ekat::subview(q_mid, i),
                         landfrac(i), c0_rh_fac(i),
                         // apply tpert only to PBL-rooted plumes, as in compute_dilute_parcel
-                        (msemax_klev(i) < pbl_top(i)) ? Real(0) : tpert(i),
+                        calc_pbl_tpert(msemax_klev(i), pbl_top(i), tpert(i)),
                         msemax_klev(i), lel(i),
                         cldtop_klev(i), jlcl(i), j0(i), jd(i),
                         ekat::subview(mflx_up, i), ekat::subview(entr_up, i),

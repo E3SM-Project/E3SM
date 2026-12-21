@@ -798,6 +798,15 @@ struct Functions {
   // --------- Functions ---------
   //
 
+  // PBL temperature perturbation seen by a plume launched at level klaunch:
+  // tpert for PBL-rooted plumes, zero for plumes launched above the PBL top
+  // (klaunch < pblt, since k increases downward). Used for both the CAPE
+  // parcel (compute_dilute_parcel) and the updraft (zm_cloud_properties).
+  KOKKOS_INLINE_FUNCTION
+  static Real calc_pbl_tpert(const Int& klaunch, const Int& pblt, const Real& tpert) {
+    return (klaunch < pblt) ? Real(0) : tpert;
+  }
+
   KOKKOS_FUNCTION
   static void invert_entropy(
     // Inputs

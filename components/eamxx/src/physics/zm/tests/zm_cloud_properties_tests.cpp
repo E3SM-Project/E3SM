@@ -320,6 +320,41 @@ struct UnitWrap::UnitTest<D>::TestZmCloudProperties : public UnitWrap::UnitTest<
     REQUIRE(max_diff > 0);
   }
 
+  //----------------------------------------------------------------------------
+  // The updraft starts from s_mid(jb) + tiedke_add + tpert_fac*tpert_g. With
+  // the default tpert_fac a PBL perturbation must change the updraft, and with
+  // tpert_fac = 0 it must have no effect at all. (Whether tpert_g is zero for
+  // plumes launched above the PBL is decided by calc_pbl_tpert, tested with
+  // compute_dilute_parcel.)
+  void run_tpert()
+  {
+    for (const Real tpert_fac : {Real(-1), Real(0)}) {
+      //                         pcols, ncol, pver, pverp, msg, limcnv
+      ZmCloudPropertiesData base(    1,    1,   72,    73,   0,    5);
+      fill_sounding(base);
+      ZmCloudPropertiesData pert(base);
+      base.tpert_fac = tpert_fac;
+      pert.tpert_fac = tpert_fac;
+      pert.tpert_g[0] = 1;
+
+      zm_cloud_properties(base);
+      zm_cloud_properties(pert);
+
+      bool any_diff = false;
+      for (Int k = 0; k < base.pver; ++k) {
+        if (pert.s_upd[k]   != base.s_upd[k] ||
+            pert.q_upd[k]   != base.q_upd[k] ||
+            pert.mflx_up[k] != base.mflx_up[k]) any_diff = true;
+      }
+      if (tpert_fac == 0) {
+        REQUIRE(!any_diff);
+        REQUIRE(pert.cldtop_klev[0] == base.cldtop_klev[0]);
+      } else {
+        REQUIRE(any_diff);
+      }
+    }
+  } // run_tpert
+
 };
 
 } // namespace unit_test
@@ -342,6 +377,14 @@ TEST_CASE("zm_cloud_properties_turb_mix", "[zm]")
 
   TestStruct t;
   t.run_property();
+}
+
+TEST_CASE("zm_cloud_properties_tpert", "[zm]")
+{
+  using TestStruct = scream::zm::unit_test::UnitWrap::UnitTest<scream::DefaultDevice>::TestZmCloudProperties;
+
+  TestStruct t;
+  t.run_tpert();
 }
 
 } // empty namespace
