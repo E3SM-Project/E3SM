@@ -1,0 +1,6 @@
+#!/bin/bash
+# Turn off cart3d vector mapping of atm->ocn winds (mapper_Va2o) on the ANL GCE
+# machines. The MCT and MOAB drivers differ at round-off in cart3d mapping, so
+# with VECT_MAP=none the e3sm_diff_dev MCT vs MOAB comparisons can be bit-for-bit.
+# No-op on all other machines.
+if [[ `./xmlquery --value MACH` == anlgce* ]]; then ./xmlchange VECT_MAP=none; fi
