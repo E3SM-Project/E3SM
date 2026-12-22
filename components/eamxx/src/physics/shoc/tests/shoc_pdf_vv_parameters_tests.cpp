@@ -59,6 +59,18 @@ struct UnitWrap::UnitTest<D>::TestShocVVParameters {
     //   identical but opposite sign
     REQUIRE(SDS.w1_1 == -1.0*SDS.w1_2);
 
+    // With no SGS vertical-velocity variance, the normalized plume means
+    // must vanish. They are converted to real velocities by the caller.
+    SDS.w_first = 1;
+    SDS.w_sec = 0;
+    SDS.w3var = 0;
+    SDS.w_tol_sqd = 4e-4;
+
+    shoc_assumed_pdf_vv_parameters(SDS);
+
+    REQUIRE(SDS.w1_1 == 0);
+    REQUIRE(SDS.w1_2 == 0);
+
     // TEST TWO
     // Given highly positive skewed distribution, verify that the gaussian
     //  fractions and vertical velocities are as expected
