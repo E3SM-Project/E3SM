@@ -844,7 +844,7 @@ setup_file (      IOFileSpecs& filespecs,
     const auto& pc_dict = physics::Constants<Real>::dictionary();
     for (const auto& n: pc_names) {
       const auto& c = pc_dict.at(n);
-      scorpio::define_var (filename, n, c.units.to_string(), {},
+      scorpio::define_var (filename, n, c.units.value_or(ekat::units::none).to_string(), {},
                            "real", "real", false);
     }
   }

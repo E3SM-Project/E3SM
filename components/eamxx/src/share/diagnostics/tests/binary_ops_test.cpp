@@ -268,7 +268,9 @@ TEST_CASE("binary_op_constant_fields")
     const bool is = f.get_header().is_constant();
     Quantity<Real> q;
     if (is) {
-      q = Quantity<Real>(f.get_view<const Real,Host>()(),f.get_header().get_identifier().get_units());
+      const auto u = f.get_header().get_identifier().get_units();
+      q = Quantity<Real>(f.get_view<const Real,Host>()(),
+                         u==Units::invalid() ? std::nullopt : std::optional(u));
     }
     return std::make_pair(is,q);
   };
@@ -306,7 +308,7 @@ TEST_CASE("binary_op_constant_fields")
   // Literals alone make a literal: invalid units, on the field too. So T_mid+(2+3) is in K.
   auto five = make("2","plus","3",{})->get();
   REQUIRE (constant_of(five).second.value==5);
-  REQUIRE (constant_of(five).second.units==Units::invalid());
+  REQUIRE (not constant_of(five).second.units.has_value());
   auto d3 = make("T_mid","plus",five.name(),{T,five});
   d3->compute(t0);
   expected.deep_copy(T);

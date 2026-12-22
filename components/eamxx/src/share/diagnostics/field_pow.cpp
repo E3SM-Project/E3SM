@@ -135,15 +135,16 @@ bool parse_exponent (const std::string& s, double& p, ekat::RationalConstant& ra
   return false;
 }
 
-// A named physical constant, not a numeric literal (which parse_constant takes too, but
-// with invalid units): a number is only an exponent if parse_exponent reads it
+// A named physical constant (whatever its units are), not a numeric literal (which parse_constant
+// takes too): a number is only an exponent if parse_exponent reads it
 std::optional<Quantity<Real>> named_constant (const std::string& s)
 {
-  auto q = physics::parse_constant<Real>(s);
-  if (q.has_value() and q->units==ekat::units::Units::invalid()) {
+  const auto& dict = physics::Constants<Real>::dictionary();
+  const auto it = dict.find(s);
+  if (it==dict.end()) {
     return std::nullopt;
   }
-  return q;
+  return it->second;
 }
 
 } // anonymous namespace
@@ -199,7 +200,9 @@ void FieldPow::initialize_impl()
           "(a physical constant, or an expression of them).\n"
           " - exponent: " + m_exponent_str + "\n");
       // The value is in the data (final once allocated), the units in the identifier
-      q = Quantity<Real>(f.get_view<const Real,Host>()(),f.get_header().get_identifier().get_units());
+      const auto u = f.get_header().get_identifier().get_units();
+      q = Quantity<Real>(f.get_view<const Real,Host>()(),
+                         u==Units::invalid() ? std::nullopt : std::optional(u));
     } else {
       const auto c = named_constant(m_exponent_str);
       EKAT_REQUIRE_MSG (c.has_value(),
@@ -209,10 +212,10 @@ void FieldPow::initialize_impl()
           " - exponent: " + m_exponent_str + "\n");
       q = *c;
     }
-    EKAT_REQUIRE_MSG (q.units==Units::invalid() or q.units==none,
+    EKAT_REQUIRE_MSG (not q.units.has_value() or *q.units==none,
         "Error! FieldPow's exponent must be dimensionless and unscaled.\n"
         " - exponent: " + m_exponent_str + "\n"
-        " - exponent units: " + q.units.to_string() + "\n");
+        " - exponent units: " + q.units->to_string() + "\n");
     p = static_cast<double>(q.value);
     EKAT_REQUIRE_MSG (std::isfinite(p),
         "Error! FieldPow's exponent must be finite.\n"

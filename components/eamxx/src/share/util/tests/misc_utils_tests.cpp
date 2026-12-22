@@ -4,6 +4,8 @@
 #include "share/util/eamxx_universal_constants.hpp"
 #include "share/util/eamxx_scalar_wrapper.hpp"
 #include "share/util/eamxx_utils.hpp"
+#include "share/util/eamxx_quantity.hpp"
+#include "share/physics/physics_constants.hpp"
 
 TEST_CASE("scalar_wrapper") {
   using namespace scream;
@@ -83,4 +85,28 @@ TEST_CASE("family_tracking") {
   REQUIRE (child->get_parent()==parent);
   REQUIRE (parent->get_children().size()==1);
   REQUIRE (child->get_children().size()==0);
+}
+
+TEST_CASE("quantity_units") {
+  using namespace scream;
+  using namespace ekat::units;
+
+  // number / quantity: the units are inverted
+  Quantity<double> q(2.0,J/kg/K);
+  auto inv = 1.0/q;
+  REQUIRE (inv.value==0.5);
+  REQUIRE (inv.units==kg*K/J);
+
+  // A literal has no units, and acts as none in a product or a quotient
+  Quantity<double> lit(2.0);
+  REQUIRE (not lit.units.has_value());
+  REQUIRE ((lit*q).units==J/kg/K);
+  REQUIRE ((q/lit).units==J/kg/K);
+  REQUIRE ((lit/q).units==kg*K/J);
+  REQUIRE (not (lit*lit).units.has_value());
+  REQUIRE (not (1.0/lit).units.has_value());
+
+  // The product of a constant and its inverse is dimensionless
+  using PC = scream::physics::Constants<Real>;
+  REQUIRE ((PC::CP*PC::INV_CP).units==none);
 }
