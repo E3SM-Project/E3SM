@@ -35,7 +35,7 @@ Use the `PhysicsFunctions` conversions, which take either the layer masses or
 the dry-air mass fraction $q_{dry}$ (see below):
 
 | Function | Formula |
-|---|---|
+| --- | --- |
 | `calculate_drymmr_from_wetmmr_dp_based(wetmmr, pseudo_density, pseudo_density_dry)` | $q^{dry} = q^{wet} \, \delta p / \delta p_{dry}$ |
 | `calculate_wetmmr_from_drymmr_dp_based(drymmr, pseudo_density, pseudo_density_dry)` | $q^{wet} = q^{dry} \, \delta p_{dry} / \delta p$ |
 | `calculate_drymmr_from_wetmmr_q_dry(wetmmr, q_dry)` | $q^{wet} / q_{dry}$ |
@@ -77,7 +77,7 @@ $$
 These functions take $(q_{dry}, q_v)$:
 
 | Where | Function |
-|---|---|
+| --- | --- |
 | HOMME (C++) | `ElementOps::compute_q_dry(qv, qcond)`, `ElementOps::get_q_dry(...)`, `ElementOps::get_R_star(..., q_dry, qv, R)` |
 | HOMME (Fortran) | `element_ops`: `get_q_dry(q_dry, Q)`, `get_R_star(R_star, q_dry, qv)` |
 | EAMxx `PhysicsFunctions` | `calculate_virtual_temperature(T, q_dry, qv)`, `calculate_temperature_from_virtual_temperature(T_virtual, q_dry, qv)`, `calculate_dz(pseudo_density, p_mid, T_mid, q_dry, qv, water_loading)` |
