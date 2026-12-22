@@ -1,3 +1,4 @@
+from pathlib import Path
 from typing import Optional
 
 from ._types import YamlMapping
@@ -60,6 +61,15 @@ BLOCKED_OPTIONS = frozenset(
         "IO.IORearranger",
         "IO.IODefaultFormat",
     }
+)
+
+#: IOStreams whose input file a user may replace in ``user_nl_omega``. The
+#: mesh (``HorzMeshIn``) always comes from ``input_files.yaml``.
+USER_INPUT_STREAMS = ("InitialState", "InitialVertCoord")
+
+#: Options below a blocked section that a user may still set
+USER_SETTABLE_OPTIONS = frozenset(
+    f"IOStreams.{stream}.Filename" for stream in USER_INPUT_STREAMS
 )
 
 
@@ -223,7 +233,9 @@ def validate_config_overrides(
 
 
 def validate_user_overrides(
-    user_overrides: YamlMapping, defaults: YamlMapping
+    user_overrides: YamlMapping,
+    defaults: YamlMapping,
+    continue_run: bool = False,
 ) -> YamlMapping:
     """
     Validate the contents of a case's ``user_nl_omega`` file.
@@ -240,6 +252,9 @@ def validate_user_overrides(
         Parsed content of the case's ``user_nl_omega``.
     defaults : dict[str, Any]
         Default configuration values, loaded from configs/Default.yml.
+    continue_run : bool, optional
+        Whether the run is continuing from a restart. When ``True``, file
+        existence is not checked for ``InitialState``.
 
     Returns:
     --------
@@ -249,7 +264,8 @@ def validate_user_overrides(
     Raises:
     -------
     ValueError
-        If any unknown or blocked options are set.
+        If any unknown or blocked options are set, or if any user-specified
+        input filenames are invalid or missing.
     """
     if not isinstance(user_overrides, dict):
         err_msg = "`user_nl_omega` is not a mapping."
@@ -257,10 +273,65 @@ def validate_user_overrides(
 
     errors = validate_overrides(user_overrides, defaults, "user overrides")
     errors.extend(validate_blocked_options(user_overrides, "user overrides"))
+    errors.extend(
+        _validate_user_input_filenames(
+            user_overrides, continue_run=continue_run
+        )
+    )
 
     _raise(errors, "user_nl_omega")
 
     return user_overrides
+
+
+def _validate_user_input_filenames(
+    user_overrides: YamlMapping, continue_run: bool = False
+) -> list[str]:
+    """
+    Validate the input filenames a user may set in ``user_nl_omega``.
+
+    ``InitialVertCoord`` is read on every run so its file must always exist,
+    while ``InitialState`` is only read when ``continue_run`` is ``False``.
+
+    Parameters:
+    -----------
+    user_overrides : dict[str, Any]
+        Parsed content of the case's ``user_nl_omega``.
+    continue_run : bool, optional
+        Whether the run is continuing from a restart.
+
+    Returns:
+    --------
+    list[str]
+        Error messages describing any problems found.
+    """
+    io_streams = user_overrides.get("IOStreams")
+    if not isinstance(io_streams, dict):
+        return []
+
+    errors: list[str] = []
+
+    for stream in USER_INPUT_STREAMS:
+        config = io_streams.get(stream)
+        if not isinstance(config, dict) or "Filename" not in config:
+            continue
+
+        filename = config["Filename"]
+        option = f"IOStreams.{stream}.Filename"
+        check_exists = stream != "InitialState" or not continue_run
+
+        if not isinstance(filename, str) or not filename.strip():
+            errors.append(f"{option} must be a non-empty string.")
+        elif not filename.startswith("/"):
+            errors.append(
+                f"{option} must be an absolute path, got '{filename}'."
+            )
+        elif check_exists and not Path(filename).is_file():
+            errors.append(
+                f"{option} '{filename}' does not exist or is not a file."
+            )
+
+    return errors
 
 
 def _raise(errors: list[str], config_path: str) -> None:
@@ -603,7 +674,20 @@ def _blocked_override_options(
         option = f"{prefix}{key}"
 
         if option in BLOCKED_OPTIONS:
-            blocked_options.append(option)
+            settable = {
+                settable_option
+                for settable_option in USER_SETTABLE_OPTIONS
+                if settable_option.startswith(f"{option}.")
+            }
+            if settable and isinstance(value, dict):
+                # only the options listed in USER_SETTABLE_OPTIONS may be set
+                blocked_options.extend(
+                    f"{option}.{sub_key}"
+                    for sub_key in value
+                    if f"{option}.{sub_key}" not in settable
+                )
+            else:
+                blocked_options.append(option)
         elif isinstance(value, dict):
             blocked_options.extend(
                 _blocked_override_options(value, f"{option}.")
