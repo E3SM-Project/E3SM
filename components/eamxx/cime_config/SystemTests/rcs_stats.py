@@ -32,7 +32,7 @@ From command line:
     python rcs_stats.py /run/dir /base/dir --design monthly --test_type ks
 
 From Python code:
-    from new_test import run_stats_comparison
+    from rcs_stats import run_stats_comparison
     comments, status = run_stats_comparison(
         run_dir, base_dir,
         analysis_type='allmean',
