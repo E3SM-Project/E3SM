@@ -80,6 +80,14 @@ except ImportError as e:
 
 logger = logging.getLogger(__name__)
 
+# Samples whose combined spread is within this fraction of their largest magnitude are treated as
+# identical to within roundoff and not tested. Fields with no member spread (e.g. a constant
+# global mean) would otherwise fail K-S on roundoff alone. 1e-6 is about 8x single-precision
+# epsilon (1.2e-7), and it is relative, so small fields such as tracers near 1e-10 are still
+# tested.
+ROUNDOFF_RTOL = 1e-6
+ROUNDOFF_REASON = "Samples identical to within roundoff"
+
 
 # ==========================================================
 # Abstract Base Test
@@ -114,15 +122,22 @@ class StatisticalTest(ABC):
                 "reason": "Insufficient samples",
             }
 
-        # Only exactly equal samples skip the test. A tolerance such as allclose's 1e-8 would
-        # treat small fields (e.g. tracer means near 1e-10) as identical even when disjoint.
+        # Exactly equal samples, or samples that differ only by roundoff (see ROUNDOFF_RTOL),
+        # skip the test. The tolerance is relative, unlike allclose's absolute 1e-8, so small
+        # fields are still tested.
+        both = np.concatenate([a, b])
+        reason = None
         if np.array_equal(a, b):
+            reason = "Samples identical"
+        elif np.ptp(both) <= ROUNDOFF_RTOL * np.abs(both).max():
+            reason = ROUNDOFF_REASON
+        if reason is not None:
             return {
                 "statistic": 0.0,
                 "pvalue": 1.0,
                 "hypothesis": "PASS",
                 **desc_stats,
-                "reason": "Samples identical",
+                "reason": reason,
             }
 
         stat, pval = self._compute_test_statistic(a, b)
@@ -1009,6 +1024,12 @@ def run_stats_comparison(
             comments.append(f"  {key}: {invalid[key]['reason']}")
         if len(invalid) > 25:
             comments.append(f"  ... and {len(invalid) - 25} more")
+    roundoff = [k for k, r in results.items() if r.get("reason", "").startswith(ROUNDOFF_REASON)]
+    if roundoff:
+        comments.append(f"\nNOTE: sub-tests not tested because the samples are identical to "
+                        f"within roundoff (relative spread <= {ROUNDOFF_RTOL:g}): "
+                        f"{len(roundoff)}")
+        comments += [f"  {k}" for k in roundoff]
     if empty:
         comments.append(f"\nSub-tests with no finite values on either side (left out): "
                         f"{len(empty)}")
@@ -1820,6 +1841,13 @@ def run_seasonal_comparison(
         comments.append(f"ERROR: fields missing from some members (test fails): {len(incomplete)}")
         for side, tag, var, members in incomplete[:10]:
             comments.append(f"  {side} {tag} {var}: members {', '.join(members)}")
+    roundoff = sorted(
+        {r["key"] for r in records if r.get("reason", "").startswith(ROUNDOFF_REASON)}
+    )
+    if roundoff:
+        comments.append(f"NOTE: samples not tested because they are identical to within "
+                        f"roundoff (relative spread <= {ROUNDOFF_RTOL:g}): {len(roundoff)}")
+        comments += [f"  {tag} {var} {reg}" for tag, var, reg in roundoff]
     if empty:
         comments.append(f"Samples with no finite values on either side (not tested): {len(empty)}")
         for key in empty[:10]:
