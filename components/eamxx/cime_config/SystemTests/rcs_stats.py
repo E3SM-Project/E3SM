@@ -29,7 +29,7 @@ Test Categories:
 Usage:
 ------
 From command line:
-    python new_test.py /run/dir /base/dir --test_type ks
+    python rcs_stats.py /run/dir /base/dir --design monthly --test_type ks
 
 From Python code:
     from new_test import run_stats_comparison
