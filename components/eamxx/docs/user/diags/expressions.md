@@ -36,7 +36,7 @@ diagnostics use but that are not written), need no name of their own.
 | -------- | ------- |
 | `a + b`, `a - b`, `a * b`, `a / b` | element-wise arithmetic |
 | `-a` | negation, shorthand for `(-1)*a` |
-| `a ** p` | `a` to the power `p`, an integer, a fraction of integers (`1/3`), a decimal or a constant (`Rair/Cpair`); same as `pow(a, p)` |
+| `a ** p` | `a` to the power `p`, an integer, a fraction of integers (`1/3`), a decimal or a constant (`Rair/Cpair`); same as `pow(a, p)`. If `a` is a constant, `p` can be a field (e.g. `10**(diag_equiv_reflectivity/10)`), and both must be dimensionless. Both `a` and `p` can be constants (e.g. `pow(2,1/3)`, `pow(Rair/Cpair,2)`), giving a constant |
 | `>`, `>=`, `<`, `<=`, `==`, `!=` | comparison, **only** inside `where(..)` |
 | `( )` | grouping |
 
@@ -255,7 +255,7 @@ Notes:
 | `exp(X)` | exponential | none |
 | `sqrt(X)` | square root | `sqrt(u)` |
 | `abs(X)` | absolute value | `u` |
-| `pow(X, p)`, `X**p` | `X` to the power `p` | `u^p` |
+| `pow(X, p)`, `X**p` | `X` to the power `p` (a constant `X` can be raised to a field `p`) | `u^p` |
 
 ```yaml
 field_names:
@@ -265,6 +265,7 @@ field_names:
   - exner_c  := pow(p_mid/P0, Rair/Cpair)
   - cbrt_qv  := qv**(1/3)
   - qt_sq    := (qc+qv)**2
+  - ze_lin   := 10**(diag_equiv_reflectivity/10)
 ```
 
 Two keywords control what happens where the math does not:

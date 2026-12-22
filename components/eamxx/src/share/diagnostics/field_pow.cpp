@@ -15,8 +15,11 @@ namespace scream {
 
 namespace {
 
-// What the kernels need to know about the exponent
+// What the kernels need to know about the exponent: its value, and whether it is an integer
+// (a negative base is in the domain of x^p only then)
 struct PowSpec {
+  explicit PowSpec (const Real p_) : p(p_), p_is_int(p_==std::round(p_)) {}
+
   Real p;
   bool p_is_int;
 };
@@ -82,6 +85,30 @@ struct MaskedPowKernel {
   }
 };
 
+// a^x for a constant base a (positive, so there is no domain to check). x may hold a fill value
+// only where it is masked: there, the output is not computed
+struct PowBaseKernel {
+  Real a;
+
+  template<typename YView, typename XView, typename... Idx>
+  KOKKOS_INLINE_FUNCTION
+  void operator() (const YView& y, const XView& x, const Idx&... i) const {
+    y(i...) = Kokkos::pow(a,x(i...));
+  }
+};
+
+// The masked entries of the output are not computed, and are not to be read (the mask says so):
+// they just get x, which is already there.
+struct MaskedPowBaseKernel {
+  Real a;
+
+  template<typename YView, typename MaskView, typename XView, typename... Idx>
+  KOKKOS_INLINE_FUNCTION
+  void operator() (const YView& y, const MaskView& mask, const XView& x, const Idx&... i) const {
+    y(i...) = mask(i...)!=0 ? Kokkos::pow(a,x(i...)) : x(i...);
+  }
+};
+
 // Parses all of s as a number of type T (int or floating point).
 // NOTE: from_chars rather than strto*/sto*: it does not depend on the locale, it
 //       does not skip whitespace or take a '+', and it reports an out-of-range
@@ -109,40 +136,41 @@ bool is_number (const std::string& s)
   return (ec==std::errc{} or ec==std::errc::result_out_of_range) and ptr==last;
 }
 
-// Parses s as an exponent: a fraction 'n/d' (exact, with a positive d), or a finite number.
-// For a fraction, it also sets 'rat'. Returns false if s is neither, so it must name a constant.
-// NOTE: if s is made of numbers (e.g., 1/0, 1e400, nan), we know what it is: it throws.
-bool parse_exponent (const std::string& s, double& p, ekat::RationalConstant& rat)
+// Parses s as a fraction 'n/d' of two integers (with a positive d), which is exact. It sets 'p'
+// and 'rat' (the exact value, for the units), and returns true. Returns false if s is not made
+// of two numbers.
+// NOTE: if s is made of two numbers but is not such a fraction (e.g., 1/0, 0.5/2), we know what
+//       it is: it throws.
+bool parse_fraction (const std::string& s, Real& p, ekat::RationalConstant& rat)
 {
   const auto parts = ekat::split(s,'/');
-  if (parts.size()==2 and is_number(parts[0]) and is_number(parts[1])) {
-    long long num, den;
-    EKAT_REQUIRE_MSG (str2num(parts[0],num) and str2num(parts[1],den) and
-                      den>0 and den<=max_int and num>=-max_int and num<=max_int,
-        "Error! FieldPow's 'exponent' must be a fraction of two integers (with a positive denominator), or a number.\n"
-        " - input: '" + s + "'\n"
-        " - numerator and denominator are limited to " + std::to_string(max_int) + "\n");
-    p   = static_cast<double>(num)/static_cast<double>(den);
-    rat = ekat::RationalConstant(num,den);
-    return true;
+  if (parts.size()!=2 or not is_number(parts[0]) or not is_number(parts[1])) {
+    return false;
   }
-  if (parts.size()==1 and is_number(s)) {
-    EKAT_REQUIRE_MSG (str2num(s,p) and std::isfinite(p),
-        "Error! FieldPow's 'exponent' must be a fraction of two integers or a finite number.\n"
-        " - input: '" + s + "'\n");
-    return true;
-  }
-  return false;
+  long long num, den;
+  EKAT_REQUIRE_MSG (str2num(parts[0],num) and str2num(parts[1],den) and
+                    den>0 and den<=max_int and num>=-max_int and num<=max_int,
+      "Error! FieldPow's 'exponent' must be a fraction of two integers (with a positive denominator), or a number.\n"
+      " - input: '" + s + "'\n"
+      " - numerator and denominator are limited to " + std::to_string(max_int) + "\n");
+  p   = static_cast<Real>(num)/static_cast<Real>(den);
+  rat = ekat::RationalConstant(num,den);
+  return true;
 }
 
-// A named physical constant, not a numeric literal (which parse_constant takes too, but
-// with invalid units): a number is only an exponent if parse_exponent reads it
-std::optional<Quantity<Real>> named_constant (const std::string& s)
+// Parses s as a constant: a named physical constant, or a number (with invalid units, like in
+// BinaryOp). Returns nothing if s is neither (e.g., it is the name of a field).
+// NOTE: if s is made of a number we cannot hold (e.g., nan, 1e400, or 1e39 as a float), we know
+//       what it is: it throws, rather than being taken for the name of a (missing) field.
+std::optional<Quantity<Real>> parse_scalar (const std::string& s)
 {
   auto q = physics::parse_constant<Real>(s);
-  if (q.has_value() and q->units==ekat::units::Units::invalid()) {
-    return std::nullopt;
+  if (q.has_value() and not std::isfinite(q->value)) {
+    q.reset();
   }
+  EKAT_REQUIRE_MSG (q.has_value() or not is_number(s),
+      "Error! FieldPow's 'base' and 'exponent' must be finite numbers (as a Real), if they are numbers.\n"
+      " - input: '" + s + "'\n");
   return q;
 }
 
@@ -154,22 +182,31 @@ FieldPow (const ekat::Comm &comm,
           const std::shared_ptr<const AbstractGrid>& grid)
  : AbstractDiagnostic(comm, params, grid)
 {
-  EKAT_REQUIRE_MSG (m_params.isParameter("field_name"),
-      "Error! FieldPow requires 'field_name' in its input parameters.\n");
+  EKAT_REQUIRE_MSG (m_params.isParameter("base"),
+      "Error! FieldPow requires 'base' in its input parameters.\n");
   EKAT_REQUIRE_MSG (m_params.isParameter("exponent"),
       "Error! FieldPow requires 'exponent' in its input parameters.\n");
 
-  m_field_name   = m_params.get<std::string>("field_name");
+  m_base_str     = m_params.get<std::string>("base");
   m_exponent_str = m_params.get<std::string>("exponent");
-  m_field_in_names.push_back(m_field_name);
 
-  // NOTE: the exponent is set in initialize_impl. Here we only need to know the inputs.
-  // The exponent is a number or a fraction, or a named physical constant: none needs an input.
-  // Anything else is assumed to name a field made of constants alone, like the one an expression
-  // such as Rair/Cpair makes (see BinaryOp). If it is not, initialize_impl will complain.
-  double p;
+  // A number (or a fraction, for the exponent), or a named physical constant, is the base/exponent
+  // already, and needs no input. Anything else is assumed to name a field: the one to raise, or to
+  // raise to, or a field made of constants alone, like the one an expression such as Rair/Cpair
+  // makes (see BinaryOp). The latter is only known in initialize_impl, which also complains if it
+  // is neither.
+  m_base_scalar = parse_scalar(m_base_str);
+  if (not m_base_scalar) {
+    m_field_in_names.push_back(m_base_str);
+  }
+  Real frac;
   auto rat = ekat::RationalConstant::zero();
-  if (not parse_exponent(m_exponent_str,p,rat) and not named_constant(m_exponent_str)) {
+  if (parse_fraction(m_exponent_str,frac,rat)) {
+    m_exp_scalar = Quantity<Real>(frac);
+  } else {
+    m_exp_scalar = parse_scalar(m_exponent_str);
+  }
+  if (not m_exp_scalar) {
     m_field_in_names.push_back(m_exponent_str);
   }
 
@@ -185,54 +222,103 @@ void FieldPow::initialize_impl()
 {
   using namespace ekat::units;
 
-  // The exponent, in double (see below), and what we know about it:
-  // - a number (an integer, or a decimal), or a fraction 'n/d' (exact)
-  // - else a constant: a named physical constant, or a field of constants (see BinaryOp).
-  //   It must be dimensionless and unscaled, and it acts as a decimal
-  double p;
-  if (not parse_exponent(m_exponent_str,p,m_rat_exp)) {
-    Quantity<Real> q;
-    if (m_fields_in.count(m_exponent_str)==1) {
-      const auto& f = m_fields_in.at(m_exponent_str);
-      EKAT_REQUIRE_MSG (f.get_header().is_constant() and f.rank()==0,
-          "Error! FieldPow's exponent must be a number, a fraction of two integers, or a constant\n"
-          "(a physical constant, or an expression of them).\n"
-          " - exponent: " + m_exponent_str + "\n");
-      // The value is in the data (final once allocated), the units in the identifier
-      q = Quantity<Real>(f.get_view<const Real,Host>()(),f.get_header().get_identifier().get_units());
-    } else {
-      const auto c = named_constant(m_exponent_str);
-      EKAT_REQUIRE_MSG (c.has_value(),
-          "Error! FieldPow's exponent must be a number, a fraction of two integers, or a constant\n"
-          "(a physical constant, or an expression of them), but it is none of those, and\n"
-          "it is not an input field either.\n"
-          " - exponent: " + m_exponent_str + "\n");
-      q = *c;
+  // A field of constants (see BinaryOp) is a constant too. Its value is in the data (final once
+  // allocated), and its units in the identifier
+  auto constant_field = [&](const std::string& s) -> std::optional<Quantity<Real>> {
+    if (m_fields_in.count(s)==1) {
+      const auto& f = m_fields_in.at(s);
+      if (f.get_header().is_constant() and f.rank()==0) {
+        return Quantity<Real>(f.get_view<const Real,Host>()(),f.get_header().get_identifier().get_units());
+      }
     }
-    EKAT_REQUIRE_MSG (q.units==Units::invalid() or q.units==none,
-        "Error! FieldPow's exponent must be dimensionless and unscaled.\n"
-        " - exponent: " + m_exponent_str + "\n"
-        " - exponent units: " + q.units.to_string() + "\n");
-    p = static_cast<double>(q.value);
-    EKAT_REQUIRE_MSG (std::isfinite(p),
-        "Error! FieldPow's exponent must be finite.\n"
-        " - exponent: " + m_exponent_str + "\n");
+    return std::nullopt;
+  };
+  if (not m_base_scalar) {
+    m_base_scalar = constant_field(m_base_str);
   }
+  if (not m_exp_scalar) {
+    m_exp_scalar = constant_field(m_exponent_str);
+  }
+  const bool base_const = m_base_scalar.has_value();
+  const bool exp_const  = m_exp_scalar.has_value();
 
-  // NOTE: everything about the exponent (zero, integer, the fraction for the units) is decided
-  //       in double, so that narrowing to Real (which can round 2+2^-24 to 2, in single
-  //       precision) changes none of it.
-  // An integer is also an exact fraction, for the units
-  if (m_rat_exp.num==0 and p==std::round(p) and std::abs(p)<=static_cast<double>(max_int)) {
-    m_rat_exp = ekat::RationalConstant(static_cast<long long>(p));
+  for (const auto& op : {std::make_pair(base_const,m_base_str),std::make_pair(exp_const,m_exponent_str)}) {
+    EKAT_REQUIRE_MSG (op.first or m_fields_in.count(op.second)==1,
+        "Error! FieldPow's 'base' and 'exponent' must be a number, a constant, or a field.\n"
+        " - input: " + op.second + "\n");
   }
-  m_exponent = static_cast<Real>(p);
-  EKAT_REQUIRE_MSG (m_exponent!=0,
-      "Error! FieldPow's 'exponent' cannot be 0 (or so small that it is, as a Real): "
-      "x^0 is 1, and 0^0 is not defined.\n"
+  EKAT_REQUIRE_MSG (base_const or exp_const,
+      "Error! FieldPow cannot raise a field to a field (yet): one of them must be a constant.\n"
+      " - base: " + m_base_str + "\n"
       " - exponent: " + m_exponent_str + "\n");
 
-  const auto& f   = m_fields_in.at(m_field_name);
+  // The exact exponent, for the units: a fraction n/d, or else an integer. A decimal that is not
+  // an integer has none: 0 means so, since p=0 is not a valid exponent
+  auto rat = ekat::RationalConstant::zero();
+  Real frac;
+  parse_fraction(m_exponent_str,frac,rat);
+
+  // The exponent, if it is a constant, must be dimensionless and unscaled. Sets rat
+  auto resolve_exponent = [&]() {
+    // A constant exponent must be dimensionless and unscaled
+    EKAT_REQUIRE_MSG (m_exp_scalar->units==Units::invalid() or m_exp_scalar->units==none,
+        "Error! FieldPow's exponent must be dimensionless and unscaled.\n"
+        " - exponent: " + m_exponent_str + "\n"
+        " - exponent units: " + m_exp_scalar->units.to_string() + "\n");
+    EKAT_REQUIRE_MSG (std::isfinite(m_exp_scalar->value),
+        "Error! FieldPow's exponent must be finite.\n"
+        " - exponent: " + m_exponent_str + "\n");
+
+    // NOTE: everything about the exponent (zero, integer, the fraction for the units) is decided
+    //       on the Real we compute with (in single precision, 2+2^-24 is 2, and so are its units)
+    // An integer is also an exact fraction, for the units
+    const Real p = m_exp_scalar->value;
+    if (rat.num==0 and p==std::round(p) and std::abs(p)<=static_cast<Real>(max_int)) {
+      rat = ekat::RationalConstant(static_cast<long long>(p));
+    }
+    EKAT_REQUIRE_MSG (p!=0,
+        "Error! FieldPow's 'exponent' cannot be 0 (or so small that it is, as a Real): "
+        "x^0 is 1, and 0^0 is not defined.\n"
+        " - exponent: " + m_exponent_str + "\n");
+  };
+
+  if (base_const and exp_const) {
+    // a^p: a constant too (a rank-0 field, like the ones BinaryOp makes), computed now
+    resolve_exponent();
+    const Real a = m_base_scalar->value;
+    const Real p = m_exp_scalar->value;
+    EKAT_REQUIRE_MSG (std::isfinite(a) and in_domain(PowSpec(p),a),
+        "Error! FieldPow: the base is outside the domain of a^p (a>0; a==0 if p>0; a<0 if p is an integer).\n"
+        " - base: " + m_base_str + "\n"
+        " - exponent: " + m_exponent_str + "\n");
+    // A literal alone (e.g., 2^3) stays a literal (see BinaryOp), and else the units are u^p
+    Units diag_units = Units::invalid();
+    if (m_base_scalar->units!=Units::invalid()) {
+      diag_units = none;
+      if (m_base_scalar->units!=none) {
+        EKAT_REQUIRE_MSG (rat.num!=0,
+            "Error! FieldPow: the units of a^p are u^p, which needs p to be an integer or a fraction n/d.\n"
+            " - base: " + m_base_str + "\n"
+            " - base units: " + m_base_scalar->units.to_string() + "\n"
+            " - exponent: " + m_exponent_str + "\n");
+        diag_units = pow(m_base_scalar->units,rat);
+      }
+    }
+    const auto value = static_cast<Real>(std::pow(a,p));
+    EKAT_REQUIRE_MSG (std::isfinite(value),
+        "Error! FieldPow: a^p is not finite (as a Real).\n"
+        " - base: " + m_base_str + "\n"
+        " - exponent: " + m_exponent_str + "\n");
+    auto& diag = add_output(FieldIdentifier(m_base_str + "_raised_to_" + m_exponent_str,
+                                            FieldLayout({},{}), diag_units,
+                                            m_params.get<std::string>("grid_name")));
+    diag.deep_copy(value);
+    diag.set_constant();
+    return;
+  }
+
+  const std::string field_name = base_const ? m_exponent_str : m_base_str;
+  const auto& f   = m_fields_in.at(field_name);
   const auto& fid = f.get_header().get_identifier();
 
   EKAT_REQUIRE_MSG (f.data_type()==DataType::RealType,
@@ -243,29 +329,48 @@ void FieldPow::initialize_impl()
   // A field made of numeric literals alone (e.g., 2+3) has invalid units (see BinaryOp): it is a
   // pure number
   const auto u = fid.get_units()==Units::invalid() ? none : fid.get_units();
+
+  if (base_const) {
+    // a^X: dimensionless, and the base is positive so that the result is always real
+    EKAT_REQUIRE_MSG (m_base_scalar->units==Units::invalid() or m_base_scalar->units==none,
+        "Error! FieldPow's base must be dimensionless and unscaled, to be raised to a field.\n"
+        " - base: " + m_base_str + "\n"
+        " - base units: " + m_base_scalar->units.to_string() + "\n");
+    EKAT_REQUIRE_MSG (u==none,
+        "Error! FieldPow's exponent must be dimensionless and unscaled, if it is a field.\n"
+        " - field name: " + fid.name() + "\n"
+        " - field units: " + u.to_string() + "\n");
+    EKAT_REQUIRE_MSG (std::isfinite(m_base_scalar->value) and m_base_scalar->value>0,
+        "Error! FieldPow's base must be positive, to be raised to a field.\n"
+        " - base: " + m_base_str + "\n");
+    EKAT_REQUIRE_MSG (not m_mask_invalid,
+        "Error! FieldPow's 'invalid' does not apply to a constant raised to a field: nothing is outside the domain.\n");
+
+    auto& diag = add_output(FieldIdentifier(m_base_str + "_raised_to_" + field_name,
+                                            fid.get_layout().clone(), none,
+                                            fid.get_grid_name()));
+    m_out_masked = f.has_valid_mask();
+    if (m_out_masked) {
+      diag.set_valid_mask(f.get_valid_mask());
+    }
+    return;
+  }
+
+  resolve_exponent();
+
   Units diag_units = none;
   // Dimensionless and unscaled (e.g., kg/kg) stays so, for any exponent
   if (u!=none) {
-    EKAT_REQUIRE_MSG (m_rat_exp.num!=0,
+    EKAT_REQUIRE_MSG (rat.num!=0,
         "Error! FieldPow: the units of X^p are u^p, which needs p to be an integer or a fraction n/d.\n"
         " - field name: " + fid.name() + "\n"
         " - field units: " + u.to_string() + "\n"
         " - exponent: " + m_exponent_str + "\n"
         " - write the exponent as a fraction (e.g., 1/2 for 0.5), or make X dimensionless first (e.g., p/P0).\n");
-    diag_units = pow(u,m_rat_exp);
+    diag_units = pow(u,rat);
   }
 
-  // Name it after the exponent in lowest terms, if we have one (no '/' in a name), so that
-  // equivalent spellings (2/6, 1/3) agree. Else, as written (e.g., 0.2857)
-  std::string exp_name = m_exponent_str;
-  if (m_rat_exp.num!=0) {
-    exp_name = std::to_string(m_rat_exp.num);
-    if (m_rat_exp.den!=1) {
-      exp_name += "_over_" + std::to_string(m_rat_exp.den);
-    }
-  }
-
-  auto& diag = add_output(FieldIdentifier(m_field_name + "_raised_to_" + exp_name,
+  auto& diag = add_output(FieldIdentifier(field_name + "_raised_to_" + m_exponent_str,
                                           fid.get_layout().clone(), diag_units,
                                           fid.get_grid_name()));
 
@@ -283,10 +388,26 @@ void FieldPow::compute_impl()
   using details::field_pfor;
   using details::view_as;
 
-  const auto& f = m_fields_in.at(m_field_name);
   const auto  d = get();
+  if (d.get_header().is_constant()) {
+    return; // A constant to a constant: computed once, on initialization
+  }
 
-  const PowSpec spec{m_exponent,m_rat_exp.num!=0 and m_rat_exp.den==1};
+  const auto& f = m_fields_in.at(m_base_scalar ? m_exponent_str : m_base_str);
+
+  if (m_base_scalar) {
+    if (not m_out_masked) {
+      field_pfor(PowBaseKernel{m_base_scalar->value},
+                 view_as<Real>(d), view_as<const Real>(f));
+    } else {
+      field_pfor(MaskedPowBaseKernel{m_base_scalar->value},
+                 view_as<Real>(d), view_as<const int>(d.get_valid_mask()), view_as<const Real>(f));
+    }
+    Kokkos::fence();
+    return;
+  }
+
+  const PowSpec spec(m_exp_scalar->value);
 
   if (not m_out_masked) {
     field_pfor(PowKernel{spec},
