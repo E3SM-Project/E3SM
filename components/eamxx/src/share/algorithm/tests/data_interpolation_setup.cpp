@@ -86,9 +86,13 @@ TEST_CASE ("data_interpolation_setup")
     util::TimeStamp time = get_first_slice_time ();
 
     // We keep pressures fields NOT time-dep, so we write outside the loop. Also write hyam/hybm here
+    // NOTE: the vertical remapper interpolates in log(p), so the pressures must be consistent
+    //       with the data (see x_to_pressure). Use clones, since the data fields must stay as is.
     auto p1d = base_fields[6];
-    auto p3d = base_fields[2].alias("p3d");
+    auto p3d = base_fields[2].clone("p3d",CloneFlags::All);
     auto p2d = base_fields[0].alias("p2d");
+    x_to_pressure(p1d,base_fields[0]);
+    x_to_pressure(p3d,base_fields[0]);
     auto hybm = p1d.alias("hybm");
     auto hyam = hybm.clone("hyam");
     p1d.sync_to_host();
@@ -213,9 +217,13 @@ TEST_CASE ("data_interpolation_setup")
     auto field_grid = use_p_grid ? p_grid : grid;
     auto base_fields = create_fields(field_grid, true, false);
 
+    // NOTE: the vertical remapper interpolates in log(p), so the pressures must be consistent
+    //       with the data (see x_to_pressure). Use clones, since the data fields must stay as is.
     auto p1d  = base_fields[6];
-    auto p3d  = base_fields[2].alias("p3d");
+    auto p3d  = base_fields[2].clone("p3d",CloneFlags::All);
     auto p2d  = base_fields[0].alias("p2d");
+    x_to_pressure(p1d,base_fields[0]);
+    x_to_pressure(p3d,base_fields[0]);
     auto hybm = p1d.alias("hybm");
     auto hyam = hybm.clone("hyam");
     hyam.deep_copy(0);
