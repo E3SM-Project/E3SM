@@ -288,7 +288,7 @@ per-column statistical tests comparing the distributions across instances.
 
 The parameters below apply to `run_stats_comparison()`, used by the monthly
 design, and can be adjusted via command-line arguments when running
-`rcs_stats.py` standalone. Within the system test, the monthly design takes
+`rcs_stats.py` standalone with `--design monthly`. Within the system test, the monthly design takes
 its test, correction and failure threshold from `RCS_DEFAULTS`. Parameters
 control test sensitivity, multiple testing corrections, and failure thresholds.
 
@@ -529,43 +529,55 @@ for custom analysis or debugging. This is useful for:
 - Analyzing archived test results
 - Developing and validating new test configurations
 
-On the command line `--design` defaults to `monthly`, unlike the system
-test, whose default is seasonal.
+On the command line `--design` defaults to `seasonal`, the same as the
+system test. The options for `run_stats_comparison()` (`--test_type`,
+`--analysis_type`, `--critical_fraction`, `--magnitude_threshold` and the
+file patterns) apply with `--design monthly`.
 
 **Basic Usage:**
 
 ```text
-# Default: monthly design, Kolmogorov-Smirnov test with "allmean" analysis
+# Default: seasonal design, K-S and Welch's t-test with FDR correction
 rcs_stats.py /run/dir /base/dir
 ```
 
 ```text
-# Seasonal design, as run by the system test
+# Seasonal design with the system test's chunk-count check
 rcs_stats.py /run/dir /base/dir \
-    --design seasonal --n_chunks 4
+    --n_chunks 4
+```
+
+```text
+# Monthly design, Kolmogorov-Smirnov test with "allmean" analysis
+rcs_stats.py /run/dir /base/dir \
+    --design monthly
 ```
 
 ```text
 # Specify different statistical test
 rcs_stats.py /run/dir /base/dir \
+    --design monthly \
     --test_type ad
 ```
 
 ```text
 # Use temporal analysis instead of allmean
 rcs_stats.py /run/dir /base/dir \
+    --design monthly \
     --analysis_type temporal
 ```
 
 ```text
 # Custom significance level
 rcs_stats.py /run/dir /base/dir \
+    --design monthly \
     --test_type ks --alpha 0.001
 ```
 
 ```text
 # Combine options
 rcs_stats.py /run/dir /base/dir \
+    --design monthly \
     --test_type mw --analysis_type temporal --alpha 0.005
 ```
 
@@ -576,7 +588,7 @@ rcs_stats.py /run/dir /base/dir \
 
 **Design and Regions:**
 
-`--design`: `monthly` (default) or `seasonal`
+`--design`: `seasonal` (default) or `monthly`
 
 `--regions`: `bands` (default; global plus five latitude bands) or `global`
 
@@ -644,19 +656,21 @@ monthly design, `fdr` for the seasonal design)
 **Complete Examples:**
 
 ```text
-# Basic usage with defaults
+# Basic usage with defaults (seasonal design)
 rcs_stats.py /run/dir /base/dir
 ```
 
 ```text
 # High-sensitivity Anderson-Darling test
 rcs_stats.py /run/dir /base/dir \
+    --design monthly \
     --test_type ad
 ```
 
 ```text
 # Use FDR correction for better power
 rcs_stats.py /run/dir /base/dir \
+    --design monthly \
     --test_type ks \
     --correction_method fdr \
     --alpha 0.05
@@ -665,6 +679,7 @@ rcs_stats.py /run/dir /base/dir \
 ```text
 # Combine multiple options for custom analysis
 rcs_stats.py /run/dir /base/dir \
+    --design monthly \
     --test_type mw \
     --analysis_type temporal \
     --correction_method fdr \
@@ -675,6 +690,7 @@ rcs_stats.py /run/dir /base/dir \
 ```text
 # Require practical significance (>1% difference)
 rcs_stats.py /run/dir /base/dir \
+    --design monthly \
     --test_type ks \
     --magnitude_threshold 0.01 \
     --correction_method none
@@ -683,6 +699,7 @@ rcs_stats.py /run/dir /base/dir \
 ```text
 # Exploratory analysis with relaxed thresholds
 rcs_stats.py /run/dir /base/dir \
+    --design monthly \
     --test_type energy \
     --alpha 0.05 \
     --correction_method fdr \
@@ -692,6 +709,7 @@ rcs_stats.py /run/dir /base/dir \
 ```text
 # Compare ensembles with different output formats
 rcs_stats.py /run/dir /base/dir \
+    --design monthly \
     --run_file_pattern "*.eam_????.h0.*.nc" \
     --base_file_pattern "*.scream_????.h.AVERAGE.*.nc"
 ```
@@ -699,6 +717,7 @@ rcs_stats.py /run/dir /base/dir \
 ```text
 # Custom instance number patterns
 rcs_stats.py /run/dir /base/dir \
+    --design monthly \
     --run_file_pattern "output.????.nc" \
     --base_file_pattern "baseline.????.nc"
 ```

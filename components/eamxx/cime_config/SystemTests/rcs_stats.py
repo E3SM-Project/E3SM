@@ -1938,23 +1938,26 @@ OR
 {0} --help
 
 \033[1mEXAMPLES:\033[0m
-    \033[1;32m# Default: KS test with Bonferroni correction\033[0m
+    \033[1;32m# Default: seasonal design, KS and Welch t with FDR correction\033[0m
     > {0} /path/to/run /path/to/baseline
 
+    \033[1;32m# Monthly design: KS test with Bonferroni correction\033[0m
+    > {0} /path/to/run /path/to/baseline --design monthly
+
     \033[1;32m# Anderson-Darling with temporal analysis\033[0m
-    > {0} /path/to/run /path/to/baseline --test_type ad \\
+    > {0} /path/to/run /path/to/baseline --design monthly --test_type ad \\
           --analysis_type temporal
 
     \033[1;32m# Custom significance level with FDR correction\033[0m
-    > {0} /path/to/run /path/to/baseline --test_type ks \\
+    > {0} /path/to/run /path/to/baseline --design monthly --test_type ks \\
           --alpha 0.001 --correction_method fdr
 
     \033[1;32m# No multiple testing correction\033[0m
-    > {0} /path/to/run /path/to/baseline \\
+    > {0} /path/to/run /path/to/baseline --design monthly \\
           --correction_method none --magnitude_threshold 0.01
 
     \033[1;32m# Custom file patterns\033[0m
-    > {0} /path/to/run /path/to/baseline \\
+    > {0} /path/to/run /path/to/baseline --design monthly \\
           --run_file_pattern "*.eam_????.h0.*.nc" \\
           --base_file_pattern "*.scream_????.h.AVERAGE.*.nc"
 """.format(Path(args[0]).name),
@@ -2065,10 +2068,10 @@ OR
     parser.add_argument(
         "--design",
         type=str,
-        default="monthly",
+        default="seasonal",
         choices=["monthly", "seasonal"],
-        help="monthly: 12-month runs, see --analysis_type. seasonal: one iid "
-        "sample per member and season from 40-day runs (default: monthly)",
+        help="seasonal: one iid sample per member and season from 40-day runs, as in the "
+        "RCS system test. monthly: 12-month runs, see --analysis_type (default: seasonal)",
     )
     parser.add_argument(
         "--regions",
