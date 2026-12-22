@@ -630,6 +630,66 @@ contains
             long_name='reference evapotranspiration', units='mm', &
             interpinic_flag='interp', readvar=readvar, data=ptr2d)
 
+       call restartvar(ncid=ncid, flag=flag, varname='lt50', xtype=ncd_double, &
+            dim1name='pft', long_name='lethal temperature 50%', units='degC', &
+            interpinic_flag='interp', readvar=readvar, data=this%lt50_patch)
+
+       call restartvar(ncid=ncid, flag=flag, varname='wdd', xtype=ncd_double, &
+            dim1name='pft', long_name='winter wheat weighted degree days', units='', &
+            interpinic_flag='interp', readvar=readvar, data=this%wdd_patch)
+
+       call restartvar(ncid=ncid, flag=flag, varname='accfsurv', xtype=ncd_double, &
+            dim1name='pft', long_name='accumulated survival rate', units='', &
+            interpinic_flag='interp', readvar=readvar, data=this%accfsurv_patch)
+
+       call restartvar(ncid=ncid, flag=flag, varname='countfsurv', xtype=ncd_double, &
+            dim1name='pft', long_name='count of accumulated survival rate', units='', &
+            interpinic_flag='interp', readvar=readvar, data=this%countfsurv_patch)
+
+       call restartvar(ncid=ncid, flag=flag, varname='fsurv', xtype=ncd_double, &
+            dim1name='pft', long_name='survival rate', units='', &
+            interpinic_flag='interp', readvar=readvar, data=this%fsurv_patch)
+
+       call restartvar(ncid=ncid, flag=flag, varname='tcrown', xtype=ncd_double, &
+            dim1name='pft', long_name='crown temperature', units='degC', &
+            interpinic_flag='interp', readvar=readvar, data=this%tcrown_patch)
+
+       call restartvar(ncid=ncid, flag=flag, varname='rateh', xtype=ncd_double, &
+            dim1name='pft', long_name='cold hardening rate', units='', &
+            interpinic_flag='interp', readvar=readvar, data=this%rateh_patch)
+
+       call restartvar(ncid=ncid, flag=flag, varname='rated', xtype=ncd_double, &
+            dim1name='pft', long_name='dehardening rate', units='', &
+            interpinic_flag='interp', readvar=readvar, data=this%rated_patch)
+
+       call restartvar(ncid=ncid, flag=flag, varname='rater', xtype=ncd_double, &
+            dim1name='pft', long_name='respiration-under-snow rate', units='', &
+            interpinic_flag='interp', readvar=readvar, data=this%rater_patch)
+
+       call restartvar(ncid=ncid, flag=flag, varname='rates', xtype=ncd_double, &
+            dim1name='pft', long_name='low-temperature loss rate', units='', &
+            interpinic_flag='interp', readvar=readvar, data=this%rates_patch)
+
+       call restartvar(ncid=ncid, flag=flag, varname='plantday', xtype=ncd_double, &
+            dim1name='pft', long_name='day of planting', units='doy', &
+            interpinic_flag='interp', readvar=readvar, data=this%plantday_patch)
+
+       call restartvar(ncid=ncid, flag=flag, varname='harvday', xtype=ncd_double, &
+            dim1name='pft', long_name='day of harvest', units='doy', &
+            interpinic_flag='interp', readvar=readvar, data=this%harvday_patch)
+
+       call restartvar(ncid=ncid, flag=flag, varname='latbaset', xtype=ncd_double, &
+            dim1name='pft', long_name='latitude-varying base temperature', units='degC', &
+            interpinic_flag='interp', readvar=readvar, data=this%latbaset_patch)
+
+       call restartvar(ncid=ncid, flag=flag, varname='crpyld', xtype=ncd_double, &
+            dim1name='pft', long_name='crop yield', units='bu/acre', &
+            interpinic_flag='interp', readvar=readvar, data=this%crpyld_patch)
+
+       call restartvar(ncid=ncid, flag=flag, varname='dmyield', xtype=ncd_double, &
+            dim1name='pft', long_name='dry matter crop yield', units='t/ha', &
+            interpinic_flag='interp', readvar=readvar, data=this%dmyield_patch)
+
     end if
 
   end subroutine Restart
