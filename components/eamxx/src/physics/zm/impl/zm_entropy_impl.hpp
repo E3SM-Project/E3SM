@@ -44,7 +44,9 @@ Real Functions<S,D>::entropy(
   // specific humidities (moist-air basis) to mixing ratios
   rtot = qtot / (1 - qtot);
   qsat_hPa(tk, p, est, qst);
-  rst = qst / Kokkos::max(1 - qst, ZMC::small); // qsat_hPa caps qst at 1 when es >= p
+  // local copy, since nvcc rejects binding the static constexpr to Kokkos::max's reference
+  constexpr Real small = ZMC::small;
+  rst = qst / Kokkos::max(1 - qst, small); // qsat_hPa caps qst at 1 when es >= p
 
   // Use saturation mixing ratio to partition rtot into vapor part only
   rv = Kokkos::min(rtot,rst);
