@@ -44,7 +44,7 @@ Related namelist variables are grouped according to their application.
 
 ## Icepack
 
-Full documentation for E3SM's version of Icepack can be found in [E3SM's Icepack readthedocs](<https://e3sm-icepack.readthedocs.io/en/latest>).  The most up-to-date documentation from the CICE Consortium's main Icepack repository is [here](<https://cice-consortium-icepack.readthedocs.io/en/main>).
+Full documentation for E3SM's version of Icepack can be found in the [E3SM Icepack documentation](<https://e3sm-icepack.readthedocs.io/en/latest>). The most up-to-date upstream documentation is available in the [CICE Consortium Icepack documentation](<https://cice-consortium-icepack.readthedocs.io/en/main>).
 
 The MPAS-seaice driver for Icepack is
 
