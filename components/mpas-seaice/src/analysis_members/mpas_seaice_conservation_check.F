@@ -12,12 +12,15 @@
 
 module seaice_conservation_check
 
+   use, intrinsic :: ieee_arithmetic, only: ieee_is_finite
+
    use mpas_derived_types
    use mpas_pool_routines
    use mpas_dmpar
    use mpas_timekeeping
    use mpas_stream_manager
-   use mpas_log, only: mpas_log_write, MPAS_LOG_WARN
+   use mpas_log, only: mpas_log_write
+   use mpas_io, only: MPAS_REAL_FILLVAL
 
    implicit none
    private
@@ -337,6 +340,9 @@ contains
            config_use_column_biogeochemistry, &
            config_use_zaerosols
 
+      logical :: &
+           saltInventoryFinite
+
       real(kind=RKIND), dimension(:), pointer :: &
            initialEnergy, &
            initialEnergyOcean, &
@@ -346,6 +352,9 @@ contains
            initialSaltOcean, &
            initialCarbon, &
            initialBlackCarbon
+
+      integer, dimension(:), pointer :: &
+           saltConservationCheckValid
 
       err = 0
 
@@ -375,12 +384,26 @@ contains
          call MPAS_pool_get_subpool(domain % blocklist % structs, "conservationCheckSaltAM", conservationCheckSaltAMPool)
          call MPAS_pool_get_array(conservationCheckSaltAMPool, "initialSalt", initialSalt)
          call MPAS_pool_get_array(conservationCheckSaltAMPool, "initialSaltOcean", initialSaltOcean)
+         call MPAS_pool_get_array(conservationCheckSaltAMPool, &
+              "saltConservationCheckValid", saltConservationCheckValid)
 
          if (saltCheckSupported) then
-            call compute_total_salt(domain, initialSalt, initialSaltOcean)
+            call compute_total_salt(domain, initialSalt, initialSaltOcean, &
+                 saltInventoryFinite)
+            if (saltInventoryFinite) then
+               saltConservationCheckValid(:) = 1
+            else
+               initialSalt(:) = 0.0_RKIND
+               initialSaltOcean(:) = 0.0_RKIND
+               saltConservationCheckValid(:) = 0
+               call mpas_log_write(&
+                    'Initial salt inventory is non-finite; conservation output will be marked invalid', &
+                    messageType=MPAS_LOG_WARN)
+            endif
          else
             initialSalt(:) = 0.0_RKIND
             initialSaltOcean(:) = 0.0_RKIND
+            saltConservationCheckValid(:) = 0
          endif
 
          ! initial total carbon
@@ -1517,6 +1540,76 @@ contains
 
 !***********************************************************************
 !
+!  routines safe_real_product, safe_real_quotient, and safe_real_sum
+!
+!> \brief   Evaluate diagnostic arithmetic without producing NaN or infinity
+!> \details These helpers leave a zero placeholder and return false when an
+!> operation would be non-finite or overflow. The caller then marks the
+!> conservation record invalid.
+!
+!-----------------------------------------------------------------------
+
+   logical function safe_real_product(a, b, product)
+
+      real(kind=RKIND), intent(in) :: a, b
+      real(kind=RKIND), intent(out) :: product
+
+      safe_real_product = ieee_is_finite(a) .and. ieee_is_finite(b)
+      if (safe_real_product) then
+         if (a /= 0.0_RKIND .and. b /= 0.0_RKIND) &
+              safe_real_product = abs(a) <= huge(1.0_RKIND) / abs(b)
+      endif
+
+      if (safe_real_product) then
+         product = a * b
+      else
+         product = 0.0_RKIND
+      endif
+
+   end function safe_real_product
+
+   logical function safe_real_quotient(numerator, denominator, quotient)
+
+      real(kind=RKIND), intent(in) :: numerator, denominator
+      real(kind=RKIND), intent(out) :: quotient
+
+      safe_real_quotient = ieee_is_finite(numerator) .and. &
+           ieee_is_finite(denominator)
+      if (safe_real_quotient) then
+         safe_real_quotient = denominator /= 0.0_RKIND
+         if (safe_real_quotient .and. numerator /= 0.0_RKIND) &
+              safe_real_quotient = abs(numerator) / huge(1.0_RKIND) <= abs(denominator)
+      endif
+
+      if (safe_real_quotient) then
+         quotient = numerator / denominator
+      else
+         quotient = 0.0_RKIND
+      endif
+
+   end function safe_real_quotient
+
+   logical function safe_real_sum(a, b, sumValue)
+
+      real(kind=RKIND), intent(in) :: a, b
+      real(kind=RKIND), intent(out) :: sumValue
+
+      safe_real_sum = ieee_is_finite(a) .and. ieee_is_finite(b)
+      if (safe_real_sum) then
+         if (b > 0.0_RKIND) safe_real_sum = a <= huge(1.0_RKIND) - b
+         if (b < 0.0_RKIND) safe_real_sum = a >= -huge(1.0_RKIND) - b
+      endif
+
+      if (safe_real_sum) then
+         sumValue = a + b
+      else
+         sumValue = 0.0_RKIND
+      endif
+
+   end function safe_real_sum
+
+!***********************************************************************
+!
 !  routine configure_salt_conservation_check
 !
 !> \brief   Select a self-consistent salt budget definition
@@ -1532,18 +1625,32 @@ contains
       type(domain_type), intent(inout) :: &
            domain
 
+      type(MPAS_pool_type), pointer :: &
+           conservationCheckSaltAMPool
+
       character(len=strKIND), pointer :: &
            config_frazil_coupling_type, &
            config_salt_flux_coupling_type
+
+      logical, pointer :: &
+           config_use_column_physics, &
+           config_use_column_itd_thermodynamics
 
       character(len=strKIND) :: &
            frazilCoupling, &
            saltFluxCoupling
 
+      integer, dimension(:), pointer :: &
+           saltConservationCheckValid
+
       call MPAS_pool_get_config(domain % configs, "config_frazil_coupling_type", &
            config_frazil_coupling_type)
       call MPAS_pool_get_config(domain % configs, "config_salt_flux_coupling_type", &
            config_salt_flux_coupling_type)
+      call MPAS_pool_get_config(domain % configs, "config_use_column_physics", &
+           config_use_column_physics)
+      call MPAS_pool_get_config(domain % configs, "config_use_column_itd_thermodynamics", &
+           config_use_column_itd_thermodynamics)
 
       frazilCoupling = trim(config_frazil_coupling_type)
       saltFluxCoupling = trim(config_salt_flux_coupling_type)
@@ -1552,7 +1659,13 @@ contains
       usePrognosticSaltInventory = .false.
       saltCheckUnsupportedReason = ""
 
-      if (trim(frazilCoupling) == "external" .and. &
+      if (.not. config_use_column_physics .or. &
+          .not. config_use_column_itd_thermodynamics) then
+
+         saltCheckUnsupportedReason = &
+              "column physics and ITD thermodynamics are required to produce the frazil salt diagnostic"
+
+      elseif (trim(frazilCoupling) == "external" .and. &
           trim(saltFluxCoupling) == "constant") then
 
          ! The coupler supplies frazil independently of Icepack's ocean salt
@@ -1585,6 +1698,14 @@ contains
       endif
 
       if (.not. saltCheckSupported) then
+         ! Override any validity value read from a restart if the current
+         ! configuration cannot be evaluated.
+         call MPAS_pool_get_subpool(domain % blocklist % structs, &
+              "conservationCheckSaltAM", conservationCheckSaltAMPool)
+         call MPAS_pool_get_array(conservationCheckSaltAMPool, &
+              "saltConservationCheckValid", saltConservationCheckValid)
+         saltConservationCheckValid(:) = 0
+
          call mpas_log_write(&
               "Salt conservation check disabled for config_frazil_coupling_type='"// &
               trim(frazilCoupling)//"', config_salt_flux_coupling_type='"// &
@@ -1623,6 +1744,9 @@ contains
            absoluteSaltError, &
            relativeSaltError
 
+      integer, dimension(:), pointer :: &
+           saltConservationCheckValid
+
       logical, pointer :: &
            config_AM_conservationCheck_write_to_logfile
 
@@ -1643,6 +1767,8 @@ contains
       call MPAS_pool_get_array(conservationCheckSaltAMPool, "netSaltFlux", netSaltFlux)
       call MPAS_pool_get_array(conservationCheckSaltAMPool, "absoluteSaltError", absoluteSaltError)
       call MPAS_pool_get_array(conservationCheckSaltAMPool, "relativeSaltError", relativeSaltError)
+      call MPAS_pool_get_array(conservationCheckSaltAMPool, &
+           "saltConservationCheckValid", saltConservationCheckValid)
 
       initialSalt(:) = 0.0_RKIND
       initialSaltOcean(:) = 0.0_RKIND
@@ -1652,7 +1778,8 @@ contains
       saltChangeFlux(:) = 0.0_RKIND
       netSaltFlux(:) = 0.0_RKIND
       absoluteSaltError(:) = 0.0_RKIND
-      relativeSaltError(:) = 0.0_RKIND
+      relativeSaltError(:) = MPAS_REAL_FILLVAL
+      saltConservationCheckValid(:) = 0
       call reset_salt_conservation_fluxes(domain)
 
       call MPAS_pool_get_config(domain % configs, &
@@ -1726,7 +1853,9 @@ contains
 
       real(kind=RKIND) :: &
            frazilCell, &
-           oceanSaltCell
+           oceanSaltCell, &
+           frazilSaltArea, &
+           updatedSum
 
       integer, dimension(:,:), pointer :: &
            cellInHemisphere
@@ -1744,11 +1873,16 @@ contains
            nHemispheres, &
            nAccumulate
 
+      integer, dimension(:), pointer :: &
+           saltConservationCheckValid
+
       integer :: &
            iCell, &
            iHemisphere, &
            iSumPrev, &
-           ierr
+           ierr, &
+           localInvalidCount, &
+           globalInvalidCount
 
       integer, parameter :: &
            nVars = 2
@@ -1757,7 +1891,21 @@ contains
            nSums
 
       real(kind=RKIND) :: &
-           fluxScale
+           fluxScale, &
+           changeFluxScale, &
+           normalizationDenominator, &
+           saltInventoryScale, &
+           saltChangeIce, &
+           saltChangeOcean, &
+           netSaltChange, &
+           initialSaltTotal, &
+           finalSaltTotal
+
+      logical :: &
+           saltOutputFinite, &
+           cellSaltFinite, &
+           normalizationFinite, &
+           finalSaltInventoryFinite
 
       err = 0
 
@@ -1777,6 +1925,7 @@ contains
       allocate(sumArrayOut(nSums))
 
       sumArray = 0.0_RKIND
+      localInvalidCount = 0
 
       blockPtr => domain % blocklist
       do while (associated(blockPtr))
@@ -1795,28 +1944,33 @@ contains
 
          do iCell = 1, nCellsSolve
 
-            oceanSaltCell = -oceanSaltFluxArea(iCell) * areaCell(iCell)
+            cellSaltFinite = safe_real_product(&
+                 -oceanSaltFluxArea(iCell), areaCell(iCell), oceanSaltCell)
+            if (areaCell(iCell) < 0.0_RKIND .or. frazilSalt(iCell) < 0.0_RKIND) &
+                 cellSaltFinite = .false.
+            if (.not. safe_real_product(&
+                 frazilSalt(iCell), areaCell(iCell), frazilSaltArea)) &
+                 cellSaltFinite = .false.
+            if (.not. safe_real_quotient(frazilSaltArea, dt, frazilCell)) &
+                 cellSaltFinite = .false.
 
             do iHemisphere = 1, nHemispheres
                iSumPrev = (iHemisphere-1) * nVars
                if (cellInHemisphere(iHemisphere,iCell) == 1) then
-                  sumArray(iSumPrev+1) = sumArray(iSumPrev+1) + oceanSaltCell
+                  if (safe_real_sum(sumArray(iSumPrev+1), oceanSaltCell, updatedSum)) then
+                     sumArray(iSumPrev+1) = updatedSum
+                  else
+                     cellSaltFinite = .false.
+                  endif
+                  if (safe_real_sum(sumArray(iSumPrev+2), frazilCell, updatedSum)) then
+                     sumArray(iSumPrev+2) = updatedSum
+                  else
+                     cellSaltFinite = .false.
+                  endif
                endif
             enddo ! iHemisphere
 
-         enddo ! iCell
-
-         ! frazil: salt in all new ice (kg m-2 per step), using the new ice salinity
-         ! with omega-fluxes or prognostic salt fluxes, the reference salinity otherwise
-         do iCell = 1, nCellsSolve
-
-            frazilCell = (frazilSalt(iCell) * areaCell(iCell)) / dt
-            do iHemisphere = 1, nHemispheres
-               iSumPrev = (iHemisphere-1) * nVars
-               if (cellInHemisphere(iHemisphere,iCell) == 1) then
-                  sumArray(iSumPrev+2) = sumArray(iSumPrev+2) + frazilCell
-               endif
-            enddo ! iHemisphere
+            if (.not. cellSaltFinite) localInvalidCount = localInvalidCount + 1
 
          enddo ! iCell
 
@@ -1825,12 +1979,17 @@ contains
 
       ! perform the sums over processors
       call MPAS_dmpar_sum_real_array(domain % dminfo, nSums, sumArray, sumArrayOut)
+      call MPAS_dmpar_sum_int(domain % dminfo, localInvalidCount, globalInvalidCount)
 
       ! accumulate fluxes
       call MPAS_pool_get_subpool(domain % blocklist % structs, "conservationCheckSaltAM", conservationCheckSaltAMPool)
 
       call MPAS_pool_get_array(conservationCheckSaltAMPool, "saltConsOceanSaltFlux", saltConsOceanSaltFlux)
       call MPAS_pool_get_array(conservationCheckSaltAMPool, "saltConsFrazilSaltFlux", saltConsFrazilSaltFlux)
+      call MPAS_pool_get_array(conservationCheckSaltAMPool, &
+           "saltConservationCheckValid", saltConservationCheckValid)
+
+      if (globalInvalidCount > 0) saltConservationCheckValid(:) = 0
 
       do iHemisphere = 1, nHemispheres
          iSumPrev = (iHemisphere-1) * nVars
@@ -1853,7 +2012,12 @@ contains
          call MPAS_pool_get_array(conservationCheckAMPool, "nAccumulate", nAccumulate)
          call MPAS_pool_get_subpool(domain % blocklist % structs, "conservationCheckAreaAM", conservationCheckAreaAMPool)
          call MPAS_pool_get_array(conservationCheckAreaAMPool, "earthArea", earthArea)
-         fluxScale = 1.0_RKIND / (earthArea * real(nAccumulate))
+         normalizationFinite = safe_real_product(earthArea, &
+              real(nAccumulate,RKIND), normalizationDenominator)
+         if (.not. safe_real_quotient(1.0_RKIND, normalizationDenominator, fluxScale)) &
+              normalizationFinite = .false.
+         if (.not. safe_real_quotient(fluxScale, dt, changeFluxScale)) &
+              normalizationFinite = .false.
 
          ! get initial salt content
          call MPAS_pool_get_array(conservationCheckSaltAMPool, "initialSalt", initialSalt)
@@ -1862,46 +2026,112 @@ contains
          ! get final salt content
          call MPAS_pool_get_array(conservationCheckSaltAMPool, "finalSalt", finalSalt)
          call MPAS_pool_get_array(conservationCheckSaltAMPool, "finalSaltOcean", finalSaltOcean)
-         call compute_total_salt(domain, finalSalt, finalSaltOcean)
+         call compute_total_salt(domain, finalSalt, finalSaltOcean, &
+              finalSaltInventoryFinite)
 
-         ! compute the salt content change
          call MPAS_pool_get_array(conservationCheckSaltAMPool, "saltChange", saltChange)
-         saltChange(:) = finalSalt(:) + finalSaltOcean(:) - initialSalt(:) - initialSaltOcean(:)
          call MPAS_pool_get_array(conservationCheckSaltAMPool, "saltChangeFlux", saltChangeFlux)
-         saltChangeFlux(:) = saltChange(:) * (fluxScale / dt)
-
-         ! calculate the final net salt flux to the ice
          call MPAS_pool_get_array(conservationCheckSaltAMPool, "netSaltFlux", netSaltFlux)
-         if (.not. config_AM_conservationCheck_include_ocean) then
-            netSaltFlux(:) = &
-                 + saltConsOceanSaltFlux(:) &
-                 + saltConsFrazilSaltFlux(:)
+         call MPAS_pool_get_array(conservationCheckSaltAMPool, "absoluteSaltError", absoluteSaltError)
+         call MPAS_pool_get_array(conservationCheckSaltAMPool, "relativeSaltError", relativeSaltError)
+
+         saltOutputFinite = normalizationFinite .and. finalSaltInventoryFinite .and. &
+              all(saltConservationCheckValid == 1) .and. &
+              all(ieee_is_finite(initialSalt)) .and. &
+              all(ieee_is_finite(initialSaltOcean)) .and. &
+              all(ieee_is_finite(finalSalt)) .and. &
+              all(ieee_is_finite(finalSaltOcean)) .and. &
+              all(ieee_is_finite(saltConsOceanSaltFlux)) .and. &
+              all(ieee_is_finite(saltConsFrazilSaltFlux))
+         call MPAS_pool_get_array(conservationCheckSaltAMPool, &
+              "saltConservationCheckValid", saltConservationCheckValid)
+
+         if (saltOutputFinite) then
+            do iHemisphere = 1, nHemispheres
+               if (.not. safe_real_sum(initialSalt(iHemisphere), &
+                    initialSaltOcean(iHemisphere), initialSaltTotal)) &
+                    saltOutputFinite = .false.
+               if (.not. safe_real_sum(finalSalt(iHemisphere), &
+                    finalSaltOcean(iHemisphere), finalSaltTotal)) &
+                    saltOutputFinite = .false.
+               if (.not. safe_real_sum(finalSalt(iHemisphere), &
+                    -initialSalt(iHemisphere), saltChangeIce)) &
+                    saltOutputFinite = .false.
+               if (.not. safe_real_sum(finalSaltOcean(iHemisphere), &
+                    -initialSaltOcean(iHemisphere), saltChangeOcean)) &
+                    saltOutputFinite = .false.
+               if (.not. safe_real_sum(saltChangeIce, saltChangeOcean, &
+                    saltChange(iHemisphere))) saltOutputFinite = .false.
+
+               if (.not. config_AM_conservationCheck_include_ocean) then
+                  if (.not. safe_real_sum(saltConsOceanSaltFlux(iHemisphere), &
+                       saltConsFrazilSaltFlux(iHemisphere), netSaltFlux(iHemisphere))) &
+                       saltOutputFinite = .false.
+               else
+                  ! The ice plus slab ocean is a closed salt system.
+                  netSaltFlux(iHemisphere) = 0.0_RKIND
+               endif
+
+               if (.not. safe_real_product(netSaltFlux(iHemisphere), dt, &
+                    netSaltChange)) saltOutputFinite = .false.
+               if (.not. safe_real_sum(netSaltChange, -saltChange(iHemisphere), &
+                    absoluteSaltError(iHemisphere))) saltOutputFinite = .false.
+               if (.not. safe_real_product(saltChange(iHemisphere), changeFluxScale, &
+                    saltChangeFlux(iHemisphere))) saltOutputFinite = .false.
+            enddo ! iHemisphere
          endif
 
-         ! absolute error
-         call MPAS_pool_get_array(conservationCheckSaltAMPool, "absoluteSaltError", absoluteSaltError)
-         absoluteSaltError(:) = netSaltFlux(:) * dt - saltChange(:)
+         if (saltOutputFinite) then
+            do iHemisphere = 1, nHemispheres
+               if (.not. safe_real_product(saltConsOceanSaltFlux(iHemisphere), &
+                    fluxScale, updatedSum)) saltOutputFinite = .false.
+               saltConsOceanSaltFlux(iHemisphere) = updatedSum
+               if (.not. safe_real_product(saltConsFrazilSaltFlux(iHemisphere), &
+                    fluxScale, updatedSum)) saltOutputFinite = .false.
+               saltConsFrazilSaltFlux(iHemisphere) = updatedSum
+               if (.not. safe_real_product(netSaltFlux(iHemisphere), &
+                    fluxScale, updatedSum)) saltOutputFinite = .false.
+               netSaltFlux(iHemisphere) = updatedSum
 
-         ! rescale fluxes
-         saltConsOceanSaltFlux(:)  = saltConsOceanSaltFlux(:)  * fluxScale
-         saltConsFrazilSaltFlux(:) = saltConsFrazilSaltFlux(:) * fluxScale
-         netSaltFlux(:)            = netSaltFlux(:)            * fluxScale
+               saltInventoryScale = max(abs(initialSaltTotal), abs(finalSaltTotal))
+               if (saltInventoryScale > 0.0_RKIND .and. &
+                   saltInventoryScale > abs(absoluteSaltError(iHemisphere)) / huge(1.0_RKIND)) then
+                  relativeSaltError(iHemisphere) = absoluteSaltError(iHemisphere) / saltInventoryScale
+               elseif (absoluteSaltError(iHemisphere) == 0.0_RKIND) then
+                  relativeSaltError(iHemisphere) = 0.0_RKIND
+               else
+                  ! A relative error is undefined without a finite nonzero salt inventory.
+                  relativeSaltError(iHemisphere) = MPAS_REAL_FILLVAL
+               endif
+            enddo ! iHemisphere
+            if (saltOutputFinite) saltConservationCheckValid(:) = 1
+         endif
 
-         ! compute the final salt error
-         call MPAS_pool_get_array(conservationCheckSaltAMPool, "relativeSaltError", relativeSaltError)
-         do iHemisphere = 1, nHemispheres
-            if (abs(finalSalt(iHemisphere)) > 0.0) then
-               relativeSaltError(iHemisphere) = absoluteSaltError(iHemisphere) / finalSalt(iHemisphere)
-            else
-               relativeSaltError(iHemisphere) = 0.0_RKIND
-            endif
-         enddo ! iHemisphere
+         if (.not. saltOutputFinite) then
+            ! Never write raw NaN or infinity. Keep restart fields numerically
+            ! safe and use the validity flag to distinguish them from a result.
+            initialSalt(:) = 0.0_RKIND
+            initialSaltOcean(:) = 0.0_RKIND
+            finalSalt(:) = 0.0_RKIND
+            finalSaltOcean(:) = 0.0_RKIND
+            saltChange(:) = 0.0_RKIND
+            saltChangeFlux(:) = 0.0_RKIND
+            saltConsOceanSaltFlux(:) = 0.0_RKIND
+            saltConsFrazilSaltFlux(:) = 0.0_RKIND
+            netSaltFlux(:) = 0.0_RKIND
+            absoluteSaltError(:) = 0.0_RKIND
+            relativeSaltError(:) = MPAS_REAL_FILLVAL
+            saltConservationCheckValid(:) = 0
+            call mpas_log_write(&
+                 'Salt conservation check produced invalid input or budget terms; output marked invalid', &
+                 messageType=MPAS_LOG_WARN)
+         endif
 
          !-------------------------------------------------------------
          ! Output to log file
          !-------------------------------------------------------------
 
-         if (config_AM_conservationCheck_write_to_logfile) then
+         if (config_AM_conservationCheck_write_to_logfile .and. saltOutputFinite) then
 
             call mpas_log_write('-----------------------------------------------------------------------------------')
             call mpas_log_write(' Salt conservation check')
@@ -3067,7 +3297,8 @@ contains
     subroutine compute_total_salt(&
          domain, &
          totalSalt, &
-         totalSaltOcean)
+         totalSaltOcean, &
+         saltInventoryFinite)
 
       use seaice_constants, only: &
            seaiceDensityIce, &
@@ -3080,6 +3311,9 @@ contains
       real(kind=RKIND), dimension(:), intent(out) :: &
            totalSalt, &
            totalSaltOcean
+
+      logical, intent(out) :: &
+           saltInventoryFinite
 
       type(block_type), pointer :: &
            blockPtr
@@ -3117,14 +3351,23 @@ contains
            iCell, &
            iCategory, &
            iIceLayer, &
-           iHemisphere
+           iHemisphere, &
+           localInvalidCount, &
+           globalInvalidCount
 
       real(kind=RKIND) :: &
            nIceLayersInverse
 
       real(kind=RKIND) :: &
            saltCell, &
-           saltCellOcean
+           saltCellOcean, &
+           layerSaltVolume, &
+           saltVolume, &
+           scaledSalt, &
+           updatedSalt
+
+      logical :: &
+           cellSaltFinite
 
       real(kind=RKIND), dimension(:), allocatable :: &
            salt, &
@@ -3136,6 +3379,7 @@ contains
       salt(:) = 0.0_RKIND
       allocate(saltOcean(nHemispheres))
       saltOcean(:) = 0.0_RKIND
+      localInvalidCount = 0
 
       blockPtr => domain % blocklist
       do while (associated(blockPtr))
@@ -3172,28 +3416,58 @@ contains
 
                ! prognostic salinity in each ice layer and category
                saltCell = 0.0_RKIND
+               cellSaltFinite = areaCell(iCell) >= 0.0_RKIND
                do iCategory = 1, nCategories
+                  if (iceVolumeCategory(1,iCategory,iCell) < 0.0_RKIND) &
+                       cellSaltFinite = .false.
                   do iIceLayer = 1, nIceLayers
-                     saltCell = saltCell + &
-                          iceSalinity(iIceLayer,iCategory,iCell) * &
-                          iceVolumeCategory(1,iCategory,iCell) * nIceLayersInverse
+                     if (iceSalinity(iIceLayer,iCategory,iCell) < 0.0_RKIND) &
+                          cellSaltFinite = .false.
+                     if (.not. safe_real_product(&
+                          iceSalinity(iIceLayer,iCategory,iCell), &
+                          iceVolumeCategory(1,iCategory,iCell), layerSaltVolume)) &
+                          cellSaltFinite = .false.
+                     if (.not. safe_real_product(layerSaltVolume, &
+                          nIceLayersInverse, saltVolume)) &
+                          cellSaltFinite = .false.
+                     if (safe_real_sum(saltCell, saltVolume, updatedSalt)) then
+                        saltCell = updatedSalt
+                     else
+                        cellSaltFinite = .false.
+                     endif
                   enddo ! iIceLayer
                enddo ! iCategory
-               saltCell = saltCell * areaCell(iCell) * seaiceDensityIce * 0.001_RKIND
 
             else
 
                ! fixed reference salinity
-               saltCell = &
-                    iceVolumeCell(iCell) * areaCell(iCell) * seaiceDensityIce * seaiceReferenceSalinity * 0.001_RKIND
+               cellSaltFinite = safe_real_product(&
+                    iceVolumeCell(iCell), seaiceReferenceSalinity, saltCell)
+               if (iceVolumeCell(iCell) < 0.0_RKIND .or. &
+                   areaCell(iCell) < 0.0_RKIND .or. &
+                   seaiceReferenceSalinity < 0.0_RKIND) cellSaltFinite = .false.
 
             endif
 
+            if (.not. safe_real_product(saltCell, areaCell(iCell), scaledSalt)) &
+                 cellSaltFinite = .false.
+            if (.not. safe_real_product(scaledSalt, seaiceDensityIce, saltCell)) &
+                 cellSaltFinite = .false.
+            if (.not. safe_real_product(saltCell, 0.001_RKIND, scaledSalt)) &
+                 cellSaltFinite = .false.
+            saltCell = scaledSalt
+
             do iHemisphere = 1, nHemispheres
                if (cellInHemisphere(iHemisphere,iCell) == 1) then
-                  salt(iHemisphere) = salt(iHemisphere) + saltCell
+                  if (safe_real_sum(salt(iHemisphere), saltCell, updatedSalt)) then
+                     salt(iHemisphere) = updatedSalt
+                  else
+                     cellSaltFinite = .false.
+                  endif
                endif
             enddo ! iHemisphere
+
+            if (.not. cellSaltFinite) localInvalidCount = localInvalidCount + 1
 
          enddo ! iCell
 
@@ -3202,14 +3476,31 @@ contains
 
             do iCell = 1, nCellsSolve
 
-               saltCellOcean = &
-                    oceanMixedLayerDepth(iCell) * areaCell(iCell) * seaiceDensitySeaWater * seaSurfaceSalinity(iCell) * 0.001_RKIND
+               cellSaltFinite = safe_real_product(oceanMixedLayerDepth(iCell), &
+                    areaCell(iCell), saltCellOcean)
+               if (oceanMixedLayerDepth(iCell) < 0.0_RKIND .or. &
+                   areaCell(iCell) < 0.0_RKIND .or. &
+                   seaSurfaceSalinity(iCell) < 0.0_RKIND) cellSaltFinite = .false.
+               if (.not. safe_real_product(saltCellOcean, seaiceDensitySeaWater, &
+                    scaledSalt)) cellSaltFinite = .false.
+               if (.not. safe_real_product(scaledSalt, seaSurfaceSalinity(iCell), &
+                    saltCellOcean)) cellSaltFinite = .false.
+               if (.not. safe_real_product(saltCellOcean, 0.001_RKIND, &
+                    scaledSalt)) cellSaltFinite = .false.
+               saltCellOcean = scaledSalt
 
                do iHemisphere = 1, nHemispheres
                   if (cellInHemisphere(iHemisphere,iCell) == 1) then
-                     saltOcean(iHemisphere) = saltOcean(iHemisphere) + saltCellOcean
+                     if (safe_real_sum(saltOcean(iHemisphere), saltCellOcean, &
+                          updatedSalt)) then
+                        saltOcean(iHemisphere) = updatedSalt
+                     else
+                        cellSaltFinite = .false.
+                     endif
                   endif
                enddo ! iHemisphere
+
+               if (.not. cellSaltFinite) localInvalidCount = localInvalidCount + 1
 
             enddo ! iCell
 
@@ -3221,6 +3512,10 @@ contains
       ! sum across processors
       call MPAS_dmpar_sum_real_array(domain % dminfo, nHemispheres, salt, totalSalt)
       call MPAS_dmpar_sum_real_array(domain % dminfo, nHemispheres, saltOcean, totalSaltOcean)
+      call MPAS_dmpar_sum_int(domain % dminfo, localInvalidCount, globalInvalidCount)
+
+      saltInventoryFinite = globalInvalidCount == 0 .and. &
+           all(ieee_is_finite(totalSalt)) .and. all(ieee_is_finite(totalSaltOcean))
 
       ! clean up
       deallocate(salt)

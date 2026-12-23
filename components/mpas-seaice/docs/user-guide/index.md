@@ -86,6 +86,15 @@ of the new-ice salt is already included in the aggregate ocean salt flux and
 Icepack does not expose that overlapping contribution separately.  The other
 conservation checks continue to run in these configurations.
 
+The ``saltConservationCheckValid`` field in the conservation-check output is
+one when the salt budget was evaluated and zero when it was not evaluated.
+Consumers should test this flag before interpreting the salt diagnostics.  A
+missing value for ``relativeSaltError`` means that a relative error is
+undefined, for example when a nonzero absolute error has no nonzero salt
+inventory against which it can be normalized.  Non-finite inventory or budget
+terms also invalidate the record instead of being written as raw NaN or
+infinity.
+
 Coupled E3SM requires mushy thermodynamics.  BL99 thermodynamics and the
 internal frazil modes are available for standalone Icepack or MPAS-Seaice
 testing, but are not used by coupled E3SM configurations.
