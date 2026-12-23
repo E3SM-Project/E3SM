@@ -110,7 +110,12 @@ mam4::mo_photo::PhotoTableData read_photo_table(
   // populate_etfphot(we_h, etfphot_h);
   // FIXME: etfphot_data is hard-coded.
   auto etfphot_data = populate_etfphot_from_e3sm_case();
-  auto etfphot_h    = HostView1D((Real *)etfphot_data.data(), nw);
+  EKAT_REQUIRE_MSG(static_cast<int>(etfphot_data.size()) == nw,
+                   "Error: read_photo_table: the hard-coded etfphot array has "
+                   + std::to_string(etfphot_data.size())
+                   + " elements, but numwl in " + xs_long_file + " is "
+                   + std::to_string(nw) + ".\n");
+  auto etfphot_h    = HostView1D(etfphot_data.data(), nw);
 
   using policy_t = Kokkos::MDRangePolicy<Kokkos::Rank<4>, Kokkos::DefaultHostExecutionSpace>;
   
