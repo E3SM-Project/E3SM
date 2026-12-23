@@ -69,12 +69,13 @@ userGuide/Analysis
 :maxdepth: 2
 
 devGuide/QuickStart
-devGuide/CondaEnv
+devGuide/DevEnv
 devGuide/Linting
 devGuide/Docs
 devGuide/BuildDocs
 devGuide/Testing
 devGuide/DataTypes
+devGuide/MathUtils
 devGuide/ParallelLoops
 devGuide/MachEnv
 devGuide/Config
@@ -129,6 +130,7 @@ design/Analysis
 design/Broadcast
 design/Config
 design/Coupling
+design/CppLinting
 design/DataTypes
 design/Decomp
 design/Driver
@@ -146,6 +148,7 @@ design/PGradHighOrder
 design/IO
 design/IOStreams
 design/RayleighDamping
+design/RiverRunoffVerticalSpreading
 design/Reductions
 design/State
 design/StateValidation

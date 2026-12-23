@@ -94,13 +94,17 @@ by the equivalent `ocn_comp_mct.F`.
 
 ### Notes
 
-- Coupled fluxes are applied only at the surface layer (top active layer) for each cell. In the future, vertical spreading of contributions from river runoff will be needed.
+- Coupled fluxes are applied only at the surface layer (top active layer) for each cell, except river runoff when it is spread vertically (see [Vertical spreading of river runoff](#vertical-spreading-of-river-runoff)).
 - Pseudo-thickness tendency is computed from the (six) freshwater mass fluxes and the salt mass flux
   `SeaIceSaltFlux`, converted to a pseudo-thickness change.
 - Temperature tendency is computed from direct heat flux plus
   mass-flux enthalpy terms, converted to conservative-temperature tendency via
   $H_{\text{FluxFac}} = 1.0 / (\rho_{sw} c^0_{p,sw})$ where $c^0_{p,sw}$ is the reference
   specific heat of seawater defined by TEOS-10. The enthalpy associated with mass fluxes is currently hard-coded to SST for liquid fluxes and the freezing temperature for solid fluxes (which are melted using a constant latent heat of fusion). Note that the enthalpy of liquid meltwater from sea ice is already included in `SeaIceHeatFlux`.
+- With KPP enabled, the non-local salinity flux includes the freshwater
+  dilution term $-F S / \rho_{sw}$, where $F$ is the net freshwater flux and
+  $S$ the surface salinity, so evaporation, precipitation and runoff drive
+  non-local transport as they do the KPP surface buoyancy flux.
 - Salinity tendency from `SeaIceSaltFlux` is scaled by
   $S_{\text{FluxFac}} = 1.0e3 / \rho_{sw}$ to account for unit conversion from
   kg/(m²·s) to salinity units (g/kg).
@@ -110,6 +114,42 @@ by the equivalent `ocn_comp_mct.F`.
 - The reference density used here ($\rho_{sw}$) is not a Boussinesq density, it is the
   conversion factor from mass to pseudo-thickness.
 - No iceberg fluxes are included for now.
+
+## Vertical spreading of river runoff
+
+River runoff can be spread vertically over the top of the water column, as in
+MPAS-Ocean, rather than entering only the top active layer. Concentrating
+runoff in the top layer can stratify shallow river mouths more than is
+realistic and shut off vertical mixing there. (This is separate from the
+horizontal spreading of runoff near river mouths, which the coupler's runoff
+maps do.) Vertical spreading is enabled with:
+
+```yaml
+Omega:
+  Tendencies:
+    SfcThicknessForcingTendencyEnable: true
+    SfcTracerForcingTendencyEnable: true
+    RiverRunoffVerticalSpreading:
+      Enable: true
+      AttenuationDepth: 10.0
+```
+
+Each layer receives a share of `RiverRunoffFlux` in proportion to the decay
+of $e^{-d/L}$ across it, where $d$ is depth below the top of the column and $L$
+is `AttenuationDepth` in meters. The shares are renormalized so that each
+column receives all of its runoff, even where it is shallow compared with
+$L$; unlike in MPAS-Ocean, the remainder is not put in the bottom layer. Both the
+pseudo-thickness tendency and the enthalpy of the runoff are spread this way;
+the runoff carries the enthalpy of the top layer into every layer it reaches.
+Other freshwater fluxes still enter the top layer.
+
+KPP's surface buoyancy flux and non-local transport count only the share of
+river runoff that enters the top layer. The enthalpy of all of the runoff is
+still included in the energy exchanged with the coupler.
+
+Spreading is disabled by default in standalone runs and enabled with a 10 m
+`AttenuationDepth` in E3SM, matching MPAS-Ocean. `AttenuationDepth` must be
+positive when spreading is enabled.
 
 ## Penetrating shortwave radiation
 
@@ -162,6 +202,11 @@ When `PenetratingShortwaveTendency.Enable` is true,
 from the surface-only heat sum in `SfcTracerForcingOnCell`; the other surface
 heat, freshwater enthalpy, and salt fluxes remain controlled by
 `SfcTracerForcingTendencyEnable`.
+
+With KPP enabled, only the shortwave absorbed above
+`VertMix.KPP.SurfaceBuoyancyDepth` (default 1 m) enters the KPP surface
+buoyancy flux and non-local temperature flux; see the
+[KPP user guide](KPPMix.md).
 
 ## Surface tracer restoring
 

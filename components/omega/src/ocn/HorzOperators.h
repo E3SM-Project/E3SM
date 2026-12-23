@@ -5,35 +5,34 @@
 #include "GlobalConstants.h"
 #include "HorzMesh.h"
 #include "HorzUtil.h"
+#include "MathUtils.h"
 #include "VertCoord.h"
 
 namespace OMEGA {
 
 class DivergenceOnCell {
  public:
-   DivergenceOnCell(HorzMesh const *Mesh);
+   DivergenceOnCell(HorzMesh const *Mesh, VertCoord const *VCoord);
 
-   KOKKOS_FUNCTION void operator()(const Array2DReal &DivCell, int ICell,
-                                   int KChunk,
+   KOKKOS_FUNCTION void operator()(const TeamMember &Team,
+                                   const Array2DReal &DivCell, int ICell,
                                    const Array2DReal &VecEdge) const {
-      const int KStart       = KChunk * VecLength;
+      const int KMin         = MinLayerCell(ICell);
+      const int KMax         = MaxLayerCell(ICell);
       const Real InvAreaCell = 1._Real / AreaCell(ICell);
 
-      Real DivCellTmp[VecLength] = {0};
-
-      for (int J = 0; J < NEdgesOnCell(ICell); ++J) {
-         const int JEdge = EdgesOnCell(ICell, J);
-         for (int KVec = 0; KVec < VecLength; ++KVec) {
-            const int K = KStart + KVec;
-            DivCellTmp[KVec] -= DvEdge(JEdge) * EdgeSignOnCell(ICell, J) *
-                                VecEdge(JEdge, K) * InvAreaCell;
-         }
-      }
-
-      for (int KVec = 0; KVec < VecLength; ++KVec) {
-         const int K       = KStart + KVec;
-         DivCell(ICell, K) = DivCellTmp[KVec];
-      }
+      parallelForInner(
+          Team, Range{KMin, KMax}, INNER_LAMBDA(int K) {
+             Real DivCellTmp = 0;
+             for (int J = 0; J < NEdgesOnCell(ICell); ++J) {
+                const int JEdge = EdgesOnCell(ICell, J);
+                if (K < MinLayerEdgeTop(JEdge) || K > MaxLayerEdgeBot(JEdge))
+                   continue;
+                DivCellTmp -= DvEdge(JEdge) * EdgeSignOnCell(ICell, J) *
+                              VecEdge(JEdge, K) * InvAreaCell;
+             }
+             DivCell(ICell, K) = DivCellTmp;
+          });
    }
 
  private:
@@ -42,58 +41,62 @@ class DivergenceOnCell {
    Array1DReal DvEdge;
    Array1DReal AreaCell;
    Array2DReal EdgeSignOnCell;
+   Array1DI4 MinLayerCell;
+   Array1DI4 MaxLayerCell;
+   Array1DI4 MinLayerEdgeTop;
+   Array1DI4 MaxLayerEdgeBot;
 };
 
 class GradientOnEdge {
  public:
-   GradientOnEdge(HorzMesh const *Mesh);
+   GradientOnEdge(HorzMesh const *Mesh, VertCoord const *VCoord);
 
-   KOKKOS_FUNCTION void operator()(const Array2DReal &GradEdge, int IEdge,
-                                   int KChunk,
+   KOKKOS_FUNCTION void operator()(const TeamMember &Team,
+                                   const Array2DReal &GradEdge, int IEdge,
                                    const Array2DReal &ScalarCell) const {
-      const int KStart     = KChunk * VecLength;
+      const int KMin       = MinLayerEdgeBot(IEdge);
+      const int KMax       = MaxLayerEdgeTop(IEdge);
       const Real InvDcEdge = 1._Real / DcEdge(IEdge);
       const auto JCell0    = CellsOnEdge(IEdge, 0);
       const auto JCell1    = CellsOnEdge(IEdge, 1);
 
-      for (int KVec = 0; KVec < VecLength; ++KVec) {
-         const int K = KStart + KVec;
-         GradEdge(IEdge, K) =
-             InvDcEdge * (ScalarCell(JCell1, K) - ScalarCell(JCell0, K));
-      }
+      parallelForInner(
+          Team, Range{KMin, KMax}, INNER_LAMBDA(int K) {
+             GradEdge(IEdge, K) =
+                 InvDcEdge * (ScalarCell(JCell1, K) - ScalarCell(JCell0, K));
+          });
    }
 
  private:
    Array2DI4 CellsOnEdge;
    Array1DReal DcEdge;
+   Array1DI4 MinLayerEdgeBot;
+   Array1DI4 MaxLayerEdgeTop;
 };
 
 class CurlOnVertex {
  public:
-   CurlOnVertex(HorzMesh const *Mesh);
+   CurlOnVertex(HorzMesh const *Mesh, VertCoord const *VCoord);
 
-   KOKKOS_FUNCTION void operator()(const Array2DReal &CurlVertex, int IVertex,
-                                   int KChunk,
+   KOKKOS_FUNCTION void operator()(const TeamMember &Team,
+                                   const Array2DReal &CurlVertex, int IVertex,
                                    const Array2DReal &VecEdge) const {
-      const int KStart           = KChunk * VecLength;
+      const int KMin             = MinLayerVertexTop(IVertex);
+      const int KMax             = MaxLayerVertexBot(IVertex);
       const Real InvAreaTriangle = 1._Real / AreaTriangle(IVertex);
 
-      Real CurlVertexTmp[VecLength] = {0};
-
-      for (int J = 0; J < VertexDegree; ++J) {
-         const int JEdge = EdgesOnVertex(IVertex, J);
-         for (int KVec = 0; KVec < VecLength; ++KVec) {
-            const int K = KStart + KVec;
-            CurlVertexTmp[KVec] += DcEdge(JEdge) *
-                                   EdgeSignOnVertex(IVertex, J) *
-                                   VecEdge(JEdge, K) * InvAreaTriangle;
-         }
-      }
-
-      for (int KVec = 0; KVec < VecLength; ++KVec) {
-         const int K            = KStart + KVec;
-         CurlVertex(IVertex, K) = CurlVertexTmp[KVec];
-      }
+      parallelForInner(
+          Team, Range{KMin, KMax}, INNER_LAMBDA(int K) {
+             Real CurlVertexTmp = 0;
+             for (int J = 0; J < VertexDegree; ++J) {
+                const int JEdge = EdgesOnVertex(IVertex, J);
+                if (K < MinLayerEdgeTop(JEdge) || K > MaxLayerEdgeBot(JEdge))
+                   continue;
+                CurlVertexTmp += DcEdge(JEdge) * EdgeSignOnVertex(IVertex, J) *
+                                 VecEdge(JEdge, K) * InvAreaTriangle;
+             }
+             CurlVertex(IVertex, K) = CurlVertexTmp;
+          });
    }
 
  private:
@@ -102,37 +105,43 @@ class CurlOnVertex {
    Array1DReal DcEdge;
    Array1DReal AreaTriangle;
    Array2DReal EdgeSignOnVertex;
+   Array1DI4 MinLayerVertexTop;
+   Array1DI4 MaxLayerVertexBot;
+   Array1DI4 MinLayerEdgeTop;
+   Array1DI4 MaxLayerEdgeBot;
 };
 
 class TangentialReconOnEdge {
  public:
-   TangentialReconOnEdge(HorzMesh const *Mesh);
+   TangentialReconOnEdge(HorzMesh const *Mesh, VertCoord const *VCoord);
 
-   KOKKOS_FUNCTION void operator()(const Array2DReal &ReconEdge, int IEdge,
-                                   int KChunk,
+   KOKKOS_FUNCTION void operator()(const TeamMember &Team,
+                                   const Array2DReal &ReconEdge, int IEdge,
                                    const Array2DReal &VecEdge) const {
-      const int KStart = KChunk * VecLength;
+      const int KMin = MinLayerEdgeBot(IEdge);
+      const int KMax = MaxLayerEdgeTop(IEdge);
 
-      Real ReconEdgeTmp[VecLength] = {0};
-
-      for (int J = 0; J < NEdgesOnEdge(IEdge); ++J) {
-         const int JEdge = EdgesOnEdge(IEdge, J);
-         for (int KVec = 0; KVec < VecLength; ++KVec) {
-            const int K = KStart + KVec;
-            ReconEdgeTmp[KVec] += WeightsOnEdge(IEdge, J) * VecEdge(JEdge, K);
-         }
-      }
-
-      for (int KVec = 0; KVec < VecLength; ++KVec) {
-         const int K         = KStart + KVec;
-         ReconEdge(IEdge, K) = ReconEdgeTmp[KVec];
-      }
+      parallelForInner(
+          Team, Range{KMin, KMax}, INNER_LAMBDA(int K) {
+             Real ReconEdgeTmp = 0;
+             for (int J = 0; J < NEdgesOnEdge(IEdge); ++J) {
+                const int JEdge = EdgesOnEdge(IEdge, J);
+                if (K < MinLayerEdgeTop(JEdge) || K > MaxLayerEdgeBot(JEdge))
+                   continue;
+                ReconEdgeTmp += WeightsOnEdge(IEdge, J) * VecEdge(JEdge, K);
+             }
+             ReconEdge(IEdge, K) = ReconEdgeTmp;
+          });
    }
 
  private:
    Array1DI4 NEdgesOnEdge;
    Array2DI4 EdgesOnEdge;
    Array2DReal WeightsOnEdge;
+   Array1DI4 MinLayerEdgeBot;
+   Array1DI4 MaxLayerEdgeTop;
+   Array1DI4 MinLayerEdgeTop;
+   Array1DI4 MaxLayerEdgeBot;
 };
 
 enum class InterpCellToEdgeOption { Anisotropic, Isotropic };
@@ -248,11 +257,11 @@ class SecondDerivativeOnCell {
          const I4 IEdge   = EdgesOnCell(ICell, I);
          const I4 Ind     = (ICell == CellsOnEdge(IEdge, 0)) ? 0 : 1;
          const Real Theta = Angle2D[I];
-         const Real x     = Kokkos::cos(Theta);
-         const Real y     = Kokkos::sin(Theta);
-         const Real xx    = x * x;
+         const Real x     = Math::cos(Theta);
+         const Real y     = Math::sin(Theta);
+         const Real xx    = Math::pow<2>(x);
          const Real xy    = x * y;
-         const Real yy    = y * y;
+         const Real yy    = Math::pow<2>(y);
          // Real(2) rather than 2._Real: nvcc 12.9 on pm-gpu fails to find
          // the _Real literal operator here
          for (int J = 0; J <= NEdges; ++J)
@@ -267,7 +276,6 @@ class SecondDerivativeOnCell {
    // neighbor cells, so it is technically one more than MaxEdges.
    static constexpr I4 MaxMaxEdges = HorzMesh::MaxEdgesBound + 1;
    static constexpr R8 Pii         = 3.141592653589793_Real;
-   static constexpr Real MinNorm   = std::numeric_limits<Real>::min();
 
    const bool OnSphere;
    const I4 NCellsAll;
@@ -330,8 +338,8 @@ class SecondDerivativeOnCell {
          Angle2D[I]       = AngleEdge(IEdge);
          if (ICell != CellsOnEdge(IEdge, 0))
             Angle2D[I] -= Pii;
-         XP[I] = DcEdge(IEdge) * Kokkos::cos(Angle2D[I]);
-         YP[I] = DcEdge(IEdge) * Kokkos::sin(Angle2D[I]);
+         XP[I] = DcEdge(IEdge) * Math::cos(Angle2D[I]);
+         YP[I] = DcEdge(IEdge) * Math::sin(Angle2D[I]);
       }
    }
    KOKKOS_INLINE_FUNCTION static void DetermineSphericalPatchGeometry(
@@ -357,12 +365,10 @@ class SecondDerivativeOnCell {
          YC[I]        = YCell(J) / sphereRadius;
          ZC[I]        = ZCell(J) / sphereRadius;
       }
-      // TODO: Switch to Math::isApprox (E3SM-Project/Omega#761)
-      if (ZC[0] == 1.0_Real ||
-          (Kokkos::abs(XC[0]) < MinNorm && Kokkos::abs(YC[0]) < MinNorm))
+      if (Math::isApprox(Math::abs(ZC[0]), 1.0_Real))
          ThetaAbs = Pii / 2._Real;
       else if (1 - ZC[0] < 1.0e-6)
-         ThetaAbs = Pii / 2._Real - (1 - ZC[0]) * std::atan2(YC[0], XC[0]);
+         ThetaAbs = Pii / 2._Real - (1 - ZC[0]) * Math::atan2(YC[0], XC[0]);
       else
          ThetaAbs =
              Pii / 2._Real - sphere_angle(XC[0], YC[0], ZC[0], XC[1], YC[1],
@@ -375,8 +381,8 @@ class SecondDerivativeOnCell {
          // angles from cell center to neighbor centers (thetav)
          const Real Thetav = sphere_angle(XC[0], YC[0], ZC[0], XC[Ip1], YC[Ip1],
                                           ZC[Ip1], XC[Ip2], YC[Ip2], ZC[Ip2]);
-         Real Dl_sphere    = sphereRadius * arc_length(XC[0], YC[0], ZC[0],
-                                                       XC[Ip1], YC[Ip1], ZC[Ip1]);
+         Real Dl_sphere = sphereRadius * arc_length(XC[0], YC[0], ZC[0],
+                                                    XC[Ip1], YC[Ip1], ZC[Ip1]);
 
          Dl_sphere /= length_scale;
          // Thetat = 0.  this defines the x direction,
@@ -385,8 +391,8 @@ class SecondDerivativeOnCell {
          Thetat_prev       = Thetat;
          Thetav_prev       = Thetav;
 
-         XP[I] = Kokkos::cos(Thetat) * Dl_sphere;
-         YP[I] = Kokkos::sin(Thetat) * Dl_sphere;
+         XP[I] = Math::cos(Thetat) * Dl_sphere;
+         YP[I] = Math::sin(Thetat) * Dl_sphere;
 
          const I4 IEdge = EdgesOnCell[I];
          Real XV[2] = {}, YV[2] = {}, ZV[2] = {}, EC[3] = {};
@@ -473,7 +479,7 @@ class MasksAndCoefficients {
  public:
    MasksAndCoefficients(HorzMesh const *Mesh, VertCoord const *VCoord,
                         const Array3DReal DerivTwo, Array1DI4 NAdvCellsForEdge,
-                        Array2DI4 AdvCellsForEdge, Array2DI4 AdvMaskHighOrder,
+                        Array2DI4 AdvCellsForEdge, Array2DReal AdvMaskHighOrder,
                         Array2DReal AdvCoefs, Array2DReal AdvCoefs3rd);
 
    KOKKOS_FUNCTION void operator()(const int IEdge) const {
@@ -496,23 +502,23 @@ class MasksAndCoefficients {
       const int NLyr = AdvMaskHighOrder.extent(1);
       for (int K = 0; K < NLyr; ++K) {
          if (BoundaryCell(Cell1, K) == 1 or BoundaryCell(Cell2, K) == 1) {
-            AdvMaskHighOrder(IEdge, K) = 0;
+            AdvMaskHighOrder(IEdge, K) = 0._Real;
          } else {
-            AdvMaskHighOrder(IEdge, K) = 1;
+            AdvMaskHighOrder(IEdge, K) = 1._Real;
          }
       }
 
       for (int J = 0; J < NEdgesOnCell(Cell1); ++J) {
          if (CellsOnCell(Cell1, J) == NCellsGlobal) {
             for (int K = 0; K < NLyr; ++K) {
-               AdvMaskHighOrder(IEdge, K) = 0;
+               AdvMaskHighOrder(IEdge, K) = 0._Real;
             }
          }
       }
       for (int J = 0; J < NEdgesOnCell(Cell2); ++J) {
          if (CellsOnCell(Cell2, J) == NCellsGlobal) {
             for (int K = 0; K < NLyr; ++K) {
-               AdvMaskHighOrder(IEdge, K) = 0;
+               AdvMaskHighOrder(IEdge, K) = 0._Real;
             }
          }
       }
@@ -644,7 +650,6 @@ class MasksAndCoefficients {
    Array2DI4 CellIndx;
    Array3DI4 CellIndxSorted;
    Array1DI4 CellID;
-   Array2DI4 AdvMaskHighOrder;
    Array2DI4 EdgesOnEdge;
    Array2DI4 CellsOnCell;
    Array2DI4 CellsOnEdge;
@@ -652,6 +657,7 @@ class MasksAndCoefficients {
    Array1DReal DvEdge;
    Array2DReal AdvCoefs;
    Array2DReal AdvCoefs3rd;
+   Array2DReal AdvMaskHighOrder;
    Array2DReal BoundaryCell;
    Array3DReal DerivTwo;
 };
@@ -678,10 +684,10 @@ class VectorReconOnCell {
       }
 
       if (OnSphere) {
-         const Real CLat = Kokkos::cos(LatCell(ICell));
-         const Real SLat = Kokkos::sin(LatCell(ICell));
-         const Real CLon = Kokkos::cos(LonCell(ICell));
-         const Real SLon = Kokkos::sin(LonCell(ICell));
+         const Real CLat = Math::cos(LatCell(ICell));
+         const Real SLat = Math::sin(LatCell(ICell));
+         const Real CLon = Math::cos(LonCell(ICell));
+         const Real SLon = Math::sin(LonCell(ICell));
 
          // cartesian to local geographic
          UReconX(ICell) = -SLon * Ux + CLon * Uy;

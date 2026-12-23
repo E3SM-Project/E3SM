@@ -27,6 +27,9 @@
 #include "parmetis.h"
 
 #include <algorithm>
+#include <iostream>
+#include <numeric>
+#include <queue>
 #include <set>
 #include <string>
 #include <vector>
@@ -237,29 +240,21 @@ void readMesh(
                   [](unsigned char c) { return std::tolower(c); });
    OnSphere = (OnSphereStr == "yes");
 
-   // Create the linear decompositions for parallel IO
-   // Determine the size of each block, divided as evenly as possible
-   I4 NCellsChunk    = (NCellsGlobal - 1) / NumTasks + 1;
-   I4 NEdgesChunk    = (NEdgesGlobal - 1) / NumTasks + 1;
-   I4 NVerticesChunk = (NVerticesGlobal - 1) / NumTasks + 1;
-
-   // If global size did not divide evenly over processors, the last processor
-   // only has the remaining indices and not a full block (chunk)
-   I4 NCellsLocal;
-   I4 NEdgesLocal;
-   I4 NVerticesLocal;
-   if (MyTask < NumTasks - 1) {
-      NCellsLocal    = NCellsChunk;
-      NEdgesLocal    = NEdgesChunk;
-      NVerticesLocal = NVerticesChunk;
-   } else { // last MPI task
-      I4 StartAdd    = NCellsChunk * (NumTasks - 1);
-      NCellsLocal    = NCellsGlobal - StartAdd;
-      StartAdd       = NEdgesChunk * (NumTasks - 1);
-      NEdgesLocal    = NEdgesGlobal - StartAdd;
-      StartAdd       = NVerticesChunk * (NumTasks - 1);
-      NVerticesLocal = NVerticesGlobal - StartAdd;
-   }
+   // Create the linear decompositions for parallel IO, divided as evenly
+   // as possible. Local arrays are sized for the largest block (chunk) on
+   // any task, and tasks with a smaller block leave the end unused.
+   LinearDistrib CellDistrib(NCellsGlobal, NumTasks);
+   LinearDistrib EdgeDistrib(NEdgesGlobal, NumTasks);
+   LinearDistrib VertexDistrib(NVerticesGlobal, NumTasks);
+   I4 NCellsChunk    = CellDistrib.MaxSize;
+   I4 NEdgesChunk    = EdgeDistrib.MaxSize;
+   I4 NVerticesChunk = VertexDistrib.MaxSize;
+   I4 NCellsLocal    = CellDistrib.size(MyTask);
+   I4 NEdgesLocal    = EdgeDistrib.size(MyTask);
+   I4 NVerticesLocal = VertexDistrib.size(MyTask);
+   I4 CellStart      = CellDistrib.start(MyTask);
+   I4 EdgeStart      = EdgeDistrib.start(MyTask);
+   I4 VertexStart    = VertexDistrib.start(MyTask);
 
    // Define offset index for each array (essentially the global index)
    // for the parallel IO decomposition. The XxOnCell arrays are all the
@@ -270,7 +265,7 @@ void readMesh(
    std::vector<I4> OnCellDims{NCellsGlobal, MaxEdges};
    std::vector<I4> OnCellOffset(OnCellSize, -1);
    for (int Cell = 0; Cell < NCellsLocal; ++Cell) {
-      I4 CellGlob = MyTask * NCellsChunk + Cell;
+      I4 CellGlob = CellStart + Cell;
       for (int Edge = 0; Edge < MaxEdges; ++Edge) {
          OnCellOffset[Cell * MaxEdges + Edge] = CellGlob * MaxEdges + Edge;
       }
@@ -288,7 +283,7 @@ void readMesh(
    std::vector<I4> OnEdgeOffset2(OnEdgeSize2, -1);
    std::vector<I4> OnVertexOffset(OnVertexSize, -1);
    for (int Edge = 0; Edge < NEdgesLocal; ++Edge) {
-      I4 EdgeGlob = MyTask * NEdgesChunk + Edge;
+      I4 EdgeGlob = EdgeStart + Edge;
       for (int Cell = 0; Cell < MaxCellsOnEdge; ++Cell) {
          OnEdgeOffset[Edge * MaxCellsOnEdge + Cell] =
              EdgeGlob * MaxCellsOnEdge + Cell;
@@ -299,7 +294,7 @@ void readMesh(
       }
    }
    for (int Vrtx = 0; Vrtx < NVerticesLocal; ++Vrtx) {
-      I4 VertexGlob = MyTask * NVerticesChunk + Vrtx;
+      I4 VertexGlob = VertexStart + Vrtx;
       for (int Cell = 0; Cell < VertexDegree; ++Cell) {
          OnVertexOffset[Vrtx * VertexDegree + Cell] =
              VertexGlob * VertexDegree + Cell;
@@ -316,7 +311,7 @@ void readMesh(
    std::vector<I4> OnCellOffsetScalar(OnCellSizeScalar, -1);
    std::vector<I4> OnCellOffset2(OnCellSize2, -1);
    for (int Cell = 0; Cell < NCellsLocal; ++Cell) {
-      I4 CellGlob              = MyTask * NCellsChunk + Cell;
+      I4 CellGlob              = CellStart + Cell;
       OnCellOffsetScalar[Cell] = CellGlob;
       for (int Edge = 0; Edge < MaxEdges2; ++Edge) {
          OnCellOffset2[Cell * MaxEdges2 + Edge] = CellGlob * MaxEdges2 + Edge;
@@ -324,15 +319,15 @@ void readMesh(
    }
 
    // Create the parallel IO decompositions
-   IO::Rearranger Rearr  = IO::DefaultRearr;
-   I4 OnCellDecomp       = IO::createDecomp(IO::IOTypeI4, NDims, OnCellDims,
-                                            OnCellSize, OnCellOffset, Rearr);
-   I4 OnEdgeDecomp       = IO::createDecomp(IO::IOTypeI4, NDims, OnEdgeDims,
-                                            OnEdgeSize, OnEdgeOffset, Rearr);
-   I4 OnEdgeDecomp2      = IO::createDecomp(IO::IOTypeI4, NDims, OnEdgeDims2,
-                                            OnEdgeSize2, OnEdgeOffset2, Rearr);
-   I4 OnVertexDecomp     = IO::createDecomp(IO::IOTypeI4, NDims, OnVertexDims,
-                                            OnVertexSize, OnVertexOffset, Rearr);
+   IO::Rearranger Rearr = IO::DefaultRearr;
+   I4 OnCellDecomp      = IO::createDecomp(IO::IOTypeI4, NDims, OnCellDims,
+                                           OnCellSize, OnCellOffset, Rearr);
+   I4 OnEdgeDecomp      = IO::createDecomp(IO::IOTypeI4, NDims, OnEdgeDims,
+                                           OnEdgeSize, OnEdgeOffset, Rearr);
+   I4 OnEdgeDecomp2     = IO::createDecomp(IO::IOTypeI4, NDims, OnEdgeDims2,
+                                           OnEdgeSize2, OnEdgeOffset2, Rearr);
+   I4 OnVertexDecomp    = IO::createDecomp(IO::IOTypeI4, NDims, OnVertexDims,
+                                           OnVertexSize, OnVertexOffset, Rearr);
    I4 OnCellDecompScalar = -1;
    I4 OnCellDecomp2      = -1;
    if (OnSphere) {
@@ -479,13 +474,14 @@ void readMesh(
 // Initialize the decomposition and create the default decomposition with
 // (currently) one partition per MPI task using selected partition method
 
-void Decomp::init(const std::string &InMeshFileName) {
+void Decomp::init(const std::string &InMeshFileName, bool AllowReordering) {
 
    bool TimerFlag = Pacer::start("Decomp init", 0);
    Error Err; // default successful return code
 
    I4 InHaloWidth;
    std::string DecompMethodStr;
+   std::string ReorderMethodStr;
 
    // Retrieve options from Config
    Config *OmegaConfig = Config::getOmegaConfig();
@@ -501,7 +497,18 @@ void Decomp::init(const std::string &InMeshFileName) {
    Err = DecompConfig.get("DecompMethod", DecompMethodStr);
    CHECK_ERROR_ABORT(Err, "Decomp: DecompMethod not found in Decomp Config");
 
-   PartMethod Method = getPartMethodFromStr(DecompMethodStr);
+   PartitioningMethod PartMethod =
+       getPartitioningMethodFromStr(DecompMethodStr);
+
+   ReorderingMethod ReorderMethod{};
+   if (AllowReordering) {
+      Err = DecompConfig.get("ReorderMethod", ReorderMethodStr);
+      CHECK_ERROR_ABORT(Err,
+                        "Decomp: ReorderMethod not found in Decomp Config");
+      ReorderMethod = getReorderingMethodFromStr(ReorderMethodStr);
+   } else {
+      ReorderMethod = ReorderingMethod::None;
+   }
 
    // If no mesh filename supplied, get the filename from the input
    // HorzMeshIn stream configuration
@@ -531,8 +538,9 @@ void Decomp::init(const std::string &InMeshFileName) {
    I4 NParts = DefEnv->getNumTasks();
 
    // Create the default decomposition and set pointer to it
-   Decomp::DefaultDecomp = Decomp::create("Default", DefEnv, NParts, Method,
-                                          InHaloWidth, MeshFileNameTmp);
+   Decomp::DefaultDecomp =
+       Decomp::create("Default", DefEnv, NParts, PartMethod, ReorderMethod,
+                      InHaloWidth, MeshFileNameTmp);
 
    TimerFlag = Pacer::stop("Decomp init", 0) && TimerFlag;
    if (!TimerFlag)
@@ -545,13 +553,17 @@ void Decomp::init(const std::string &InMeshFileName) {
 // NPart partitions of the mesh.
 
 Decomp::Decomp(
-    const std::string &Name,         //< [in] Name for new decomposition
-    const MachEnv *InEnv,            //< [in] MachEnv for the new partition
-    I4 NParts,                       //< [in] num of partitions for new decomp
-    PartMethod Method,               //< [in] method for partitioning
-    I4 InHaloWidth,                  //< [in] width of halo in new decomp
-    const std::string &MeshFileName_ //< [in] name of file with mesh info
+    const std::string &Name,          //< [in] Name for new decomposition
+    const MachEnv *InEnv,             //< [in] MachEnv for the new partition
+    I4 NParts,                        //< [in] num of partitions for new decomp
+    PartitioningMethod InPartMethod,  //< [in] method for partitioning
+    ReorderingMethod InReorderMethod, //< [in] method for reordering
+    I4 InHaloWidth,                   //< [in] width of halo in new decomp
+    const std::string &MeshFileName_  //< [in] name of file with mesh info
 ) {
+
+   PartMethod    = InPartMethod;
+   ReorderMethod = InReorderMethod;
 
    bool TimerFlag = Pacer::start("Decomp construct", 1);
 
@@ -599,18 +611,18 @@ Decomp::Decomp(
       partCellsSingleTask();
    } else {
       // Use the mesh adjacency information to create a partition of cells
-      switch (Method) { // branch depending on method chosen
+      switch (PartMethod) { // branch depending on method chosen
 
       //------------------------------------------------------------------------
       // Serial Metis KWay method
-      case PartMethodMetisKWay:
+      case PartitioningMethod::MetisKWay:
 
          partCellsMetisKWay(InEnv, CellsOnCellInit);
          break;
 
       //------------------------------------------------------------------------
       // Parallel ParMetis KWay method
-      case PartMethodParMetisKWay:
+      case PartitioningMethod::ParMetisKWay:
 
          partCellsParMetisKWay(InEnv, CellsOnCellInit);
          break;
@@ -620,7 +632,7 @@ Decomp::Decomp(
       default:
          ABORT_ERROR("Decomp: Unknown or unsupported decomposition method");
 
-      } // End switch on Method
+      } // End switch on PartMethod
    }
    TimerFlag = Pacer::stop("Decomp part cells", 2) && TimerFlag;
 
@@ -850,6 +862,10 @@ Decomp::Decomp(
    }
    TimerFlag = Pacer::stop("Decomp construct global to local", 2) && TimerFlag;
 
+   LOG_INFO("Decomp bandwidth before reorder: {}", computeBandwidth());
+   reorderElements(ReorderMethod, InEnv);
+   LOG_INFO("Decomp bandwidth after reorder: {}", computeBandwidth());
+
    // Create device copies of all arrays
 
    TimerFlag  = Pacer::start("Decomp construct device copy", 2) && TimerFlag;
@@ -896,7 +912,8 @@ Decomp *Decomp::create(
     const std::string &Name,        //< [in] Name for new decomposition
     const MachEnv *Env,             //< [in] MachEnv for the new partition
     I4 NParts,                      //< [in] num of partitions for new decomp
-    PartMethod Method,              //< [in] method for partitioning
+    PartitioningMethod PartMethod,  //< [in] method for partitioning
+    ReorderingMethod ReorderMethod, //< [in] method for reordering
     I4 HaloWidth,                   //< [in] width of halo in new decomp
     const std::string &MeshFileName //< [in] name of file with mesh info
 ) {
@@ -915,8 +932,8 @@ Decomp *Decomp::create(
 
    // create a new decomp on the heap and put it in a map of
    // unique_ptrs, which will manage its lifetime
-   auto *NewDecomp =
-       new Decomp(Name, Env, NParts, Method, HaloWidth, MeshFileName);
+   auto *NewDecomp = new Decomp(Name, Env, NParts, PartMethod, ReorderMethod,
+                                HaloWidth, MeshFileName);
    AllDecomps.emplace(Name, NewDecomp);
 
    TimerFlag = Pacer::stop("Decomp create", 1) && TimerFlag;
@@ -981,6 +998,15 @@ Decomp *Decomp::get(const std::string Name ///< [in] Name of environment
 
 } // end get Decomposition
 
+/// Get mesh file name
+std::string Decomp::getMeshFileName() const { return MeshFileName; }
+
+/// Get partitioning method
+PartitioningMethod Decomp::getPartMethod() const { return PartMethod; }
+
+/// Get reordering method
+ReorderingMethod Decomp::getReorderMethod() const { return ReorderMethod; }
+
 //------------------------------------------------------------------------------
 // Trivially partition cells in the case of single task
 // It sets the NCells sizes (NCellsOwned,
@@ -1027,8 +1053,8 @@ void Decomp::partCellsMetisKWay(
    // array.
    std::vector<idx_t> AdjAdd(NCellsGlobal + 1, 0);
    std::vector<idx_t> Adjacency(2 * NEdgesGlobal, 0);
-   I4 NCellsChunk     = (NCellsGlobal - 1) / NumTasks + 1;
-   I4 CellsOnCellSize = NCellsChunk * MaxEdges;
+   LinearDistrib CellDistrib(NCellsGlobal, NumTasks);
+   I4 CellsOnCellSize = CellDistrib.MaxSize * MaxEdges;
    std::vector<I4> CellsOnCellBuf(CellsOnCellSize, 0);
 
    // This is an address counter needed to keep track of the starting
@@ -1052,13 +1078,10 @@ void Decomp::partCellsMetisKWay(
 
       // Create the adjacency graph by aggregating the individual
       // chunks. Prune edges that don't have neighbors.
-      for (int Cell = 0; Cell < NCellsChunk; ++Cell) {
+      I4 CellStart = CellDistrib.start(ITask);
+      for (int Cell = 0; Cell < CellDistrib.size(ITask); ++Cell) {
 
-         I4 CellGlob = ITask * NCellsChunk + Cell; // global cell ID
-
-         // when chunks do not divide evenly this happens and we break out
-         if (CellGlob >= NCellsGlobal)
-            break;
+         I4 CellGlob = CellStart + Cell; // global cell ID
 
          AdjAdd[CellGlob] = Add; // start add for cell in Adjacency array
          for (int Edge = 0; Edge < MaxEdges; ++Edge) {
@@ -1243,7 +1266,14 @@ void Decomp::partCellsMetisKWay(
       CellIDHTmp(Cell)     = CellIDTmp[Cell];
       CellLocHTmp(Cell, 0) = CellLocTmp[2 * Cell];     // task owning this cell
       CellLocHTmp(Cell, 1) = CellLocTmp[2 * Cell + 1]; // local address on task
+      // if (MyTask == 0) {
+      //   std::cout << Cell
+      //     << " " << CellIDHTmp(Cell)
+      //     << " " <<  CellLocHTmp(Cell, 0)
+      //     << " " <<   CellLocHTmp(Cell, 1) << std::endl;
+      // }
    }
+
    CellIDH  = CellIDHTmp;
    CellLocH = CellLocHTmp;
 
@@ -1273,17 +1303,14 @@ void Decomp::partCellsParMetisKWay(
    // On entry, the cells are distributed linearly across tasks so the metis
    // array describing the distribution is just the beginning of each chunk
    // (Note: We use cell centers as the graph vertices in Metis)
-   I4 NCellsChunk = (NCellsGlobal - 1) / NumTasks + 1;
+   LinearDistrib CellDistrib(NCellsGlobal, NumTasks);
+   I4 NCellsChunk = CellDistrib.MaxSize;
    std::vector<idx_t> VrtxDist(NumTasks + 1, 0);
    for (int IChunk = 0; IChunk < NumTasks; ++IChunk) {
-      VrtxDist[IChunk] = IChunk * NCellsChunk;
+      VrtxDist[IChunk] = CellDistrib.start(IChunk);
    }
    VrtxDist[NumTasks] = NCellsGlobal; // last address
-   I4 NCellsLocal     = NCellsChunk;  // most processors have full chunk
-   if (MyTask == NumTasks - 1) { // if uneven distribution, must adjust last
-      I4 NCellsStart = (NumTasks - 1) * NCellsChunk;
-      NCellsLocal    = NCellsGlobal - NCellsStart;
-   }
+   I4 NCellsLocal     = CellDistrib.size(MyTask);
 
    // Allocate adjacency arrays
    I4 AdjSize = NCellsLocal * MaxEdges;
@@ -1420,7 +1447,8 @@ void Decomp::partCellsParMetisKWay(
          int TaskLoc   = MsgBuf[BufAdd];
          int LocalIndx = TaskCounter[TaskLoc];
          if (TaskLoc == MyTask) { // this cell owned by this task
-            int GlobalID = ITask * NCellsChunk + BufCell + 1; // IDs are 1-based
+            // IDs are 1-based
+            int GlobalID = CellDistrib.start(ITask) + BufCell + 1;
             CellIDTmp.push_back(GlobalID);
             CellTaskTmp.push_back(TaskLoc);
             CellLocalTmp.push_back(LocalIndx);
@@ -1497,7 +1525,7 @@ void Decomp::partCellsParMetisKWay(
          // the next halo level
          TimerFlag = Pacer::start("partCellsHaloSearch", 3);
          for (int BufCell = 0; BufCell < NCellsChunk; ++BufCell) {
-            int GlobalID         = ITask * NCellsChunk + BufCell + 1;
+            int GlobalID         = CellDistrib.start(ITask) + BufCell + 1;
             int BufAdd           = BufCell * (1 + MaxEdges);
             int TaskLoc          = MsgBuf[BufAdd];
             int LocalIndx        = TaskCounter[TaskLoc];
@@ -1586,17 +1614,9 @@ void Decomp::partEdges(
 
    // Calculate some quantities associated with the initial linear
    // distribution
-   I4 NCellsChunk = (NCellsGlobal - 1) / NumTasks + 1;
-   I4 NEdgesChunk = (NEdgesGlobal - 1) / NumTasks + 1;
-   I4 NEdgesLocal = NEdgesChunk;
-
-   // If cells/edges do not divide evenly over processors, the last processor
-   // only has the remaining cells and not a full block (chunk)
-   if (MyTask == NumTasks - 1) {
-      I4 StartAdd = NCellsChunk * (NumTasks - 1);
-      StartAdd    = NEdgesChunk * (NumTasks - 1);
-      NEdgesLocal = NEdgesGlobal - StartAdd;
-   }
+   LinearDistrib EdgeDistrib(NEdgesGlobal, NumTasks);
+   I4 NEdgesChunk = EdgeDistrib.MaxSize;
+   I4 NEdgesLocal = EdgeDistrib.size(MyTask);
 
    // For the tasks below, it is useful to keep a sorted list of various cells
    // and edges using the std::set container and related search/sort functions.
@@ -1669,15 +1689,11 @@ void Decomp::partEdges(
 
       // For each edge in the buffer, check to see if the task owns
       // the cell. If so, add the edge ID to the owned edges list.
-      TimerFlag = Pacer::start("partEdgesOwnerSearch", 3) && TimerFlag;
-      for (int Edge = 0; Edge < NEdgesChunk; ++Edge) {
+      TimerFlag    = Pacer::start("partEdgesOwnerSearch", 3) && TimerFlag;
+      I4 EdgeStart = EdgeDistrib.start(ITask);
+      for (int Edge = 0; Edge < EdgeDistrib.size(ITask); ++Edge) {
 
-         I4 EdgeGlob =
-             ITask * NEdgesChunk + Edge + 1; // Global ID in initial distrb
-         // when number of edges doesn't divide evenly, the last
-         // task has some invalid edges at the end so break out of loop
-         if (EdgeGlob > NEdgesGlobal)
-            break;
+         I4 EdgeGlob = EdgeStart + Edge + 1; // Global ID in initial distrb
 
          I4 CellOwner = EdgeBuf[Edge];
          if (CellsOwned.find(CellOwner) != CellsOwned.end()) {
@@ -1852,17 +1868,9 @@ void Decomp::partVertices(
 
    // Calculate some quantities associated with the initial linear
    // distribution
-   I4 NCellsChunk    = (NCellsGlobal - 1) / NumTasks + 1;
-   I4 NVerticesChunk = (NVerticesGlobal - 1) / NumTasks + 1;
-   I4 NVerticesLocal = NVerticesChunk;
-
-   // If cells/edges do not divide evenly over processors, the last processor
-   // only has the remaining cells and not a full block (chunk)
-   if (MyTask == NumTasks - 1) {
-      I4 StartAdd    = NCellsChunk * (NumTasks - 1);
-      StartAdd       = NVerticesChunk * (NumTasks - 1);
-      NVerticesLocal = NVerticesGlobal - StartAdd;
-   }
+   LinearDistrib VertexDistrib(NVerticesGlobal, NumTasks);
+   I4 NVerticesChunk = VertexDistrib.MaxSize;
+   I4 NVerticesLocal = VertexDistrib.size(MyTask);
 
    // For the tasks below, it is useful to keep a sorted list of various cells
    // and vertices using the std::set container and related search/sort
@@ -1935,15 +1943,11 @@ void Decomp::partVertices(
 
       // For each vertex in the buffer, check to see if the task owns
       // the cell. If so, add the vertex ID to the owned vertices list.
-      TimerFlag = Pacer::start("partVerticesOwnedSearch", 3) && TimerFlag;
-      for (int Vrtx = 0; Vrtx < NVerticesChunk; ++Vrtx) {
+      TimerFlag      = Pacer::start("partVerticesOwnedSearch", 3) && TimerFlag;
+      I4 VertexStart = VertexDistrib.start(ITask);
+      for (int Vrtx = 0; Vrtx < VertexDistrib.size(ITask); ++Vrtx) {
 
-         I4 VrtxGlob =
-             ITask * NVerticesChunk + Vrtx + 1; // Global ID init distrb
-         // when number of vertices doesn't divide evenly, the last
-         // task has some invalid vertices at the end so break out of loop
-         if (VrtxGlob > NVerticesGlobal)
-            break;
+         I4 VrtxGlob = VertexStart + Vrtx + 1; // Global ID init distrb
 
          I4 CellOwner = VrtxBuf[Vrtx];
          if (CellsOwned.find(CellOwner) != CellsOwned.end()) {
@@ -2123,7 +2127,8 @@ void Decomp::rearrangeCellArrays(
    I4 MyTask     = InEnv->getMyTask();
 
    // Define the chunk sizes for the initial linear distribution
-   I4 NCellsChunk = (NCellsGlobal - 1) / NumTasks + 1;
+   LinearDistrib CellDistrib(NCellsGlobal, NumTasks);
+   I4 NCellsChunk = CellDistrib.MaxSize;
 
    // Create a buffer for sending all the cell information
    // Each of the 3 arrays are (NCellsChunk,MaxEdges)
@@ -2149,8 +2154,8 @@ void Decomp::rearrangeCellArrays(
    for (int Cell = 0; Cell < NCellsAll; ++Cell) {
       int GlobalID = CellIDH(Cell); // one-based
       if (validCellID(GlobalID)) {
-         TaskInit[Cell] = (GlobalID - 1) / NCellsChunk;
-         AddInit[Cell]  = GlobalID - 1 - TaskInit[Cell] * NCellsChunk;
+         TaskInit[Cell] = CellDistrib.task(GlobalID - 1);
+         AddInit[Cell]  = GlobalID - 1 - CellDistrib.start(TaskInit[Cell]);
       }
    }
 
@@ -2256,7 +2261,8 @@ void Decomp::rearrangeReconArrays(
 
    // Define the chunk sizes for the initial linear distribution - same
    // chunking used for CellsOnCellInit etc in rearrangeCellArrays
-   I4 NCellsChunk = (NCellsGlobal - 1) / NumTasks + 1;
+   LinearDistrib CellDistrib(NCellsGlobal, NumTasks);
+   I4 NCellsChunk = CellDistrib.MaxSize;
 
    // Buffer per cell holds the MaxEdges2 stencil entries plus the 1 count
    I4 SizePerCell = MaxEdges2 + 1;
@@ -2282,8 +2288,8 @@ void Decomp::rearrangeReconArrays(
    for (int Cell = 0; Cell < NCellsAll; ++Cell) {
       int GlobalID = CellIDH(Cell); // one-based
       if (validCellID(GlobalID)) {
-         TaskInit[Cell] = (GlobalID - 1) / NCellsChunk;
-         AddInit[Cell]  = GlobalID - 1 - TaskInit[Cell] * NCellsChunk;
+         TaskInit[Cell] = CellDistrib.task(GlobalID - 1);
+         AddInit[Cell]  = GlobalID - 1 - CellDistrib.start(TaskInit[Cell]);
       }
    }
 
@@ -2369,7 +2375,8 @@ void Decomp::rearrangeEdgeArrays(
    I4 MyTask     = InEnv->getMyTask();
 
    // Define the chunk sizes for the initial linear distribution
-   I4 NEdgesChunk = (NEdgesGlobal - 1) / NumTasks + 1;
+   LinearDistrib EdgeDistrib(NEdgesGlobal, NumTasks);
+   I4 NEdgesChunk = EdgeDistrib.MaxSize;
 
    // Create a buffer for sending all the edge array information
    // Each of the arrays are either NEdgesChunk*2 (cell, vertex)
@@ -2396,8 +2403,8 @@ void Decomp::rearrangeEdgeArrays(
    for (int Edge = 0; Edge < NEdgesAll; ++Edge) {
       I4 GlobalID = EdgeIDH(Edge); // one-based ID
       if (validEdgeID(GlobalID)) {
-         TaskInit[Edge] = (GlobalID - 1) / NEdgesChunk;
-         AddInit[Edge]  = GlobalID - 1 - TaskInit[Edge] * NEdgesChunk;
+         TaskInit[Edge] = EdgeDistrib.task(GlobalID - 1);
+         AddInit[Edge]  = GlobalID - 1 - EdgeDistrib.start(TaskInit[Edge]);
       }
    }
 
@@ -2505,7 +2512,8 @@ void Decomp::rearrangeVertexArrays(
    I4 MyTask     = InEnv->getMyTask();
 
    // Define the chunk sizes for the initial linear distribution
-   I4 NVerticesChunk = (NVerticesGlobal - 1) / NumTasks + 1;
+   LinearDistrib VertexDistrib(NVerticesGlobal, NumTasks);
+   I4 NVerticesChunk = VertexDistrib.MaxSize;
 
    // Create a buffer for sending all the vertex array information
    // Both of the arrays should be of size NVerticesChunk*VertexDegree
@@ -2528,8 +2536,8 @@ void Decomp::rearrangeVertexArrays(
    for (int Vrtx = 0; Vrtx < NVerticesAll; ++Vrtx) {
       I4 GlobalID = VertexIDH(Vrtx); // one-based ID
       if (validVertexID(GlobalID)) {
-         TaskInit[Vrtx] = (GlobalID - 1) / NVerticesChunk;
-         AddInit[Vrtx]  = GlobalID - 1 - TaskInit[Vrtx] * NVerticesChunk;
+         TaskInit[Vrtx] = VertexDistrib.task(GlobalID - 1);
+         AddInit[Vrtx]  = GlobalID - 1 - VertexDistrib.start(TaskInit[Vrtx]);
       }
    }
 
@@ -2596,9 +2604,9 @@ void Decomp::rearrangeVertexArrays(
 } // end function rearrangeVertexArrays
 
 //------------------------------------------------------------------------------
-// Utility routine to convert a partition method string into PartMethod enum
+// Utility routine to convert a partition method string into an enum
 
-PartMethod getPartMethodFromStr(const std::string &InMethod) {
+PartitioningMethod getPartitioningMethodFromStr(const std::string &InMethod) {
 
    // convert string to lower case for easier equivalence checking
    std::string MethodComp = InMethod;
@@ -2607,17 +2615,455 @@ PartMethod getPartMethodFromStr(const std::string &InMethod) {
 
    // Check supported methods and return appropriate enum
    if (MethodComp == "metiskway") { // serial Metis KWay
-      return PartMethodMetisKWay;
+      return PartitioningMethod::MetisKWay;
 
    } else if (MethodComp == "parmetiskway") { // parallel ParMetis KWay
-      return PartMethodParMetisKWay;
+      return PartitioningMethod::ParMetisKWay;
 
    } else {
-      return PartMethodUnknown;
+      return PartitioningMethod::Unknown;
 
    } // end branch on method string
 
-} // End getPartMethodFromStr
+} // End getPartitioningMethodFromStr
+
+//------------------------------------------------------------------------------
+// Utility routine to convert a reordering method string into an enum
+
+ReorderingMethod getReorderingMethodFromStr(const std::string &InMethod) {
+
+   // convert string to lower case for easier equivalence checking
+   std::string MethodComp = InMethod;
+   std::transform(MethodComp.begin(), MethodComp.end(), MethodComp.begin(),
+                  [](unsigned char c) { return std::tolower(c); });
+
+   // Check supported methods and return appropriate enum
+   if (MethodComp == "none") {
+      return ReorderingMethod::None;
+   } else if (MethodComp == "rcm") {
+      return ReorderingMethod::RCM;
+   } else {
+      return ReorderingMethod::Unknown;
+   }
+
+} // End getReorderingMethodFromStr
+
+// Move 1D array entries using an old-to-new permutation: entry I is copied
+// to Perm[I].
+static void permuteFrom(const HostArray1DI4 &Array,
+                        const std::vector<int> &Perm) {
+   HostArray1DI4 PermArray("PermArray", Array.layout());
+
+   deepCopy(PermArray, Array);
+
+   for (int I = 0; I < Perm.size(); ++I) {
+      PermArray(Perm[I]) = Array(I);
+   }
+
+   deepCopy(Array, PermArray);
+}
+
+// Move 2D array rows using an old-to-new permutation: row I is copied to
+// Perm[I].
+static void permuteFrom(const HostArray2DI4 &Array,
+                        const std::vector<int> &Perm) {
+   HostArray2DI4 PermArray("PermArray", Array.layout());
+
+   deepCopy(PermArray, Array);
+
+   for (int I = 0; I < Perm.size(); ++I) {
+      for (int J = 0; J < Array.extent_int(1); ++J) {
+         PermArray(Perm[I], J) = Array(I, J);
+      }
+   }
+
+   deepCopy(Array, PermArray);
+}
+
+// Remap stored indices in a 2D array using the same old-to-new permutation.
+static void permuteTo(const HostArray2DI4 &Array,
+                      const std::vector<int> &Perm) {
+   HostArray2DI4 PermArray("PermArray", Array.layout());
+
+   deepCopy(PermArray, Array);
+
+   for (int I = 0; I < Array.extent_int(0); ++I) {
+      for (int J = 0; J < Array.extent_int(1); ++J) {
+         const int Idx = Array(I, J);
+         if (Idx < Perm.size()) {
+            PermArray(I, J) = Perm[Idx];
+         }
+      }
+   }
+   deepCopy(Array, PermArray);
+}
+
+/// Reorder owned cell, edge, and vertex indices using ReorderMethod.
+/// Each permutation maps an old local index to its new local index. Apply
+/// the cell permutation first so edge and vertex ordering can use the updated
+/// cell connectivity.
+void Decomp::reorderElements(ReorderingMethod ReorderMethod,
+                             const MachEnv *Env) {
+
+   std::vector<I4> CellPerm;
+   std::vector<I4> EdgePerm;
+   std::vector<I4> VertexPerm;
+
+   switch (ReorderMethod) {
+   case ReorderingMethod::None:
+      return;
+   case ReorderingMethod::RCM:
+      Pacer::start("Decomp:createCellPerm", 2);
+      CellPerm = createCellPermRCM();
+      Pacer::stop("Decomp:createCellPerm", 2);
+      break;
+   default:
+      ABORT_ERROR("Decomp: Unknown or unsupported reordering method");
+   }
+
+   Pacer::start("Decomp:reorderCells", 2);
+   reorderCellArrays(CellPerm, Env);
+   Pacer::stop("Decomp:reorderCells", 2);
+
+   // Note: to make cache-reordering be beneficial, it is
+   // important to create edge and vertex permutations
+   // after the cell arrays have been reordered
+   Pacer::start("Decomp:createEdgeVertexPerm", 2);
+   createEdgeVertexPermutations(EdgePerm, VertexPerm);
+   Pacer::stop("Decomp:createEdgeVertexPerm", 2);
+
+   Pacer::start("Decomp:reorderEdgesVertices", 2);
+   reorderEdgeArrays(EdgePerm, Env);
+   reorderVertexArrays(VertexPerm, Env);
+   Pacer::stop("Decomp:reorderEdgesVertices", 2);
+}
+
+/// Build an old-to-new permutation of owned cell indices using Reverse
+/// Cuthill-McKee ordering. For each disconnected component, start at an
+/// unvisited cell with the fewest neighbors, then visit cells breadth-first,
+/// enqueueing each cell's unvisited neighbors in order of increasing degree.
+/// Reverse the traversal before constructing the returned old-to-new map.
+std::vector<I4> Decomp::createCellPermRCM() {
+   // Construct the graph on owned cells only; halo cells are not part of
+   // this task's permutation.
+   HostArray1DI4 GraphDegree("GraphDegree", NCellsOwned);
+   HostArray2DI4 GraphAdj("GraphAdj", NCellsOwned, MaxEdges);
+
+   for (int ICell = 0; ICell < NCellsOwned; ++ICell) {
+      I4 Deg = 0;
+      for (int J = 0; J < NEdgesOnCellH(ICell); ++J) {
+         const int JCell = CellsOnCellH(ICell, J);
+         if (JCell < NCellsOwned) {
+            GraphAdj(ICell, Deg) = JCell;
+            Deg++;
+         }
+      }
+      GraphDegree(ICell) = Deg;
+   }
+
+   std::vector<I4> CellPerm;
+   std::vector<bool> CellAdded(NCellsOwned, false);
+
+   // Process each connected component until all owned cells are ordered.
+   while (CellPerm.size() != NCellsOwned) {
+
+      // Begin at the lowest-degree unvisited cell in this component.
+      int MinDeg    = MaxEdges + 1;
+      int MinDegIdx = -1;
+      for (int ICell = 0; ICell < NCellsOwned; ++ICell) {
+         if (!CellAdded[ICell] && GraphDegree(ICell) < MinDeg) {
+            MinDeg    = GraphDegree(ICell);
+            MinDegIdx = ICell;
+         }
+      }
+
+      CellPerm.push_back(MinDegIdx);
+      CellAdded[MinDegIdx] = true;
+
+      // The queue drives the breadth-first traversal.
+      std::queue<I4> Q;
+
+      // Visit lower-degree neighbors first to reduce the resulting bandwidth.
+      std::vector<I4> GraphNb;
+      for (int J = 0; J < GraphDegree(MinDegIdx); ++J) {
+         GraphNb.push_back(GraphAdj(MinDegIdx, J));
+      }
+      std::sort(GraphNb.begin(), GraphNb.end(),
+                [=](I4 A, I4 B) { return GraphDegree(A) < GraphDegree(B); });
+
+      for (auto Nb : GraphNb) {
+         Q.push(Nb);
+      }
+
+      // Continue until this component has no more queued neighbors.
+      while (!Q.empty()) {
+
+         // Get the next cell
+         I4 Next = Q.front();
+         Q.pop();
+
+         // A cell can be queued by multiple neighbors, so skip duplicates.
+         if (CellAdded[Next]) {
+            continue;
+         }
+
+         // Record this cell, then enqueue its not-yet-visited neighbors.
+         CellPerm.push_back(Next);
+         CellAdded[Next] = true;
+
+         GraphNb.clear();
+         for (int J = 0; J < GraphDegree(Next); ++J) {
+            I4 Nb = GraphAdj(Next, J);
+            if (!CellAdded[Nb]) {
+               GraphNb.push_back(Nb);
+            }
+         }
+
+         std::sort(GraphNb.begin(), GraphNb.end(),
+                   [=](I4 A, I4 B) { return GraphDegree(A) < GraphDegree(B); });
+
+         for (auto Nb : GraphNb) {
+            Q.push(Nb);
+         }
+      }
+   }
+
+   // Reverse the Cuthill-McKee traversal to obtain RCM ordering.
+   std::reverse(CellPerm.begin(), CellPerm.end());
+
+   // The traversal lists old indices in new order; invert it to return the
+   // old-to-new map expected by the array-reordering routines.
+   std::vector<I4> InvCellPerm(NCellsOwned);
+   for (int Cell = 0; Cell != CellPerm.size(); ++Cell) {
+      InvCellPerm[CellPerm[Cell]] = Cell;
+   }
+
+   return InvCellPerm;
+}
+
+/// Build old-to-new edge and vertex permutations using the reordered cell
+/// connectivity. Sorting by the first two adjacent cell indices groups mesh
+/// elements near the cells they connect or bound.
+void Decomp::createEdgeVertexPermutations(std::vector<I4> &EdgePerm,
+                                          std::vector<I4> &VertexPerm) {
+
+   EdgePerm.resize(NEdgesOwned);
+   VertexPerm.resize(NVerticesOwned);
+
+   std::vector<int> InvEdgePerm(NEdgesOwned);
+
+   std::iota(InvEdgePerm.begin(), InvEdgePerm.end(), 0);
+   std::sort(InvEdgePerm.begin(), InvEdgePerm.end(),
+             [&](const int &a, const int &b) {
+                return std::pair(CellsOnEdgeH(a, 0), CellsOnEdgeH(a, 1)) <
+                       std::pair(CellsOnEdgeH(b, 0), CellsOnEdgeH(b, 1));
+             });
+
+   for (int Edge = 0; Edge < NEdgesOwned; ++Edge) {
+      EdgePerm[InvEdgePerm[Edge]] = Edge;
+   }
+
+   std::vector<int> InvVertexPerm(NVerticesOwned);
+
+   std::iota(InvVertexPerm.begin(), InvVertexPerm.end(), 0);
+   std::sort(InvVertexPerm.begin(), InvVertexPerm.end(),
+             [&](const int &a, const int &b) {
+                return std::pair(CellsOnVertexH(a, 0), CellsOnVertexH(a, 1)) <
+                       std::pair(CellsOnVertexH(b, 0), CellsOnVertexH(b, 1));
+             });
+
+   for (int Vertex = 0; Vertex < NVerticesOwned; ++Vertex) {
+      VertexPerm[InvVertexPerm[Vertex]] = Vertex;
+   }
+}
+
+/// Reorder owned cell-array entries using an old-to-new CellPerm. Broadcast
+/// each task's map to update this task's halo indices, then reorder owned
+/// entries and remap cell references in connectivity arrays.
+void Decomp::reorderCellArrays(const std::vector<I4> &CellPerm,
+                               const MachEnv *InEnv) {
+   MPI_Comm MyComm = InEnv->getComm();
+   I4 MyTask       = InEnv->getMyTask();
+   I4 NumTasks     = InEnv->getNumTasks();
+
+   // Find the owner tasks represented in this task's local cell array.
+   std::set<int> HaloTasks;
+   for (int Cell = 0; Cell < NCellsAll; ++Cell) {
+      HaloTasks.insert(CellLocH(Cell, 0));
+   }
+
+   // Apply each remote owner's permutation to the local indices of its halos.
+   for (int Task = 0; Task < NumTasks; ++Task) {
+      int NCellsOwnedTask;
+
+      if (Task == MyTask) {
+         NCellsOwnedTask = NCellsOwned;
+      }
+
+      MPI_Bcast(&NCellsOwnedTask, 1, MPI_INT32_T, Task, MyComm);
+
+      std::vector<int> CellPermTask(NCellsOwnedTask);
+
+      if (Task == MyTask) {
+         CellPermTask = CellPerm;
+      }
+
+      MPI_Bcast(CellPermTask.data(), CellPermTask.size(), MPI_INT32_T, Task,
+                MyComm);
+
+      if (Task != MyTask && (HaloTasks.find(Task) != HaloTasks.end())) {
+         for (int Cell = 0; Cell < NCellsAll; ++Cell) {
+            if (CellLocH(Cell, 0) == Task) {
+               CellLocH(Cell, 1) = CellPermTask[CellLocH(Cell, 1)];
+            }
+         }
+      }
+   }
+
+   // Move owned cell entries to their new positions.
+   permuteFrom(CellIDH, CellPerm);
+   permuteFrom(CellsOnCellH, CellPerm);
+   permuteFrom(NEdgesOnCellH, CellPerm);
+   permuteFrom(EdgesOnCellH, CellPerm);
+   permuteFrom(VerticesOnCellH, CellPerm);
+
+   if (OnSphere) {
+      permuteFrom(NEdgesReconOnCellH, CellPerm);
+      permuteFrom(ReconStencilCellH, CellPerm);
+   }
+
+   permuteTo(CellsOnCellH, CellPerm);
+   permuteTo(CellsOnEdgeH, CellPerm);
+   permuteTo(CellsOnVertexH, CellPerm);
+}
+
+/// Reorder owned edge-array entries using an old-to-new EdgePerm. Broadcast
+/// each task's map to update this task's halo indices, then reorder owned
+/// entries and remap edge references in connectivity and reconstruction arrays.
+void Decomp::reorderEdgeArrays(const std::vector<I4> &EdgePerm,
+                               const MachEnv *InEnv) {
+   MPI_Comm MyComm = InEnv->getComm();
+   I4 MyTask       = InEnv->getMyTask();
+   I4 NumTasks     = InEnv->getNumTasks();
+
+   // Find the owner tasks represented in this task's local edge array.
+   std::set<int> HaloTasks;
+   for (int Edge = 0; Edge < NEdgesAll; ++Edge) {
+      HaloTasks.insert(EdgeLocH(Edge, 0));
+   }
+
+   // Apply each remote owner's permutation to the local indices of its halos.
+   for (int Task = 0; Task < NumTasks; ++Task) {
+      int NEdgesOwnedTask;
+
+      if (Task == MyTask) {
+         NEdgesOwnedTask = NEdgesOwned;
+      }
+
+      MPI_Bcast(&NEdgesOwnedTask, 1, MPI_INT32_T, Task, MyComm);
+
+      std::vector<int> EdgePermTask(NEdgesOwnedTask);
+
+      if (Task == MyTask) {
+         EdgePermTask = EdgePerm;
+      }
+
+      MPI_Bcast(EdgePermTask.data(), EdgePermTask.size(), MPI_INT32_T, Task,
+                MyComm);
+
+      if (Task != MyTask && (HaloTasks.find(Task) != HaloTasks.end())) {
+         for (int Edge = 0; Edge < NEdgesAll; ++Edge) {
+            if (EdgeLocH(Edge, 0) == Task) {
+               EdgeLocH(Edge, 1) = EdgePermTask[EdgeLocH(Edge, 1)];
+            }
+         }
+      }
+   }
+
+   // Move owned edge entries to their new positions.
+   permuteFrom(EdgeIDH, EdgePerm);
+
+   permuteFrom(EdgesOnEdgeH, EdgePerm);
+   permuteFrom(NEdgesOnEdgeH, EdgePerm);
+   permuteFrom(CellsOnEdgeH, EdgePerm);
+   permuteFrom(VerticesOnEdgeH, EdgePerm);
+
+   permuteTo(EdgesOnVertexH, EdgePerm);
+   permuteTo(EdgesOnCellH, EdgePerm);
+   permuteTo(EdgesOnEdgeH, EdgePerm);
+
+   if (OnSphere) {
+      permuteTo(ReconStencilCellH, EdgePerm);
+   }
+}
+
+/// Reorder owned vertex-array entries using an old-to-new VertexPerm. Broadcast
+/// each task's map to update this task's halo indices, then reorder owned
+/// entries and remap vertex references in connectivity arrays.
+void Decomp::reorderVertexArrays(const std::vector<I4> &VertexPerm,
+                                 const MachEnv *InEnv) {
+   MPI_Comm MyComm = InEnv->getComm();
+   I4 MyTask       = InEnv->getMyTask();
+   I4 NumTasks     = InEnv->getNumTasks();
+
+   // Find the owner tasks represented in this task's local vertex array.
+   std::set<int> HaloTasks;
+   for (int Vertex = 0; Vertex < NVerticesAll; ++Vertex) {
+      HaloTasks.insert(VertexLocH(Vertex, 0));
+   }
+
+   // Apply each remote owner's permutation to the local indices of its halos.
+   for (int Task = 0; Task < NumTasks; ++Task) {
+      int NVerticesOwnedTask;
+
+      if (Task == MyTask) {
+         NVerticesOwnedTask = NVerticesOwned;
+      }
+
+      MPI_Bcast(&NVerticesOwnedTask, 1, MPI_INT32_T, Task, MyComm);
+
+      std::vector<int> VertexPermTask(NVerticesOwnedTask);
+
+      if (Task == MyTask) {
+         VertexPermTask = VertexPerm;
+      }
+
+      MPI_Bcast(VertexPermTask.data(), VertexPermTask.size(), MPI_INT32_T, Task,
+                MyComm);
+
+      if (Task != MyTask && (HaloTasks.find(Task) != HaloTasks.end())) {
+         for (int Vertex = 0; Vertex < NVerticesAll; ++Vertex) {
+            if (VertexLocH(Vertex, 0) == Task) {
+               VertexLocH(Vertex, 1) = VertexPermTask[VertexLocH(Vertex, 1)];
+            }
+         }
+      }
+   }
+
+   // Move owned vertex entries to their new positions.
+   permuteFrom(VertexIDH, VertexPerm);
+
+   permuteFrom(CellsOnVertexH, VertexPerm);
+   permuteFrom(EdgesOnVertexH, VertexPerm);
+
+   permuteTo(VerticesOnCellH, VertexPerm);
+   permuteTo(VerticesOnEdgeH, VertexPerm);
+}
+
+/// Return this task's cell-graph bandwidth: the largest local-index distance
+/// across an edge whose two cells are both owned by this task.
+int Decomp::computeBandwidth() {
+   int Bandwidth = 0;
+   for (int IEdge = 0; IEdge < NEdgesAll; ++IEdge) {
+      const int JCell0 = CellsOnEdgeH(IEdge, 0);
+      const int JCell1 = CellsOnEdgeH(IEdge, 1);
+      if (JCell0 < NCellsOwned && JCell1 < NCellsOwned) {
+         Bandwidth = Kokkos::max(Bandwidth, Kokkos::abs(JCell1 - JCell0));
+      }
+   }
+
+   return Bandwidth;
+}
 
 //------------------------------------------------------------------------------
 // end Decomp methods

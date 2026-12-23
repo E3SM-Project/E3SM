@@ -29,6 +29,7 @@
 //
 //===----------------------------------------------------------------------===//
 
+#include "MathUtils.h"
 #include <complex>
 using std::complex;
 
@@ -43,6 +44,36 @@ inline bool R8SumNotInitialized = true;
 inline MPI_Op MPI_SUMDD; // special MPI operator for reproducible R8 sum
 
 //------------------------------------------------------------------------------
+/// Adds a double to a double-double sum, held as its high and low parts.
+/// Callable on host and device, so sums computed in kernels match those
+/// computed on the host.
+KOKKOS_INLINE_FUNCTION void
+sumDDLocal(R8 &Hi,      ///< [inout] high part of the sum
+           R8 &Lo,      ///< [inout] low part (residual) of the sum
+           const R8 Val ///< [in] value to add to the sum
+) {
+   R8 T1 = Val + Hi;
+   R8 E  = T1 - Val;
+   R8 T2 = ((Hi - E) + (Val - (T1 - E))) + Lo;
+   Hi    = T1 + T2;
+   Lo    = T2 - ((T1 + T2) - T1);
+}
+
+/// Adds one double-double sum to another. Callable on host and device.
+KOKKOS_INLINE_FUNCTION void
+sumDDPair(R8 &Hi,        ///< [inout] high part of the sum
+          R8 &Lo,        ///< [inout] low part (residual) of the sum
+          const R8 InHi, ///< [in] high part of the sum to add
+          const R8 InLo  ///< [in] low part of the sum to add
+) {
+   R8 T1 = InHi + Hi;
+   R8 E  = T1 - InHi;
+   R8 T2 = ((Hi - E) + (InHi - (T1 - E))) + InLo + Lo;
+   Hi    = T1 + T2;
+   Lo    = T2 - ((T1 + T2) - T1);
+}
+
+//------------------------------------------------------------------------------
 // Special sum function to use in custom double precision MPI reduction.
 // Implements the DD algorithm for reproducible sums as implemented in
 //
@@ -50,13 +81,11 @@ inline void sumDD(void *InBuffer, void *OutBuffer, int *Len,
                   MPI_Datatype *DataType) {
    complex<double> *DDa = (complex<double> *)InBuffer;
    complex<double> *DDb = (complex<double> *)OutBuffer;
-   double E, T1, T2;
    for (int I = 0; I < *Len; I++) {
-      T1 = real(DDa[I]) + real(DDb[I]);
-      E  = T1 - real(DDa[I]);
-      T2 = ((real(DDb[I]) - E) + (real(DDa[I]) - (T1 - E))) + imag(DDa[I]) +
-           imag(DDb[I]);
-      DDb[I] = complex<double>(T1 + T2, T2 - ((T1 + T2) - T1));
+      R8 Hi = real(DDb[I]);
+      R8 Lo = imag(DDb[I]);
+      sumDDPair(Hi, Lo, real(DDa[I]), imag(DDa[I]));
+      DDb[I] = complex<double>(Hi, Lo);
    }
 }
 
@@ -64,10 +93,10 @@ inline void sumDD(void *InBuffer, void *OutBuffer, int *Len,
 inline void sumDDLocal(complex<double> &DDb, //< [inout] local sum and residual
                        const double &DDa     //< [in] local double to add to sum
 ) {
-   double T1 = DDa + real(DDb);
-   double E  = T1 - DDa;
-   double T2 = ((real(DDb) - E) + (DDa - (T1 - E))) + imag(DDb);
-   DDb       = complex<double>(T1 + T2, T2 - ((T1 + T2) - T1));
+   R8 Hi = real(DDb);
+   R8 Lo = imag(DDb);
+   sumDDLocal(Hi, Lo, DDa);
+   DDb = complex<double>(Hi, Lo);
 }
 
 //------------------------------------------------------------------------------
@@ -305,6 +334,31 @@ inline std::vector<R8> globalSum(
    return Results;
 }
 
+/// Sums double-double partial sums element-wise across MPI tasks. Each
+/// element holds a task's local sum in its real part and the residual in its
+/// imaginary part, as accumulated by sumDDLocal. Passing the residuals keeps
+/// the full precision of the local sums, so the result does not depend on how
+/// the values were divided among tasks.
+inline std::vector<R8>
+globalSumDD(const std::vector<complex<double>>
+                &Partials,      ///< [in] local double-double sums
+            const MPI_Comm Comm ///< [in] MPI communicator
+) {
+   if (R8SumNotInitialized)
+      globalSumInit();
+
+   int NFields = Partials.size();
+   std::vector<complex<double>> GlobalTmp(NFields, complex<double>(0.0, 0.0));
+   int Err = MPI_Allreduce(Partials.data(), GlobalTmp.data(), NFields,
+                           MPI_C_DOUBLE_COMPLEX, MPI_SUMDD, Comm);
+   if (Err != MPI_SUCCESS)
+      ABORT_ERROR("globalSumDD: Error in MPI_Allreduce");
+   std::vector<R8> Results(NFields);
+   for (int I = 0; I < NFields; ++I)
+      Results[I] = real(GlobalTmp[I]); // result is in real part of complex
+   return Results;
+}
+
 ///-----------------------------------------------------------------------------
 /// Computes sums of distributed arrays over the local indices and across MPI
 /// tasks. The optional IndxRange argument is a vector that supplies the
@@ -522,7 +576,7 @@ globalSum(const Kokkos::View<T, ML, MS> Array, ///< [in] array to be summed
                      size_t LinearAdd = I * Strides[0] + J * Strides[1] +
                                         K * Strides[2] + L * Strides[3] +
                                         M * Strides[4];
-                     R8 DataTmp = Array.data()[LinearAdd];
+                     R8 DataTmp       = Array.data()[LinearAdd];
                      sumDDLocal(DDTmp, DataTmp);
                   }
                }
@@ -541,7 +595,7 @@ globalSum(const Kokkos::View<T, ML, MS> Array, ///< [in] array to be summed
                      size_t LinearAdd = I * Strides[0] + J * Strides[1] +
                                         K * Strides[2] + L * Strides[3] +
                                         M * Strides[4];
-                     R8 DataTmp = ArrayH.data()[LinearAdd];
+                     R8 DataTmp       = ArrayH.data()[LinearAdd];
                      sumDDLocal(DDTmp, DataTmp);
                   }
                }
@@ -980,7 +1034,7 @@ localMinVal(const Kokkos::View<T, ML, MS> Array, ///< [in] array to find min
                      size_t LinearAdd = I * Strides[0] + J * Strides[1] +
                                         K * Strides[2] + L * Strides[3] +
                                         M * Strides[4];
-                     IT TestVal = Array.data()[LinearAdd];
+                     IT TestVal       = Array.data()[LinearAdd];
                      if (TestVal < LocalMin)
                         LocalMin = TestVal;
                   }
@@ -1004,8 +1058,8 @@ localMinVal(const Kokkos::View<T, ML, MS> Array, ///< [in] array to find min
                 size_t LinearAdd = I * LocStrides(0) + J * LocStrides(1) +
                                    K * LocStrides(2) + L * LocStrides(3) +
                                    M * LocStrides(4);
-                IT TestVal = LocArray.data()[LinearAdd];
-                DevMin     = Kokkos::min(TestVal, DevMin);
+                IT TestVal       = LocArray.data()[LinearAdd];
+                DevMin           = Math::min(TestVal, DevMin);
              }
           },
           Kokkos::Min<IT>(LocalMin));
@@ -1076,7 +1130,7 @@ localMinVal(const Kokkos::View<T, ML, MS> Arr1, ///< [in] 1st array in product
                                    M * LocStrides(4);
                 IT TestVal =
                     LocArr1.data()[LinearAdd] * LocArr2.data()[LinearAdd];
-                DevMin = Kokkos::min(TestVal, DevMin);
+                DevMin = Math::min(TestVal, DevMin);
              }
           },
           Kokkos::Min<IT>(LocalMin));
@@ -1283,7 +1337,7 @@ localMaxVal(const Kokkos::View<T, ML, MS> Array, ///< [in] array to find max
                      size_t LinearAdd = I * Strides[0] + J * Strides[1] +
                                         K * Strides[2] + L * Strides[3] +
                                         M * Strides[4];
-                     IT TestVal = Array.data()[LinearAdd];
+                     IT TestVal       = Array.data()[LinearAdd];
                      if (TestVal > LocalMax)
                         LocalMax = TestVal;
                   }
@@ -1307,8 +1361,8 @@ localMaxVal(const Kokkos::View<T, ML, MS> Array, ///< [in] array to find max
                 size_t LinearAdd = I * LocStrides(0) + J * LocStrides(1) +
                                    K * LocStrides(2) + L * LocStrides(3) +
                                    M * LocStrides(4);
-                IT TestVal = LocArray.data()[LinearAdd];
-                DevMax     = Kokkos::max(TestVal, DevMax);
+                IT TestVal       = LocArray.data()[LinearAdd];
+                DevMax           = Math::max(TestVal, DevMax);
              }
           },
           Kokkos::Max<IT>(LocalMax));
@@ -1380,7 +1434,7 @@ localMaxVal(const Kokkos::View<T, ML, MS> Arr1, ///< [in] 1st array in product
                                    M * LocStrides(4);
                 IT TestVal =
                     LocArr1.data()[LinearAdd] * LocArr2.data()[LinearAdd];
-                DevMax = Kokkos::max(TestVal, DevMax);
+                DevMax = Math::max(TestVal, DevMax);
              }
           },
           Kokkos::Max<IT>(LocalMax));
@@ -1723,7 +1777,7 @@ globalMaskedSum(const Kokkos::View<T1, ML1, MS1> Arr1,
                    int HorizIdx1 = (Arr1Rank == 1) ? 0 : Arr1Rank - 2;
                    Addr2         = Indices[HorizIdx1];
                 } else {
-                   int HorizIdx = Indices[Kokkos::max(0, Arr1Rank - 2)];
+                   int HorizIdx = Indices[Math::max(0, Arr1Rank - 2)];
                    int VertIdx  = Indices[Arr1Rank - 1];
                    Addr2        = HorizIdx * LocArr2.extent(1) + VertIdx;
                 }
@@ -1843,7 +1897,7 @@ globalMaskedSum(const Kokkos::View<T1, ML1, MS1> Arr1,
                    int HorizIdx1 = (Arr1Rank == 1) ? 0 : Arr1Rank - 2;
                    Addr2         = Indices[HorizIdx1];
                 } else {
-                   int HorizIdx = Indices[Kokkos::max(0, Arr1Rank - 2)];
+                   int HorizIdx = Indices[Math::max(0, Arr1Rank - 2)];
                    int VertIdx  = Indices[Arr1Rank - 1];
                    Addr2        = HorizIdx * LocArr2.extent(1) + VertIdx;
                 }
@@ -1966,7 +2020,7 @@ globalMaskedSum(const Kokkos::View<T1, ML1, MS1> Arr1,
                    int HorizIdx1 = (Arr1Rank == 1) ? 0 : Arr1Rank - 2;
                    Addr2         = Indices[HorizIdx1];
                 } else {
-                   int HorizIdx = Indices[Kokkos::max(0, Arr1Rank - 2)];
+                   int HorizIdx = Indices[Math::max(0, Arr1Rank - 2)];
                    int VertIdx  = Indices[Arr1Rank - 1];
                    Addr2        = HorizIdx * LocArr2.extent(1) + VertIdx;
                 }
@@ -2099,7 +2153,7 @@ globalMaskedSum(const Kokkos::View<T1, ML1, MS1> Arr1,
                    int HorizIdx1 = (Arr1Rank == 1) ? 0 : Arr1Rank - 2;
                    Addr2         = Indices[HorizIdx1];
                 } else {
-                   int HorizIdx = Indices[Kokkos::max(0, Arr1Rank - 2)];
+                   int HorizIdx = Indices[Math::max(0, Arr1Rank - 2)];
                    int VertIdx  = Indices[Arr1Rank - 1];
                    Addr2        = HorizIdx * LocArr2.extent(1) + VertIdx;
                 }
@@ -2238,7 +2292,7 @@ localMaskedMin(
                    int HorizIdx1 = (Arr1Rank == 1) ? 0 : Arr1Rank - 2;
                    Addr2         = Indices[HorizIdx1];
                 } else {
-                   int HorizIdx = Indices[Kokkos::max(0, Arr1Rank - 2)];
+                   int HorizIdx = Indices[Math::max(0, Arr1Rank - 2)];
                    int VertIdx  = Indices[Arr1Rank - 1];
                    Addr2        = HorizIdx * LocArr2.extent(1) + VertIdx;
                 }
@@ -2246,7 +2300,7 @@ localMaskedMin(
                 R8 MaskVal = static_cast<R8>(LocArr2.data()[Addr2]);
                 if (MaskVal != 0.0) {
                    IT TestVal = LocArr1.data()[Addr1] * MaskVal;
-                   Lmin       = Kokkos::min(TestVal, Lmin);
+                   Lmin       = Math::min(TestVal, Lmin);
                 }
              }
           },
@@ -2476,7 +2530,7 @@ localMaskedMax(const Kokkos::View<T1, ML1, MS1> Arr1, ///< [in] 1st array
                    int HorizIdx1 = (Arr1Rank == 1) ? 0 : Arr1Rank - 2;
                    Addr2         = Indices[HorizIdx1];
                 } else {
-                   int HorizIdx = Indices[Kokkos::max(0, Arr1Rank - 2)];
+                   int HorizIdx = Indices[Math::max(0, Arr1Rank - 2)];
                    int VertIdx  = Indices[Arr1Rank - 1];
                    Addr2        = HorizIdx * LocArr2.extent(1) + VertIdx;
                 }
@@ -2484,7 +2538,7 @@ localMaskedMax(const Kokkos::View<T1, ML1, MS1> Arr1, ///< [in] 1st array
                 R8 MaskVal = static_cast<R8>(LocArr2.data()[Addr2]);
                 if (MaskVal != 0.0) {
                    IT TestVal = LocArr1.data()[Addr1] * MaskVal;
-                   Lmax       = Kokkos::max(TestVal, Lmax);
+                   Lmax       = Math::max(TestVal, Lmax);
                 }
              }
           },

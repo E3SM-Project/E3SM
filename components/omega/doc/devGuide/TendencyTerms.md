@@ -9,21 +9,21 @@ of the `HorzMesh` class or a `Config` object, which are passed as arguments to
 the constructor:
 ```c++
    auto Mesh = OMEGA::HorzMesh::getDefault();
-   auto Options = OMEGA::Config::getOmegaConfig();
-   OMEGA::PseudoThicknessFluxDivOnCell ThickFluxDivOnC(Mesh, Options));
+   auto VCoord = OMEGA::VertCoord::getDefault();
+   OMEGA::PseudoThicknessFluxDivOnCell ThickFluxDivOnC(Mesh, VCoord);
 ```
 
-Each functor is called like a function to compute tendency values for a range
-of vertical layers at a given mesh element. So, the functors all take as
-input the mesh element index and the index for the vertical chunk, along with
-arrays computed by [Auxillary Variables](#omega-dev-aux-vars) classes. In each
-case, the first argument is a tendency array that gets updated by the
-contributon to the tendency for the given term. The functors are designed to be
-used inside a Kokkos parallel loop:
+Each functor computes tendency values across the active layers at a given mesh
+element. It takes the mesh element index and arrays computed by
+[Auxiliary Variables](#omega-dev-aux-vars) classes. The tendency array is
+updated with the contribution from that term. Functors are used in an outer
+parallel loop over mesh elements:
 ```c++
-   OMEGA::parallelFor(
-       {mesh->NCellsOwned, NVertLayers}, KOKKOS_LAMBDA(int ICell, int KChunk) {
-          ThickFluxDixOnC(ThicknessTend, ICell, KChunk, ThickFluxEdge);
+   OMEGA::parallelForOuter(
+       "thickness-flux-divergence", {Mesh->NCellsOwned},
+       KOKKOS_LAMBDA(int ICell, const OMEGA::TeamMember &Team) {
+          ThickFluxDivOnC(Team, ThicknessTend, ICell, ThickFluxEdge,
+                          NormalVelEdge);
        });
 ```
 

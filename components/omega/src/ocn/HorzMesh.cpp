@@ -20,6 +20,7 @@
 #include "Halo.h"
 #include "IOStream.h"
 #include "Logging.h"
+#include "MathUtils.h"
 #include "OmegaKokkos.h"
 #include "Reductions.h"
 
@@ -54,15 +55,18 @@ void HorzMesh::init(const Clock *ModelClock //< [in] Model clock for IO alarms
 // Construct a new local mesh given a decomposition
 
 HorzMesh::HorzMesh(const std::string &Name, //< [in] Name for new mesh
-                   Decomp *MeshDecomp,      //< [in] Decomp for the new mesh
+                   Decomp *InMeshDecomp,    //< [in] Decomp for the new mesh
                    const Clock *ModelClock  //< [in] Model clock for IO alarms
 ) {
 
    // Set mesh name based on input
    MeshName = Name;
 
+   // Store mesh decomp
+   MeshDecomp = InMeshDecomp;
+
    // Mesh filename should be the same as that used for the decomposition
-   MeshFileName = MeshDecomp->MeshFileName;
+   MeshFileName = MeshDecomp->getMeshFileName();
 
    // Retrieve mesh cell/edge/vertex totals from Decomp
    NCellsHalo   = MeshDecomp->NCellsHalo;
@@ -177,15 +181,15 @@ HorzMesh::HorzMesh(const std::string &Name, //< [in] Name for new mesh
 
    R8 NewRadius = std::any_cast<R8>(ReqMetaData["SphereRadius"]);
    R8 OldRadius = std::any_cast<R8>(ReqMetaData["sphere_radius"]);
-   R8 TmpRadius = std::max(NewRadius, OldRadius);
+   R8 TmpRadius = Math::max(NewRadius, OldRadius);
 
    R8 NewXPeriod = std::any_cast<R8>(ReqMetaData["XPeriod"]);
    R8 OldXPeriod = std::any_cast<R8>(ReqMetaData["x_period"]);
-   R8 TmpXPeriod = std::max(NewXPeriod, OldXPeriod);
+   R8 TmpXPeriod = Math::max(NewXPeriod, OldXPeriod);
 
    R8 NewYPeriod = std::any_cast<R8>(ReqMetaData["YPeriod"]);
    R8 OldYPeriod = std::any_cast<R8>(ReqMetaData["y_period"]);
-   R8 TmpYPeriod = std::max(NewYPeriod, OldYPeriod);
+   R8 TmpYPeriod = Math::max(NewYPeriod, OldYPeriod);
 
    if (OnSphereStr == "yes" or OnSphereOld == "yes") { // mesh on sphere
       OnSphere = true;
@@ -201,8 +205,8 @@ HorzMesh::HorzMesh(const std::string &Name, //< [in] Name for new mesh
       // depend on the build precision; the tolerance leaves room for a mesh
       // file that stores the radius with fewer significant digits.
       constexpr R8 RadiusRelTol = 1.e-8;
-      OMEGA_REQUIRE(std::abs((pcd::mean_radius - TmpRadius) /
-                             pcd::mean_radius) <= RadiusRelTol,
+      OMEGA_REQUIRE(Math::abs((pcd::mean_radius - TmpRadius) /
+                              pcd::mean_radius) <= RadiusRelTol,
                     "Input mesh sphere radius {} does not match the Earth "
                     "radius {} from the Physical Constants Dictionary "
                     "(relative tolerance {})",
@@ -237,6 +241,12 @@ HorzMesh::HorzMesh(const std::string &Name, //< [in] Name for new mesh
    completeReadArrays();
 
    // Compute additional mesh quantities
+   // On spherical meshes, compute the Coriolis parameter from latitude
+   // (planar meshes read it from the mesh file)
+   if (OnSphere) {
+      computeCoriolis();
+   }
+
    // Compute EdgeSignOnCells and EdgeSignOnVertex
    computeEdgeSign();
 
@@ -244,6 +254,9 @@ HorzMesh::HorzMesh(const std::string &Name, //< [in] Name for new mesh
    computeMeshScaling();
 
 } // end horizontal mesh constructor
+
+//------------------------------------------------------------------------------
+Decomp *HorzMesh::getDecomp() const { return MeshDecomp; }
 
 //------------------------------------------------------------------------------
 // Creates a new mesh by calling the constructor and adding to the map of
@@ -432,6 +445,43 @@ void HorzMesh::computeEdgeSign() {
 } // end computeEdgeSign
 
 //------------------------------------------------------------------------------
+// Compute the Coriolis parameter on a spherical mesh from latitude and the
+// Earth's rotation rate from the Physical Constants Dictionary. Any Coriolis
+// parameter in the mesh file is ignored. Latitudes have already had their
+// halos filled, so the loops include halo cells, edges and vertices and no
+// halo exchange is needed.
+void HorzMesh::computeCoriolis() {
+
+   constexpr Real TwoOmega = 2.0_Real * Omega;
+
+   OMEGA_SCOPE(o_LatCell, LatCell);
+   OMEGA_SCOPE(o_LatEdge, LatEdge);
+   OMEGA_SCOPE(o_LatVertex, LatVertex);
+   OMEGA_SCOPE(o_FCell, FCell);
+   OMEGA_SCOPE(o_FEdge, FEdge);
+   OMEGA_SCOPE(o_FVertex, FVertex);
+
+   parallelFor(
+       {NCellsAll}, KOKKOS_LAMBDA(int Cell) {
+          o_FCell(Cell) = TwoOmega * Math::sin(o_LatCell(Cell));
+       });
+
+   parallelFor(
+       {NEdgesAll}, KOKKOS_LAMBDA(int Edge) {
+          o_FEdge(Edge) = TwoOmega * Math::sin(o_LatEdge(Edge));
+       });
+
+   parallelFor(
+       {NVerticesAll}, KOKKOS_LAMBDA(int Vertex) {
+          o_FVertex(Vertex) = TwoOmega * Math::sin(o_LatVertex(Vertex));
+       });
+
+   FCellH   = createHostMirrorCopy(FCell);
+   FEdgeH   = createHostMirrorCopy(FEdge);
+   FVertexH = createHostMirrorCopy(FVertex);
+} // end computeCoriolis
+
+//------------------------------------------------------------------------------
 // Set mesh scaling coefficients for mixing terms in momentum and tracer
 // equations so viscosity and diffusion scale with mesh
 void HorzMesh::computeMeshScaling() {
@@ -465,9 +515,8 @@ void HorzMesh::computeMeshScaling() {
              const int Cell0 = o_CellsOnEdge(Edge, 0);
              const int Cell1 = o_CellsOnEdge(Edge, 1);
              const Real CellWidth =
-                 2.0_Real *
-                 Kokkos::sqrt((o_AreaCell(Cell0) + o_AreaCell(Cell1)) /
-                              (2.0_Real * Pi));
+                 2.0_Real * Math::sqrt((o_AreaCell(Cell0) + o_AreaCell(Cell1)) /
+                                       (2.0_Real * Pi));
              const Real Del2Scale = CellWidth / o_MedianCellWidth;
 
              o_MeshScalingDel2(Edge) = Del2Scale;
@@ -621,9 +670,13 @@ void HorzMesh::completeReadArrays() {
    HorzMeshHalo->exchangeFullArrayHalo(DvEdge, OnEdge);
    HorzMeshHalo->exchangeFullArrayHalo(AngleEdge, OnEdge);
    HorzMeshHalo->exchangeFullArrayHalo(WeightsOnEdge, OnEdge);
-   HorzMeshHalo->exchangeFullArrayHalo(FCell, OnCell);
-   HorzMeshHalo->exchangeFullArrayHalo(FEdge, OnEdge);
-   HorzMeshHalo->exchangeFullArrayHalo(FVertex, OnVertex);
+   // The Coriolis parameter is only read on planar meshes (see
+   // computeCoriolis for spherical meshes)
+   if (!OnSphere) {
+      HorzMeshHalo->exchangeFullArrayHalo(FCell, OnCell);
+      HorzMeshHalo->exchangeFullArrayHalo(FEdge, OnEdge);
+      HorzMeshHalo->exchangeFullArrayHalo(FVertex, OnVertex);
+   }
    // ReconWeightsCell is (NCells, R3, MaxEdges2) to match the mesh
    // file's on-disk dimension order. Halo's generic 3D exchange expects
    // the mesh dimension in the middle (as in Tracers' [Tracer, Cell,
@@ -661,11 +714,12 @@ void HorzMesh::completeReadArrays() {
    DvEdgeH            = createHostMirrorCopy(DvEdge);
    AngleEdgeH         = createHostMirrorCopy(AngleEdge);
    WeightsOnEdgeH     = createHostMirrorCopy(WeightsOnEdge);
-   FCellH             = createHostMirrorCopy(FCell);
-   FEdgeH             = createHostMirrorCopy(FEdge);
-   FVertexH           = createHostMirrorCopy(FVertex);
    if (OnSphere) {
       ReconWeightsCellH = createHostMirrorCopy(ReconWeightsCell);
+   } else {
+      FCellH   = createHostMirrorCopy(FCell);
+      FEdgeH   = createHostMirrorCopy(FEdge);
+      FVertexH = createHostMirrorCopy(FVertex);
    }
 
 } // end completeReadArrays
@@ -1136,6 +1190,10 @@ void HorzMesh::defineMeshFields() {
    Field::attachFieldData<Array2DReal>(FieldName, WeightsOnEdge);
 
    // Coriolis parameter at the cells, edges, and vertices
+   // The fields are always defined so they can be written to output
+   // streams, but they are only read from the mesh file on planar
+   // meshes. On spherical meshes, they are computed from latitude (see
+   // computeCoriolis), and any values in the mesh file are ignored.
    NDims = 1;
    DimNames.resize(1);
    DimNames[0] = "NEdges";
@@ -1152,7 +1210,9 @@ void HorzMesh::defineMeshFields() {
                      DimNames,             // dimension names
                      false                 // not time dependent
        );
-   MeshGroupIn->addField(FieldName);
+   if (!OnSphere) {
+      MeshGroupIn->addField(FieldName);
+   }
    Field::attachFieldData<Array1DReal>(FieldName, FEdge);
 
    DimNames[0] = "NVertices";
@@ -1169,7 +1229,9 @@ void HorzMesh::defineMeshFields() {
                      DimNames,             // dimension names
                      false                 // not time dependent
        );
-   MeshGroupIn->addField(FieldName);
+   if (!OnSphere) {
+      MeshGroupIn->addField(FieldName);
+   }
    Field::attachFieldData<Array1DReal>(FieldName, FVertex);
 
    DimNames[0] = "NCells";
@@ -1186,7 +1248,9 @@ void HorzMesh::defineMeshFields() {
                      DimNames,             // dimension names
                      false                 // not time dependent
        );
-   MeshGroupIn->addField(FieldName);
+   if (!OnSphere) {
+      MeshGroupIn->addField(FieldName);
+   }
    Field::attachFieldData<Array1DReal>(FieldName, FCell);
 
    if (OnSphere) {

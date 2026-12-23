@@ -375,18 +375,20 @@ void ocnInit2(const Real *CplToOcnData, Real *OcnToCplData) {
    SfcCoupling *DefSfcCoupling = SfcCoupling::getDefault();
    OceanState *DefOceanState   = OceanState::getDefault();
    Frazil *DefFrazil           = Frazil::getDefault();
+   Forcing *DefForcing         = Forcing::getDefault();
+   VertCoord *DefVertCoord     = VertCoord::getDefault();
 
    DefSfcCoupling->attachData(CplToOcnData, OcnToCplData);
 
    // Populate export fields with initial SST, SSS, velocities, and SSH
    DefSfcCoupling->updateExportFields(DefOceanState, Tracers::getAll(0),
-                                      DefFrazil);
+                                      DefForcing, DefFrazil, DefVertCoord);
 
-   DefSfcCoupling->exportToCoupler();
+   DefSfcCoupling->exportToCoupler(DefOceanState, DefFrazil, DefVertCoord);
 
-   // No importFromCoupler/applyImportFields here. The coupler has not filled
-   // x2o yet, so importing would overwrite the initial-state SurfacePressure
-   // with uninitialized memory. ocnRun calls both at the start of every
+   // No DefSfcCoupling->importFromCoupler(...) call here. The coupler has not
+   // filled the x2o buffer yet, so importing would overwrite the initial state
+   // with uninitialized memory. ocnRun calls the import at the start of every
    // coupling interval, including the first, so nothing is missed.
 } // end ocnInit2
 
@@ -408,12 +410,7 @@ static int initOmegaModulesImpl() {
 
    Field::init(ModelClock);
    Decomp::init();
-
-   Err = Halo::init();
-   if (Err != 0) {
-      ABORT_ERROR("ocnInit: Error initializing default halo");
-   }
-
+   Halo::init();
    HorzMesh::init(ModelClock);
    VertCoord::init();
    Tracers::init();
@@ -485,7 +482,8 @@ int initUpdateHaloAndHostArrays() {
 
    OceanState *DefState = OceanState::getDefault();
    I4 CurTimeLevel      = 0;
-   DefState->exchangeHalo(CurTimeLevel);
+   Halo *BarotropicHalo = TimeStepper::getDefault()->getBarotropicHalo();
+   DefState->exchangeHalo(CurTimeLevel, BarotropicHalo);
 
    // Enforce layer masks on state and tracer variables: fully-inactive layers
    // get FillValueReal, boundary layers get 0, active layers keep their
@@ -502,11 +500,7 @@ int initUpdateHaloAndHostArrays() {
    DefAuxState->exchangeHalo();
 
    // Now update tracers - assume using same time level index
-   Err = Tracers::exchangeHalo(CurTimeLevel);
-   if (Err != 0) {
-      ABORT_ERROR("Error updating tracer halo");
-   }
-
+   Tracers::exchangeHalo(CurTimeLevel);
    Tracers::copyToHost(CurTimeLevel);
 
    return Err;

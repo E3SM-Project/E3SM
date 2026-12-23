@@ -2,7 +2,7 @@
 
 # Equation of State (EOS)
 
-The equation of state (EOS) for the ocean describes the relationship between specific volume of seawater (in $\textrm{m}^3/\textrm{kg}$; the reciprocal of density) and temperature (in $^{\circ}\textrm{C}$), salinity (in $\textrm{g/kg}$), and pressure (in $\textrm{dbar}$). Through the hydrostatic balance (which relates density/specific volume gradients to pressure gradients), the equation of state provides a connection between active tracers (temperature and salinity) and the fluid dynamics.
+The equation of state (EOS) for the ocean describes the relationship between specific volume of seawater (in $\textrm{m}^3/\textrm{kg}$; the reciprocal of density) and temperature (in $^{\circ}\textrm{C}$), salinity (in $\textrm{g/kg}$), and pressure (relative pressure, in $\textrm{Pa}$). Through the hydrostatic balance (which relates density/specific volume gradients to pressure gradients), the equation of state provides a connection between active tracers (temperature and salinity) and the fluid dynamics.
 
 Three choices of EOS are provided by Omega: a linear EOS, a constant EOS, and a TEOS-10 EOS. The linear EOS simplifies the relationship by excluding the influence of pressure and using constant expansion/contraction coefficients, making the specific volume a simple linear function of temperature and salinity. The constant EOS is intended for idealized/debug-style configurations and sets the specific volume to `1/RhoSw` for all active cells/layers (with `RhoSw` set to `1026.0` in `GlobalConstants.h`). However, both simplified options should only be used for simpler idealized test cases and are not appropriate for realistic ocean simulations. The TEOS-10 EOS is a 75-term polynomial expression from [Roquet et al. 2015](https://www.sciencedirect.com/science/article/pii/S1463500315000566) that approximates the [Thermodynamic Equation of Seawater 2010](https://www.teos-10.org/pubs/TEOS-10_Manual.pdf), but in a less complex and more computationally efficient manner, and is the preferred EOS for real ocean simulations in Omega.
 
@@ -27,7 +27,8 @@ When using the `teos10` EOS option, helper methods are available for common
 temperature conversions used by ocean thermodynamics workflows:
 
 - `calcCtFreezing(Sa, P, SaturationFract)` computes the Conservative
-   Temperature freezing point from absolute salinity and pressure.
+   Temperature freezing point from absolute salinity and sea pressure in Pa
+   (the units of Omega's pressure fields).
 - `calcPtFromCt(Sa, Ct)` converts Conservative Temperature to potential
    temperature.
 - `calcCtFromPt(Sa, Pt)` converts potential temperature to Conservative
@@ -44,6 +45,12 @@ if the ocean state reaches negative salinity.
 These helper methods are available through the EOS implementation but do not
 replace the standard `computeSpecVol`, `computeSpecVolDisp`, or
 `computeBruntVaisalaFreqSq` calculations.
+
+## Practical Salinity
+
+Omega's salinity tracer is Absolute Salinity (in $\textrm{g/kg}$), but other E3SM components expect Practical Salinity, so the surface salinity sent to the coupler is converted. This conversion happens only at the coupler, so standalone runs and model output stay in Absolute Salinity. The conversion follows TEOS-10 (`gsw_sp_from_sa` in the GSW toolbox at zero pressure): Practical Salinity is $S_A / (u_{PS} (1 + R_{\delta}))$, where $u_{PS} = 35.16504/35\ \textrm{g/kg}$ and $R_{\delta}$ is the Absolute Salinity Anomaly Ratio from the TEOS-10 atlas, with a separate relation in the Baltic Sea. Using zero pressure means the effect of surface pressure (from sea ice and the atmosphere) on the conversion is neglected; the exported temperature, potential temperature referenced to zero pressure, neglects it in the same way. In the Baltic Sea, Absolute Salinity below about $0.087\ \textrm{g/kg}$ would convert to negative Practical Salinity, so the exported value is clamped at zero. The atlas does not extend south of $86^{\circ}\textrm{S}$, so for cells further south the conversion is computed as if they were at $86^{\circ}\textrm{S}$, at the same longitude. The conversion is the same for every `EosType`, and it has no configuration options. On planar meshes, the constant $S_A / u_{PS}$ is used instead.
+
+Compared with the constant $S_A / u_{PS}$, the conversion lowers Practical Salinity by up to about 0.01 in the open ocean (most in the Black Sea and Mediterranean), and by about 0.07 at $S_A = 7\ \textrm{g/kg}$ in the Baltic Sea.
 
 ## First Derivatives of Specific Volume
 
