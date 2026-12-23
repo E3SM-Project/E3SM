@@ -964,6 +964,13 @@ contains
             maxes_tmp(variableIndex) = 0.0_RKIND
          end if
 
+         sums(variableIndex) = sums(variableIndex) + sums_tmp(variableIndex)
+         sumSquares(variableIndex) = sumSquares(variableIndex) + sumSquares_tmp(variableIndex)
+         mins(variableIndex) = min(mins(variableIndex), mins_tmp(variableIndex))
+         maxes(variableIndex) = max(maxes(variableIndex), maxes_tmp(variableIndex))
+         verticalSumMins(variableIndex) = mins(variableIndex)
+         verticalSumMaxes(variableIndex) = maxes(variableIndex)
+
          ! landIceFreshwaterFluxTotal
          variableIndex = variableIndex + 1
          if ( associated(landIceFreshwaterFluxTotal) ) then
