@@ -52,7 +52,7 @@ eamxx:
     mam4_mom_physical_properties_file : ${SCREAM_DATA_DIR}/mam4xx/physprops/poly_rrtmg_c20240206.nc
   rrtmgp:
     column_chunk_size: 123
-    active_gases: ["h2o", "co2", "o3", "n2o", "co" , "ch4", "o2", "n2"]
+    active_gases: ["h2o", "co2", "o3", "n2o", "ch4", "cfc11", "cfc12", "o2", "n2"]
     orbital_year: 1990
     do_aerosol_rad: false
     rrtmgp_coefficients_file_sw: ${SCREAM_DATA_DIR}/init/rrtmgp-data-sw-g112-210809.nc
@@ -91,6 +91,15 @@ initial_conditions:
       #variables required for mam4_aci
       dgnum: 1e-3
       z_mam4_int : 0.0
+
+      #variables required for rrtmgp
+      co2_volume_mixing_ratio: 388.717e-6
+      ch4_volume_mixing_ratio: 1807.851e-9
+      n2o_volume_mixing_ratio: 323.141e-9
+      cfc11_volume_mixing_ratio: 768.7644e-12
+      cfc12_volume_mixing_ratio: 531.2820e-12
+      o2_volume_mixing_ratio: 0.2094
+      n2_volume_mixing_ratio: 0.7906
 
 # The parameters for I/O control
 scorpio:

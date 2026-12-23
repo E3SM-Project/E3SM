@@ -105,6 +105,7 @@ public:
 protected:
 
   void create_reader ();
+  void set_reader_decomp ();
   void register_fields_in_remappers ();
   void shift_data_interval ();
   void update_end_fields ();

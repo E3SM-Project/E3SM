@@ -155,14 +155,10 @@ void RRTMGPRadiation::create_requests() {
   add_field<Required>("surf_lw_flux_up",scalar2d,W/(m*m),grid_name);
   // Set of required gas concentration fields
   for (auto& it : m_gas_names) {
-    // Add gas VOLUME mixing ratios (moles of gas / moles of air; what actually gets input to RRTMGP)
-    if (it == "o3") {
-      // o3 is read from file, or computed by chemistry
-      add_field<Required>(it + "_volume_mix_ratio", scalar3d_mid, mol/mol, grid_name);
-    } else {
-      // the rest are computed by RRTMGP from prescribed surface values
-      // NOTE: this may change at some point
+    if (it=="h2o") {
       add_field<Computed>(it + "_volume_mix_ratio", scalar3d_mid, mol/mol, grid_name);
+    } else {
+      add_field<Required>(it + "_volume_mix_ratio", scalar3d_mid, mol/mol, grid_name);
     }
   }
   // Required aerosol optical properties from SPA
@@ -507,8 +503,6 @@ void RRTMGPRadiation::initialize_impl(const RunType /* run_type */) {
   m_ch4vmr     = m_params.get<double>("ch4vmr", 1807.851e-9);
   m_f11vmr     = m_params.get<double>("f11vmr", 768.7644e-12);
   m_f12vmr     = m_params.get<double>("f12vmr", 531.2820e-12);
-  m_n2vmr      = m_params.get<double>("n2vmr", 0.7906);
-  m_covmr      = m_params.get<double>("covmr", 1.0e-7);
 
   // Whether or not to do MCICA subcolumn sampling
   m_do_subcol_sampling = m_params.get<bool>("do_subcol_sampling",true);
@@ -548,16 +542,6 @@ void RRTMGPRadiation::initialize_impl(const RunType /* run_type */) {
 
   // Set property checks for fields in this process
   add_invariant_check<FieldWithinIntervalCheck>(get_field_out("T_mid"),m_grid,100.0, 500.0,false);
-
-  // VMR of n2 and co is currently prescribed as a constant value, read from file
-  if (has_computed_field("n2_volume_mix_ratio",m_grid->name())) {
-    auto n2_vmr = get_field_out("n2_volume_mix_ratio").get_view<Real**>();
-    Kokkos::deep_copy(n2_vmr, m_params.get<double>("n2vmr", 0.7906));
-  }
-  if (has_computed_field("co_volume_mix_ratio",m_grid->name())) {
-    auto co_vmr = get_field_out("co_volume_mix_ratio").get_view<Real**>();
-    Kokkos::deep_copy(co_vmr, m_params.get<double>("covmr", 1.0e-7));
-  }
 }
 
 // =========================================================================================
@@ -703,48 +687,19 @@ void RRTMGPRadiation::run_impl (const double dt) {
        eccf = fixed_total_solar_irradiance/1360.9;
     }
 
-    // Precompute VMR for all gases, on all cols, before starting the chunks loop
-    //
-    // h2o is taken from qv
-    // o3 is computed elsewhere (either read from file or computed by chemistry);
-    // n2 and co are set to constants and are not handled by trcmix;
-    // the rest are handled by trcmix
-    const auto gas_mol_weights = m_gas_mol_weights;
-    for (int igas = 0; igas < m_ngas; igas++) {
-      auto name = m_gas_names[igas];
+    // Get h2o vmr from qv before starting the chunks loop
+    if (ekat::contains(m_gas_names, std::string("h2o"))) {
+      const auto h2o_mol_weight = PC::get_gas_mol_weight("h2o");
+      auto d_h2o_vmr = get_field_out("h2o_volume_mix_ratio").get_view<Real**>();
 
-      // We read o3 in as a vmr already. Also, n2 and co are currently set
-      // as a constant value, read from file during init. Skip these.
-      if (name=="o3" or name == "n2" or name == "co") continue;
-
-      auto d_vmr = get_field_out(name + "_volume_mix_ratio").get_view<Real**>();
-      if (name == "h2o") {
-        // h2o is (wet) mass mixing ratio in FM, otherwise known as "qv", which we've already read in above
-        // Convert to vmr
-        const auto policy = TPF::get_default_team_policy(m_ncol, m_nlay);
-        Kokkos::parallel_for(policy, KOKKOS_LAMBDA(const MemberType& team) {
-          const int icol = team.league_rank();
-          Kokkos::parallel_for(Kokkos::TeamVectorRange(team, nlay), [&] (const int& k) {
-            d_vmr(icol,k) = PF::calculate_vmr_from_mmr(gas_mol_weights[igas],d_qv(icol,k),d_qv(icol,k));
-          });
+      const auto policy = TPF::get_default_team_policy(m_ncol, m_nlay);
+      Kokkos::parallel_for(policy, KOKKOS_LAMBDA(const MemberType& team) {
+        const int icol = team.league_rank();
+        Kokkos::parallel_for(Kokkos::TeamVectorRange(team, nlay), [&] (const int& k) {
+          d_h2o_vmr(icol,k) = PF::calculate_vmr_from_mmr(h2o_mol_weight, d_qv(icol,k), d_qv(icol,k));
         });
-        Kokkos::fence();
-      } else {
-        // This gives (dry) mass mixing ratios
-        scream::physics::trcmix(
-          name, m_nlay, m_lat.get_view<const Real*>(), d_pmid, d_vmr,
-          m_co2vmr, m_n2ovmr, m_ch4vmr, m_f11vmr, m_f12vmr
-        );
-        // Back out volume mixing ratios
-        const auto air_mol_weight = PC::MWdry.value;
-        const auto policy = TPF::get_default_team_policy(m_ncol, m_nlay);
-        Kokkos::parallel_for(policy, KOKKOS_LAMBDA(const MemberType& team) {
-          const int i = team.league_rank();
-          Kokkos::parallel_for(Kokkos::TeamVectorRange(team, nlay), [&] (const int& k) {
-            d_vmr(i,k) = air_mol_weight / gas_mol_weights[igas] * d_vmr(i,k);
-          });
-        });
-      }
+      });
+      Kokkos::fence();
     }
 
     // Get solar zenith angle device view
@@ -953,8 +908,7 @@ void RRTMGPRadiation::run_impl (const double dt) {
         auto name = m_gas_names[igas];
         auto full_name = name + "_volume_mix_ratio";
 
-        // 'o3' is marked as 'Required' rather than 'Computed', so we need to get the proper field
-        auto f = name=="o3" ? get_field_in(full_name) : get_field_out(full_name);
+        auto f = name=="h2o" ? get_field_out(full_name) : get_field_in(full_name);
         auto d_vmr = f.get_view<const Real**>();
         auto tmp2d_k = conv.subview2d_impl(d_vmr, m_nlay);
 
