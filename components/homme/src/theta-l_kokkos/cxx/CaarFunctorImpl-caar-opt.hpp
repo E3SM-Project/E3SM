@@ -108,7 +108,10 @@ struct CaarFunctorImpl {
   struct TagPostExchange {};
 
   // Policies
-#if defined(KOKKOS_ENABLE_CUDA) && !defined(NDEBUG)
+#if defined(HOMMEXX_CUDA_MIN_BLOCKS)
+  template<typename Tag>
+  using TeamPolicyType = Kokkos::TeamPolicy<ExecSpace,Kokkos::LaunchBounds<HOMMEXX_CUDA_MAX_THREADS,HOMMEXX_CUDA_MIN_BLOCKS>,Tag>;
+#elif defined(KOKKOS_ENABLE_CUDA) && !defined(NDEBUG)
   template<typename Tag>
   using TeamPolicyType = Kokkos::TeamPolicy<ExecSpace,Kokkos::LaunchBounds<512,1>,Tag>;
 #else
@@ -123,6 +126,9 @@ struct CaarFunctorImpl {
   TeamUtils<ExecSpace> m_tu;
 
   Kokkos::Array<std::shared_ptr<BoundaryExchange>, NUM_TIME_LEVELS> m_bes;
+
+  using ErrorFlagView = Kokkos::View<int, Kokkos::SharedHostPinnedSpace>;
+  ErrorFlagView m_nerr;
 
   template <bool HYDROSTATIC, AdvectionForm ADV_FORM> void epoch1_blockOps(const SphereOuter::Team &);
   template <bool RSPLIT_ZERO> void epoch2_scanOps(const SphereOuter::Team &);
@@ -151,6 +157,7 @@ struct CaarFunctorImpl {
       , m_policy_pre (Homme::get_default_team_policy<ExecSpace,TagPreExchange>(m_num_elems))
       , m_policy_post (0,m_num_elems*NP*NP)
       , m_tu(m_policy_pre)
+      , m_nerr("caar_nerr")
   {
     // Initialize equation of state
     m_eos.init(params.theta_hydrostatic_mode,m_hvcoord);
@@ -168,6 +175,7 @@ struct CaarFunctorImpl {
       , m_policy_pre (Homme::get_default_team_policy<ExecSpace,TagPreExchange>(m_num_elems))
       , m_policy_post (0,num_elems*NP*NP)
       , m_tu(m_policy_pre)
+      , m_nerr("caar_nerr")
   {}
 
   void setup (const Elements &elements, const Tracers &/*tracers*/,
@@ -402,18 +410,18 @@ struct CaarFunctorImpl {
 
 #else
 
-    int nerr;
-    Kokkos::parallel_reduce("caar loop pre-boundary exchange", m_policy_pre, *this, nerr);
+    Kokkos::parallel_for("caar loop pre-boundary exchange", m_policy_pre, *this);
     Kokkos::fence();
     GPTLstop("caar compute");
-    if (nerr > 0)
+    if (m_nerr() > 0) {
+      m_nerr() = 0;
       check_print_abort_on_bad_elems("CaarFunctorImpl::run TagPreExchange", data.n0);
+    }
 
 #endif
 
     GPTLstart("caar_bexchV");
     m_bes[data.np1]->exchange(m_geometry.m_rspheremp);
-    Kokkos::fence();
     GPTLstop("caar_bexchV");
 
     if (!m_theta_hydrostatic_mode) {
@@ -425,6 +433,15 @@ struct CaarFunctorImpl {
 
     limiter.run(data.np1, data.nm1);
 
+  }
+
+  KOKKOS_INLINE_FUNCTION
+  void operator()(const TagPreExchange& tag, const TeamMember &team) const {
+    int nerr = 0;
+    (*this)(tag, team, nerr);
+    if (nerr) {
+      Kokkos::atomic_store(&m_nerr(), 1);
+    }
   }
 
   KOKKOS_INLINE_FUNCTION

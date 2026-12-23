@@ -431,14 +431,25 @@ protected:
   bool m_process_nh_vars;
 
   // Policies
-  Kokkos::TeamPolicy<ExecSpace,TagUpdateStates>     m_policy_update_states;
-  Kokkos::TeamPolicy<ExecSpace,TagFirstLaplaceHV>   m_policy_first_laplace;
-  Kokkos::TeamPolicy<ExecSpace,TagHyperPreExchange> m_policy_pre_exchange;
+#if defined(HOMMEXX_CUDA_MIN_BLOCKS)
+  template<typename Tag>
+  using TeamPolicyType = Kokkos::TeamPolicy<ExecSpace,Kokkos::LaunchBounds<HOMMEXX_CUDA_MAX_THREADS,HOMMEXX_CUDA_MIN_BLOCKS>,Tag>;
+#elif !defined(NDEBUG)
+  template<typename Tag>
+  using TeamPolicyType = Kokkos::TeamPolicy<ExecSpace,Kokkos::LaunchBounds<512,1>,Tag>;
+#else
+  template<typename Tag>
+  using TeamPolicyType = Kokkos::TeamPolicy<ExecSpace,Tag>;
+#endif
 
-  Kokkos::TeamPolicy<ExecSpace,TagNutopUpdateStates> m_policy_nutop_update_states;
+  TeamPolicyType<TagUpdateStates>        m_policy_update_states;
+  TeamPolicyType<TagFirstLaplaceHV>      m_policy_first_laplace;
+  TeamPolicyType<TagHyperPreExchange>    m_policy_pre_exchange;
 
-  Kokkos::TeamPolicy<ExecSpace,TagSGSTurbLaplace>      m_policy_sgsturb_laplace;
-  Kokkos::TeamPolicy<ExecSpace,TagSGSTurbUpdateStates> m_policy_sgsturb_update_states;
+  TeamPolicyType<TagNutopUpdateStates>   m_policy_nutop_update_states;
+
+  TeamPolicyType<TagSGSTurbLaplace>      m_policy_sgsturb_laplace;
+  TeamPolicyType<TagSGSTurbUpdateStates> m_policy_sgsturb_update_states;
 
   TeamUtils<ExecSpace> m_tu; // If the policies only differ by tag, just need one tu
 
