@@ -16,9 +16,11 @@ set -euo pipefail
 
 # Settings, each overridable from the environment
 build_type=${OMEGA_BUILD_TYPE:-Release}
+omega_arch=${OMEGA_ARCH:-Serial}
 src_dir=${OMEGA_SRC:-/projects/e3sm/work/Omega}
 build_dir=${OMEGA_BUILD_DIR:-$HOME/omega-build}
 mesh_dir=${OMEGA_MESH_DIR:-/projects/e3sm/data/omega-meshes}
+run_ctests=${OMEGA_RUN_CTESTS:-yes}
 read -ra ctest_args <<<"${CTEST_ARGS:---timeout 900}"
 
 error() {
@@ -50,6 +52,7 @@ find "$build_dir" -mindepth 1 -delete
 
 cmake \
     -DOMEGA_BUILD_TYPE="$build_type" \
+    -DOMEGA_ARCH="$omega_arch" \
     -DOMEGA_CIME_COMPILER="$compiler" \
     -DOMEGA_CIME_MACHINE="$CIME_MACHINE" \
     -DOMEGA_METIS_ROOT="$METIS_ROOT" \
@@ -78,5 +81,7 @@ for mesh in OmegaMesh.nc OmegaSphereMesh.nc OmegaPlanarMesh.nc; do
     ln -sf "$mesh_dir/$mesh" "test/$mesh"
 done
 
-echo "== ctest ${ctest_args[*]}"
-./omega_ctest.sh "${ctest_args[@]}"
+if [[ "$run_ctests" == "yes" ]]; then
+    echo "== ctest ${ctest_args[*]}"
+    ./omega_ctest.sh "${ctest_args[@]}"
+fi

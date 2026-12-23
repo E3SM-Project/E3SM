@@ -82,18 +82,26 @@ jobs:
     if: ${{ !github.event.pull_request.draft &&
             (github.repository == 'E3SM-Project/E3SM' ||
              github.repository == 'E3SM-Project/Omega') }}
-    name: ${{ matrix.env }}, ${{ matrix.build_type }}
+    name: >-
+      ${{ matrix.image.env }},
+      ${{ matrix.image.arch }},
+      ${{ matrix.build_type }},
+      run_ctests=${{ matrix.image.run_ctests }}
     # x86_64 only: on aarch64 the standalone build picks up x86's -mcmodel=medium from the
     # CIME macros and fails to configure (E3SM-Project/Omega#610).
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.image.arch == 'aarch64' && 'ubuntu-22.04-arm' || 'ubuntu-latest' }}
     timeout-minutes: 120
     strategy:
       fail-fast: false
       matrix:
-        env: [gnu13-openmpi4, intel2024-openmpi4]
+        image:
+          - {env: gnu13-openmpi4, arch: x86_64, omega_arch: Serial, run_ctests: yes}
+          - {env: intel2024-openmpi4, arch: x86_64, omega_arch: Serial, run_ctests: yes}
+          - {env: gnu13-mpich4-hip, arch: x86_64, omega_arch: HIP, run_ctests: no}
+          - {env: gnu13-mpich4-cuda, arch: aarch64, omega_arch: CUDA, run_ctests: no}
         build_type: [Release, Debug]
     env:
-      IMAGE: ghcr.io/e3sm-project/e3sm-image:${{ matrix.env }}
+      IMAGE: ghcr.io/e3sm-project/e3sm-image:${{ matrix.image.env }}
     steps:
       # Hosted runners start with ~20 GB free; the image, Omega's submodules and a build
       # need more. These are preinstalled SDKs nothing here uses.
@@ -140,13 +148,15 @@ jobs:
       # As the image's default user (uid 1000). The runner's own uid is 1001, so hand it
       # what the build writes to, and take it back after for the logs. ctest exits non-zero
       # if any test fails, which fails this step.
-      - name: Build Omega and run CTests
+      - name: Build Omega ${{ matrix.image.run_ctests == 'yes' && 'and run CTests' || '' }}
         run: |
           mkdir -p omega-build
           sudo chown -R 1000:1000 . omega-build
           rc=0
           docker run --rm --shm-size=1g \
             -e OMEGA_BUILD_TYPE=${{ matrix.build_type }} \
+            -e OMEGA_RUN_CTESTS=${{ matrix.image.run_ctests }} \
+            -e OMEGA_ARCH=${{ matrix.image.omega_arch }} \
             -v "$PWD:/projects/e3sm/work/Omega" \
             -v "$PWD/omega-meshes:/projects/e3sm/data/omega-meshes:ro" \
             -v "$PWD/omega-build:/home/e3sm/omega-build" \
