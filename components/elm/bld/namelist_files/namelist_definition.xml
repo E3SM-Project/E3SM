@@ -2348,6 +2348,21 @@ Toggle to turn on the soil erosion and OM pools feedback.
 </entry>
 
 <!-- ========================================================================================  -->
+<!-- Namelist options for cropland management model                                            -->
+<!-- ========================================================================================  -->
+
+<entry id="use_cropman" type="logical" category="physics"
+       group="elm_inparm" valid_values="" value=".false.">
+Toggle to turn on the cropland management model (crop residue pools, tillage,
+residue effects on infiltration and erosion). Requires use_crop = .true. and a
+Tillage variable on the surface dataset. Tillage=1 represents no-till and
+Tillage=0 represents conventional tillage. This setting controls crop residue
+incorporation and the erosion tillage factor together. When enabled, residue
+effects on soil evaporation, infiltration, runoff, and erosion apply in all soil
+columns, including natural vegetation.
+</entry>
+
+<!-- ========================================================================================  -->
 <!-- Namelist options for using modifed infiltration scheme in h2osfc                          -->
 <!-- ========================================================================================  -->
 
