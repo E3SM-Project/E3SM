@@ -139,27 +139,27 @@ void Functions<S,D>::zm_closure(
     // levels between parcel launch and LCL
     if (k > lcl && k < mx) {
       Real thetavp = t_pcl(k) * std::pow(Real(1000)/p_mid(k), Rair/cpair)
-                     * (1 + ZMC::zvir*q_mid(mx));
+                     * (1 + PC::ZVIR*q_mid(mx));
       Real thetavm = t_mid(k) * std::pow(Real(1000)/p_mid(k), Rair/cpair)
-                     * (1 + ZMC::zvir*q_mid(k));
-      dboydt(k) = (dtbdt/t_mid(mx) + ZMC::zvir/(1 + ZMC::zvir*q_mid(mx))*dqbdt
-                   - dtmdt(k)/t_mid(k) - ZMC::zvir/(1 + ZMC::zvir*q_mid(k))*dqmdt(k))
+                     * (1 + PC::ZVIR*q_mid(k));
+      dboydt(k) = (dtbdt/t_mid(mx) + PC::ZVIR/(1 + PC::ZVIR*q_mid(mx))*dqbdt
+                   - dtmdt(k)/t_mid(k) - PC::ZVIR/(1 + PC::ZVIR*q_mid(k))*dqmdt(k))
                   * grav * thetavp/thetavm;
     }
     // levels between LCL and cloud top
     if (k >= lel && k <= lcl) {
       Real thetavp = t_pcl(k) * std::pow(Real(1000)/p_mid(k), Rair/cpair)
-                     * (1 + (1 + ZMC::zvir)*q_pcl_sat(k) - q_mid(mx));
+                     * (1 + (1 + PC::ZVIR)*q_pcl_sat(k) - q_mid(mx));
       Real thetavm = t_mid(k) * std::pow(Real(1000)/p_mid(k), Rair/cpair)
-                     * (1 + ZMC::zvir*q_mid(k));
+                     * (1 + PC::ZVIR*q_mid(k));
       Real dqsdtp  = q_pcl_sat(k) * (1 + q_pcl_sat(k)/epsilo) * epsilo*latvap
                      / (Rair*t_pcl(k)*t_pcl(k));
       Real dtpdt   = t_pcl(k) / (1 + latvap/cpair*(dqsdtp - q_pcl_sat(k)/t_pcl(k)))
                      * (dtbdt/t_mid(mx) + latvap/cpair*(dqbdt/t_pcl_lcl
                         - q_mid(mx)/(t_pcl_lcl*t_pcl_lcl)*dtldt));
-      dboydt(k) = ((dtpdt/t_pcl(k) + 1/(1 + (1 + ZMC::zvir)*q_pcl_sat(k) - q_mid(mx))
-                    * ((1 + ZMC::zvir)*dqsdtp*dtpdt - dqbdt))
-                   - (dtmdt(k)/t_mid(k) + ZMC::zvir/(1 + ZMC::zvir*q_mid(k))*dqmdt(k)))
+      dboydt(k) = ((dtpdt/t_pcl(k) + 1/(1 + (1 + PC::ZVIR)*q_pcl_sat(k) - q_mid(mx))
+                    * ((1 + PC::ZVIR)*dqsdtp*dtpdt - dqbdt))
+                   - (dtmdt(k)/t_mid(k) + PC::ZVIR/(1 + PC::ZVIR*q_mid(k))*dqmdt(k)))
                   * grav * thetavp/thetavm;
     }
   });
