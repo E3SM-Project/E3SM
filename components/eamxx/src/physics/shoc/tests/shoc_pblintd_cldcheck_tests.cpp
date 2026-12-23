@@ -83,7 +83,9 @@ struct UnitWrap::UnitTest<D>::TestPblintdCldCheck : public UnitWrap::UnitTest<D>
       const auto lowlev = (nlev-1) + s * nlev;
       // If surface cloud exists verify that pbl value was adjusted
       if (SDS.cldn[lowlev] > 0){
-        REQUIRE(SDS.pblh[s] > pblh);
+        REQUIRE(SDS.pblh[s] == zi[nlev-1] + 50);
+      } else {
+        REQUIRE(SDS.pblh[s] == pblh);
       }
     }
 
