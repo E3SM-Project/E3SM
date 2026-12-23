@@ -1707,7 +1707,9 @@ contains
                istilled(p)  = .false.
                idop(p)      = NOT_Planted
                plantday(p)  = NOT_Planted
-               tilldate(p)  = NOT_Tilled
+               ! Preserve a wrapped post-harvest tillage date of 1 at year start;
+               ! clearing it would skip tillage scheduled for day 1.
+               if (tilldate(p) /= jday) tilldate(p) = NOT_Tilled
 
                ! keep next for continuous, annual winter temperate cereal type crop;
                ! if we removed elseif,
@@ -2084,7 +2086,10 @@ contains
                if (harvdate(p) >= NOT_Harvested) then
                   harvdate(p) = jday
                   istilled(p) = .false.
-                  tilldate(p) = jday + 1
+                  ! Schedule post-harvest tillage for the next day, wrapping at
+                  ! year end. Planting-day and post-harvest tillage are distinct
+                  ! operations.
+                  tilldate(p) = mod(jday, nint(dayspyr)) + 1
                end if
                if (harvday(p) >= NOT_Harvested) harvday(p) = jday
                croplive(p) = .false.     ! no re-entry in greater if-block
@@ -3375,6 +3380,10 @@ contains
                ! this assumes crop offsets are one-timestep events
                ! if this were ever changed, we'd need to add code to the "else"
                   if (use_cropman) then
+                     ! Negative litterfall can create negative residue pools and
+                     ! surface residue cover.  The original ELM can tolerate
+                     ! negative litterfall, so keep this clamp in the cropman
+                     ! path rather than changing the baseline calculation.
                      leafc_to_litter(p) = max(0._r8, (1.0_r8 - presharv(ivt(p))) * ((t1 * leafc(p)) + cpool_to_leafc(p)) )
                      frootc_to_litter(p) = max(0._r8, t1 * frootc(p) + cpool_to_frootc(p) )
                      livestemc_to_litter(p) = max(0._r8, (1.0_r8 - presharv(ivt(p))) * ((t1 * livestemc(p)) + cpool_to_livestemc(p)) )

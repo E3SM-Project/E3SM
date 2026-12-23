@@ -243,6 +243,8 @@ module elm_varcon
   ! agricultural management constants
   real(r8), parameter :: krsd = 2.2e-8_r8    ! background residue incorporation rate (s^-1)
   real(r8), parameter :: zsoi_till = 0.2_r8  ! tillage depth (m)
+  real(r8), parameter :: residue_area_mass = 4.0e-3_r8 ! residue area per mass (m2/g residue)
+  real(r8), parameter :: residue_om_carbon = 2.38_r8 ! residue mass per carbon mass (g/gC)
   !------------------------------------------------------------------
 
 contains

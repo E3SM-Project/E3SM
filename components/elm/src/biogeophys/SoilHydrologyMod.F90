@@ -38,6 +38,13 @@ module SoilHydrologyMod
   public :: DrainageVSFM         ! Calculate subsurface drainage for VSFM
   public :: ELMVICMap
   !-----------------------------------------------------------------------
+  ! The infiltration capacity is evaluated over the top three soil layers.
+  integer, parameter  :: n_infiltration_cover_layers = 3
+  real(r8), parameter :: residue_runoff_factor = 10._r8
+  real(r8), parameter :: infiltration_exponent_base = 2._r8
+  real(r8), parameter :: infiltration_exponent_residue = 2._r8
+  real(r8), parameter :: infiltration_exponent_offset = 0.5_r8
+  real(r8), parameter :: max_relative_moisture = 0.9_r8
 
 contains
 
@@ -156,7 +163,9 @@ contains
          c = filter_hydrologyc(fc)
          g = col_pp%gridcell(c)
          if (use_cropman) then
-            fff(c) = fover(g) * (1._r8 + 10._r8*fscov(c))
+            ! Residue increases the runoff-area decay factor by a calibrated
+            ! factor of ten at complete surface coverage.
+            fff(c) = fover(g) * (1._r8 + residue_runoff_factor*fscov(c))
          else
             fff(c) = fover(g)
          end if
@@ -362,7 +371,7 @@ contains
      real(r8) :: phi_eff                                    ! temporary, polygonal ground effective subsidence (maxes out at 0.4) (m)
      real(r8) :: swc                                        ! temporary, polygonal surface water content in m
      real(r8) :: pscov                                      ! infiltration parameter
-     real(r8) :: rscov(3)                                   ! surface cover factor for infiltration
+     real(r8) :: rscov(n_infiltration_cover_layers)         ! surface cover factor for infiltration
      ! in top VIC layers for runoff calculation
      real(r8) :: rsurf_vic                                  ! temp VIC surface runoff
      real(r8) :: top_moist(bounds%begc:bounds%endc)         ! temporary, soil moisture in top VIC layers
@@ -533,16 +542,26 @@ contains
              else
                 rscov(:) = 1._r8
                 if (use_cropman) then
-                   pscov = 2._r8 * (1._r8 + 2._r8 * fscov(c))
-                   do j = 1, 3, 1
-                     rscov(j) = 1._r8 - min(0.9_r8, max(0._r8, h2osoi_liq(c,j)/(denh2o*dz(c,j))/watsat(c,j)))
-                     rscov(j) = rscov(j)**(1._r8/pscov-0.5_r8)
+                   pscov = infiltration_exponent_base * &
+                        (1._r8 + infiltration_exponent_residue * fscov(c))
+                   ! Apply the residue-cover infiltration factor over the top
+                   ! three soil layers, consistent with the standard
+                   ! three-layer minimum conductivity calculation.
+                   do j = 1, n_infiltration_cover_layers
+                     rscov(j) = 1._r8 - min(max_relative_moisture, max(0._r8, &
+                          h2osoi_liq(c,j)/(denh2o*dz(c,j))/watsat(c,j)))
+                     rscov(j) = rscov(j)**(1._r8/pscov &
+                          - infiltration_exponent_offset)
                    end do
                 end if
                 if ( use_modified_infil ) then
-                  qinmax=minval(10._r8**(-e_ice*(icefrac(c,1:3)))*hksat(c,1:3)*rscov)
+                  qinmax=minval(10._r8**(-e_ice* &
+                       icefrac(c,1:n_infiltration_cover_layers))* &
+                       hksat(c,1:n_infiltration_cover_layers)*rscov)
                 else
-                  qinmax=(1._r8 - fsat(c)) * minval(10._r8**(-e_ice*(icefrac(c,1:3)))*hksat(c,1:3)*rscov)
+                  qinmax=(1._r8 - fsat(c)) * minval(10._r8**(-e_ice* &
+                       icefrac(c,1:n_infiltration_cover_layers))* &
+                       hksat(c,1:n_infiltration_cover_layers)*rscov)
                 end if
              end if
              

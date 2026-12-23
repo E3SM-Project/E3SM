@@ -28,6 +28,7 @@ module CropType
   real(r8), public, parameter :: tcvp = 0.4_r8
   real(r8), public, parameter :: tcvt = 0.01_r8
   real(r8), public, parameter :: cst  = 283._r8
+  real(r8), private, parameter :: max_tillage_efficiency = 0.95_r8
 
   ! !PUBLIC DATA TYPES:
   !
@@ -348,7 +349,9 @@ contains
           call getfil (fsurdat, locfn, 0)
           call ncd_pio_openfile (ncid, locfn, 0)
           call ncd_io(ncid=ncid, varname='Tillage', flag='read', data=conservag2d, dim1name=grlnd, readvar=readvar)
-          if (.not. readvar) conservag2d(:,:) = 0._r8
+          if (.not. readvar) then
+             call endrun(msg=' ERROR: Tillage NOT on surfdata file'//errMsg(__FILE__, __LINE__))
+          end if
           call ncd_pio_closefile(ncid)
        end if
 
@@ -365,7 +368,10 @@ contains
              this%fertnitro_patch(p)  = fert_cft(g,ti,m)
              this%fertphosp_patch(p)  = fert_p_cft(g,ti,m)
              this%conservag_patch(p)  = conservag2d(g,ti)
-             this%tilleffic_patch(p)  = 0.95_r8 * (1.0_r8 - this%conservag_patch(p)) 
+             ! Tillage=1 represents no-till: no post-harvest residue incorporation
+             ! and the erosion conservation-agriculture factor is unity.
+             this%tilleffic_patch(p)  = max_tillage_efficiency * &
+                  (1.0_r8 - this%conservag_patch(p))
           end if
        end do
 

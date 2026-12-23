@@ -71,6 +71,7 @@ module FireMod
   !$acc declare create(forc_hdm )
   real(r8), parameter   :: secsphr = 3600._r8  ! Seconds in an hour
   real(r8), parameter   :: borealat = 40._r8   ! Latitude for boreal peat fires
+  real(r8), parameter   :: residue_burn_fraction = 0.5_r8
   !$acc declare copyin(secsphr )
   !$acc declare copyin(borealat)
 
@@ -1395,9 +1396,9 @@ contains
         ! residue C/N/P fire loss
         if (use_cropman) then
            do l = 1, nlit_pools
-              m_residue_fire_closs(c,l) = residue_cpools(c,l) * f * 0.5_r8
-              m_residue_fire_nloss(c,l) = residue_npools(c,l) * f * 0.5_r8
-              m_residue_fire_ploss(c,l) = residue_ppools(c,l) * f * 0.5_r8
+              m_residue_fire_closs(c,l) = residue_cpools(c,l) * f * residue_burn_fraction
+              m_residue_fire_nloss(c,l) = residue_npools(c,l) * f * residue_burn_fraction
+              m_residue_fire_ploss(c,l) = residue_ppools(c,l) * f * residue_burn_fraction
            end do
         end if
 

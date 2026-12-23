@@ -14,6 +14,7 @@ module PhosphorusStateUpdate3Mod
   use elm_varpar          , only : i_cwd, i_met_lit, i_cel_lit, i_lig_lit
   use elm_varpar          , only : nlit_pools 
   use elm_varctl          , only : use_erosion, ero_ccycle, use_fates
+  use elm_varcon          , only : dzsoi_decomp
   use CNDecompCascadeConType , only : decomp_cascade_con
   use CNStateType         , only : cnstate_type
   use PhosphorusStateType , only : phosphorusstate_type
@@ -126,13 +127,13 @@ contains
                do fc = 1,num_soilc
                   c = filter_soilc(fc)
                   flux_mineralization(c,1) = flux_mineralization(c,1) - &
-                     col_pf%residue_sminp_flux(c,k) * dt
+                     col_pf%residue_sminp_flux(c,k) / dzsoi_decomp(1) * dt
                end do
             else
                do fc = 1,num_soilc
                   c = filter_soilc(fc)
                   flux_mineralization(c,1) = flux_mineralization(c,1) + &
-                     col_pf%residue_sminp_flux(c,k) * dt
+                     col_pf%residue_sminp_flux(c,k) / dzsoi_decomp(1) * dt
                end do
             end if
          end do 

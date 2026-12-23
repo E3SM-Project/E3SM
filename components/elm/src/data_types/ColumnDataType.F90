@@ -19,6 +19,7 @@ module ColumnDataType
   use elm_varpar      , only : nlit_pools
   use elm_varcon      , only : spval, ispval, zlnd, snw_rds_min, denice, denh2o, tfrz, pondmx
   use elm_varcon      , only : watmin, bdsno, bdfirn, zsoi, zisoi, dzsoi_decomp
+  use elm_varcon      , only : residue_area_mass, residue_om_carbon
   use elm_varcon      , only : c13ratio, c14ratio, secspday
   use elm_varctl      , only : use_fates, use_fates_planthydro, create_glacier_mec_landunit, use_IM2_hillslope_hydrology
   use elm_varctl      , only : use_hydrstress, use_crop
@@ -3375,7 +3376,8 @@ contains
     ! fraction of soil covered by residue
     do fc = 1,num_soilc
        c = filter_soilc(fc)
-       this%fscov(c) = 1.0 - exp( -6.68e-3_r8 * this%residuec(c) )
+       this%fscov(c) = 1._r8 - exp(-residue_area_mass * residue_om_carbon * &
+            this%residuec(c))
     end do
 
     ! total soil organic matter carbon (TOTSOMC)
@@ -6431,6 +6433,7 @@ contains
     ! Read/Write column water state information to/from restart file.
     !
     ! !USES:
+    use elm_varctl, only : use_erosion
     !
     ! !ARGUMENTS:
     class(column_water_flux) :: this
@@ -6464,6 +6467,17 @@ contains
          dim1name='column', &
          long_name='mass flux due to disapperance of last snow layer', units='kg/s', &
          interpinic_flag='interp', readvar=readvar, data=this%mflx_snowlyr)
+
+    if (use_cn .and. use_erosion) then
+       ! SoilErosion uses glacier runoff from the preceding timestep.
+       call restartvar(ncid=ncid, flag=flag, varname='qflx_qrgwl', xtype=ncd_double, &
+            dim1name='column', long_name='glacier, wetland and lake runoff', units='mm/s', &
+            interpinic_flag='interp', readvar=readvar, data=this%qflx_qrgwl)
+       if (flag == 'read' .and. .not. readvar) then
+          this%qflx_qrgwl(bounds%begc:bounds%endc) = spval
+          if (masterproc) write(iulog,*) 'WARNING: qflx_qrgwl missing from initialization dataset'
+       end if
+    end if
 
   end subroutine col_wf_restart
 

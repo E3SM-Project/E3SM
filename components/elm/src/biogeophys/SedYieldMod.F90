@@ -48,6 +48,8 @@ module SedYieldMod
   public :: SoilErosion          ! Calculate hillslope sediment flux
   ! !MODULE CONSTANTS
   !-----------------------------------------------------------------------
+  real(r8), parameter :: tillage_factor_ct = 2.7_r8
+  real(r8), parameter :: tillage_factor_conservation = 1.7_r8
 
 contains
 
@@ -192,7 +194,7 @@ contains
 
             if (.not. use_cropman) then
                ! tillage factor and ground cover calculated by plant residue
-               ftillage = 2.7_r8 - 1.7_r8 * tillage(c)
+               ftillage = tillage_factor_ct - tillage_factor_conservation * tillage(c)
                Brsd = 0.0_r8  ! kg/m2
                do lp = 1, ndecomp_pools
                   if ( decomp_cascade_con%is_litter(lp) .and. decomp_cpools_vr(c,1,lp)>0._r8 ) then
@@ -239,7 +241,8 @@ contains
                         gcbr_p(veg_pp%itype(p))*Broot ) 
                      if( crop(veg_pp%itype(p)) >= 1 .or. iscft(veg_pp%itype(p)))then
                         if (use_cropman) then
-                           ftillage = 2.7_r8 - 1.7_r8 * conservag(p)
+                           ftillage = tillage_factor_ct - &
+                              tillage_factor_conservation * conservag(p)
                         end if
 
                         Es_Pcrp = Es_Pcrp + pfactor(c) * ftillage * flitho * &
@@ -296,7 +299,8 @@ contains
                   
                      if ( crop(veg_pp%itype(p)) >= 1 .or. iscft(veg_pp%itype(p))) then
                         if (use_cropman) then
-                           ftillage = 2.7_r8 - 1.7_r8 * conservag(p)
+                           ftillage = tillage_factor_ct - &
+                              tillage_factor_conservation * conservag(p)
                         end if
                         ftillage_tc = ftillage_tc + ftillage * veg_pp%wtcol(p)
 
