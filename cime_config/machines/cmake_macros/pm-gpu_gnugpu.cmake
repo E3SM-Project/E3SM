@@ -33,3 +33,8 @@ endif()
 set(SCC "cc")
 set(SCXX "CC")
 set(SFC "ftn")
+
+# Cap the Hommexx team size to 8 warps. With the default (16 warps), some homme kernels
+# need too many registers, and abort at runtime with "Requested too large team size.
+# Requested: 16, Maximum: 8". Same cap as in ghci_gnu-cuda.cmake.
+SET (HOMMEXX_CUDA_MAX_WARP_PER_TEAM 8 CACHE STRING "")
