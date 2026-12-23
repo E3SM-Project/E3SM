@@ -14,31 +14,15 @@ namespace Homme {
 
 // Templates to verify at compile time that a view has the specified array type
 template <typename ViewT, typename ArrayT> struct exec_view_mappable {
-#if CUDA_PARSE_BUG_FIXED
-  using exec_view = ExecViewUnmanaged<ArrayT>;
-  static constexpr bool value = Kokkos::Impl::ViewMapping<
-      typename ViewT::traits, typename exec_view::traits, void>::is_assignable;
-#else
-  static constexpr bool value = Kokkos::Impl::ViewMapping<
-    typename ViewT::traits,
-    typename Kokkos::View<ArrayT, Kokkos::LayoutRight, ExecSpace,
-                          Kokkos::MemoryTraits<Kokkos::Unmanaged | Kokkos::Restrict> >::traits,
-    void>::is_assignable;
-#endif
+  static constexpr bool value = Kokkos::is_always_assignable_v<
+    typename ExecViewUnmanaged<ArrayT>::non_const_type,
+    typename ViewT::non_const_type>;
 };
 
 template <typename ViewT, typename ArrayT> struct host_view_mappable {
-#if CUDA_PARSE_BUG_FIXED
-  using host_view = HostViewUnmanaged<ArrayT>;
-  static constexpr bool value = Kokkos::Impl::ViewMapping<
-      typename ViewT::traits, typename host_view::traits, void>::is_assignable;
-#else
-  static constexpr bool value = Kokkos::Impl::ViewMapping<
-    typename ViewT::traits,
-    typename Kokkos::View<ArrayT, Kokkos::LayoutRight, HostMemSpace,
-                          Kokkos::MemoryTraits<Kokkos::Unmanaged | Kokkos::Restrict> >::traits,
-    void>::is_assignable;  
-#endif
+  static constexpr bool value = Kokkos::is_always_assignable_v<
+    typename HostViewUnmanaged<ArrayT>::non_const_type,
+    typename ViewT::non_const_type>;
 };
 
 // Kokkos views cannot be used to determine which overloaded function to call,

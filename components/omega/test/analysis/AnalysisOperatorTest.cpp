@@ -2968,7 +2968,7 @@ void testBinnedAccumulatorOpReproducible(const MachEnv *Env,
    const I4 NCells    = Mesh->NCellsSize;
    const I4 NCellsGlb = Mesh->NCellsGlobal;
    const I4 NumBins   = 7;
-   const R8 Big       = std::ldexp(1.0, 52);
+   const R8 Big       = 0x1p52;
    auto CellIDH       = Decomp::getDefault()->CellIDH;
 
    std::string BinFieldName = "TestReproBinIndices";

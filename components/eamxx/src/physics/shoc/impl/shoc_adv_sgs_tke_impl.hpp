@@ -18,11 +18,13 @@ void Functions<S,D>
   const MemberType&            team,
   const Int&                   nlev,
   const Real&                  dtime,
+  const Scalar&                Ck_sh,
   const bool&                  shoc_1p5tke,
   const bool&                  do_3d_turb,
   const uview_1d<const Pack>& shoc_mix,
   const uview_1d<const Pack>& wthv_sec,
   const uview_1d<const Pack>& sterm_zt,
+  const uview_1d<const Pack>& tkh,
   const uview_1d<const Pack>& tk,
   const uview_1d<const Pack>& brunt,
   const uview_1d<const Pack>& shear_strain3d,
@@ -53,7 +55,7 @@ void Functions<S,D>
     if (shoc_1p5tke){
        // If there is no SGS variability the buoyant production term is closed
        //   as a function of the local moist brunt vaisalla frequency.
-       a_prod_bu = -tke(k)*brunt(k);
+       a_prod_bu = -tkh(k)*brunt(k);
     }
     else{
        a_prod_bu = (ggr/basetemp)*wthv_sec(k);
@@ -63,7 +65,7 @@ void Functions<S,D>
 
     // Shear production term, use diffusivity from previous timestep
     if (do_3d_turb){
-      a_prod_sh = Ck*tk(k)*shear_strain3d(k);
+      a_prod_sh = Ck_sh*tk(k)*shear_strain3d(k);
     }
     else{
       a_prod_sh = tk(k)*sterm_zt(k);

@@ -18,15 +18,13 @@ set(USE_SYCL "TRUE")
 # Override the value TRUE set by intelgpu.cmake (via intel.cmake)
 set(E3SM_LINK_WITH_FORTRAN "FALSE")
 
-# EAMxx ignores generic CMAKE_CXX_FLAGS, includes CMAKE_CXX_FLAGS_[RELEASE,DEBUG]
-string(APPEND CMAKE_CXX_FLAGS         " -fp-model=consistent -fimf-use-svml=true")
-string(APPEND CMAKE_CXX_FLAGS_RELEASE " -fp-model=consistent -fimf-use-svml=true")
-string(APPEND CMAKE_CXX_FLAGS_DEBUG   " -fp-model=consistent -fimf-use-svml=true")
-
-string(APPEND CMAKE_Fortran_FLAGS " -fp-model=consistent -fimf-use-svml=true")
-
 # 'just' -g may lead to linker internal errors and/or huge builds out of quotas
 string(APPEND CMAKE_C_FLAGS_DEBUG   " -fno-system-debug")
 string(APPEND CMAKE_CXX_FLAGS_DEBUG   " -fno-system-debug")
 string(APPEND CMAKE_CXX_FLAGS_RELEASE " --offload-compress")
+
+if (CMAKE_Fortran_COMPILER_ID STREQUAL "IntelLLVM" AND CMAKE_Fortran_COMPILER_VERSION VERSION_GREATER_EQUAL "2025.3")
+  # ifx: clear out -freciprocal-math/unsafe-fp-math from the default fast model; source first clears them
+  string(PREPEND CMAKE_Fortran_FLAGS " -fp-model=source")
+endif()
 

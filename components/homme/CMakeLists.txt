@@ -40,6 +40,9 @@ IF (${HOMME_BUILD_EXECS})
     # For testing
     ENABLE_TESTING()
     SET (HOMME_TESTING_PROFILE "nightly" CACHE STRING "Determine how long/pervasive the testing is. Currently available options: 'dev', 'short', 'nightly'.")
+
+    # Testing setup (MPI launcher, ...) and utilities
+    INCLUDE (${CMAKE_CURRENT_SOURCE_DIR}/cmake/HommeTesting.cmake)
   ENDIF()
 ENDIF()
 
@@ -90,8 +93,6 @@ add_definitions(-DHOMMEXX_CONFIG_IS_CMAKE)
 
 SET (PERFORMANCE_PROFILE "" CACHE STRING "Whether to build and link with various profiler libraries")
 
-# Set up some directories to facilitate finding netcdf and pnetcdf
-INCLUDE(SetHostPaths)
 INCLUDE(HommeMacros)
 
 # Debug statement, please leave here
@@ -128,10 +129,6 @@ OPTION(HOMME_USE_SCORPIO  "Use Scorpio as the I/O library (Disable to use Scorpi
 SET(HOMME_USE_CXX FALSE)
 SET(HOMME_USE_KOKKOS FALSE)
 
-#if trilinos is needed, we need cxx
-IF (HOMME_USE_TRILINOS)
-  SET (HOMME_USE_CXX TRUE)
-ENDIF()
 #if kokkos is needed, then so is cxx
 SET (HOMME_USE_KOKKOS FALSE)
 SET (HOMME_BUILD_KOKKOS_DYCORE FALSE)
@@ -182,13 +179,6 @@ IF (HOMME_USE_CXX)
   ENABLE_LANGUAGE(CXX)
 ENDIF ()
 
-# Option to use ARKode package from SUNDIALS
-OPTION(HOMME_USE_ARKODE "Use ARKode package from SUNDIALS" FALSE)
-IF (${HOMME_USE_ARKODE})
-  MESSAGE(STATUS "Using ARKode, adding -DARKODE")
-  ADD_DEFINITIONS(-DARKODE)
-ENDIF ()
-
 IF (HOMME_USE_KOKKOS)
   ############################################
   # Selection of Kokkos execution space
@@ -226,10 +216,10 @@ IF (HOMME_USE_KOKKOS)
   # An option to allow workspace sharing on GPU
   OPTION (HOMMEXX_CUDA_SHARE_BUFFER "Whether we want to allow for buffer sharing on GPU. This feature incurs some computational overhead but can allow running of larger problems (relevant only for GPU builds)" OFF)
 
-  # For now, hommexx view usage is only compatible with Kokkos' lecacy view impl.
-  # FIXME: View usage in Hommexx will need to allow for Kokkos' MDSpan view implementation as the legacy
-  #        implementation will go away in the future, unannounced (it's an "impl" option => no deprecation).
-  OPTION (Kokkos_ENABLE_IMPL_VIEW_LEGACY "Currently, HOMME is only compatible with Kokkos' legacy view implementation." ON)
+  # Limiter warnings are capped per limiter call on each MPI task. The prints can be compiled out
+  # by setting HOMMEXX_DISABLE_LIMITER_WARNINGS=ON, which is meant only for special cases such as
+  # CI testing on HIP (see ghci-hip.cmake), where device printf is very expensive.
+  # OPTION (HOMMEXX_DISABLE_LIMITER_WARNINGS "Whether to skip printing a warning when the dp3d/vtheta limiters are applied" ${Kokkos_ENABLE_HIP})
 ENDIF()
 
 ##############################################################################
@@ -288,23 +278,6 @@ ELSE()
   ENDIF()
 ENDIF()
 
-IF (${HOMME_USE_TRILINOS})
-  MESSAGE(STATUS "This configuration of requires Trilinos")
-  FIND_PACKAGE(Trilinos REQUIRED)
-  SET(HAVE_TRILINOS TRUE)
-  IF("${Trilinos_PACKAGE_LIST}"  MATCHES ".*Zoltan2*.")
-    MESSAGE(STATUS "Trilinos is compiled with Zoltan2 Trilinos_PACKAGE_LIST:${Trilinos_PACKAGE_LIST}")
-    MESSAGE(STATUS "ENABLING ZOLTAN2")
-    SET(TRILINOS_HAVE_ZOLTAN2 TRUE)
-  ENDIF ()
-
-  add_definitions(${Trilinos_CXX_COMPILER_FLAGS})
-  include_directories(${Trilinos_TPL_INCLUDE_DIRS})
-  include_directories(${Trilinos_INCLUDE_DIRS})
-  link_directories(${Trilinos_LIBRARY_DIRS})
-  link_directories(${Trilinos_TPL_LIBRARY_DIRS})
-ENDIF ()
-
 MESSAGE(STATUS "Fortran Flags = ${CMAKE_Fortran_FLAGS}")
 MESSAGE(STATUS "C Flags = ${CMAKE_C_FLAGS}")
 MESSAGE(STATUS "CXX Flags = ${CMAKE_CXX_FLAGS}")
@@ -342,24 +315,10 @@ CONFIGURE_FILE (${CMAKE_CURRENT_SOURCE_DIR}/cmake/homme_git_sha.h.in ${HOMME_BIN
 
 
 ##############################################################################
-# Zoltan partitioning library
-IF (DEFINED ZOLTAN_DIR)
-  MESSAGE(STATUS "Building with Zoltan")
-  FIND_PACKAGE(Zoltan REQUIRED)
-  SET(HAVE_ZOLTAN TRUE)
-ENDIF ()
-
 IF (DEFINED EXTRAE_DIR)
   MESSAGE(STATUS "Building with Extrae")
   FIND_PACKAGE(Extrae REQUIRED)
   SET(HAVE_EXTRAE TRUE)
-ENDIF ()
-
-# this section is for linking to SUNDIALS/ARKODE as an external library
-IF (DEFINED SUNDIALS_DIR)
-  LINK_DIRECTORIES(${SUNDIALS_DIR}/lib64)
-  INCLUDE_DIRECTORIES(${SUNDIALS_DIR}/include)
-  INCLUDE_DIRECTORIES(${SUNDIALS_DIR}/fortran)
 ENDIF ()
 
 if (HOMME_STANDALONE OR NOT TARGET gptl)
@@ -489,21 +448,30 @@ IF (HOMME_USE_KOKKOS)
     include (EkatBuildKokkos)
   endif()
 
+  # E3SM does not support Kokkos being compiled as a cmake language (CUDA/HIP sources are compiled as CXX)
+  if (Kokkos_ENABLE_COMPILE_AS_CMAKE_LANGUAGE OR Kokkos_ENABLE_MULTIPLE_CMAKE_LANGUAGES)
+    message (FATAL_ERROR "Kokkos_ENABLE_COMPILE_AS_CMAKE_LANGUAGE and Kokkos_ENABLE_MULTIPLE_CMAKE_LANGUAGES "
+                         "must be OFF: E3SM only supports Kokkos' default compile mode.")
+  endif()
+
   # Add --fmad=false for BFB and CUDA
+  # NOTE: add the flag to the kokkos target, so it is propagated to all targets linking
+  #       to kokkos (and only to those, since other targets may use the host compiler).
   if (HOMMEXX_BFB_TESTING AND Kokkos_ENABLE_CUDA AND TARGET kokkoscore)
-    include (EkatSetCompilerFlags)
     if (Kokkos_ENABLE_COMPILE_AS_CMAKE_LANGUAGE)
-      SetCudaFlags(kokkoscore CUDA_LANG FLAGS --fmad=false)
+      target_compile_options (kokkoscore PUBLIC "$<$<COMPILE_LANGUAGE:CUDA>:--fmad=false>")
     else()
-      SetCudaFlags(kokkoscore FLAGS --fmad=false)
+      target_compile_options (kokkoscore PUBLIC "$<$<COMPILE_LANGUAGE:CXX>:--fmad=false>")
     endif()
   endif()
 
 ENDIF ()
 
 # This folder contains the CMake macro used to build cxx unit tests
-# Add unit tests for C++ code
-ADD_SUBDIRECTORY(test/unit_tests)
+# (the unit tests are only built if testing is enabled)
+IF (HOMME_ENABLE_TESTING)
+  ADD_SUBDIRECTORY(test/unit_tests)
+ENDIF ()
 
 # Add libcompose, consisting of just C++ files, so we can build it just once for
 # all exes. It does not depend on compile-time sizes.
@@ -547,19 +515,12 @@ IF(${BUILD_HOMME_THETA})
   ADD_SUBDIRECTORY(src/theta-l)
 ENDIF()
 
-IF(${BUILD_HOMME_PREQX_ACC})
-  ADD_SUBDIRECTORY(src/preqx_acc)
-ENDIF()
-
 IF(${BUILD_HOMME_PREQX_KOKKOS})
   ADD_SUBDIRECTORY(src/preqx_kokkos)
 ENDIF()
 
 IF(${BUILD_HOMME_THETA_KOKKOS})
   ADD_SUBDIRECTORY(src/theta-l_kokkos)
-ENDIF()
-IF(${BUILD_HOMME_SWIM})
-  ADD_SUBDIRECTORY(src/swim)
 ENDIF()
 
 IF(${BUILD_HOMME_TOOL})
@@ -568,10 +529,6 @@ ENDIF()
 
 # Tests and execs only if this is a standalone build
 IF (${HOMME_BUILD_EXECS})
-  # Set a default value for USE_MPIEXEC.
-  # NOTE: if USE_MPIEXEC is already set, this line has no effect.
-  SET (USE_MPIEXEC "mpiexec" CACHE STRING "")
-
   ADD_SUBDIRECTORY(test_execs)
   ADD_SUBDIRECTORY(dcmip_tests)
 ENDIF()

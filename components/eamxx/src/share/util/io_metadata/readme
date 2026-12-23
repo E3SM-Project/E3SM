@@ -2,4 +2,7 @@ The io_metadata.csv has the IO metadata of the EAMxx/SCREAM model.
 The first column is the variable name in the model,
 the second column is the corresponding CF standard name,
 and the third column is the long name of the variable.
-If any of the values is missing (empty), the string "MISSING" is used.
+
+If a value is empty (or the variable has no row in the csv file), EAMxx does NOT set the
+corresponding attribute ('standard_name' or 'long_name') in the output file.
+E.g., CF does not define a standard name for hyam/hybm/hyai/hybi, so their standard_name is left empty.

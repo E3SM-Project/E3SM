@@ -38,6 +38,12 @@ if (USE_KOKKOS)
   endif()
 
   find_package(Ekat REQUIRED)
+
+  # E3SM does not support Kokkos being compiled as a cmake language (CUDA/HIP sources are compiled as CXX)
+  if (Kokkos_ENABLE_COMPILE_AS_CMAKE_LANGUAGE OR Kokkos_ENABLE_MULTIPLE_CMAKE_LANGUAGES)
+    message (FATAL_ERROR "Kokkos_ENABLE_COMPILE_AS_CMAKE_LANGUAGE and Kokkos_ENABLE_MULTIPLE_CMAKE_LANGUAGES "
+                         "must be OFF: E3SM only supports Kokkos' default compile mode.")
+  endif()
 endif()
 
 if (USE_MOAB)
@@ -56,4 +62,8 @@ find_package(CsmShare REQUIRED)
 if (NOT DEFINED ENV{SKIP_BLAS})
   find_package(BLAS REQUIRED)
   find_package(LAPACK REQUIRED)
+endif()
+
+if (COMP_NAMES MATCHES ".*gcam.*")
+  find_package(Boost REQUIRED)
 endif()

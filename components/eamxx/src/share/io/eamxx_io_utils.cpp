@@ -6,6 +6,7 @@
 #include "share/util/eamxx_utils.hpp"
 #include "share/core/eamxx_config.hpp"
 
+#include <ekat_assert.hpp>
 #include <ekat_string_utils.hpp>
 
 #include <fstream>
@@ -115,7 +116,9 @@ create_diagnostic (const std::string& diag_field_name,
 
   // A plain identifier names a diag. A few diag classes serve a family of names,
   // where the name picks a variant (e.g., LiqWaterPath and IceWaterPath are both
-  // WaterPath). Anything else is taken as the diag class name itself.
+  // WaterPath), or one of the outputs of a diag that computes them all (e.g.,
+  // LiqNumberPath and IceNumberPath are both outputs of NumberPath, which needs
+  // no param). Anything else is taken as the diag class name itself.
   struct Variant {
     std::string diag_name;
     std::string param_name;
@@ -129,10 +132,7 @@ create_diagnostic (const std::string& diag_field_name,
     named_variants[k + "WaterPath"] = {"WaterPath","water_kind",k};
   }
   for (std::string k : {"Ice","Liq","Rain"}) {
-    named_variants[k + "NumberPath"] = {"NumberPath","number_kind",k};
-  }
-  for (std::string k : {"Top","Bot"}) {
-    named_variants["AeroComCld" + k] = {"AeroComCld","aero_com_cld_kind",k};
+    named_variants[k + "NumberPath"] = {"NumberPath","",""};
   }
   for (std::string k : {"Meridional","Zonal"}) {
     named_variants[k + "VapFlux"] = {"VaporFlux","wind_component",k};
@@ -145,14 +145,10 @@ create_diagnostic (const std::string& diag_field_name,
 
   if (auto it=named_variants.find(diag_field_name); it!=named_variants.end()) {
     const auto& v = it->second;
-    EKAT_REQUIRE_MSG (v.diag_name!="AeroComCld",
-        "Error! AeroComCld diags are disabled for now. Contact developers.\n"
-        "      Some recent development made the code produce bad values,\n"
-        "      even runtime aborts due to NaNs.\n"
-        "      An alternative is to request variables like cdnc_at_cldtop,\n"
-        "      which remain unaffected and scientifically valid.\n");
     diag_name = v.diag_name;
-    params.set<std::string>(v.param_name,v.param_value);
+    if (not v.param_name.empty()) {
+      params.set<std::string>(v.param_name,v.param_value);
+    }
   } else if (diag_field_name=="dz") {
     diag_name = "VerticalLayer";
     params.set<std::string>("diag_name","dz");
@@ -173,6 +169,25 @@ create_diagnostic (const std::string& diag_field_name,
   auto diag = DiagnosticFactory::instance().create(diag_name,comm,params,grid);
 
   return diag;
+}
+
+OutputDataLayout str2output_layout (const std::string& s)
+{
+  using ODL = OutputDataLayout;
+  std::string valid_choices;
+  for (auto l : {ODL::Native, ODL::Unique}) {
+    if (s==e2str(l)) {
+      return l;
+    }
+    valid_choices += (valid_choices.empty() ? "" : ", ") + e2str(l);
+  }
+
+  EKAT_ERROR_MSG (
+      "Error! Invalid output_data_layout.\n"
+      " - output_data_layout: " + s + "\n"
+      " - valid choices: " + valid_choices + "\n");
+
+  return ODL::Native;   // Not reachable, but the compiler does not know that
 }
 
 } // namespace scream

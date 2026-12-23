@@ -394,7 +394,7 @@ void run(std::mt19937_64& engine)
   dp0 = pdf_dp(engine);
   REQUIRE( Check::equal(PF::calculate_dz(zero,p,T0,qv0),zero) );
   REQUIRE( Check::equal(PF::calculate_dz(dp0,p,zero,qv0),zero) );
-  REQUIRE( Check::equal(PF::calculate_dz(ScalarT(p0),ScalarT(p0),one,zero),ScalarT(Rd/g)) );
+  REQUIRE( Check::approx_equal(PF::calculate_dz(ScalarT(p0),ScalarT(p0),one,zero),ScalarT(Rd/g),test_tol) );
   REQUIRE( Check::approx_equal(PF::calculate_dz(ScalarT(g),ScalarT(Rd),T0,zero),T0,test_tol) );
 
   // MMR and VMR property tests:

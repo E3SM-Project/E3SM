@@ -3,36 +3,6 @@ skipBaselineCompare() {
   [ "${HOMME_SKIP_BASELINE_COMPARE}" = TRUE -o "${HOMME_SKIP_BASELINE_COMPARE}" = ON ]
 }
 
-parseHeader() {
-  cat $1 | \
-  sed -e "s/\${TEST_NAME}/${TEST_NAME}/g" \
-      -e "s;\${TEST_DIR};${outputDir};g" \
-      -e "s;\${NUM_CPUS};${NUM_CPUS};g" \
-      -e "s;\${HOMME_PROJID};${HOMME_ACCOUNT};g" > $2
-  echo ""  >> $2 # newline
-  echo "########################################"  >> $2
-  echo "# Above is header, below is run data"  >> $2
-  echo "########################################"  >> $2
-  echo ""  >> $2 # newline
-}
-
-submissionHeader() {
-  RUN_SCRIPT=$1
-
-  if [ "$HOMME_Submission_Type" != none ]; then 
-    # Use a provided or user defined header
-    if [ -n "$HOMME_Submission_Header" ]; then
-      parseHeader ${HOMME_Submission_Header} ${RUN_SCRIPT}
-    else
-      echo "Error: No queue subimission header supplied"
-      exit -19
-    fi
-  else
-    createStdHeader $RUN_SCRIPT
-  fi
-
-}
-
 createStdHeader() {
 
   RUN_SCRIPT=$1
@@ -41,178 +11,6 @@ createStdHeader() {
 
   echo "" >> $RUN_SCRIPT
 
-}
-
-printSubmissionSummary() {
-
-  # Output a summary of the test name along with the bsub job id for easy reference
-  echo "" # newline
-
-  if [ "${SUBMIT_ALL_AT_ONCE}" == true ] ; then
-    echo "############################################################################"
-    echo "Summary of submissions"
-  fi
-  echo "############################################################################"
-  for i in $(seq 0 $(( ${#SUBMIT_TEST[@]} - 1)))
-  do
-    echo "Test ${SUBMIT_TEST[$i]} has ID ${SUBMIT_JOB_ID[i]}"
-  done
-  echo "############################################################################"
-
-}
-
-examineJobStat() {
-  # submit the job to the queue
-  if [ "$HOMME_Submission_Type" = lsf ]; then
-    jobStat=`bjobs -a $jobID 2>&1 | tail -n 1 | awk '{print $3}'`
-    if [ -n "$jobStat" ] ; then
-      if [ "$jobStat" == "PEND" ] ; then
-        jobStat="pending" 
-      elif [ "$jobStat" == "RUN" ]; then
-        jobStat="running" 
-      fi
-    else
-      jobStat="completed" 
-    fi
-  elif [ "$HOMME_Submission_Type" = pbs ]; then
-    jobStat=`qstat $jobID 2>&1 | tail -n 1 | awk '{print $5}'`
-    if [ -n "$jobStat" ] ; then
-      if [ "$jobStat" == "Q" ] ; then
-        jobStat="pending" 
-      elif [ "$jobStat" == "R" ]; then
-        jobStat="running" 
-      fi
-    else
-      jobStat="completed" 
-    fi
-  elif [ "$HOMME_Submission_Type" = moab ] || [ "$HOMME_Submission_Type" = slurm ] ; then
-    jobStat=`squeue -j $jobID 2>&1 | tail -n 1 | awk '{print $5}'`
-    if [ -n "$jobStat" ] ; then
-      if [ "$jobStat" == "PD" ] ; then
-        jobStat="pending" 
-      elif [ "$jobStat" == "R" ]; then
-        jobStat="running" 
-      fi
-    else
-      jobStat="completed" 
-    fi
-  else
-    echo "Error: queue type not recognized"
-    exit -3
-  fi
-}
-
-queueWait() {
-
-  for i in $(seq 0 $(( ${#SUBMIT_TEST[@]} - 1)))
-  do
-    echo -n "Examining status of ${SUBMIT_TEST[$i]}..."
-    jobID=${SUBMIT_JOB_ID[i]}
-    jobFinished=false
-
-    while ! $jobFinished;
-    do
-      # Test if the job exists
-      examineJobStat
-      #jobStat=`bjobs -a $jobID | tail -n 1 | awk '{print $3}'`
-
-      # if the job is registered in the queue and the status is PEND or RUN then wait
-      if [ "$jobStat" == "pending" -o "$jobStat" == "running" ]; then
-        # Print the status of the job
-        echo -n "$jobStat..."
-
-        # Job still in queue or running
-        sleep 20 # sleep for 20s
-      else # if jobStat=DONE, EXIT or it is finished and no longer registered in the queue
-        jobFinished=true
-        echo "finished."
-      fi
-    done
-  done
-  echo "############################################################################"
-
-}
-
-submitToQueue() {
-  # submit the job to the queue
-  if [ "$HOMME_Submission_Type" = lsf ]; then
-    bsub < ${subFile} > $THIS_STDOUT 2> $THIS_STDERR
-  elif [ "$HOMME_Submission_Type" = pbs ]; then
-    qsub ${subFile} > $THIS_STDOUT 2> $THIS_STDERR
-  elif [ "$HOMME_Submission_Type" = moab ]; then
-    msub ${subFile} > $THIS_STDOUT 2> $THIS_STDERR
-  elif [ "$HOMME_Submission_Type" = slurm ]; then
-    sbatch ${subFile} > $THIS_STDOUT 2> $THIS_STDERR
-  else
-    echo "Error: queue type not recognized"
-    exit -4
-  fi
-}
-
-getJobID() {
-  # submit the job to the queue
-  if [ "$HOMME_Submission_Type" = lsf ]; then
-    SUB_ID=`cat $THIS_STDOUT | awk '{print $2}' | sed  's/<//' | sed -e 's/>//'`
-  elif [ "$HOMME_Submission_Type" = pbs ]; then
-    SUB_ID=`cat $THIS_STDOUT | awk '{print $1}'`
-  elif [ "$HOMME_Submission_Type" = moab ]; then
-    SUB_ID=`cat $THIS_STDOUT | awk '{print $1}'`
-  elif [ "$HOMME_Submission_Type" = slurm ]; then
-    SUB_ID=`cat $THIS_STDOUT | tail -n 1 | awk '{print $4}'`
-  else
-    echo "Error: queue type not recognized"
-    exit -5
-  fi
-}
-
-submitTestsToQueue() {
-
-  if [ "${CREATE_BASELINE}" == true ] ; then
-    cd ${HOMME_DEFAULT_BASELINE_DIR}
-  else
-    cd ${HOMME_TESTING_DIR}
-  fi
-
-  if [ "${SUBMIT_ALL_AT_ONCE}" == true ] ; then
-    echo "Submitting ${num_submissions} jobs to queue"
-  fi
-
-  SUBMIT_TEST=()
-  SUBMIT_JOB_ID=()
-  SUBMIT_TEST=()
-
-  # Loop through all of the tests
-  for subNum in $(seq 1 ${num_submissions})
-  do
-
-    subFile=subFile${subNum}
-    subFile=${!subFile}
-    subJobName=`basename ${subFile} .sh`
-
-    # setup file for stdout and stderr redirection
-    THIS_STDOUT=${subJobName}.out
-    THIS_STDERR=${subJobName}.err
-
-    # Run the command
-    echo -n "Submitting test ${subJobName} to the queue... "
-    submitToQueue ${subFile} $THIS_STDOUT $THIS_STDERR
-
-    SUB_STAT=$?
-
-    # Do some error checking
-    if [ $SUB_STAT == 0 ]; then # the command was succesful
-      # Get the queue job ID
-      getJobID 
-
-      echo "successful job id = $SUB_ID"
-      SUBMIT_TEST+=( "${subJobName}" )
-      SUBMIT_JOB_ID+=( "$SUB_ID" )
-    else 
-      echo "failed with message:"
-      cat $THIS_STDERR
-      exit -6
-    fi
-  done
 }
 
 runTestsStd() {
@@ -330,12 +128,7 @@ createAllRunScripts() {
 
   for testFileNum in $(seq 1 ${NUM_TEST_FILES})
   do
-    #add summit-p9 here later
-    if [ "${HOMME_MACHINE}" == "summit-gpu" ] ; then
-       createRunScriptSummit
-    else
-       createAllRunScriptsGeneric
-    fi
+    createAllRunScriptsGeneric
 
     echo "subFile$testFileNum=$thisRunScript" >>  $subListFile
 
@@ -348,157 +141,6 @@ createAllRunScripts() {
 
   done
 }
-
-emptyLine(){
-echo "" >> $1
-}
-
-
-createRunScriptSummit() {
-    testFile=TEST_FILE_${testFileNum}
-    source ${!testFile}
-
-    TEST_NAME=`basename ${!testFile} .sh`
-
-    if [ "${CREATE_BASELINE}" == true ] ; then
-      # Create the run script
-      thisRunScript="${HOMME_DEFAULT_BASELINE_DIR}/${TEST_NAME}/${TEST_NAME}-run.sh"
-      outputDir="${HOMME_DEFAULT_BASELINE_DIR}/${TEST_NAME}"
-    else
-      # Create the run script
-      thisRunScript=`dirname ${!testFile}`/${TEST_NAME}-run.sh
-      outputDir=`dirname ${!testFile}`
-    fi
-
-    # delete the run script file if it exists
-    rm -f ${thisRunScript}
-
-    # Set up header
-    #add more for sbatch
-    echo "#!/bin/bash" > $thisRunScript
-    emptyLine $thisRunScript
-
-    # cd into the correct dir
-    echo "cd $outputDir " >> $thisRunScript
-    emptyLine $thisRunScript
-
-    # Remove all existing netcdf files
-    echo "rm -f movies/* " >> $thisRunScript
-    emptyLine $thisRunScript
-
-    #check if this is a gpu exec
-    if [[ "$EXEC" == *"kokkos"* ]] ; then
-      echo "source ${HOMME_DIR}/${SUMMIT_MODULES_GPU}">> $thisRunScript
-    else
-      echo "source ${HOMME_DIR}/${SUMMIT_MODULES_P9}">> $thisRunScript
-    fi
-    emptyLine $thisRunScript
-
-    #kokkos needs omp_num_threads set
-    if [ -n "${OMP_NUMBER_THREADS_KOKKOS}" ]; then
-      echo "export OMP_NUM_THREADS=${OMP_NUMBER_THREADS_KOKKOS}" >> $thisRunScript
-      emptyLine $thisRunScript
-    fi
-
-    testExec=$TEST_1
-
-    #check if this is a gpu exec
-    if [[ "$EXEC" == *"kokkos"* ]] ; then
-      echo "${SUMMIT_JSRUN_GPU} \\" >> $thisRunScript
-      echo "${testExec} \\" >> $thisRunScript
-      echo "${SUMMIT_JSRUN_TAIL} > ${TEST_NAME}_1.out 2> ${TEST_NAME}_1.err" >>$thisRunScript
-      emptyLine $thisRunScript
-    fi   
-
-#cprnc
-if true; then
-    if [ "${CREATE_BASELINE}" == false ] ; then
-      mkdir -p ${HOMME_DEFAULT_BASELINE_DIR}/${TEST_NAME}
-
-      ############################################################
-      # Now set up the cprnc diffing against baslines
-      ############################################################
-      # load the cprnc files for this run
-      FILES="${NC_OUTPUT_FILES}"
-      if skipBaselineCompare ; then
-        echo "Test ${TEST_NAME}: comparison against baselines is disabled (HOMME_SKIP_BASELINE_COMPARE=ON)"
-        FILES=""
-      fi
-
-      if [ -z "${FILES}" ] ; then
-          echo "Test ${TEST_NAME} doesn't specify any baseline comparison tests"
-      fi
-
-      # for files in movies
-      for file in $FILES
-      do
-        echo "file = ${file}"
-        baseFilename=`basename $file`
-
-        # new result
-        newFile=${HOMME_TESTING_DIR}/${TEST_NAME}/movies/$file
-
-        # result in the repo
-        repoFile=${HOMME_BASELINE_DIR}/${TEST_NAME}/movies/${baseFilename}
-
-        diffStdout=${TEST_NAME}.${baseFilename}.out
-        diffStderr=${TEST_NAME}.${baseFilename}.err
-
-        echo "# Running cprnc to difference ${baseFilename} against baseline " >> $thisRunScript
-        #echo "$cmd > $diffStdout 2> $diffStderr" >> $thisRunScript
-        cmd="${SUMMIT_JSRUN_SERIAL} ${CPRNC_BINARY} -m ${repoFile} ${newFile} > $diffStdout 2> $diffStderr"
-        #echo "  $cmd"
-        echo ${cmd} >> $thisRunScript
-        emptyLine $thisRunScript
-      done
-      ############################################################
-      # Now set up the cprnc diffing against REF solutions
-      # these could be internally generated, or included in the repo
-      ############################################################
-      # load the cprnc files for this run
-      REFFILES=( ${NC_OUTPUT_REF} )
-      FILES="${NC_OUTPUT_CHECKREF}"
-
-      if [ -z "${FILES}" ] ; then
-          echo "Test ${TEST_NAME} doesn't specify any reference file tests"
-      fi
-
-      # for files in movies
-      COUNT=0
-      for file in $FILES
-      do
-        refname=${REFFILES[$COUNT]}
-        echo "ref = ${refname}"
-        echo "file = ${file}"
-        baseFilename=`basename $file`
-
-        # new result
-        newFile=${HOMME_TESTING_DIR}/${TEST_NAME}/movies/${file}
-        refFile=${HOMME_TESTING_DIR}/${TEST_NAME}/movies/${refname}
-
-        diffStdout=${TEST_NAME}.ref.${baseFilename}.out
-        diffStderr=${TEST_NAME}.ref.${baseFilename}.err
-
-        echo "# Running cprnc to difference ${baseFilename} against reference " >> $thisRunScript
-        cmd="${SUMMIT_JSRUN_SERIAL} ${CPRNC_BINARY} -m ${refFile} ${newFile} > $diffStdout 2> $diffStderr"
-        echo ${cmd} >> $thisRunScript
-        emptyLine $thisRunScript
-        echo "" >> $thisRunScript # blank line
-        let COUNT+=1
-      done
-
-    fi
-    ############################################################
-    # Finished setting up cprnc
-    ############################################################
-
-fi
-
-
-
-}
-
-
 
 
 createAllRunScriptsGeneric() {
@@ -527,7 +169,7 @@ createAllRunScriptsGeneric() {
     rm -f ${thisRunScript}
 
     # Set up header
-    submissionHeader $thisRunScript
+    createStdHeader $thisRunScript
 
     # cd into the correct dir
     echo "cd $outputDir" >> $RUN_SCRIPT
@@ -685,7 +327,7 @@ createRunScript() {
   outputDir=`dirname ${THIS_TEST_FILE}`
 
   # Set up header
-  submissionHeader $thisRunScript
+  createStdHeader $thisRunScript
 
   for testNum in $(seq 1 ${NUM_TESTS})
   do
@@ -722,39 +364,25 @@ execLine() {
   NUM_MPI_PROCS=$3
   OPT="> $4.out 2> $4.err"
 
-  # The status of a run script is the one of its last command. Normally, a failure of an earlier launch of
-  # a multi-launch test is still caught when comparing the output files with the baselines. If that is
-  # disabled, make each launch stop the script (with its exit code) if it fails.
-  if skipBaselineCompare ; then
-    OPT="$OPT || exit \$?"
-  fi
+  # The status of a run script is the one of its last command, so a failing launch could otherwise go unnoticed
+  # (e.g., a crash at exit, after all output was written, still matches the baselines, and a failure of
+  # an earlier launch of a multi-launch test would be hidden by later commands). Hence, always make each launch
+  # stop the script (with its exit code) if it fails, regardless of whether we compare against baselines.
+  OPT="$OPT || exit \$?"
 
-  if [ -n "${MPI_RUN_SCRIPT}" ]; then
-    echo "${MPI_RUN_SCRIPT} ${NUM_MPI_PROCS} $EXEC $OPT" >> $RUN_SCRIPT
-  elif [ -n "${MPI_EXEC}" ]; then
-    # mpirun.lsf is a special case
-    if [ "${MPI_EXEC}" = "mpirun.lsf" ] ; then
-      echo "mpirun.lsf -pam \"-n ${NUM_MPI_PROCS}\" ${MPI_OPTIONS} $EXEC $OPT" >> $RUN_SCRIPT
-    elif [ "${MPI_EXEC}" = "runjob" ]; then
-      echo "runjob -n ${NUM_MPI_PROCS} ${MPI_OPTIONS} --block \$COBALT_PARTNAME --verbose=INFO : $EXEC $OPT" >> $RUN_SCRIPT
-    elif [ "${MPI_EXEC}" = "aprun" ] ; then
-      if [[ $4 == *"_OMP"* ]]; then
-        echo "aprun -n ${NUM_MPI_PROCS} -d ${OMP_NUMBER_THREADS} ${MPI_OPTIONS} $EXEC $OPT" >> $RUN_SCRIPT
-      else
-        echo "aprun -n ${NUM_MPI_PROCS} ${MPI_OPTIONS} $EXEC $OPT" >> $RUN_SCRIPT
-      fi
+  # mpirun.lsf is a special case
+  if [ "${MPI_EXEC}" = "mpirun.lsf" ] ; then
+    echo "mpirun.lsf -pam \"-n ${NUM_MPI_PROCS}\" ${MPI_OPTIONS} $EXEC $OPT" >> $RUN_SCRIPT
+  elif [ "${MPI_EXEC}" = "runjob" ]; then
+    echo "runjob -n ${NUM_MPI_PROCS} ${MPI_OPTIONS} --block \$COBALT_PARTNAME --verbose=INFO : $EXEC $OPT" >> $RUN_SCRIPT
+  elif [ "${MPI_EXEC}" = "aprun" ] ; then
+    if [[ $4 == *"_OMP"* ]]; then
+      echo "aprun -n ${NUM_MPI_PROCS} -d ${OMP_NUMBER_THREADS} ${MPI_OPTIONS} $EXEC $OPT" >> $RUN_SCRIPT
     else
-      echo "${MPI_EXEC} -n ${NUM_MPI_PROCS} ${MPI_OPTIONS} $EXEC $OPT" >> $RUN_SCRIPT
+      echo "aprun -n ${NUM_MPI_PROCS} ${MPI_OPTIONS} $EXEC $OPT" >> $RUN_SCRIPT
     fi
   else
-    if [ "$HOMME_Submission_Type" = lsf ]; then
-      echo "mpirun.lsf -pam \"-n ${NUM_MPI_PROCS}\" ${MPI_OPTIONS} $EXEC $OPT" >> $RUN_SCRIPT
-    elif [ "$HOMME_Submission_Type" = pbs ]; then
-        echo "aprun -n ${NUM_MPI_PROCS} ${MPI_OPTIONS} $EXEC $OPT" >> $RUN_SCRIPT
-    else
-      echo "mpiexec -n ${NUM_MPI_PROCS} ${MPI_OPTIONS} $EXEC $OPT" >> $RUN_SCRIPT
-
-    fi
+    echo "${MPI_EXEC} ${MPI_NUMPROC_FLAG} ${NUM_MPI_PROCS} ${MPI_OPTIONS} $EXEC ${MPI_POSTFLAGS} $OPT" >> $RUN_SCRIPT
   fi
 }
 
@@ -762,26 +390,13 @@ serExecLine() {
   RUN_SCRIPT=$1
   EXEC=$2
 
-  if [ -n "${MPI_RUN_SCRIPT}" ]; then
-    echo "${MPI_RUN_SCRIPT} 1 $EXEC" >> $RUN_SCRIPT
-  elif [ -n "${MPI_EXEC}" ]; then
-    # mpirun.lsf is a special case
-    if [ "${MPI_EXEC}" = "mpirun.lsf" ] ; then
-      echo "$EXEC" >> $RUN_SCRIPT
-    elif [ "${MPI_EXEC}" = "runjob" ]; then
-      echo "runjob -n 1 ${MPI_OPTIONS} --block \$COBALT_PARTNAME --verbose=INFO : $EXEC" >> $RUN_SCRIPT
-    else
-      echo "${MPI_EXEC} -n 1 ${MPI_OPTIONS} $EXEC" >> $RUN_SCRIPT
-    fi
-
+  # mpirun.lsf is a special case
+  if [ "${MPI_EXEC}" = "mpirun.lsf" ] ; then
+    echo "$EXEC" >> $RUN_SCRIPT
+  elif [ "${MPI_EXEC}" = "runjob" ]; then
+    echo "runjob -n 1 ${MPI_OPTIONS} --block \$COBALT_PARTNAME --verbose=INFO : $EXEC" >> $RUN_SCRIPT
   else
-    if [ "$HOMME_Submission_Type" = lsf ]; then
-      echo "$EXEC" >> $RUN_SCRIPT
-    elif [ "$HOMME_Submission_Type" = pbs ]; then
-      echo "aprun -n 1 ${MPI_OPTIONS} $EXEC" >> $RUN_SCRIPT
-    else
-      echo "mpiexec -n 1 ${MPI_OPTIONS} $EXEC" >> $RUN_SCRIPT
-    fi
+    echo "${MPI_EXEC} ${MPI_NUMPROC_FLAG} 1 ${MPI_OPTIONS} $EXEC ${MPI_POSTFLAGS}" >> $RUN_SCRIPT
   fi
 }
 

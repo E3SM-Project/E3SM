@@ -37,14 +37,14 @@ class HyperviscosityFunctorImpl
   //       nu, nu_div, and hv_scaling
 public:
   struct HyperviscosityData {
-    HyperviscosityData(const int hypervis_subcycle_in, 
+    HyperviscosityData(const int hypervis_subcycle_in,
                        const int horiz_turb_subcycle_in,
-                       const int hypervis_subcycle_tom_in, 
+                       const int hypervis_subcycle_tom_in,
                        const Real nu_ratio1_in, const Real nu_ratio2_in, const Real nu_top_in,
                        const Real nu_in, const Real nu_p_in, const Real nu_s_in,
                        const Real hypervis_scaling_in, bool do_3d_turbulence_in,
-                       const double tom_sponge_start_in, const Real laplace_scaling_in = 0.0)
-                      : hypervis_subcycle(hypervis_subcycle_in) 
+                       const Real tom_sponge_start_in, const Real laplace_scaling_in = 0.0)
+                      : hypervis_subcycle(hypervis_subcycle_in)
                       , horiz_turb_subcycle(horiz_turb_subcycle_in)
                       , hypervis_subcycle_tom(hypervis_subcycle_tom_in)
                       , do_3d_turbulence(do_3d_turbulence_in)
@@ -79,7 +79,7 @@ public:
 
     bool consthv;
     bool constsponge;
-    double tom_sponge_start;
+    Real tom_sponge_start;
   };//hyperviscosityData
 
   // tom_sponge_start is now in HyperviscosityData
@@ -278,7 +278,7 @@ public:
                      Homme::subview(m_buffers.phitens,kv.ie));
     }
 
-    m_sphere_ops.vlaplace_sphere_wk_cartesian(kv, 
+    m_sphere_ops.vlaplace_sphere_wk_cartesian(kv,
                    Homme::subview(m_geometry.m_tensorvisc,kv.ie),
                    Homme::subview(m_geometry.m_vec_sph2cart,kv.ie),
                    Homme::subview(m_buffers.vtens,kv.ie),

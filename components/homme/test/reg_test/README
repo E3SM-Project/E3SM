@@ -33,12 +33,10 @@ To compare a different branch against the baselines:
 
 
 
-The above instructions assume you have queing disabled in your machine's cmake
-file.  If your cluster is supported by HOMME's testing system, and queing is
-enabled, then "make baseline" and "make check" above will submit jobs to the
-que and monitor their progress.  In this case, -DUSE_NUM_PROCS is ignored and
-the number of procs and nodes that will be used is configured for each test case.
-The queue support code is currently not maintained and is most likley broken.  
+The tests must run inside an allocation (there is no support for submitting jobs to a
+queue). The MPI launcher is set via the cmake variables MPIEXEC_EXECUTABLE,
+MPIEXEC_NUMPROC_FLAG, MPIEXEC_PREFLAGS, and MPIEXEC_POSTFLAGS (see the machine files in
+cmake/machineFiles).
 
 
 Instructions to create a new test:

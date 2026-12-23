@@ -12,7 +12,7 @@ module controlMod
   ! !USES:
   use shr_kind_mod            , only: r8 => shr_kind_r8, SHR_KIND_CL
   use shr_nl_mod              , only: shr_nl_find_group_name
-  use shr_const_mod           , only: SHR_CONST_CDAY
+  use elm_varcon              , only: secspday
   use shr_log_mod             , only: errMsg => shr_log_errMsg
   use abortutils              , only: endrun
   use spmdMod                 , only: masterproc
@@ -43,10 +43,12 @@ module controlMod
   use AllocationMod           , only: nu_com_phosphatase,nu_com_nfix
   use elm_varctl              , only: use_lake_wat_storage, lake_evap_cap_method
   use seq_drydep_mod          , only: drydep_method, DD_XLND, n_drydep
+  use elm_varctl              , only: onset_gdd_extension
   use EcosystemBalanceCheckMod, only: bgc_balance_check_tolerance => balance_check_tolerance
   use elm_varpar              , only: elmfates_carbon_only
   use elm_varpar              , only: elmfates_cnp
   use elm_varctl, only: nu_com, use_dynroot, use_fan, fan_mode, fan_to_bgc_veg, &
+                        use_gcam_landuse, &
                         use_var_soil_thick, use_lake_wat_storage, &
                         forest_fert_exp, ECA_Pconst_RGspin, NFIX_PTASE_plant, &
                         use_pheno_flux_limiter, startdate_add_temperature, &
@@ -72,6 +74,10 @@ module controlMod
                         use_IM2_hillslope_hydrology, &
                         do_budgets, budget_inst, budget_daily, budget_month, &
                         budget_ann, budget_ltann, budget_ltend, &
+                        do_import_export_stats, import_export_stats_inst, &
+                        import_export_stats_daily, import_export_stats_month, &
+                        import_export_stats_ann, import_export_stats_ltann, &
+                        import_export_stats_ltend, &
                         use_lnd_rof_two_way, use_ocn_lnd_one_way, &
                         use_modified_infil, use_polygonal_tundra, use_arctic_init, &
                         iundef, nsrest, rundef, scmlat, scmlon, single_column, &
@@ -331,6 +337,8 @@ contains
           fates_lu_transition_logic,                    &
           fates_history_dimlevel
 
+    namelist /elm_inparm / use_gcam_landuse
+    
     namelist /elm_inparm / use_lai_streams
 
     namelist /elm_inparm/  &
@@ -354,6 +362,9 @@ contains
     ! bgc & pflotran interface
     namelist /elm_inparm/ use_elm_interface, use_elm_bgc, use_pflotran
 
+    ! onset_gdd_extension in plant phenology
+    namelist /elm_inparm/ onset_gdd_extension
+
     namelist /elm_inparm/ use_dynroot
 
     namelist /elm_inparm/ use_var_soil_thick, use_lake_wat_storage, lake_evap_cap_method
@@ -368,6 +379,12 @@ contains
     namelist /elm_inparm/ &
          do_budgets, budget_inst, budget_daily, budget_month, &
          budget_ann, budget_ltann, budget_ltend
+
+    namelist /elm_inparm/ &
+         do_import_export_stats, import_export_stats_inst, &
+         import_export_stats_daily, import_export_stats_month, &
+         import_export_stats_ann, import_export_stats_ltann, &
+         import_export_stats_ltend
  
     namelist /elm_inparm/ & 
          use_atm_downscaling_to_topunit, precip_downscaling_method
@@ -467,7 +484,7 @@ contains
 
        do i = 1, max_tapes
           if (hist_nhtfrq(i) < 0) then
-             hist_nhtfrq(i) = nint(-hist_nhtfrq(i)*SHR_CONST_CDAY/(24._r8*dtime))
+             hist_nhtfrq(i) = nint(-hist_nhtfrq(i)*secspday/(24._r8*dtime))
           endif
        end do
 
@@ -834,6 +851,7 @@ contains
     call mpi_bcast (fates_paramfile, len(fates_paramfile) , MPI_CHARACTER, 0, mpicom, ier)
     call mpi_bcast (fluh_timeseries, len(fluh_timeseries) , MPI_CHARACTER, 0, mpicom, ier)
     call mpi_bcast (flandusepftdat, len(flandusepftdat) , MPI_CHARACTER, 0, mpicom, ier)
+    call mpi_bcast (use_gcam_landuse, 1, MPI_LOGICAL, 0, mpicom, ier)
     call mpi_bcast (use_fates_planthydro, 1, MPI_LOGICAL, 0, mpicom, ier)
     call mpi_bcast (use_fates_cohort_age_tracking, 1, MPI_LOGICAL, 0, mpicom, ier)
     call mpi_bcast (use_fates_ed_st3, 1, MPI_LOGICAL, 0, mpicom, ier)
@@ -979,6 +997,9 @@ contains
     call mpi_bcast (use_elm_bgc, 1, MPI_LOGICAL, 0, mpicom, ier)
     call mpi_bcast (use_pflotran, 1, MPI_LOGICAL, 0, mpicom, ier)
 
+    ! phenology
+    call mpi_bcast (onset_gdd_extension, 1, MPI_LOGICAL, 0, mpicom, ier)
+
     !cpl_bypass
      call mpi_bcast (metdata_type,   len(metdata_type),   MPI_CHARACTER, 0, mpicom, ier)
      call mpi_bcast (metdata_bypass, len(metdata_bypass), MPI_CHARACTER, 0, mpicom, ier)
@@ -1005,6 +1026,15 @@ contains
     call mpi_bcast (budget_ann   , 1, MPI_INTEGER, 0, mpicom, ier)
     call mpi_bcast (budget_ltann , 1, MPI_INTEGER, 0, mpicom, ier)
     call mpi_bcast (budget_ltend , 1, MPI_INTEGER, 0, mpicom, ier)
+
+    ! Statistics of fields imported from / exported to the coupler
+    call mpi_bcast (do_import_export_stats    , 1, MPI_LOGICAL, 0, mpicom, ier)
+    call mpi_bcast (import_export_stats_inst  , 1, MPI_INTEGER, 0, mpicom, ier)
+    call mpi_bcast (import_export_stats_daily , 1, MPI_INTEGER, 0, mpicom, ier)
+    call mpi_bcast (import_export_stats_month , 1, MPI_INTEGER, 0, mpicom, ier)
+    call mpi_bcast (import_export_stats_ann   , 1, MPI_INTEGER, 0, mpicom, ier)
+    call mpi_bcast (import_export_stats_ltann , 1, MPI_INTEGER, 0, mpicom, ier)
+    call mpi_bcast (import_export_stats_ltend , 1, MPI_INTEGER, 0, mpicom, ier)
 
     ! land river two way coupling
     call mpi_bcast (use_lnd_rof_two_way   , 1, MPI_LOGICAL, 0, mpicom, ier)
@@ -1278,6 +1308,7 @@ contains
        write(iulog, *) '    fates_paramfile = ', fates_paramfile
        write(iulog, *) '    fluh_timeseries = ', trim(fluh_timeseries)
        write(iulog, *) '    flandusepftdat = ', trim(flandusepftdat)
+       write(iulog, *) '    use_gcam_landuse = ', use_gcam_landuse
        write(iulog, *) '    use_fates_planthydro = ', use_fates_planthydro
        write(iulog, *) '    use_fates_tree_damage = ', use_fates_tree_damage
        write(iulog, *) '    use_fates_cohort_age_tracking = ',use_fates_cohort_age_tracking

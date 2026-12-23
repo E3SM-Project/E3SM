@@ -91,6 +91,21 @@ meshes:
       MOC:
         NumBins: 60
 
+  u03-oi240:
+    TimeIntegration:
+      TimeStep: "0000_01:00:00"
+      ModeSplitShare:
+        BtrTimeStep: 0000_00:03:00
+    Tendencies:
+      VelDiffTendencyEnable: false
+      ViscDel4: 2.0e14
+    HorzMesh:
+      MeshScalingEnable: false
+
+    Analysis:
+      MOC:
+        NumBins: 60
+
   EC30to60E2r2:
     TimeIntegration:
       TimeStep: "0000_00:30:00"
@@ -101,6 +116,28 @@ meshes:
       ViscDel4: 2.06e11
 
   u01-oi6to18:
+    TimeIntegration:
+      TimeStep: "0000_00:05:00"
+      ModeSplitShare:
+        BtrTimeStep: 0000_00:00:10
+    Tendencies:
+      TracerDiffTendencyEnable: false
+      VelDiffTendencyEnable: false
+      ViscDel4: 9.99e9
+      TracerHyperDiffTendencyEnable: false
+
+  u04-oi6to18:
+    TimeIntegration:
+      TimeStep: "0000_00:05:00"
+      ModeSplitShare:
+        BtrTimeStep: 0000_00:00:10
+    Tendencies:
+      TracerDiffTendencyEnable: false
+      VelDiffTendencyEnable: false
+      ViscDel4: 9.99e9
+      TracerHyperDiffTendencyEnable: false
+
+  u05-oi6to18:
     TimeIntegration:
       TimeStep: "0000_00:05:00"
       ModeSplitShare:

@@ -8,7 +8,7 @@ module AllocationMod
   ! !USES:
   use shr_kind_mod        , only : r8 => shr_kind_r8
   use shr_log_mod         , only : errMsg => shr_log_errMsg
-  use elm_varcon          , only : dzsoi_decomp
+  use elm_varcon          , only : dzsoi_decomp, catomw
   use elm_varctl          , only : use_c13, use_c14, spinup_state
   use elm_varctl          , only : nyears_ad_carbon_only
   use elm_varctl          , only : use_fates
@@ -656,17 +656,17 @@ contains
          ! since they are not always allocated AND nag compiler will complain if you try to
          ! to have an associate statement with unallocated memory
 
-         psnsun_to_cpool(p)   = psnsun(p) * laisun(p) * 12.011e-6_r8
-         psnshade_to_cpool(p) = psnsha(p) * laisha(p) * 12.011e-6_r8
+         psnsun_to_cpool(p)   = psnsun(p) * laisun(p) * (catomw * 1.e-6_r8)
+         psnshade_to_cpool(p) = psnsha(p) * laisha(p) * (catomw * 1.e-6_r8)
 
          if ( use_c13 ) then
-            c13_veg_cf%psnsun_to_cpool(p)   = c13_psnsun(p) * laisun(p) * 12.011e-6_r8
-            c13_veg_cf%psnshade_to_cpool(p) = c13_psnsha(p) * laisha(p) * 12.011e-6_r8
+            c13_veg_cf%psnsun_to_cpool(p)   = c13_psnsun(p) * laisun(p) * (catomw * 1.e-6_r8)
+            c13_veg_cf%psnshade_to_cpool(p) = c13_psnsha(p) * laisha(p) * (catomw * 1.e-6_r8)
          endif
 
          if ( use_c14 ) then
-            c14_veg_cf%psnsun_to_cpool(p)   = c14_psnsun(p) * laisun(p) * 12.011e-6_r8
-            c14_veg_cf%psnshade_to_cpool(p) = c14_psnsha(p) * laisha(p) * 12.011e-6_r8
+            c14_veg_cf%psnsun_to_cpool(p)   = c14_psnsun(p) * laisun(p) * (catomw * 1.e-6_r8)
+            c14_veg_cf%psnshade_to_cpool(p) = c14_psnsha(p) * laisha(p) * (catomw * 1.e-6_r8)
          endif
 
          gpp(p) = psnsun_to_cpool(p) + psnshade_to_cpool(p)
@@ -986,9 +986,12 @@ contains
                  (f3*(1._r8-f4)*(1._r8+f2))/cpdw
 
          else
-            c_allometry(p) = 1._r8+g1+f1+f1*g1
+            c_allometry(p) = 1._r8+g1+f1+f1*g1+f3+f3*g1
             n_allometry(p) = 1._r8/cnl + f1/cnfr
+            if(cnlw>0._r8) n_allometry(p) = n_allometry(p) + f3/cnlw ! Rhizomes
             p_allometry(p) = 1._r8/cpl + f1/cpfr
+            if(cplw>0._r8) p_allometry(p) = p_allometry(p) + f3/cplw ! Rhizomes
+            
          end if
          plant_ndemand(p) = availc(p)*(n_allometry(p)/c_allometry(p))
          plant_pdemand(p) = availc(p)*(p_allometry(p)/c_allometry(p))
@@ -3682,6 +3685,10 @@ contains
           cpool_to_livecrootc_storage(p) = nlc * f2 * f3 * f4 * (1._r8 - fcur)
           cpool_to_deadcrootc(p)         = nlc * f2 * f3 * (1._r8 - f4) * fcur
           cpool_to_deadcrootc_storage(p) = nlc * f2 * f3 * (1._r8 - f4) * (1._r8 - fcur)
+       else
+          ! Assume "stem" allocation in graminoids goes to rhizomes which are all live wood
+          cpool_to_livecrootc(p)         = nlc * f3 * fcur
+          cpool_to_livecrootc_storage(p) = nlc * f3 * (1._r8 - fcur)
        end if
        if (iscft(ivt)) then ! skip 2 generic crops
           cpool_to_livestemc(p)          = nlc * f3 * f4 * fcur
@@ -3715,6 +3722,10 @@ contains
           npool_to_livecrootn_storage(p) = (nlc * f2 * f3 * f4 / cnlw) * (1._r8 - fcur)
           npool_to_deadcrootn(p)         = (nlc * f2 * f3 * (1._r8 - f4) / cndw) * fcur
           npool_to_deadcrootn_storage(p) = (nlc * f2 * f3 * (1._r8 - f4) / cndw) * (1._r8 - fcur)
+       elseif (cnlw > 0._r8) then
+          ! Assume "stem" allocation in graminoids goes to rhizomes which are all live wood
+          npool_to_livecrootn(p)         = (nlc * f3 / cnlw ) * fcur
+          npool_to_livecrootn_storage(p) = (nlc * f3 / cnlw ) * (1._r8 - fcur)
        end if
        if (iscft(ivt)) then ! skip 2 generic crops
           cng = graincn(ivt)
@@ -3748,6 +3759,10 @@ contains
           ppool_to_livecrootp_storage(p) = (nlc * f2 * f3 * f4 / cplw) * (1._r8 -fcur)
           ppool_to_deadcrootp(p)         = (nlc * f2 * f3 * (1._r8 - f4) / cpdw)* fcur
           ppool_to_deadcrootp_storage(p) = (nlc * f2 * f3 * (1._r8 - f4) / cpdw)* (1._r8 - fcur)
+       elseif (cplw > 0._r8) then
+          ! Assume "stem" allocation in graminoids goes to rhizomes which are all live wood
+          ppool_to_livecrootp(p)         = (nlc * f3 / cplw ) * fcur
+          ppool_to_livecrootp_storage(p) = (nlc * f3 / cplw ) * (1._r8 - fcur)
        end if
        if (iscft(ivt)) then ! skip 2 generic crops
           cpg = graincp(ivt)
@@ -3773,10 +3788,10 @@ contains
        ! growth is assigned here.
 
        gresp_storage = cpool_to_leafc_storage(p) + cpool_to_frootc_storage(p)
+       gresp_storage = gresp_storage + cpool_to_livecrootc_storage(p)
        if (woody(ivt) >= 1._r8) then
           gresp_storage = gresp_storage + cpool_to_livestemc_storage(p)
           gresp_storage = gresp_storage + cpool_to_deadstemc_storage(p)
-          gresp_storage = gresp_storage + cpool_to_livecrootc_storage(p)
           gresp_storage = gresp_storage + cpool_to_deadcrootc_storage(p)
        end if
        if (iscft(ivt)) then ! skip 2 generic crops
@@ -4195,7 +4210,9 @@ contains
          else
              c_allometry(p) = 1._r8+g1+f1+f1*g1
              n_allometry(p) = 1._r8/cnl + f1/cnfr
+             if(cnlw>0._r8) n_allometry(p) = n_allometry(p) + f3/cnlw ! Rhizomes
              p_allometry(p) = 1._r8/cpl + f1/cpfr
+             if(cplw>0._r8) p_allometry(p) = p_allometry(p) + f3/cplw ! Rhizomes
          end if
 
          ! calculate the amount of new leaf C dictated by these allocation

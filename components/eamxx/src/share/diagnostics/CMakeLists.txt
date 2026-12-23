@@ -1,6 +1,6 @@
 add_library (eamxx_diagnostics
   abstract_diagnostic.cpp
-  aerocom_cld.cpp
+  aerocom_weights.cpp
   aodvis.cpp
   field_prev.cpp
   field_broadcast.cpp
@@ -9,23 +9,21 @@ add_library (eamxx_diagnostics
   binary_op.cpp
   dry_static_energy.cpp
   exner.cpp
-  field_at_height.cpp
   field_at_level.cpp
-  field_at_pressure_level.cpp
-  height_level_index.cpp
+  field_vertical_interp.cpp
   histogram.cpp
   horiz_avg.cpp
   longwave_cloud_forcing.cpp
   number_path.cpp
   potential_temperature.cpp
   precip_surf_mass_flux.cpp
-  pressure_level_index.cpp
   relative_humidity.cpp
   sea_level_pressure.cpp
   shortwave_cloud_forcing.cpp
   surf_upward_latent_heat_flux.cpp
   vapor_flux.cpp
   vertical_layer.cpp
+  vertical_level_index.cpp
   virtual_temperature.cpp
   water_path.cpp
   wind_speed.cpp
@@ -33,6 +31,8 @@ add_library (eamxx_diagnostics
   vert_derivative.cpp
   zonal_avg.cpp
   conditional_sampling.cpp
+  unary_math.cpp
+  field_pow.cpp
 )
 
 target_link_libraries(eamxx_diagnostics PUBLIC

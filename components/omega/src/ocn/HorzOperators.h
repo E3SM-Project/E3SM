@@ -365,7 +365,7 @@ class SecondDerivativeOnCell {
          YC[I]        = YCell(J) / sphereRadius;
          ZC[I]        = ZCell(J) / sphereRadius;
       }
-      if (ZC[0] == 1.0_Real)
+      if (Math::isApprox(Math::abs(ZC[0]), 1.0_Real))
          ThetaAbs = Pii / 2._Real;
       else if (1 - ZC[0] < 1.0e-6)
          ThetaAbs = Pii / 2._Real - (1 - ZC[0]) * Math::atan2(YC[0], XC[0]);

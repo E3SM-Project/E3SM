@@ -16,10 +16,11 @@ static Real goffgratch_svp_water(
   static constexpr Real magic5 = 8.1328e-3;
   static constexpr Real magic6 = -3.49149;
   static constexpr Real magic7 = 1013.246;
-  return Kokkos::pow(10, magic1*(ZMC::tboil/t-1) +
+  static constexpr Real ten = 10.0;
+  return Kokkos::pow(ten, magic1*(ZMC::tboil/t-1) +
                   magic2*Kokkos::log10(ZMC::tboil/t) -
-                  magic3*(Kokkos::pow(10, magic4*(1 - t/ZMC::tboil)) - 1) +
-                  magic5*(Kokkos::pow(10, magic6*(ZMC::tboil/t-1)) - 1) +
+                  magic3*(Kokkos::pow(ten, magic4*(1 - t/ZMC::tboil)) - 1) +
+                  magic5*(Kokkos::pow(ten, magic6*(ZMC::tboil/t-1)) - 1) +
                   Kokkos::log10(magic7))*100;
 }
 
@@ -35,8 +36,9 @@ static Real goffgratch_svp_ice(
   static constexpr Real magic2 = 3.56654;
   static constexpr Real magic3 = 0.876793;
   static constexpr Real magic4 = 6.1071;
+  static constexpr Real ten = 10.0;
 
-  return Kokkos::pow(10, magic1*(ZMC::h2otrip/t - 1) -
+  return Kokkos::pow(ten, magic1*(ZMC::h2otrip/t - 1) -
                   magic2*Kokkos::log10(ZMC::h2otrip/t) +
                   magic3*(1 - t/ZMC::h2otrip) +
                   Kokkos::log10(magic4))*100;
@@ -105,7 +107,7 @@ static void qsat_hPa(
   // Ensures returned es is consistent with limiters on qs.
   es = Kokkos::min(es, p*100);
 
-  es = es*0.01;
+  es = es*Real(0.01);
 }
 
 //--------------------------------------------------------------------------------------------------

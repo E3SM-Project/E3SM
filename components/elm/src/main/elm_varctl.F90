@@ -259,6 +259,7 @@ module elm_varctl
                                                                         ! cnp => Carbon+Nitrogen+Phosphorus
   integer, public            :: fates_seeddisp_cadence = iundef         ! 0 => no seed dispersal across gridcells
                                                                         ! 1, 2, 3  => daily, monthly, or yearly seed dispersal
+  logical, public            :: use_gcam_landuse = .true.
 
   ! FATES history dimension level
   ! fates can produce history at either the daily timescale (dynamics)
@@ -501,6 +502,20 @@ module elm_varctl
   !$acc declare copyin(initth_pf2clm)
   !$acc declare copyin(pf_clmnstep0 )
 
+  !-----------------------------------------------------------------------
+  ! N fixation parameters are assigned for individual pft
+  logical, public :: nfix_npp_patch = .false.
+  !$acc declare create(nfix_npp_patch)
+
+  !-----------------------------------------------------------------------
+  ! onset_gdd summation ending switch in phenology
+  ! by default, onset_gdd will reset to zero passing summer-solstice
+  ! This may cause non-growing if heavy winter snowing which results in
+  ! snow-melting passing summer-solstice in arctic.
+  ! When this switches, it will end by offset critical daylength (i.e. vegetation senescence starts normally in Fall)
+  logical, public :: onset_gdd_extension = .false.
+  !$acc declare create(onset_gdd_extension)
+
   ! cpl_bypass
    character(len=fname_len), public :: metdata_type   = ' '    ! metdata type for CPL_BYPASS mode
    character(len=fname_len), public :: metdata_bypass = ' '    ! met data directory for CPL_BYPASS mode (site, qian, cru_ncep)
@@ -541,6 +556,17 @@ module elm_varctl
    integer, public :: budget_ann   = 1
    integer, public :: budget_ltann = 1
    integer, public :: budget_ltend = 0
+
+   !----------------------------------------------------------
+   ! Statistics of fields imported from / exported to the coupler
+   !----------------------------------------------------------
+   logical, public :: do_import_export_stats     = .false.
+   integer, public :: import_export_stats_inst   = 0
+   integer, public :: import_export_stats_daily  = 0
+   integer, public :: import_export_stats_month  = 1
+   integer, public :: import_export_stats_ann    = 1
+   integer, public :: import_export_stats_ltann  = 1
+   integer, public :: import_export_stats_ltend  = 1
 
    !----------------------------------------------------------
    ! land river two way coupling

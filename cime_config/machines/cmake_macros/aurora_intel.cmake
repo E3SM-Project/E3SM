@@ -5,9 +5,8 @@ if (compile_threaded)
 endif()
 set(Kokkos_ENABLE_SYCL FALSE CACHE BOOL "")
 
-# EAMxx ignores generic CMAKE_CXX_FLAGS, includes CMAKE_CXX_FLAGS_[RELEASE,DEBUG]
-string(APPEND CMAKE_CXX_FLAGS         " -fp-model=consistent -fimf-use-svml=true")
-string(APPEND CMAKE_CXX_FLAGS_RELEASE " -fp-model=consistent -fimf-use-svml=true")
-string(APPEND CMAKE_CXX_FLAGS_DEBUG   " -fp-model=consistent -fimf-use-svml=true")
+if (CMAKE_Fortran_COMPILER_ID STREQUAL "IntelLLVM" AND CMAKE_Fortran_COMPILER_VERSION VERSION_GREATER_EQUAL "2025.3")
+  # ifx: clear out -freciprocal-math/unsafe-fp-math from the default fast model; source first clears them
+  string(PREPEND CMAKE_Fortran_FLAGS " -fp-model=source")
+endif()
 
-string(APPEND CMAKE_Fortran_FLAGS " -fp-model=consistent -fimf-use-svml=true")

@@ -16,8 +16,8 @@ ELSE()
   SET (CMAKE_CXX_COMPILER     mpicxx   CACHE FILEPATH "")
 ENDIF()
 
-SET (USE_MPIEXEC "srun" CACHE STRING "")
-SET (USE_MPI_OPTIONS "-K --cpu_bind=cores" CACHE STRING "")
+SET (MPIEXEC_EXECUTABLE "srun" CACHE FILEPATH "")
+SET (MPIEXEC_PREFLAGS "-K --cpu_bind=cores" CACHE STRING "")
 
 # Set kokkos arch, to get correct avx flags
 SET (Kokkos_ARCH_ZEN2 ON CACHE BOOL "")
@@ -46,7 +46,6 @@ EXECUTE_PROCESS(COMMAND nc-config --prefix
 )
 SET (NetCDF_C_PATH "${NCCONFIG_OUTPUT}" CACHE STRING "")
 
-SET (USE_QUEUING FALSE CACHE BOOL "")
 # for standalone HOMME builds:
 SET (CPRNC_DIR /lcrc/group/e3sm/tools/cprnc CACHE FILEPATH "")
 
@@ -57,6 +56,7 @@ IF (${IFORT_RESULT} EQUAL 0)
   SET (ADD_C_FLAGS       "-traceback" CACHE STRING "")
   SET (ADD_CXX_FLAGS     "-traceback" CACHE STRING "")
   SET (BUILD_HOMME_THETA_KOKKOS TRUE CACHE BOOL "")
+  SET (HOMME_TESTING_PROFILE    "short" CACHE STRING "")
 ELSEIF (${IFX_RESULT} EQUAL 0)
   SET (ADD_C_FLAGS   "-traceback" CACHE STRING "")
   SET (ADD_CXX_FLAGS "-traceback" CACHE STRING "")
@@ -68,6 +68,7 @@ ELSEIF (${IFX_RESULT} EQUAL 0)
 
   SET (ADD_LINKER_FLAGS  " -L/gpfs/fs1/soft/chrysalis/spack-latest/opt/spack/linux-rhel8-x86_64/gcc-8.5.0/gcc-11.3.0-jkpmtgq/lib64 -lstdc++" CACHE STRING "")
   SET (BUILD_HOMME_THETA_KOKKOS TRUE CACHE BOOL "")
+  SET (HOMME_TESTING_PROFILE    "short" CACHE STRING "")
   SET (MKLROOT $ENV{MKLROOT} CACHE FILEPATH "")
   SET (HOMME_FIND_BLASLAPACK TRUE CACHE BOOL "")
 ELSE()

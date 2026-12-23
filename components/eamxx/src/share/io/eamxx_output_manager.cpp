@@ -93,26 +93,19 @@ setup (const std::shared_ptr<fm_type>& field_mgr,
       const auto grid = field_mgr->get_grids_manager()->get_grid_nonconst(sname);
       const auto& gname = grid->name();
 
-      // If this is a GLL grid (or Dyn Grid, with GLL grid set as aux_io_grid)
+      // If this is a GLL grid (or Dyn Grid, with GLL grid set as its unique grid)
       // and PG2 fields were found above, we must reset the grid COL tag name to
       // be "ncol_d" to avoid conflicting lengths with ncol on the PG2 grid.
       if (pg2_grid_in_io_streams) {
         const auto& grid_pl = fields_pl.sublist(sname);
         auto io_grid = grid;
 
-        std::string output_data_layout = "default";
+        auto output_layout = OutputDataLayout::Unique;
         if (grid_pl.isParameter("output_data_layout")) {
-          output_data_layout = grid_pl.get<std::string>("output_data_layout");
+          output_layout = str2output_layout(grid_pl.get<std::string>("output_data_layout"));
         }
-        auto aux_grid = grid->get_aux_grid(output_data_layout);
-        if (aux_grid) {
-          io_grid = aux_grid;
-        } else {
-          EKAT_REQUIRE_MSG (output_data_layout=="native" or output_data_layout=="default",
-              "Error! Non-default output layout requested, but no aux grid found in this grid.\n"
-              " - grid name: " + grid->name() + "\n"
-              " - output_data_layout: " + output_data_layout + "\n"
-              " - suppored output layout choices: " + ekat::join(grid->get_aux_grids_keys(),",") + "\n");
+        if (output_layout==OutputDataLayout::Unique) {
+          io_grid = grid->get_unique_grid();
         }
 
         if (io_grid->name()=="physics_gll") {
@@ -676,7 +669,7 @@ setup_internals (const std::shared_ptr<fm_type>& field_mgr,
         }
       }
       fields_pl.sublist(gname).set("field_names",fnames);
-      fields_pl.sublist(gname).set<std::string>("output_data_layout","native");
+      fields_pl.sublist(gname).set<std::string>("output_data_layout",e2str(OutputDataLayout::Native));
     }
     m_filename_prefix = m_params.get<std::string>("filename_prefix");
 
@@ -805,6 +798,7 @@ setup_file (      IOFileSpecs& filespecs,
     scorpio::define_time(filename,time_units,"time");
 
     scorpio::define_var(filename,"time",time_units,{}, "double", "double",true);
+    scorpio::set_attribute<std::string> (filename,"time","axis","T");
     if (use_leap_year()) {
       scorpio::set_attribute (filename,"time","calendar","gregorian");
     } else {
@@ -926,8 +920,9 @@ setup_file (      IOFileSpecs& filespecs,
     // Ensure that the above block runs only once (the 1st time we run this function)
     m_grid_name_to_geo_data.clear();
 
+    // Grid data is always written in the model precision, regardless of the fp_precision of the other fields
     for (auto& it : m_geo_data_streams) {
-      it->setup_output_file(filename,fp_precision,mode);
+      it->setup_output_file(filename,"real",mode);
     }
   }
 
