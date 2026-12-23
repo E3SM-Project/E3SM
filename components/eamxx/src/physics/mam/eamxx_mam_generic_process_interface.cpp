@@ -344,11 +344,6 @@ void MAMGenericInterface::populate_wet_atm(
 
   // geopotential height above surface at mid levels (m)
   wet_atm.z_mid = buffer.z_mid;
-
-  // Dry-air mass fraction q_dry = 1 - qv - q_cond, for the wet<->dry
-  // conversions and (with water loading) dz
-  wet_atm.water_loading = m_params.get<bool>("water_loading", false);
-  wet_atm.q_dry = get_q_dry_view();
 }
 void MAMGenericInterface::populate_dry_atm(mam_coupling::DryAtmosphere &dry_atm,
                                            mam_coupling::Buffer &buffer) {
@@ -361,7 +356,7 @@ void MAMGenericInterface::populate_dry_atm(mam_coupling::DryAtmosphere &dry_atm,
   dry_atm.omega  = get_field_in("omega").get_view<const Real **>();
 
   // Dry-air mass fraction q_dry = 1 - qv - q_cond, for the wet<->dry
-  // conversions
+  // conversions and (with water loading) dz
   dry_atm.water_loading = m_params.get<bool>("water_loading", false);
   dry_atm.q_dry = get_q_dry_view();
 
@@ -519,7 +514,7 @@ void MAMGenericInterface::pre_process(mam_coupling::AerosolState &wet_aero,
         const int i = team.league_rank();  // column index
 
         mam_coupling::compute_dry_mixing_ratios(team, wet_atm, dry_atm, i);
-        mam_coupling::compute_dry_mixing_ratios(team, wet_atm, wet_aero,
+        mam_coupling::compute_dry_mixing_ratios(team, dry_atm, wet_aero,
                                                 dry_aero, i);
         team.team_barrier();
         mam_coupling::compute_vertical_layer_heights(team, wet_atm, dry_atm, i);

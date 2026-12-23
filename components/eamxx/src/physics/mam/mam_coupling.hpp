@@ -229,11 +229,6 @@ struct WetAtmosphere {
   view_2d z_mid;    // height at layer midpoints [m]
   view_2d z_iface;  // height at layer interfaces [m]
   view_2d dz;       // layer thickness [m]
-  // Dry-air mass fraction q_dry = 1 - qv - q_cond (q_cond = 0 without water
-  // loading), used by the wet<->dry conversions. With water loading, p_del is
-  // the total mass (dry air, vapor and condensates), and dz also uses q_dry.
-  bool water_loading = false;
-  const_view_2d q_dry;  // dry-air mass fraction [kg dry air / kg moist air]
 };
 
 // This type stores multi-column views related to the dry atmospheric state
@@ -257,7 +252,9 @@ struct DryAtmosphere {
   const_view_1d pblh;     // planetary boundary layer height [m]
   const_view_1d phis;     // surface geopotential [m2/s2]
   const_view_2d omega;    // vertical pressure velocity [Pa/s]
-  // Condensate water loading (as in WetAtmosphere)
+  // Dry-air mass fraction q_dry = 1 - qv - q_cond (q_cond = 0 without water
+  // loading), used by the wet<->dry conversions. With water loading, p_del is
+  // the total mass (dry air, vapor and condensates), and dz also uses q_dry.
   bool water_loading = false;
   const_view_2d q_dry;  // dry-air mass fraction [kg dry air / kg moist air]
 };
@@ -630,9 +627,9 @@ void compute_vertical_layer_heights(const Team &team,
 
   // With water loading, R* uses the dry-air mass fraction q_dry (not used
   // otherwise). qv and q_dry are both per unit total mass.
-  const auto q_dry = ekat::subview(wet_atm.q_dry, column_index);
+  const auto q_dry = ekat::subview(dry_atm.q_dry, column_index);
   PF::calculate_dz(team, pseudo_density, p_mid, T_mid, q_dry, qv,  // inputs
-                   wet_atm.water_loading, dz);                    // output
+                   dry_atm.water_loading, dz);                    // output
   team.team_barrier();
   // NOTE: we are not currently allowing surface topography:
   EKAT_KERNEL_ASSERT_MSG(dry_atm.z_surf == 0, "dry_atm.z_surf must be zero");
@@ -678,7 +675,7 @@ void compute_dry_mixing_ratios(const Team &team, const WetAtmosphere &wet_atm,
   constexpr int nlev = mam4::nlev;
   int i              = column_index;
   Kokkos::parallel_for(Kokkos::TeamVectorRange(team, nlev), [&](const int k) {
-    const auto q_dry_ik = wet_atm.q_dry(i, k);
+    const auto q_dry_ik = dry_atm.q_dry(i, k);
     dry_atm.qv(i, k) =
         PF::calculate_drymmr_from_wetmmr_q_dry(wet_atm.qv(i, k), q_dry_ik);
     dry_atm.qc(i, k) =
@@ -692,11 +689,11 @@ void compute_dry_mixing_ratios(const Team &team, const WetAtmosphere &wet_atm,
   });
 }
 
-// Given a thread team and wet atmospheric and aerosol states, dispatches
-// threads from the team to compute mixing ratios for the given dry interstitial
-// aerosol state for the column with the given index.
+// Given a thread team, a dry atmospheric state (for q_dry) and a wet aerosol
+// state, dispatches threads from the team to compute mixing ratios for the
+// given dry interstitial aerosol state for the column with the given index.
 KOKKOS_INLINE_FUNCTION
-void compute_dry_mixing_ratios(const Team &team, const WetAtmosphere &wet_atm,
+void compute_dry_mixing_ratios(const Team &team, const DryAtmosphere &dry_atm,
                                const AerosolState &wet_aero,
                                const AerosolState &dry_aero,
                                const int column_index) {
@@ -707,27 +704,33 @@ void compute_dry_mixing_ratios(const Team &team, const WetAtmosphere &wet_atm,
   constexpr int nlev = mam4::nlev;
   int i              = column_index;
   Kokkos::parallel_for(Kokkos::TeamVectorRange(team, nlev), [&](const int k) {
-    const auto q_dry_ik = wet_atm.q_dry(i, k);
-    const auto to_dry = [&](const Real wetmmr) -> Real {
-      return PF::calculate_drymmr_from_wetmmr_q_dry(wetmmr, q_dry_ik);
-    };
+    const auto q_dry_ik = dry_atm.q_dry(i, k);
     for(int m = 0; m < num_aero_modes(); ++m) {
-      dry_aero.int_aero_nmr[m](i, k) = to_dry(wet_aero.int_aero_nmr[m](i, k));
+      dry_aero.int_aero_nmr[m](i, k) =
+          PF::calculate_drymmr_from_wetmmr_q_dry(
+              wet_aero.int_aero_nmr[m](i, k), q_dry_ik);
       if(dry_aero.cld_aero_nmr[m].data()) {
-        dry_aero.cld_aero_nmr[m](i, k) = to_dry(wet_aero.cld_aero_nmr[m](i, k));
+        dry_aero.cld_aero_nmr[m](i, k) =
+            PF::calculate_drymmr_from_wetmmr_q_dry(
+                wet_aero.cld_aero_nmr[m](i, k), q_dry_ik);
       }
       for(int a = 0; a < num_aero_species(); ++a) {
         if(dry_aero.int_aero_mmr[m][a].data()) {
-          dry_aero.int_aero_mmr[m][a](i, k) = to_dry(wet_aero.int_aero_mmr[m][a](i, k));
+          dry_aero.int_aero_mmr[m][a](i, k) =
+              PF::calculate_drymmr_from_wetmmr_q_dry(
+                  wet_aero.int_aero_mmr[m][a](i, k), q_dry_ik);
         }
         if(dry_aero.cld_aero_mmr[m][a].data()) {
-          dry_aero.cld_aero_mmr[m][a](i, k) = to_dry(wet_aero.cld_aero_mmr[m][a](i, k));
+          dry_aero.cld_aero_mmr[m][a](i, k) =
+              PF::calculate_drymmr_from_wetmmr_q_dry(
+                  wet_aero.cld_aero_mmr[m][a](i, k), q_dry_ik);
         }
       }
     }
     for(int g = 0; g < num_aero_gases(); ++g) {
       dry_aero.gas_mmr[g](i, k) =
-          to_dry(wet_aero.gas_mmr[g](i, k));
+          PF::calculate_drymmr_from_wetmmr_q_dry(
+              wet_aero.gas_mmr[g](i, k), q_dry_ik);
     }
   });
 }
