@@ -177,6 +177,10 @@
 		/>
 	</var_struct>
 	<var_struct name="conservationCheckSaltAM" time_levs="1" packages="conservationCheckAMPKG">
+		<var name="saltConservationCheckValid" type="integer" dimensions="nHemispheres Time" units="1"
+			description="Salt conservation diagnostic validity flag: 1=evaluated, 0=not evaluated"
+			default_value="0"
+		/>
 		<var name="initialSalt" type="real" dimensions="nHemispheres Time" units="kg"
 			description="Total initial salt of ice and snow"
 		/>
@@ -201,7 +205,7 @@
 		<var name="absoluteSaltError" type="real" dimensions="nHemispheres Time" units="kg"
 			description="Absolute salt conservation error"
 		/>
-		<var name="relativeSaltError" type="real" dimensions="nHemispheres Time" units="None"
+		<var name="relativeSaltError" type="real" dimensions="nHemispheres Time" units="None" missing_value="FILLVAL"
 			description="Relative salt conservation error"
 		/>
 		<var name="saltConsOceanSaltFlux" type="real" dimensions="nHemispheres Time" units="None"
@@ -479,6 +483,7 @@
 			<var name="absoluteMassError"/>
 			<var name="relativeMassError"/>
 			<var name="initialSalt"/>
+			<var name="saltConservationCheckValid"/>
 			<var name="finalSalt"/>
 			<var name="saltChange"/>
 			<var name="saltChangeFlux"/>
@@ -544,6 +549,7 @@
 			<var name="massConsFreshWater"/>
 			<var name="massConsFrazilWater"/>
 			<var name="initialSalt"/>
+			<var name="saltConservationCheckValid"/>
 			<var name="saltConsOceanSaltFlux"/>
 			<var name="saltConsFrazilSaltFlux"/>
 			<var name="initialCarbon"/>
