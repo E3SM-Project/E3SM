@@ -102,8 +102,9 @@ void run(std::mt19937_64& engine)
       }
     }
 
-    // Run diagnostic and compare with manual calculation
-    diag->compute(t0);
+    // Run diagnostic and compare with manual calculation. The second pass needs a new
+    // time stamp, or the diagnostic returns its stored result without recomputing
+    diag->compute(condensate ? t0+1 : t0);
     const auto& diag_out = diag->get();
     Field virtualT_f = diag_out.clone();
     virtualT_f.deep_copy(0);
