@@ -542,8 +542,11 @@ void Functions<S,D>::zm_cloud_properties(
 
   Kokkos::parallel_for(Kokkos::TeamVectorRange(team, msg + 1, pver), [&] (const Int& k) {
     if (totevp > 0 && totpcp > 0) {
-      // Scale downdraft so total evaporation does not exceed available precipitation
-      const Real scale = Kokkos::min(Real(1), totpcp / (totevp + totpcp));
+      // ZM95 eq. 11 / CAM3 TN-464 eq. 4.40: alpha = mu*P/(P + EVP), with EVP the
+      // evaporation per unit alpha, so downdraft evaporation stays below mu*P.
+      // mflx_dn already carries mu (= alfa), so totevp = alfa*EVP and the scale
+      // that turns alfa into alpha is P/(P + totevp/alfa).
+      const Real scale = Kokkos::min(Real(1), totpcp / (totpcp + totevp / runtime_opt.alfa));
       mflx_dn(k) *= scale;
       entr_dn(k) *= scale;
       evp(k)     *= scale;
