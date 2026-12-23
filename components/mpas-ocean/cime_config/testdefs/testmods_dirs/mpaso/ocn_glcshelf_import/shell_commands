@@ -5,3 +5,4 @@ case "$glc_grid" in
   mpas.ais4to20km) ./xmlchange MALI_IC_FILE='$DIN_LOC_ROOT/glc/mpasli/mpas.ais4to20km/ais_4to20km.20250625.nc' ;;
   mpas.ais8to30km) ./xmlchange MALI_IC_FILE='$DIN_LOC_ROOT/glc/mpasli/mpas.ais8to30km/ais_8to30km.20250625.nc' ;;
 esac
+./xmlchange FLDS_POLAR=TRUE

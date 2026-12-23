@@ -13,6 +13,7 @@ module prep_ice_mod
   use seq_comm_mct    , only: mboxid   ! iMOAB id for MPAS-O migrated mesh to coupler PEs
   use seq_comm_mct    , only: mbrxid   ! iMOAB id of moab ROF read on couple PEs
   use seq_comm_mct    , only: mbixid   ! iMOAB for SEA-ICE migrated to coupler PEs
+  use seq_comm_mct    , only: mbgxid   ! iMOAB id for the glc mesh on coupler pes
   use seq_comm_mct    , only: mbintxri ! iMOAB id for intx mesh between ROF and ICE
   use seq_comm_mct    , only: num_moab_exports
 
@@ -72,6 +73,8 @@ module prep_ice_mod
   type(seq_map), pointer :: mapper_Rg2i
   type(seq_map), pointer :: mapper_Sg2i
   type(seq_map), pointer :: mapper_Fg2i
+  integer :: mbintxgi = -1               ! iMOAB app holding the glc->ice read maps
+  logical :: glc_c2_ice_saved = .false.  ! glc runoff to sea ice (merge)
   type(seq_map), pointer :: mapper_Rr2i
   type(seq_map), pointer :: mapper_Sw2i
 
@@ -103,7 +106,8 @@ contains
                            wav_c2_ice)
 
     use iMOAB, only: iMOAB_RegisterApplication, &
-      iMOAB_WriteMesh, iMOAB_DefineTagStorage, iMOAB_ComputeCommGraph
+      iMOAB_WriteMesh, iMOAB_DefineTagStorage, iMOAB_ComputeCommGraph, iMOAB_SetDoubleTagStorage
+    use shr_string_mod, only: shr_string_listGetNum
     !---------------------------------------------------------------
     ! Description
     ! Initialize module attribute vectors and all other non-mapping
@@ -148,6 +152,8 @@ contains
     integer                  :: arearead
     integer                  :: tagtype, numco, tagindex
     character(CXX)           :: tagName
+    integer                  :: mlsize, ent_type, arrsize   ! zeroing the g2x tags on the ice mesh
+    real(r8), allocatable    :: tmparray(:)
 
     !---------------------------------------------------------------
 
@@ -265,32 +271,49 @@ contains
          endif
        endif
 
-       if (glc_c2_ice) then
-          if (iamroot_CPLID) then
-             write(logunit,*) ' '
-             write(logunit,F00) 'Initializing mapper_Rg2i'
-          end if
-          call seq_map_init_rcfile(mapper_Rg2i, glc(1), ice(1), &
-               'seq_maps.rc','glc2ice_rmapname:','glc2ice_rmaptype:',samegrid_ig, &
-               'mapper_Rg2i initialization', esmf_map_flag)
-       endif
-
-       if (glcshelf_c2_ice) then
-         if (iamroot_CPLID) then
-               write(logunit,*) ' '
-               write(logunit,F00) 'Initializing mapper_Sg2i'
-         end if
-         call seq_map_init_rcfile(mapper_Sg2i, glc(1), ice(1), &
-              'seq_maps.rc','glc2ice_smapname:','glc2ice_smaptype:',samegrid_ig, &
-              'mapper_Sg2i initialization', esmf_map_flag)
-
-         if (iamroot_CPLID) then
-               write(logunit,*) ' '
-               write(logunit,F00) 'Initializing mapper_Fg2i'
-         end if
-         call seq_map_init_rcfile(mapper_Fg2i, glc(1), ice(1), &
-              'seq_maps.rc','glc2ice_fmapname:','glc2ice_fmaptype:',samegrid_ig, &
-              'mapper_Fg2i initialization', esmf_map_flag)
+       ! glc -> ice maps (runoff and ice-shelf fields): moab context, every glc->ice map
+       ! file in one map application (GLC_ICE_COU), one coverage migration / comm graph
+       glc_c2_ice_saved = glc_c2_ice
+       if (glc_c2_ice .or. glcshelf_c2_ice) then
+          call seq_map_mapinit(mapper_Rg2i, mpicom_CPLID)
+          call seq_map_mapinit(mapper_Sg2i, mpicom_CPLID)
+          call seq_map_mapinit(mapper_Fg2i, mpicom_CPLID)
+          if ((mbgxid >= 0) .and. (mbixid >= 0)) then
+             if (iamroot_CPLID) then
+                write(logunit,*) ' '
+                write(logunit,F00) 'Initializing MOAB glc->ice maps (GLC_ICE_COU)'
+             end if
+             call moab_map_app_register('GLC_ICE_COU', glc(1)%cplcompid, ice(1)%cplcompid, mbintxgi)
+             if (glc_c2_ice) then
+                call moab_map_read_pair(mapper_Rg2i, mbgxid, mbixid, mbintxgi, &
+                     glc(1)%cplcompid, ice(1)%cplcompid, 'glc2ice_rmapname:', 'glc2ice_rmaptype:', &
+                     'runoff_g2i', 'mapper_Rg2i', samegrid_ig, esmf_map_flag)
+             endif
+             if (glcshelf_c2_ice) then
+                call moab_map_read_pair(mapper_Sg2i, mbgxid, mbixid, mbintxgi, &
+                     glc(1)%cplcompid, ice(1)%cplcompid, 'glc2ice_smapname:', 'glc2ice_smaptype:', &
+                     'scalar_g2i', 'mapper_Sg2i', samegrid_ig, esmf_map_flag)
+                call moab_map_read_pair(mapper_Fg2i, mbgxid, mbixid, mbintxgi, &
+                     glc(1)%cplcompid, ice(1)%cplcompid, 'glc2ice_fmapname:', 'glc2ice_fmaptype:', &
+                     'flux_g2i', 'mapper_Fg2i', samegrid_ig, esmf_map_flag)
+             endif
+             call moab_map_app_finalize(mbgxid, mbintxgi, glc(1)%cplcompid, ice(1)%cplcompid, 'GLC_ICE_COU')
+             ! the glc fields mapped to the ice coupler mesh; zeroed, since iMOAB's default
+             ! double value is not zero and the merge reads Figg_rofi
+             tagName = trim(seq_flds_g2x_fields)//C_NULL_CHAR
+             tagtype = 1 ! dense, double
+             numco = 1 ! one value per cell
+             ierr = iMOAB_DefineTagStorage(mbixid, tagName, tagtype, numco, tagindex)
+             if (ierr .ne. 0) call shr_sys_abort(subname//' ERROR defining g2x tags on the ice coupler mesh')
+             mlsize = mbGetnCells(mbixid)
+             ent_type = mbGetEntityType(mbixid)
+             arrsize = shr_string_listGetNum(trim(seq_flds_g2x_fields))*mlsize
+             allocate(tmparray(arrsize))
+             tmparray = 0._r8
+             ierr = iMOAB_SetDoubleTagStorage(mbixid, tagName, arrsize, ent_type, tmparray)
+             if (ierr .ne. 0) call shr_sys_abort(subname//' ERROR zeroing g2x tags on the ice coupler mesh')
+             deallocate(tmparray)
+          endif
        endif
 
        if (rof_c2_ice) then
@@ -423,6 +446,7 @@ contains
 
 
     character(*), parameter   :: subname = '(prep_ice_mrg_moab) '
+    real(r8), allocatable, save :: g2i_im(:)   ! glc ice runoff (Figg_rofi) on the ice mesh
     !-----------------------------------------------------------------------
     call t_drvstartf (trim(timer_mrg),barrier=mpicom_CPLID)
     call seq_infodata_GetData(infodata, &
@@ -587,6 +611,16 @@ contains
       call shr_sys_abort(subname//' error in getting r2x_im array ')
     endif
 
+! get the glc ice runoff mapped to i (mapper_Rg2i)
+    if (glc_c2_ice_saved) then
+      if (.not. allocated(g2i_im)) allocate(g2i_im(lsize))
+      tagname = 'Figg_rofi'//C_NULL_CHAR
+      ierr = iMOAB_GetDoubleTagStorage ( mbixid, tagname, lsize, ent_type, g2i_im)
+      if (ierr .ne. 0) then
+        call shr_sys_abort(subname//' error in getting glc runoff on the ice mesh ')
+      endif
+    endif
+
     ! Merge total snow and precip for ice input
     ! Scale total precip and runoff by flux_epbalfact
 
@@ -598,7 +632,12 @@ contains
 ! no glacier yet
 !       x2i_im(n,index_x2i_Fixx_rofi) = g2x_im(n,index_g2x_Figg_rofi) + &
 !            r2x_im(n,index_r2x_Firr_rofi)
-        if(rof_c2_ice) then
+        ! ice runoff: glc + rof (same order of operations as driver-mct)
+        if (rof_c2_ice .and. glc_c2_ice_saved) then
+            x2i_im(n,index_x2i_Fixx_rofi) = g2i_im(n) + r2x_im(n,index_r2x_Firr_rofi)
+        else if (glc_c2_ice_saved) then
+            x2i_im(n,index_x2i_Fixx_rofi) = g2i_im(n)
+        else if(rof_c2_ice) then
             x2i_im(n,index_x2i_Fixx_rofi) = r2x_im(n,index_r2x_Firr_rofi)
         else
             x2i_im(n,index_x2i_Fixx_rofi) = 0._r8
@@ -766,8 +805,10 @@ contains
     call t_drvstartf (trim(timer),barrier=mpicom_CPLID)
     do egi = 1,num_inst_glc
        g2x_gx => component_get_c2x_cx(glc(egi))
+       ! map the glc ice runoff itself (driver-mct names the x2i field 'Fixx_rofi' here,
+       ! which is in neither attribute vector, so its g2x_ix Figg_rofi stays zero)
        call seq_map_map(mapper_Rg2i, g2x_gx, g2x_ix(egi), &
-                        fldlist='Fixx_rofi', norm=.true.)
+                        fldlist='Figg_rofi', norm=.true.)
     enddo
     call t_drvstopf  (trim(timer))
 

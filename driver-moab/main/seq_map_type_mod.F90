@@ -174,6 +174,7 @@ contains
     mapper%tag_entity_type = 1 ! cells most of the time when we need it
     mapper%mbname    = "undefined"
     mapper%howeight_identifier = "undefined"
+    mapper%nl_available = .false.  ! set true only by moab_map_init_rcfile
     ! Initialize MOAB coordinate pointers
     nullify(mapper%slon_s_moab)
     nullify(mapper%clon_s_moab)

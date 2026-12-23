@@ -1,0 +1,5 @@
+This testdef includes ocn_glcshelf and then sets FLDS_POLAR=FALSE, so that
+MPAS-Ocean runs with land-ice fluxes while the coupler's polar fields are
+off. With polar fields off, the optional cryosphere o2x fields have index 0
+in ocn_export_mct; this test keeps the guards on those writes exercised.
+Settings in this directory take precedence over those it includes.
