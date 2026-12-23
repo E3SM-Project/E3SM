@@ -75,7 +75,7 @@ void Functions<S,D>::zm_conv_evap(
 
     for (int k = 0; k < pver; ++k) {
 
-      // determine saturation vapor pressure and mixing ratio
+      // determine saturation vapor pressure and specific humidity
       Real es_k, qs_k;
       qsat(t_mid(k), p_mid(k), runtime_opt, es_k, qs_k);
 
