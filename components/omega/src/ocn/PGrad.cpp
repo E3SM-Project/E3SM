@@ -585,17 +585,9 @@ void PressureGrad::computePressureGrad(
       parallelForOuter(
           "pgrad-centered", {NEdgesAll},
           KOKKOS_LAMBDA(I4 IEdge, const TeamMember &Team) {
-             const int KMin   = LocMinLayerEdgeBot(IEdge);
-             const int KMax   = LocMaxLayerEdgeTop(IEdge);
-             const int KRange = vertRangeChunked(KMin, KMax);
-
-             parallelForInner(
-                 Team, KRange, INNER_LAMBDA(int KChunk) {
-                    LocCenteredPGrad(Tend, IEdge, KChunk, PressureMid,
-                                     PressureInterface, GeomZInterface,
-                                     LocTidalPotential,
-                                     LocSelfAttractionLoading, SpecVol);
-                 });
+             LocCenteredPGrad(Team, Tend, IEdge, PressureMid, PressureInterface,
+                              GeomZInterface, LocTidalPotential,
+                              LocSelfAttractionLoading, SpecVol);
           });
 
    } else {
@@ -605,7 +597,7 @@ void PressureGrad::computePressureGrad(
       computeReconSlopes(ConservTemp, AbsSalinity, PressureMid);
 
       // The column scan is a prefix sum with edge-dependent coefficients, so
-      // it cannot live inside the per-vertical-chunk functor below
+      // it cannot live inside the per-layer functor below
       computeColumnScan(PressureMid, PressureInterface, GeomZInterface,
                         ConservTemp, AbsSalinity, EqState);
 
@@ -616,17 +608,9 @@ void PressureGrad::computePressureGrad(
       parallelForOuter(
           "pgrad-finitevolume", {NEdgesAll},
           KOKKOS_LAMBDA(I4 IEdge, const TeamMember &Team) {
-             const int KMin   = LocMinLayerEdgeBot(IEdge);
-             const int KMax   = LocMaxLayerEdgeTop(IEdge);
-             const int KRange = vertRangeChunked(KMin, KMax);
-
-             parallelForInner(
-                 Team, KRange, INNER_LAMBDA(int KChunk) {
-                    LocFiniteVolumePGrad(Tend, IEdge, KChunk, PressureInterface,
-                                         LocDeltaZFixedP, LocDeltaZMoment,
-                                         LocTidalPotential,
-                                         LocSelfAttractionLoading);
-                 });
+             LocFiniteVolumePGrad(Team, Tend, IEdge, PressureInterface,
+                                  LocDeltaZFixedP, LocDeltaZMoment,
+                                  LocTidalPotential, LocSelfAttractionLoading);
           });
    }
 } // end compute pressure gradient
@@ -640,21 +624,12 @@ void PressureGrad::computeBarotropicPressureGrad(
 ) const {
 
    OMEGA_SCOPE(LocBarotropicPGrad, BarotropicPGrad);
-   OMEGA_SCOPE(LocMinLayerEdgeBot, MinLayerEdgeBot);
-   OMEGA_SCOPE(LocMaxLayerEdgeTop, MaxLayerEdgeTop);
 
    parallelForOuter(
        "pgrad-barotropic", {NEdgesAll},
        KOKKOS_LAMBDA(I4 IEdge, const TeamMember &Team) {
-          const int KMin   = LocMinLayerEdgeBot(IEdge);
-          const int KMax   = LocMaxLayerEdgeTop(IEdge);
-          const int KRange = vertRangeChunked(KMin, KMax);
-
-          parallelForInner(
-              Team, KRange, INNER_LAMBDA(int KChunk) {
-                 LocBarotropicPGrad(Tend, IEdge, KChunk, BtrPressAnomaly,
-                                    DepthMeanSpecVol);
-              });
+          LocBarotropicPGrad(Team, Tend, IEdge, BtrPressAnomaly,
+                             DepthMeanSpecVol);
        });
 } // end compute barotropic pressure gradient
 

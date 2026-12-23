@@ -48,6 +48,15 @@ are the redistributed to match the edge and vertex distributions. Halos
 are filled to ensure all necessary edge and vertex information for the
 cell decomposition (and cell halos) are present in the subdomain.
 
+After partitioning and constructing the local connectivity, Decomp can reorder
+owned elements to improve cache locality. The `ReorderMethod` configuration
+option selects `RCM` (the default) or `None`. RCM builds a graph from owned
+cells, performs a breadth-first traversal starting at low-degree cells, visits
+neighbors in increasing degree order, then reverses the traversal. Edge and
+vertex orderings are derived from the reordered cell connectivity. The
+permutations reorder owned entries and update remote halo indices and
+connectivity references; they do not change element ownership or global IDs.
+
 After the call to the Decomp initialization routine, a Decomp named
 Default has been created and can be retrieved with
 ```c++

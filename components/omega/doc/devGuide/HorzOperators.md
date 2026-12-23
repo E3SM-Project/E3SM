@@ -16,20 +16,21 @@ Operators are constructed from an instance of the `HorzMesh` class, for example
 ```
 which sets up the previously mentioned internal state.
 
-Each Omega operator provides a C++ call operator, which computes its value on a
-vertical chunk of mesh elements given the element index, the chunk index,
-and operator-specific input arrays. The first argument to an operator is
-an array that gets updated with the computed values. Typically, operators are
-created outside of a parallel region and are used inside a parallel loop
-over mesh elements, for example
+Each Omega operator provides a C++ call operator that computes its value for a
+mesh element across its active vertical layers. It takes the element index and
+operator-specific input arrays; the output array is updated with the computed
+values. Operators are typically created outside a parallel region and used in
+an outer loop over mesh elements, with the operator handling the inner layer
+loop:
 ```c++
     auto mesh = OMEGA::HorzMesh::getDefault();
-    DivergenceOnCell DivOnCell(mesh);
-    parallelFor({mesh->NCellsOwned, NVertLayers / VecLength}, KOKKOS_LAMBDA(int ICell, int KChunk) {
-        // computes divergence of Vec for cells with indices (ICell, KChunk:KChunk+VecLength-1)
-        // stores the result in DivVec
-        DivOnCell(DivVec, ICell, KChunk, Vec);
-    });
+    auto vcoord = OMEGA::VertCoord::getDefault();
+    OMEGA::DivergenceOnCell DivOnCell(mesh, vcoord);
+    OMEGA::parallelForOuter(
+        "divergence", {mesh->NCellsOwned},
+        KOKKOS_LAMBDA(int ICell, const OMEGA::TeamMember &Team) {
+           DivOnCell(Team, DivVec, ICell, Vec);
+        });
 ```
 
 Currently, the following operators are implemented:

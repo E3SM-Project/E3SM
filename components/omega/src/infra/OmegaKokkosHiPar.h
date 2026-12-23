@@ -10,6 +10,8 @@
 //
 //===--------------------------------------------------------------------------------------===//
 
+#include "MathUtils.h"
+
 namespace OMEGA {
 
 using TeamPolicy      = Kokkos::TeamPolicy<ExecSpace>;
@@ -262,7 +264,7 @@ struct Range {
 
    // Clamp Last to ensure zero iterations if First > Last.
    KOKKOS_FUNCTION Range(int First, int Last)
-       : First(First), Last(Kokkos::max(Last, First - 1)) {}
+       : First(First), Last(Math::max(Last, First - 1)) {}
 };
 
 // parallelForInner
@@ -357,6 +359,11 @@ KOKKOS_FUNCTION void parallelSearchInner(const TeamMember &Team, int UpperBound,
                                          F &&Functor, int &Idx) {
    parallelSearchInner(Team, Range{0, UpperBound - 1}, std::forward<F>(Functor),
                        Idx);
+}
+
+template <class F>
+KOKKOS_FUNCTION void singleInner(const TeamMember &Team, F &&Functor) {
+   Kokkos::single(Kokkos::PerTeam(Team), std::forward<F>(Functor));
 }
 
 } // end namespace OMEGA

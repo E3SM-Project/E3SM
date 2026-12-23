@@ -17,12 +17,12 @@ libraries that can partition unstructured domains in a way that also optimizes
 communication. More details on the mesh, connectivity and partitioning can be
 found in the [Developer's Guide](#omega-dev-decomp).
 
-There are two parameters that are set by the user in the input configuration
-file. These are:
+The decomposition options are set in the input configuration file:
 ```yaml
 Decomp:
    HaloWidth: 3
    DecompMethod: MetisKWay
+   ReorderMethod: RCM
 ```
 The HaloWidth is set to be able to compute all of the baroclinic terms in a
 timestep without communication and for higher-order tracer advection terms,
@@ -34,6 +34,11 @@ decomposition methods for Omega. The serial form (MetisKWay) is typically
 faster for small meshes and decompositions. The ParMetisKWay option is a
 parallel form that is faster and requires less memory than the serial option.
 Note that the two methods will not result in the same partition.
+
+After partitioning, `ReorderMethod` controls the local ordering of owned cells,
+edges, and vertices. `RCM` applies the Reverse Cuthill-McKee ordering to improve
+cache locality and is the default; `None` leaves the partition's ordering
+unchanged.
 
 An input mesh file must be provided that contains at a minimum
   - the total number of cells, edges and vertices (NCells, NEdges, NVertices)

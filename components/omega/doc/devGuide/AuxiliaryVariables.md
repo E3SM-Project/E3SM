@@ -33,7 +33,7 @@ class KineticAuxVars {
    void defineIOFields() const;
 
    KOKKOS_FUNCTION void
-   computeVarsOnCell(int ICell, int KChunk,
+   computeVarsOnCell(const TeamMember &Team, int ICell,
                      const Array2DReal &NormalVelEdge) const;
 
  private:
@@ -69,15 +69,16 @@ The constructor takes in a mesh, and does the following:
 
 ## Compute member functions
 
-The compute functions operate on a vertical chunk of mesh elements and take in
-the element index, the chunk index, and input arrays, which may contain state
-variables or other auxiliary variables. There is no output argument, they write
-their results directly to the member arrays. There might be more than one
-compute function, if variables located on different mesh elements are grouped
-together. For example, the `VorticityAuxVars` class provides both
+The compute functions operate on the active layers of one mesh element. They
+take a team member, the element index, and input arrays, which may contain state
+variables or other auxiliary variables. They write results directly to member
+arrays. A group can provide separate functions for variables on different mesh
+elements. For example, `VorticityAuxVars` provides:
 ```c++
-void computeVarsOnVertex(int IVertex, int KChunk, const Array2DReal &PseudoThickCell, const Array2DReal &NormalVelEdge);
-void computeVarsOnEdge(int IEdge, int KChunk);
+void computeVarsOnVertex(const TeamMember &Team, int IVertex,
+                         const Array2DReal &PseudoThickCell,
+                         const Array2DReal &NormalVelEdge);
+void computeVarsOnEdge(const TeamMember &Team, int IEdge);
 ```
 because the vorticity variables are first computed on vertices and then
 averaged to edges. Note that the edge compute function doesn't take any array

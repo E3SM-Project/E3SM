@@ -30,22 +30,6 @@ KOKKOS_INLINE_FUNCTION int vertRange(int KMin, int KMax) {
    return KMax - KMin + 1;
 }
 
-KOKKOS_INLINE_FUNCTION int vertRangeChunked(int KMin, int KMax) {
-   return (vertRange(KMin, KMax) + VecLength - 1) / VecLength;
-}
-
-KOKKOS_INLINE_FUNCTION int chunkStart(int KChunk, int KMin) {
-   return KMin + KChunk * VecLength;
-}
-
-KOKKOS_INLINE_FUNCTION int chunkLength(int KChunk, int KStart, int KMax) {
-   if constexpr (VecLength == 1) {
-      return 1;
-   } else {
-      return (KStart + VecLength - 1) > KMax ? (KMax - KStart + 1) : VecLength;
-   }
-}
-
 class VertCoord {
 
  private:
@@ -97,6 +81,8 @@ class VertCoord {
    Array2DReal PressureMid;
    Array2DReal GeomZInterface;
    Array2DReal GeomZMid;
+   // Not yet computed during a run (nothing calls computeGeopotential), so
+   // it is not registered as a field for output
    Array2DReal GeopotentialMid;
    Array2DReal PseudoThicknessTarget;
    Array1DReal SshCell;
@@ -197,7 +183,6 @@ class VertCoord {
    std::string
        GeomZInterfFldName;      ///< Field name for interface geometric height
    std::string GeomZMidFldName; ///< Field name for midpoint geometric height
-   std::string GeopotFldName;   ///< Field name for geopotential
    std::string
        PseudoThicknessTargetFldName;    ///< Field name for target thickness
    std::string SshFldName;              ///< Field name for sea surface height

@@ -1,0 +1,179 @@
+name: omega-ctest
+
+# Builds Omega standalone and runs its CTests in the E3SM container images
+# (github.com/E3SM-Project/containers), on GitHub-hosted runners. The images carry the
+# compilers, MPI, I/O libraries, Metis/ParMETIS and their own CIME machine (e3sm-container).
+# The containers repo runs the same build weekly against Omega develop (omega-case.yaml).
+
+on:
+  # Omega and what its standalone build reads from the rest of the repo, but not docs
+  # or agent instructions and skills, which can't change the build or the tests
+  push:
+    branches: [develop, master]
+    paths: &paths
+      - 'components/omega/**'
+      - '!components/omega/doc/**'
+      - '!components/omega/cime_config/**'
+      - 'cime'
+      - 'cime_config/**'
+      - 'externals/**'
+      - '!**.md'
+      - '!**/.agents/**'
+      - '!**/.claude/**'
+      - '.github/workflows/omega-ctest-workflow.yml'
+
+  pull_request:
+    # Defaults plus ready_for_review, so drafts are tested once marked ready
+    types: [opened, synchronize, reopened, ready_for_review]
+    branches: [develop, master]
+    paths: *paths
+
+  workflow_dispatch:
+
+concurrency:
+  # Cancel in progress runs testing the same PR; let every push to develop finish
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  # Download the meshes once and share them with the CTest jobs through the Actions
+  # cache, saved before any build so failing tests don't prevent it
+  cache-meshes:
+    if: ${{ !github.event.pull_request.draft &&
+            (github.repository == 'E3SM-Project/E3SM' ||
+             github.repository == 'E3SM-Project/Omega') }}
+    name: meshes
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    outputs:
+      key: ${{ steps.restore.outputs.cache-primary-key }}
+    steps:
+      - name: Checkout Code Repository
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          sparse-checkout: components/omega/ci
+
+      # get-meshes.sh pins the mesh filenames, so its hash changes when the meshes do
+      - name: Restore cached meshes
+        id: restore
+        uses: actions/cache/restore@v6
+        with:
+          path: omega-meshes
+          key: omega-meshes-${{ hashFiles('components/omega/ci/get-meshes.sh') }}
+
+      - name: Download meshes
+        if: steps.restore.outputs.cache-hit != 'true'
+        run: components/omega/ci/get-meshes.sh omega-meshes
+
+      - name: Save meshes to the cache
+        if: steps.restore.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: omega-meshes
+          key: ${{ steps.restore.outputs.cache-primary-key }}
+
+  ctest:
+    # Skipped if the meshes job fails, so a struggling server isn't hit by every job
+    needs: cache-meshes
+    if: ${{ !github.event.pull_request.draft &&
+            (github.repository == 'E3SM-Project/E3SM' ||
+             github.repository == 'E3SM-Project/Omega') }}
+    name: >-
+      ${{ matrix.image.env }},
+      ${{ matrix.image.arch }},
+      ${{ matrix.build_type }},
+      run_ctests=${{ matrix.image.run_ctests }}
+    # x86_64 only: on aarch64 the standalone build picks up x86's -mcmodel=medium from the
+    # CIME macros and fails to configure (E3SM-Project/Omega#610).
+    runs-on: ${{ matrix.image.arch == 'aarch64' && 'ubuntu-22.04-arm' || 'ubuntu-latest' }}
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        image:
+          - {env: gnu13-openmpi4, arch: x86_64, omega_arch: Serial, run_ctests: yes}
+          - {env: intel2024-openmpi4, arch: x86_64, omega_arch: Serial, run_ctests: yes}
+          - {env: gnu13-mpich4-hip, arch: x86_64, omega_arch: HIP, run_ctests: no}
+          - {env: gnu13-mpich4-cuda, arch: aarch64, omega_arch: CUDA, run_ctests: no}
+        build_type: [Release, Debug]
+    env:
+      IMAGE: ghcr.io/e3sm-project/e3sm-image:${{ matrix.image.env }}
+    steps:
+      # Hosted runners start with ~20 GB free; the image, Omega's submodules and a build
+      # need more. These are preinstalled SDKs nothing here uses.
+      - name: Free disk space
+        run: |
+          df -h /
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc \
+            /opt/hostedtoolcache/CodeQL /usr/local/share/boost /usr/local/.ghcup \
+            /usr/share/swift
+          sudo docker image prune --all --force > /dev/null
+          df -h /
+
+      - name: Checkout Code Repository
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      # Only the submodules a standalone build needs (doc/devGuide/CMakeBuild.md); several
+      # use git@ URLs, rewritten to https for this command only.
+      - name: Update submodules
+        run: |
+          git -c url."https://github.com/".insteadOf=git@github.com: \
+            submodule update --init --recursive --depth 1 \
+            externals/YAKL \
+            externals/ekat \
+            externals/scorpio \
+            components/omega/external \
+            cime
+
+      # Saved by cache-meshes; anything missing is downloaded
+      - name: Restore cached meshes
+        uses: actions/cache/restore@v6
+        with:
+          path: omega-meshes
+          key: ${{ needs.cache-meshes.outputs.key }}
+
+      - name: Download meshes
+        run: components/omega/ci/get-meshes.sh omega-meshes
+
+      # The published images are public; no login needed
+      - name: Pull the image
+        run: docker pull "$IMAGE"
+
+      # As the image's default user (uid 1000). The runner's own uid is 1001, so hand it
+      # what the build writes to, and take it back after for the logs. ctest exits non-zero
+      # if any test fails, which fails this step.
+      - name: Build Omega ${{ matrix.image.run_ctests == 'yes' && 'and run CTests' || '' }}
+        run: |
+          mkdir -p omega-build
+          sudo chown -R 1000:1000 . omega-build
+          rc=0
+          docker run --rm --shm-size=1g \
+            -e OMEGA_BUILD_TYPE=${{ matrix.build_type }} \
+            -e OMEGA_RUN_CTESTS=${{ matrix.image.run_ctests }} \
+            -e OMEGA_ARCH=${{ matrix.image.omega_arch }} \
+            -v "$PWD:/projects/e3sm/work/Omega" \
+            -v "$PWD/omega-meshes:/projects/e3sm/data/omega-meshes:ro" \
+            -v "$PWD/omega-build:/home/e3sm/omega-build" \
+            "$IMAGE" bash -l /projects/e3sm/work/Omega/components/omega/ci/omega-ctest.sh \
+            || rc=$?
+          sudo chown -R "$(id -u):$(id -g)" . omega-build
+          exit "$rc"
+
+      # Into the job log rather than an artifact, so nothing is stored beyond the run's logs
+      - name: Show logs
+        if: failure()
+        run: |
+          shopt -s nullglob
+          for f in omega-build/e3smcase/*.log* \
+                   omega-build/Testing/Temporary/LastTest*.log \
+                   omega-build/test/logs/*.log; do
+            echo "::group::$f"
+            cat "$f"
+            echo "::endgroup::"
+          done

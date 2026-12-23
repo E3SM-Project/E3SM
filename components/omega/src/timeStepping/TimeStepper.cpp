@@ -11,6 +11,7 @@
 #include "Frazil.h"
 #include "KPPMix.h"
 #include "Logging.h"
+#include "MathUtils.h"
 #include "Pacer.h"
 #include "RungeKutta2Stepper.h"
 #include "RungeKutta4Stepper.h"
@@ -781,16 +782,17 @@ void TimeStepper::updateStateByTend(OceanState *State1, int TimeLevel1,
 
 //------------------------------------------------------------------------------
 // Reset state variables to their initial values
-void TimeStepper::prescribeThickness(OceanState *State1, int TimeLevel1,
-                                     OceanState *State2, int TimeLevel2) const {
+void TimeStepper::prescribeThickness(OceanState *DstState, int DstTimeLevel,
+                                     OceanState *SrcState,
+                                     int SrcTimeLevel) const {
 
    if (PrescribeThicknessMode == PrescribeStateType::None) {
       return;
    }
 
    if (PrescribeThicknessMode == PrescribeStateType::Init) {
-      Array2DReal PseudoThick1 = State1->getPseudoThickness(TimeLevel1);
-      Array2DReal PseudoThick2 = State2->getPseudoThickness(TimeLevel2);
+      Array2DReal DstPseudoThick = DstState->getPseudoThickness(DstTimeLevel);
+      Array2DReal SrcPseudoThick = SrcState->getPseudoThickness(SrcTimeLevel);
 
       OMEGA_SCOPE(MinLayerCell, VCoord->MinLayerCell);
       OMEGA_SCOPE(MaxLayerCell, VCoord->MaxLayerCell);
@@ -804,8 +806,8 @@ void TimeStepper::prescribeThickness(OceanState *State1, int TimeLevel1,
 
              parallelForInner(
                  Team, KRange, INNER_LAMBDA(int KChunk) {
-                    const int K            = KMin + KChunk;
-                    PseudoThick1(ICell, K) = PseudoThick2(ICell, K);
+                    const int K              = KMin + KChunk;
+                    DstPseudoThick(ICell, K) = SrcPseudoThick(ICell, K);
                  });
           });
       return;
@@ -813,8 +815,8 @@ void TimeStepper::prescribeThickness(OceanState *State1, int TimeLevel1,
 }
 
 //------------------------------------------------------------------------------
-void TimeStepper::prescribeVelocity(OceanState *State1, int TimeLevel1,
-                                    OceanState *State2, int TimeLevel2,
+void TimeStepper::prescribeVelocity(OceanState *DstState, int DstTimeLevel,
+                                    OceanState *SrcState, int SrcTimeLevel,
                                     const TimeInstant &SimTime) const {
 
    if (PrescribeVelocityMode == PrescribeStateType::None) {
@@ -822,8 +824,8 @@ void TimeStepper::prescribeVelocity(OceanState *State1, int TimeLevel1,
    }
 
    if (PrescribeVelocityMode == PrescribeStateType::Init) {
-      Array2DReal NormalVel1 = State1->getNormalVelocity(TimeLevel1);
-      Array2DReal NormalVel2 = State2->getNormalVelocity(TimeLevel2);
+      Array2DReal DstNormalVel = DstState->getNormalVelocity(DstTimeLevel);
+      Array2DReal SrcNormalVel = SrcState->getNormalVelocity(SrcTimeLevel);
 
       OMEGA_SCOPE(MinLayerEdgeBot, VCoord->MinLayerEdgeBot);
       OMEGA_SCOPE(MaxLayerEdgeTop, VCoord->MaxLayerEdgeTop);
@@ -837,13 +839,13 @@ void TimeStepper::prescribeVelocity(OceanState *State1, int TimeLevel1,
 
              parallelForInner(
                  Team, KRange, INNER_LAMBDA(int KChunk) {
-                    const int K          = KMin + KChunk;
-                    NormalVel2(IEdge, K) = NormalVel1(IEdge, K);
+                    const int K            = KMin + KChunk;
+                    DstNormalVel(IEdge, K) = SrcNormalVel(IEdge, K);
                  });
           });
       return;
    } else if (PrescribeVelocityMode == PrescribeStateType::NonDivergent) {
-      Array2DReal NormalVel2 = State2->getNormalVelocity(TimeLevel2);
+      Array2DReal DstNormalVel = DstState->getNormalVelocity(DstTimeLevel);
 
       OMEGA_SCOPE(LatEdge, Mesh->LatEdge);
       OMEGA_SCOPE(LonEdge, Mesh->LonEdge);
@@ -867,24 +869,25 @@ void TimeStepper::prescribeVelocity(OceanState *State1, int TimeLevel1,
              const int KRange = vertRange(KMin, KMax);
 
              const R8 lon_p = LonEdge(IEdge) - 2.0 * Pi * TSim / Tau;
-             const R8 u     = (1 / Tau) * (10.0 * Kokkos::pow(sin(lon_p), 2) *
-                                           sin(2.0 * LatEdge(IEdge)) *
-                                           cos(Pi * TSim / Tau) +
-                                       2.0 * Pi * cos(LatEdge(IEdge)));
-             const R8 v     = (10.0 / Tau) * sin(2.0 * lon_p) *
-                          cos(LatEdge(IEdge)) * cos(Pi * TSim / Tau);
-             const R8 normalVel = REarth * (u * cos(AngleEdge(IEdge)) +
-                                            v * sin(AngleEdge(IEdge)));
+             const R8 u = (1 / Tau) * (10.0 * Math::pow(Math::sin(lon_p), 2) *
+                                           Math::sin(2.0 * LatEdge(IEdge)) *
+                                           Math::cos(Pi * TSim / Tau) +
+                                       2.0 * Pi * Math::cos(LatEdge(IEdge)));
+             const R8 v = (10.0 / Tau) * Math::sin(2.0 * lon_p) *
+                          Math::cos(LatEdge(IEdge)) *
+                          Math::cos(Pi * TSim / Tau);
+             const R8 normalVel = REarth * (u * Math::cos(AngleEdge(IEdge)) +
+                                            v * Math::sin(AngleEdge(IEdge)));
 
              parallelForInner(
                  Team, KRange, INNER_LAMBDA(int KChunk) {
-                    const int K          = KMin + KChunk;
-                    NormalVel2(IEdge, K) = normalVel;
+                    const int K            = KMin + KChunk;
+                    DstNormalVel(IEdge, K) = normalVel;
                  });
           });
       return;
    } else if (PrescribeVelocityMode == PrescribeStateType::Divergent) {
-      Array2DReal NormalVel2 = State2->getNormalVelocity(TimeLevel2);
+      Array2DReal DstNormalVel = DstState->getNormalVelocity(DstTimeLevel);
 
       OMEGA_SCOPE(LatEdge, Mesh->LatEdge);
       OMEGA_SCOPE(LonEdge, Mesh->LonEdge);
@@ -909,21 +912,21 @@ void TimeStepper::prescribeVelocity(OceanState *State1, int TimeLevel1,
 
              const R8 lon_p = LonEdge(IEdge) - 2.0 * Pi * TSim / Tau;
              const R8 u =
-                 (1.0 / Tau) * (-5.0 * Kokkos::pow(sin(lon_p / 2), 2) *
-                                    sin(2.0 * LatEdge(IEdge)) *
-                                    Kokkos::pow(cos(LatEdge(IEdge)), 2) *
-                                    cos(Pi * TSim / Tau) +
-                                2.0 * Pi * cos(LatEdge(IEdge)));
-             const R8 v =
-                 ((2.5 / Tau) * sin(lon_p) *
-                  Kokkos::pow(cos(LatEdge(IEdge)), 3) * cos(Pi * TSim / Tau));
-             const R8 normalVel = REarth * (u * cos(AngleEdge(IEdge)) +
-                                            v * sin(AngleEdge(IEdge)));
+                 (1.0 / Tau) * (-5.0 * Math::pow(Math::sin(lon_p / 2), 2) *
+                                    Math::sin(2.0 * LatEdge(IEdge)) *
+                                    Math::pow(Math::cos(LatEdge(IEdge)), 2) *
+                                    Math::cos(Pi * TSim / Tau) +
+                                2.0 * Pi * Math::cos(LatEdge(IEdge)));
+             const R8 v         = ((2.5 / Tau) * Math::sin(lon_p) *
+                                   Math::pow(Math::cos(LatEdge(IEdge)), 3) *
+                                   Math::cos(Pi * TSim / Tau));
+             const R8 normalVel = REarth * (u * Math::cos(AngleEdge(IEdge)) +
+                                            v * Math::sin(AngleEdge(IEdge)));
 
              parallelForInner(
                  Team, KRange, INNER_LAMBDA(int KChunk) {
-                    const int K          = KMin + KChunk;
-                    NormalVel2(IEdge, K) = normalVel;
+                    const int K            = KMin + KChunk;
+                    DstNormalVel(IEdge, K) = normalVel;
                  });
           });
       return;
@@ -931,11 +934,11 @@ void TimeStepper::prescribeVelocity(OceanState *State1, int TimeLevel1,
 }
 
 //------------------------------------------------------------------------------
-void TimeStepper::prescribeState(OceanState *State1, int TimeLevel1,
-                                 OceanState *State2, int TimeLevel2,
+void TimeStepper::prescribeState(OceanState *DstState, int DstTimeLevel,
+                                 OceanState *SrcState, int SrcTimeLevel,
                                  const TimeInstant &SimTime) const {
-   prescribeThickness(State1, TimeLevel1, State2, TimeLevel2);
-   prescribeVelocity(State1, TimeLevel1, State2, TimeLevel2, SimTime);
+   prescribeThickness(DstState, DstTimeLevel, SrcState, SrcTimeLevel);
+   prescribeVelocity(DstState, DstTimeLevel, SrcState, SrcTimeLevel, SimTime);
 }
 
 //------------------------------------------------------------------------------
@@ -1064,7 +1067,8 @@ void TimeStepper::updateKPPFields(OceanState *State, int TracerTimeLevel,
    const bool UseTracerForcing =
        Tend->SfcTracerForcing.Enabled || Tend->KPPNonLocalTracerFlux.Enabled;
    KPPInstance->computeKPPFields(State, CurTracerArray, ThickTimeLevel,
-                                 VelTimeLevel, UseTracerForcing);
+                                 VelTimeLevel, UseTracerForcing,
+                                 Tend->SfcTracerForcing.RiverRunoff);
 }
 
 //------------------------------------------------------------------------------
@@ -1088,7 +1092,7 @@ void TimeStepper::applyImplicitVerticalMixing(
       const MPI_Comm Comm = MeshHalo->getComm();
       Pacer::timingBarrier(TimerPrefix + ":vMixHaloExchBarrier", 3, Comm);
       Pacer::start(TimerPrefix + ":vMixHaloExch", 3);
-      State->exchangeHalo(VelTimeLevel);
+      State->exchangeHalo(VelTimeLevel, getBarotropicHalo());
       Tracers::exchangeHalo(VelTimeLevel);
       Pacer::stop(TimerPrefix + ":vMixHaloExch", 3);
    }

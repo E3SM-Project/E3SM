@@ -154,14 +154,15 @@ Kokkos::parallel_reduce(
 also, the vertical computation of the target thicknesses are computed in a nested `parallel_for`:
 ```c++
 Kokkos::parallel_for(
-    Kokkos::TeamThreadRange(Member, NChunks), [=](const int KChunk) {
+    Kokkos::TeamThreadRange(Member, KMin, KMax + 1), [=](const int K) {
    ...
-}
+});
 ```
-This `parallel_for` iterates over vertical chunks to facilitate vectorization on CPUs within an inner `for` loop over the vector length.
-The vector length on GPUs is set to 1 to maximize parallelism.
+This `parallel_for` iterates over the active vertical layers.
 The `computeGeopotential` method uses hierarchical parallelism in a very similar way to `computeTargetThickness`, except that it doesn't require a column sum.
-It has an outer `parallel_for` that splits horizontal cells into teams and an inner `parallel_for` that does vertical computations in chunks.
+It has an outer `parallel_for` that splits horizontal cells into teams and an inner `parallel_for` that computes each active layer.
+Nothing calls `computeGeopotential` during a run yet: the pressure gradient forms the geopotential gradient from `GeomZInterface` and its own tidal-potential and SAL arrays.
+For that reason, `GeopotentialMid` is not registered as a field and cannot be written to a stream.
 
 ### Layer masking
 

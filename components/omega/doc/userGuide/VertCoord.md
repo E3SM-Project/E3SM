@@ -33,7 +33,6 @@ Multiple instances of the vertical coordinate class can be created and accessed 
 | PressureMid | relative pressure (gauge pressure) at layer midpoints | Pa |
 | GeomZInterface | geometric height of layer interfaces | m |
 | GeomZMid | geometric height of layer midpoint | m |
-| GeopotentialMid | geopotential at layer mid points | m$^2$/s$^2$|
 | PseudoThicknessTarget | desired pseudo-thickness based on total perturbation from the reference pseudo-thickness | - |
 | MinLayerCell | first active layer for cell | - |
 | MaxLayerCell | last active layer for cell | - |

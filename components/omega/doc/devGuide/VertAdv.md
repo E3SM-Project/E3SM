@@ -50,7 +50,9 @@ velocity. The `TotalVerticalPseudoVelocity` is the transport pseudo-velocity and
 includes corrections applied to the `VerticalPseudoVelocity`. The `VertFlux` and
 `LowOrderVertFlux` store tracer fluxes at layer interfaces. The specific
 numerical algorithms to compute these fluxes are chosen by the user through
-configuration options.
+configuration options. `LowOrderVertFlux` is only allocated, and only
+registered as a field in the `VertAdv` group, when flux-corrected transport is
+enabled.
 
 ### Methods
 

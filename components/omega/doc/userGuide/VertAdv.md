@@ -45,3 +45,4 @@ The `VertAdv` class provides four fields that can be written to output by
 adding them to the contents of an output stream in the configuration file:
 `VerticalPseudoVelocity`, `TotalVerticalPseudoVelocity`, `VertFlux`, and
 `LowOrderVertFlux`. These fields collectively make up the `VertAdv` output group.
+`LowOrderVertFlux` exists only when `VerticalTracerFluxLimiterEnable` is `true`.
