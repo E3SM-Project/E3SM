@@ -67,6 +67,29 @@ with any other thermodynamics type.  With
 honors the zero-salinity mushy closure: at exactly zero sea surface salinity,
 it retains the configured initial liquid fraction of frazil.
 
+### Salt Conservation Diagnostic
+
+The salt portion of the conservation-check analysis member requires the salt
+inventory and every flux term to use a consistent salinity definition.  It is
+evaluated for the two supported E3SM coupling combinations:
+
+| Frazil coupling | Salt-flux coupling | Ice salt inventory |
+| --------------- | ------------------ | ------------------ |
+| ``external`` | ``constant`` | reference salinity |
+| ``omega-fluxes`` | ``prognostic`` | prognostic salinity tracer |
+
+The salt check is reported as *not evaluated* for ``omega-fluxes`` with
+``constant`` salt fluxes because imported frazil salt and the reference-salinity
+fluxes are not a consistent budget.  It is also not evaluated for the
+standalone ``internal`` and ``fresh_ice_correction`` frazil modes because part
+of the new-ice salt is already included in the aggregate ocean salt flux and
+Icepack does not expose that overlapping contribution separately.  The other
+conservation checks continue to run in these configurations.
+
+Coupled E3SM requires mushy thermodynamics.  BL99 thermodynamics and the
+internal frazil modes are available for standalone Icepack or MPAS-Seaice
+testing, but are not used by coupled E3SM configurations.
+
 ## Configuring Model Input and Output
 
 The reading and writing of model fields in MPAS is handled by user-configurable streams. A stream represents a fixed set of model fields, together with dimensions and attributes, that are all written or read together to or from the same file or set of files. Besides these default streams, users may define new streams to, e.g., write certain diagnostic fields at a higher temporal frequency than the usual model history fields.

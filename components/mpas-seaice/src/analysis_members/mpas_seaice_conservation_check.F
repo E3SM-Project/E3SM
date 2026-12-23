@@ -17,7 +17,7 @@ module seaice_conservation_check
    use mpas_dmpar
    use mpas_timekeeping
    use mpas_stream_manager
-   use mpas_log, only: mpas_log_write
+   use mpas_log, only: mpas_log_write, MPAS_LOG_WARN
 
    implicit none
    private
@@ -47,6 +47,13 @@ module seaice_conservation_check
    ! Private module variables
    !
    !--------------------------------------------------------------------
+
+   ! The salt check requires non-overlapping flux terms and an inventory
+   ! defined with the same salinity as those fluxes. These flags are set once
+   ! during initialization and leave all other conservation checks enabled.
+   logical :: saltCheckSupported = .false.
+   logical :: usePrognosticSaltInventory = .false.
+   character(len=strKIND) :: saltCheckUnsupportedReason = ""
 
 !***********************************************************************
 
@@ -190,6 +197,8 @@ contains
            nSums
 
       err = 0
+
+      call configure_salt_conservation_check(domain)
 
       call MPAS_pool_get_config(domain % configs, "config_earth_radius", earthRadius)
 
@@ -367,7 +376,12 @@ contains
          call MPAS_pool_get_array(conservationCheckSaltAMPool, "initialSalt", initialSalt)
          call MPAS_pool_get_array(conservationCheckSaltAMPool, "initialSaltOcean", initialSaltOcean)
 
-         call compute_total_salt(domain, initialSalt, initialSaltOcean)
+         if (saltCheckSupported) then
+            call compute_total_salt(domain, initialSalt, initialSaltOcean)
+         else
+            initialSalt(:) = 0.0_RKIND
+            initialSaltOcean(:) = 0.0_RKIND
+         endif
 
          ! initial total carbon
          call MPAS_pool_get_config(domain % configs, "config_use_column_biogeochemistry", config_use_column_biogeochemistry)
@@ -496,7 +510,11 @@ contains
       call mass_conservation(domain, err)
 
       ! salt conservation check
-      call salt_conservation(domain, err)
+      if (saltCheckSupported) then
+         call salt_conservation(domain, err)
+      else
+         call report_unsupported_salt_conservation(domain)
+      endif
 
       ! initial total carbon
       call MPAS_pool_get_config(domain % configs, "config_use_column_biogeochemistry", config_use_column_biogeochemistry)
@@ -1496,6 +1514,157 @@ contains
       endif
 
     end subroutine mass_conservation
+
+!***********************************************************************
+!
+!  routine configure_salt_conservation_check
+!
+!> \brief   Select a self-consistent salt budget definition
+!> \details The explicit frazil salt and aggregate ocean salt flux do not
+!> overlap for external and omega-fluxes coupling. Internal coupling modes
+!> can include part of the frazil salt in the aggregate ocean flux, so those
+!> modes require an additional Icepack diagnostic before they can be checked.
+!
+!-----------------------------------------------------------------------
+
+   subroutine configure_salt_conservation_check(domain)
+
+      type(domain_type), intent(inout) :: &
+           domain
+
+      character(len=strKIND), pointer :: &
+           config_frazil_coupling_type, &
+           config_salt_flux_coupling_type
+
+      character(len=strKIND) :: &
+           frazilCoupling, &
+           saltFluxCoupling
+
+      call MPAS_pool_get_config(domain % configs, "config_frazil_coupling_type", &
+           config_frazil_coupling_type)
+      call MPAS_pool_get_config(domain % configs, "config_salt_flux_coupling_type", &
+           config_salt_flux_coupling_type)
+
+      frazilCoupling = trim(config_frazil_coupling_type)
+      saltFluxCoupling = trim(config_salt_flux_coupling_type)
+
+      saltCheckSupported = .false.
+      usePrognosticSaltInventory = .false.
+      saltCheckUnsupportedReason = ""
+
+      if (trim(frazilCoupling) == "external" .and. &
+          trim(saltFluxCoupling) == "constant") then
+
+         ! The coupler supplies frazil independently of Icepack's ocean salt
+         ! flux. Both the remaining fluxes and inventory use reference salinity.
+         saltCheckSupported = .true.
+
+      elseif (trim(frazilCoupling) == "omega-fluxes" .and. &
+              trim(saltFluxCoupling) == "prognostic") then
+
+         ! OMEGA supplies frazil mass and salt independently, and all Icepack
+         ! salt fluxes and the ice inventory use the prognostic salinity tracer.
+         saltCheckSupported = .true.
+         usePrognosticSaltInventory = .true.
+
+      elseif (trim(frazilCoupling) == "omega-fluxes") then
+
+         saltCheckUnsupportedReason = &
+              "omega-fluxes frazil uses imported salinity, but constant salt fluxes use reference salinity"
+
+      elseif (trim(frazilCoupling) == "internal" .or. &
+              trim(frazilCoupling) == "fresh_ice_correction") then
+
+         saltCheckUnsupportedReason = &
+              "the ocean salt flux already contains part of the new-ice salt reported by frazilSalt"
+
+      else
+
+         saltCheckUnsupportedReason = "the selected frazil and salt-flux coupling combination is not supported"
+
+      endif
+
+      if (.not. saltCheckSupported) then
+         call mpas_log_write(&
+              "Salt conservation check disabled for config_frazil_coupling_type='"// &
+              trim(frazilCoupling)//"', config_salt_flux_coupling_type='"// &
+              trim(saltFluxCoupling)//"': "//trim(saltCheckUnsupportedReason), &
+              messageType=MPAS_LOG_WARN)
+      endif
+
+   end subroutine configure_salt_conservation_check
+
+!***********************************************************************
+!
+!  routine report_unsupported_salt_conservation
+!
+!> \brief   Mark an unsupported salt check as not evaluated
+!> \details Zeroing all salt-check outputs prevents stale restart values from
+!> being interpreted as a valid result. Other conservation checks still run.
+!
+!-----------------------------------------------------------------------
+
+   subroutine report_unsupported_salt_conservation(domain)
+
+      type(domain_type), intent(inout) :: &
+           domain
+
+      type(MPAS_pool_type), pointer :: &
+           conservationCheckSaltAMPool
+
+      real(kind=RKIND), dimension(:), pointer :: &
+           initialSalt, &
+           initialSaltOcean, &
+           finalSalt, &
+           finalSaltOcean, &
+           saltChange, &
+           saltChangeFlux, &
+           netSaltFlux, &
+           absoluteSaltError, &
+           relativeSaltError
+
+      logical, pointer :: &
+           config_AM_conservationCheck_write_to_logfile
+
+      integer :: &
+           ierr
+
+      if (.not. MPAS_stream_mgr_ringing_alarms(domain % streamManager, &
+           "conservationCheckOutput", ierr=ierr)) return
+
+      call MPAS_pool_get_subpool(domain % blocklist % structs, &
+           "conservationCheckSaltAM", conservationCheckSaltAMPool)
+      call MPAS_pool_get_array(conservationCheckSaltAMPool, "initialSalt", initialSalt)
+      call MPAS_pool_get_array(conservationCheckSaltAMPool, "initialSaltOcean", initialSaltOcean)
+      call MPAS_pool_get_array(conservationCheckSaltAMPool, "finalSalt", finalSalt)
+      call MPAS_pool_get_array(conservationCheckSaltAMPool, "finalSaltOcean", finalSaltOcean)
+      call MPAS_pool_get_array(conservationCheckSaltAMPool, "saltChange", saltChange)
+      call MPAS_pool_get_array(conservationCheckSaltAMPool, "saltChangeFlux", saltChangeFlux)
+      call MPAS_pool_get_array(conservationCheckSaltAMPool, "netSaltFlux", netSaltFlux)
+      call MPAS_pool_get_array(conservationCheckSaltAMPool, "absoluteSaltError", absoluteSaltError)
+      call MPAS_pool_get_array(conservationCheckSaltAMPool, "relativeSaltError", relativeSaltError)
+
+      initialSalt(:) = 0.0_RKIND
+      initialSaltOcean(:) = 0.0_RKIND
+      finalSalt(:) = 0.0_RKIND
+      finalSaltOcean(:) = 0.0_RKIND
+      saltChange(:) = 0.0_RKIND
+      saltChangeFlux(:) = 0.0_RKIND
+      netSaltFlux(:) = 0.0_RKIND
+      absoluteSaltError(:) = 0.0_RKIND
+      relativeSaltError(:) = 0.0_RKIND
+      call reset_salt_conservation_fluxes(domain)
+
+      call MPAS_pool_get_config(domain % configs, &
+           "config_AM_conservationCheck_write_to_logfile", &
+           config_AM_conservationCheck_write_to_logfile)
+      if (config_AM_conservationCheck_write_to_logfile) then
+         call mpas_log_write('-----------------------------------------------------------------------------------')
+         call mpas_log_write(' Salt conservation check: not evaluated')
+         call mpas_log_write(' '//trim(saltCheckUnsupportedReason))
+      endif
+
+   end subroutine report_unsupported_salt_conservation
 
 !***********************************************************************
 !
@@ -2925,9 +3094,6 @@ contains
       logical, pointer :: &
            config_AM_conservationCheck_include_ocean
 
-      character(len=strKIND), pointer :: &
-           config_salt_flux_coupling_type
-
       integer, pointer :: &
            nCellsSolve, &
            nCategories, &
@@ -2956,9 +3122,6 @@ contains
       real(kind=RKIND) :: &
            nIceLayersInverse
 
-      logical :: &
-           prognosticSalt
-
       real(kind=RKIND) :: &
            saltCell, &
            saltCellOcean
@@ -2978,11 +3141,6 @@ contains
       do while (associated(blockPtr))
 
          call MPAS_pool_get_config(blockPtr % configs, "config_AM_conservationCheck_include_ocean", config_AM_conservationCheck_include_ocean)
-         call MPAS_pool_get_config(blockPtr % configs, "config_salt_flux_coupling_type", config_salt_flux_coupling_type)
-
-         ! consistent with the Icepack saltflux_option: with 'prognostic' the salt
-         ! fluxes use the prognostic ice salinity, otherwise the reference salinity
-         prognosticSalt = (trim(config_salt_flux_coupling_type) == "prognostic")
 
          call MPAS_pool_get_subpool(blockPtr % structs, "mesh", meshPool)
          call MPAS_pool_get_subpool(blockPtr % structs, "tracers", tracersPool)
@@ -3000,7 +3158,7 @@ contains
          call MPAS_pool_get_array(oceanCouplingPool, "oceanMixedLayerDepth", oceanMixedLayerDepth)
          call MPAS_pool_get_array(conservationCheckAMPool, "cellInHemisphere", cellInHemisphere)
 
-         if (prognosticSalt) then
+         if (usePrognosticSaltInventory) then
             call MPAS_pool_get_array(tracersPool, "iceVolumeCategory", iceVolumeCategory, 1)
             call MPAS_pool_get_array(tracersPool, "iceSalinity", iceSalinity, 1)
          endif
@@ -3010,7 +3168,7 @@ contains
          do iCell = 1, nCellsSolve
 
             ! ice salt
-            if (prognosticSalt) then
+            if (usePrognosticSaltInventory) then
 
                ! prognostic salinity in each ice layer and category
                saltCell = 0.0_RKIND
@@ -3644,6 +3802,38 @@ contains
 
 !***********************************************************************
 !
+!  routine reset_salt_conservation_fluxes
+!
+!> \brief   Reset accumulated salt fluxes
+!
+!-----------------------------------------------------------------------
+
+    subroutine reset_salt_conservation_fluxes(domain)
+
+      type(domain_type), intent(inout) :: &
+           domain
+
+      type(MPAS_pool_type), pointer :: &
+           conservationCheckSaltAMPool
+
+      real(kind=RKIND), dimension(:), pointer :: &
+           saltConsOceanSaltFlux, &
+           saltConsFrazilSaltFlux
+
+      call MPAS_pool_get_subpool(domain % blocklist % structs, &
+           "conservationCheckSaltAM", conservationCheckSaltAMPool)
+      call MPAS_pool_get_array(conservationCheckSaltAMPool, &
+           "saltConsOceanSaltFlux", saltConsOceanSaltFlux)
+      call MPAS_pool_get_array(conservationCheckSaltAMPool, &
+           "saltConsFrazilSaltFlux", saltConsFrazilSaltFlux)
+
+      saltConsOceanSaltFlux(:) = 0.0_RKIND
+      saltConsFrazilSaltFlux(:) = 0.0_RKIND
+
+    end subroutine reset_salt_conservation_fluxes
+
+!***********************************************************************
+!
 !  routine reset_accumulated_variables
 !
 !> \brief   Reset the accumulated fluxes
@@ -3664,7 +3854,6 @@ contains
            conservationCheckAreaAMPool, &
            conservationCheckEnergyAMPool, &
            conservationCheckMassAMPool, &
-           conservationCheckSaltAMPool, &
            conservationCheckCarbonAMPool, &
            conservationCheckBlackCarbonAMPool
 
@@ -3692,10 +3881,6 @@ contains
            massConsEvaporation, &
            massConsFreshWater, &
            massConsFrazilWater
-
-      real(kind=RKIND), dimension(:), pointer :: &
-           saltConsOceanSaltFlux, &
-           saltConsFrazilSaltFlux
 
       real(kind=RKIND), dimension(:), pointer :: &
            carbonConsOceanCarbonFlux, &
@@ -3766,13 +3951,7 @@ contains
       massConsFrazilWater(:)  = 0.0_RKIND
 
       ! salt
-      call MPAS_pool_get_subpool(domain % blocklist % structs, "conservationCheckSaltAM", conservationCheckSaltAMPool)
-
-      call MPAS_pool_get_array(conservationCheckSaltAMPool, "saltConsOceanSaltFlux",  saltConsOceanSaltFlux)
-      call MPAS_pool_get_array(conservationCheckSaltAMPool, "saltConsFrazilSaltFlux", saltConsFrazilSaltFlux)
-
-      saltConsOceanSaltFlux(:)  = 0.0_RKIND
-      saltConsFrazilSaltFlux(:) = 0.0_RKIND
+      call reset_salt_conservation_fluxes(domain)
 
       ! carbon
       call MPAS_pool_get_subpool(domain % blocklist % structs, "conservationCheckCarbonAM", conservationCheckCarbonAMPool)
