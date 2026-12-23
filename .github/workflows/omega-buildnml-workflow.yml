@@ -2,7 +2,7 @@ name: omega-buildnml
 
 on:
   push:
-    branches: [develop]
+    branches: [develop, master]
     paths:
       - 'components/omega/cime_config/**'
       - '!components/omega/cime_config/*.xml'
@@ -11,7 +11,7 @@ on:
       - '.github/workflows/omega-buildnml-workflow.yml'
 
   pull_request:
-    branches: [develop]
+    branches: [develop, master]
     paths:
       - 'components/omega/cime_config/**'
       - '!components/omega/cime_config/*.xml'

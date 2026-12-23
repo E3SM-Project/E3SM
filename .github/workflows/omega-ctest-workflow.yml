@@ -9,7 +9,7 @@ on:
   # Omega and what its standalone build reads from the rest of the repo, but not docs
   # or agent instructions and skills, which can't change the build or the tests
   push:
-    branches: [develop]
+    branches: [develop, master]
     paths: &paths
       - 'components/omega/**'
       - '!components/omega/doc/**'
@@ -25,7 +25,7 @@ on:
   pull_request:
     # Defaults plus ready_for_review, so drafts are tested once marked ready
     types: [opened, synchronize, reopened, ready_for_review]
-    branches: [develop]
+    branches: [develop, master]
     paths: *paths
 
   workflow_dispatch:

@@ -10,22 +10,29 @@ on:
   # Every change except docs, agent instructions and skills, and other workflows, since
   # the coupled case depends on most of the repo
   push:
-    branches: [develop]
+    branches: [develop, master]
     paths: &paths
-      - '**'
-      - '!docs/**'
+      - 'components/omega/**'
+      - 'components/mpas-seaice/**'
+      - 'components/mpas-framework/**'
+      - 'components/CMakeLists.txt'
+      - 'components/cmake/**'
+      - 'cime'
+      - 'cime_config/**'
+      - 'driver-moab/**'
+      - 'driver-mct/**'
+      - 'share/**'
+      - 'externals/**'
       - '!components/*/doc/**'
-      - '!components/*/docs/**'
       - '!**.md'
       - '!**/.agents/**'
       - '!**/.claude/**'
-      - '!.github/workflows/**'
       - '.github/workflows/omega-cime-test-workflow.yml'
 
   pull_request:
     # Defaults plus ready_for_review, so drafts are tested once marked ready
     types: [opened, synchronize, reopened, ready_for_review]
-    branches: [develop]
+    branches: [develop, master]
     paths: *paths
 
   workflow_dispatch:
@@ -44,7 +51,8 @@ jobs:
   # fetches only what is missing, so changes to the input files are picked up.
   cache-inputdata:
     if: ${{ !github.event.pull_request.draft &&
-            github.repository == 'E3SM-Project/Omega' }}
+            (github.repository == 'E3SM-Project/E3SM' ||
+             github.repository == 'E3SM-Project/Omega') }}
     name: inputdata (${{ matrix.grid_compset }})
     runs-on: ubuntu-latest
     timeout-minutes: 60
@@ -112,7 +120,8 @@ jobs:
     # Skipped if the inputdata job fails, so a struggling server isn't hit by every test
     needs: cache-inputdata
     if: ${{ !github.event.pull_request.draft &&
-            github.repository == 'E3SM-Project/Omega' }}
+            (github.repository == 'E3SM-Project/E3SM' ||
+             github.repository == 'E3SM-Project/Omega') }}
     name: ${{ matrix.test }}.${{ matrix.grid_compset }} (${{ matrix.env }})
     runs-on: ubuntu-latest
     timeout-minutes: 180
