@@ -93,7 +93,9 @@ def read_config_overrides(mesh_name: Optional[str] = None) -> YamlMapping:
     )
 
 
-def read_user_overrides(path: PathLike) -> YamlMapping:
+def read_user_overrides(
+    path: PathLike, continue_run: bool = False
+) -> YamlMapping:
     """
     Read a case's user_nl_omega file.
 
@@ -105,6 +107,8 @@ def read_user_overrides(path: PathLike) -> YamlMapping:
     -----------
     path : PathLike
         Path to the case's ``user_nl_omega`` file.
+    continue_run : bool, optional
+        Whether the run is continuing from a restart.
 
     Returns:
     --------
@@ -131,7 +135,9 @@ def read_user_overrides(path: PathLike) -> YamlMapping:
     user_overrides = _unwrap_omega_section(user_overrides)
     defaults = read_default_config(DEFAULT_CONFIG_PATH)
 
-    return validate_user_overrides(user_overrides, defaults)
+    return validate_user_overrides(
+        user_overrides, defaults, continue_run=continue_run
+    )
 
 
 def write_yaml_mapping(mapping: YamlMapping, file_path: PathLike) -> None:
@@ -154,12 +160,16 @@ def write_yaml_mapping(mapping: YamlMapping, file_path: PathLike) -> None:
 
 
 def write_input_data_list(
-    streams_files: dict[str, str], casebuild: PathLike
+    streams_files: dict[str, str],
+    casebuild: PathLike,
+    user_overrides: Optional[YamlMapping] = None,
 ) -> None:
     """
     Build omega.input_data_list
 
-    Enables automatic retrieval of missing input files
+    Enables automatic retrieval of missing input files. Streams whose
+    ``Filename`` is overridden in ``user_overrides`` are excluded because
+    user-supplied files are not on the inputdata servers.
 
     Parameters
     ----------
@@ -167,13 +177,29 @@ def write_input_data_list(
         Dict mapping stream names to their corresponding input file paths.
     casebuild : Path
         Path to the case build directory (i.e. CASEBUILD)
+    user_overrides : dict[str, Any], optional
+        Validated user overrides from ``user_nl_omega``.
 
     Returns
     -------
     None
     """
-
-    unique_files = list(dict.fromkeys(streams_files.values()))
+    io_streams = (user_overrides or {}).get("IOStreams")
+    user_streams = (
+        {
+            stream
+            for stream, config in io_streams.items()
+            if isinstance(config, dict) and "Filename" in config
+        }
+        if isinstance(io_streams, dict)
+        else set()
+    )
+    staged_files = [
+        filename
+        for stream, filename in streams_files.items()
+        if stream not in user_streams
+    ]
+    unique_files = list(dict.fromkeys(staged_files))
 
     input_data_list = [
         f"omega_input_{index} = {filename}"

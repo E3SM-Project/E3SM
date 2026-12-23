@@ -113,3 +113,99 @@ def test_driver_owned_io_options_are_rejected(option, defaults):
 
     with pytest.raises(ValueError, match="cannot be overridden"):
         validate_user_overrides(user_overrides, defaults)
+
+
+@pytest.mark.parametrize("stream", ["InitialState", "InitialVertCoord"])
+def test_user_input_stream_filename_is_allowed(stream, defaults, tmp_path):
+    ic = tmp_path / "ic.nc"
+    ic.touch()
+    user_overrides = {"IOStreams": {stream: {"Filename": str(ic)}}}
+
+    validated = validate_user_overrides(user_overrides, defaults)
+
+    assert validated == user_overrides
+
+
+@pytest.mark.parametrize("option", ["FreqUnits", "Contents", "Mode"])
+def test_other_initial_state_options_are_rejected(option, defaults, tmp_path):
+    ic = tmp_path / "ic.nc"
+    ic.touch()
+    user_overrides = {
+        "IOStreams": {"InitialState": {"Filename": str(ic), option: "Never"}}
+    }
+
+    with pytest.raises(
+        ValueError, match=rf"IOStreams\.InitialState\.{option}.*cannot be"
+    ):
+        validate_user_overrides(user_overrides, defaults)
+
+
+@pytest.mark.parametrize(
+    "stream", ["HorzMeshIn", "Forcing", "RestartRead", "RestartWrite"]
+)
+def test_other_cime_owned_filenames_are_rejected(stream, defaults):
+    user_overrides = {"IOStreams": {stream: {"Filename": "/path/to/x.nc"}}}
+
+    with pytest.raises(ValueError, match="cannot be overridden"):
+        validate_user_overrides(user_overrides, defaults)
+
+
+@pytest.mark.parametrize(
+    ("filename", "message"),
+    [
+        ("ic.nc", "must be an absolute path"),
+        ("", "must be a non-empty string"),
+        (3, "must be a non-empty string"),
+    ],
+)
+def test_bad_user_input_filenames_are_rejected(filename, message, defaults):
+    user_overrides = {"IOStreams": {"InitialState": {"Filename": filename}}}
+
+    with pytest.raises(ValueError, match=message):
+        validate_user_overrides(user_overrides, defaults)
+
+
+def test_missing_files_and_directories_are_rejected(defaults, tmp_path):
+    user_overrides = {
+        "IOStreams": {
+            "InitialState": {"Filename": str(tmp_path / "missing.nc")},
+            "InitialVertCoord": {"Filename": str(tmp_path)},
+        }
+    }
+
+    with pytest.raises(ValueError, match="Invalid Omega configuration") as exc:
+        validate_user_overrides(user_overrides, defaults)
+
+    assert "IOStreams.InitialState.Filename" in str(exc.value)
+    assert "IOStreams.InitialVertCoord.Filename" in str(exc.value)
+    assert "does not exist or is not a file" in str(exc.value)
+
+
+def test_continue_run_skips_initial_state_existence_check(defaults, tmp_path):
+    user_overrides = {
+        "IOStreams": {
+            "InitialState": {"Filename": str(tmp_path / "missing.nc")}
+        }
+    }
+
+    validated = validate_user_overrides(
+        user_overrides, defaults, continue_run=True
+    )
+
+    assert validated == user_overrides
+
+
+def test_continue_run_still_checks_initial_vert_coord_existence(
+    defaults, tmp_path
+):
+    user_overrides = {
+        "IOStreams": {
+            "InitialVertCoord": {"Filename": str(tmp_path / "missing.nc")}
+        }
+    }
+
+    with pytest.raises(
+        ValueError,
+        match=r"IOStreams\.InitialVertCoord\.Filename.*does not exist",
+    ):
+        validate_user_overrides(user_overrides, defaults, continue_run=True)
