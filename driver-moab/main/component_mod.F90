@@ -395,8 +395,8 @@ contains
 
   !===============================================================================
 
-  subroutine component_init_aream(infodata, rof_c2_ocn, samegrid_ao, samegrid_al, &
-       samegrid_ro, samegrid_lg)
+  subroutine component_init_aream(infodata, rof_c2_ocn, glcshelf_c2_ocn, samegrid_ao, samegrid_al, &
+       samegrid_ro, samegrid_lg, samegrid_og)
 
     !---------------------------------------------------------------
     ! Initialize the model area (aream) field in each component domain
@@ -412,7 +412,10 @@ contains
     ! for diagnostic purposes.
     !
     ! NOTE: in driver-mct, this routine would re-open mapping weight files and just
-    ! read the areas.  driver-moab has already read in all the areas during the mapping init
+    ! read the areas.  driver-moab has already read in all the areas during the mapping init.
+    ! With ice-shelf coupling (glcshelf_c2_ocn, distinct ocn and glc grids), the glc aream
+    ! without lnd, and the ocn aream without atm, come from the glc2ocn flux map, read in
+    ! prep_ocn_init.
     !
     ! Uses
     use prep_ocn_mod,       only : prep_ocn_get_mapper_Fa2o
@@ -436,10 +439,12 @@ contains
     ! Arguments
     type (seq_infodata_type) , intent(inout) :: infodata      ! coupler information/metadata
     logical                  , intent(in)    :: rof_c2_ocn    ! true if rof couples directly to ocn
+    logical                  , intent(in)    :: glcshelf_c2_ocn ! glc ice shelves couple to ocn (areas read in prep_ocn_init)
     logical                  , intent(in)    :: samegrid_ao   ! true if atm and ocn share the same grid
     logical                  , intent(in)    :: samegrid_al   ! true if atm and lnd share the same grid
     logical                  , intent(in)    :: samegrid_ro   ! true if rof and ocn share the same grid
     logical                  , intent(in)    :: samegrid_lg   ! true if lnd and glc share the same grid
+    logical                  , intent(in)    :: samegrid_og   ! true if ocn and glc share the same grid
     !
     ! Local variables
     type(mct_ggrid), pointer :: dom_s, dom_d
@@ -639,6 +644,11 @@ subroutine component_init_areacor_moab (comp, samegrid, mbccid, mbcxid, seq_flds
                     call shr_sys_flush(logunit)
                     call shr_sys_abort()
                  endif
+              elseif (rarea * raream /= 0.0_R8) then
+                 ! a masked cell can still exchange fluxes with some components (e.g.
+                 ! ocean cells under ice shelves with glc), so correct it too
+                 factors(i,1) = rarea/raream
+                 factors(i,2) = 1.0_R8/factors(i,1)
               endif
            enddo
          endif ! if .not.samegrid
@@ -690,15 +700,17 @@ subroutine component_init_areacor_moab (comp, samegrid, mbccid, mbcxid, seq_flds
          if (ierr .ne. 0) then
            call shr_sys_abort(subname//' cannot get flux values:  '//tagname)
          endif
-         ! multiply them with the factors(i,1)
+         ! multiply them with the factors(i,1) on every cell, skipping special
+         ! values, as driver-mct does at init (mct_avect_vecmult with mdl2drv and
+         ! mask_spval) and as factor_moab_comp does at run time.  factors(i,1) is 1
+         ! where no correction applies, so only masked cells with a factor change.
          do i=1,lsize
-            rmask = areas(i,3)
-            if ( abs(rmask) >= 1.0e-06) then
-               fact = factors(i,1) ! mdl2drv tag
-               do j=1,nfields
+            fact = factors(i,1) ! mdl2drv tag
+            do j=1,nfields
+               if (.not. shr_const_isspval(vals(i,j))) then
                   vals(i,j) = vals(i,j) * fact
-               enddo
-            endif
+               endif
+            enddo
          enddo
          ierr = iMOAB_SetDoubleTagStorage( mbccid, tagname, arrsize, comp(1)%mbGridType, vals(1,1))
          if (ierr .ne. 0) then

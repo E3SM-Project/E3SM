@@ -1277,7 +1277,8 @@ contains
   subroutine seq_diag_glc_moab( glc, infodata, do_x2g, do_g2x)
 
     use seq_comm_mct, only : mbgxid
-    use prep_glc_mod, only : prep_glc_get_l2gacc_lm_cnt_avg
+    use prep_glc_mod, only : prep_glc_get_l2gacc_lm_cnt_avg, prep_glc_get_x2gacc_gm_cnt_avg
+    use seq_flds_mod, only : seq_flds_g2x_fields, seq_flds_x2g_fields
 
     type(component_type)    , intent(in)           :: glc    ! component type for instance1
     type(seq_infodata_type) , intent(in)           :: infodata
@@ -1293,7 +1294,12 @@ contains
     real(r8), allocatable    :: area_data(:)
     real(r8), allocatable    :: fld_rofl(:), fld_rofi(:), fld_irrofi(:)
     real(r8), allocatable    :: fld_qice(:), fld_icemask(:)
+    real(r8), allocatable    :: fld_hcond(:), fld_ismf(:), fld_ismf_h(:), fld_floating(:)
+    real(r8)                 :: wpolar_g      ! ice-shelf mass flux into a grid cell
+    real(r8)                 :: hEnthalpy     ! enthalpy carried by the exchanged water
+    logical                  :: have_hcond, have_ismf, have_ismf_h, have_floating
     integer, pointer         :: l2gacc_lm_cnt_avg ! lnd samples in the last average
+    integer, pointer         :: x2gacc_gm_cnt_avg ! ocn samples in the last ice-shelf average
 
     !----- formats -----
     character(*),parameter :: subName = '(seq_diag_glc_moab) '
@@ -1312,6 +1318,11 @@ contains
 
     ip = p_inst
     lSize = mbGetnCells(mbgxid)
+    ! ice-shelf coupling with the ocean (driver-mct finds these with quiet index lookups)
+    have_hcond    = index(':'//trim(seq_flds_g2x_fields)//':', ':Fogg_hcond:') > 0
+    have_floating = index(':'//trim(seq_flds_g2x_fields)//':', ':Sg_icemask_floating:') > 0
+    have_ismf     = index(':'//trim(seq_flds_x2g_fields)//':', ':Foxo_ismf:') > 0
+    have_ismf_h   = index(':'//trim(seq_flds_x2g_fields)//':', ':Foxo_ismf_h:') > 0
     allocate(area_data(lSize))
     call mbGetCellTagVals(mbgxid, afldname, area_data, lSize)
 
@@ -1322,14 +1333,20 @@ contains
        call mbGetCellTagVals(mbgxid, 'Fogg_rofl', fld_rofl,  lSize)
        call mbGetCellTagVals(mbgxid, 'Fogg_rofi', fld_rofi,  lSize)
        call mbGetCellTagVals(mbgxid, 'Figg_rofi', fld_irrofi,lSize)
+       allocate(fld_hcond(lSize))
+       if (have_hcond) call mbGetCellTagVals(mbgxid, 'Fogg_hcond', fld_hcond, lSize)
        do n=1,lSize
           ca_g = area_data(n)
           nf = f_wroff; budg_dataL(nf,ic,ip) = budg_dataL(nf,ic,ip) - ca_g*fld_rofl(n)
           nf = f_wioff; budg_dataL(nf,ic,ip) = budg_dataL(nf,ic,ip) - ca_g*fld_rofi(n) &
                - ca_g*fld_irrofi(n)
+          if (have_hcond) then
+             ! conductive heat from glc into the ocean under floating ice
+             nf = f_hpolar; budg_dataL(nf,ic,ip) = budg_dataL(nf,ic,ip) - ca_g*fld_hcond(n)
+          end if
        end do
        budg_dataL(f_hioff,ic,ip) = -budg_dataL(f_wioff,ic,ip)*shr_const_latice
-       deallocate(fld_rofl, fld_rofi, fld_irrofi)
+       deallocate(fld_rofl, fld_rofi, fld_irrofi, fld_hcond)
 
     end if ! end do fields from glc to coupler (g2x_)
 
@@ -1350,6 +1367,38 @@ contains
        budg_dataL(nf,ic,ip) = budg_dataL(nf,ic,ip) * l2gacc_lm_cnt_avg
        budg_dataL(f_hgsmb,ic,ip) = budg_dataL(f_wgsmb,ic,ip)*shr_const_latice
        deallocate(fld_qice, fld_icemask)
+
+       if (have_ismf .and. have_floating) then
+          ! The net ice-shelf mass flux from the ocean (positive for melt), which glc
+          ! applies to its floating ice.  It balances the ocean's AIS terms.
+          x2gacc_gm_cnt_avg => prep_glc_get_x2gacc_gm_cnt_avg()
+          allocate(fld_ismf(lSize), fld_ismf_h(lSize), fld_floating(lSize))
+          call mbGetCellTagVals(mbgxid, 'Foxo_ismf', fld_ismf, lSize)
+          if (have_ismf_h) call mbGetCellTagVals(mbgxid, 'Foxo_ismf_h', fld_ismf_h, lSize)
+          call mbGetCellTagVals(mbgxid, 'Sg_icemask_floating', fld_floating, lSize)
+          hEnthalpy = 0.0_r8
+          do n=1,lSize
+             ca_g = area_data(n)*fld_floating(n)
+             wpolar_g = -ca_g*fld_ismf(n)
+             nf = f_wpolar; budg_dataL(nf,ic,ip) = budg_dataL(nf,ic,ip) + wpolar_g
+             ! The enthalpy, at the interface temperature relative to 0 C, that the
+             ! ocean applied with the water it melted or froze at the ice-ocean
+             ! interface, as the ocean averaged it, so the two sides agree.  Frazil
+             ! carries latent heat alone, as it does in the ocean with
+             ! config_include_sensible_heat_frazil = .false.
+             if (have_ismf_h) then
+                hEnthalpy = hEnthalpy - ca_g*fld_ismf_h(n)
+             end if
+          end do
+          ! x2g holds the average of the ocean samples since glc last ran and is zero
+          ! otherwise, so count it once for each of those samples
+          budg_dataL(f_wpolar,ic,ip) = budg_dataL(f_wpolar,ic,ip) * x2gacc_gm_cnt_avg
+          ! the ice gained or lost by glc carries latent heat, and the part melted
+          ! or frozen at the interface also its enthalpy at the interface temperature
+          budg_dataL(f_hpolar,ic,ip) = -budg_dataL(f_wpolar,ic,ip)*shr_const_latice &
+                                     + hEnthalpy*x2gacc_gm_cnt_avg
+          deallocate(fld_ismf, fld_ismf_h, fld_floating)
+       end if
 
     end if ! end do fields from coupler to glc (x2g_)
 
