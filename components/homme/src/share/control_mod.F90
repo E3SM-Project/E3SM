@@ -8,6 +8,7 @@
 module control_mod
   use kinds, only : real_kind
   use physical_constants, only: dd_pi
+  use pcd, only: pcd_g => standard_acceleration_of_gravity
 
   implicit none
 
@@ -115,17 +116,6 @@ module control_mod
   integer              , public :: limiter_option = 0
   character(len=MAX_STRING_LEN)    , public :: precon_method  ! if semi_implicit, type of preconditioner:
                                                   ! choices block_jacobi or identity
-
-  integer              , public :: coord_transform_method   ! If zoltan2 is used, various ways of representing the coordinates methods
-                                                            ! Instead of using the sphere coordinates, it is better to use cube or projected 2D coordinates for quality.
-                                                            ! check params_mod for options.
-
-  integer              , public :: z2_map_method            ! If zoltan2 is used,
-                                                            ! Task mapping method to be used by zoltan2.
-                                                            ! Z2_NO_TASK_MAPPING        (1) - is no task mapping
-                                                            ! Z2_TASK_MAPPING           (2) - performs default task mapping of zoltan2.
-                                                            ! Z2_OPTIMIZED_TASK_MAPPING (3) - includes network aware optimizations.
-                                                            ! Use (3) if zoltan2 is enabled.
 
   integer              , public :: partmethod     ! partition methods
   character(len=MAX_STRING_LEN)    , public :: topology = "cube"       ! options: "cube", "plane"
@@ -238,7 +228,7 @@ module control_mod
   ! kmass = level index with density.  other levels contain test tracers
   integer, public  :: kmass  = -1
   integer, public  :: toy_chemistry = 0            !  1 = toy chemestry is turned on in 2D advection code
-  real (kind=real_kind), public :: g_sw_output = 9.80616D0          ! m s^-2
+  real (kind=real_kind), public :: g_sw_output = pcd_g                ! m s^-2
 
   ! parameters for dcmip12 test 2-0: steady state atmosphere with orography
   real(real_kind), public :: dcmip2_0_h0      = 2000.d0        ! height of mountain range        (meters)
@@ -283,6 +273,13 @@ module control_mod
   logical,               protected :: case_planar_bubble = .FALSE.
 
   public :: set_planar_defaults
+
+  ! dtime may be passed as an integer (EAM, whose time manager uses integer
+  ! seconds) or as a real (EAMxx, which allows fractional physics steps).
+  interface timestep_make_eam_parameters_consistent
+     module procedure timestep_make_eam_parameters_consistent_int
+     module procedure timestep_make_eam_parameters_consistent_real
+  end interface timestep_make_eam_parameters_consistent
 
 contains
 
@@ -430,7 +427,33 @@ contains
     status = 0 ! success value
   end function timestep_make_subcycle_parameters_consistent
 
-  function timestep_make_eam_parameters_consistent(par, dt_remap_factor, dt_tracer_factor, &
+  function timestep_make_eam_parameters_consistent_int(par, dt_remap_factor, dt_tracer_factor, &
+       nsplit, nstep_factor, tstep, dtime, abrtf, silent) result(status)
+
+    ! Integer-dtime entry point. Converts dtime to real, calls the real
+    ! version, and truncates back, which is what the integer-only version
+    ! did implicitly, so results are BFB with the old routine.
+
+    use parallel_mod, only: parallel_t
+
+    type (parallel_t), intent(in) :: par
+    integer, intent(in) :: dt_remap_factor, dt_tracer_factor
+    integer, intent(inout) :: nsplit
+    integer, intent(out) :: nstep_factor
+    real(kind=real_kind), intent(inout) :: tstep
+    integer, intent(inout) :: dtime
+    logical, intent(in), optional :: abrtf, silent
+    integer :: status
+
+    real(kind=real_kind) :: dtime_real
+
+    dtime_real = real(dtime, real_kind)
+    status = timestep_make_eam_parameters_consistent_real(par, dt_remap_factor, &
+         dt_tracer_factor, nsplit, nstep_factor, tstep, dtime_real, abrtf, silent)
+    dtime = dtime_real
+  end function timestep_make_eam_parameters_consistent_int
+
+  function timestep_make_eam_parameters_consistent_real(par, dt_remap_factor, dt_tracer_factor, &
        nsplit, nstep_factor, tstep, dtime, abrtf, silent) result(status)
 
     use parallel_mod, only: abortmp, parallel_t
@@ -441,7 +464,7 @@ contains
     integer, intent(inout) :: nsplit
     integer, intent(out) :: nstep_factor
     real(kind=real_kind), intent(inout) :: tstep
-    integer, intent(inout) :: dtime
+    real(kind=real_kind), intent(inout) :: dtime
     logical, intent(in), optional :: abrtf, silent
     integer :: status
 
@@ -466,13 +489,13 @@ contains
 
     ! Every 'if' has an 'else', so every case is covered.
     if (nsplit > 0) nstep_factor = dt_max_factor*nsplit
-    if (dtime > 0) then
+    if (dtime > zero) then
        if (nsplit > zero) then
-          tmp = real(dtime, real_kind)/real(nstep_factor, real_kind)
+          tmp = dtime/real(nstep_factor, real_kind)
           if (tstep > zero) then
              if (abs(tstep - tmp) > divisible_tol*tmp) then
                 if (par%masterproc .and. .not. silent_in) then
-                   write(iulog,'(a,a,i6,a,i2,a,es11.4,a,i2)') &
+                   write(iulog,'(a,a,es11.4,a,i2,a,es11.4,a,i2)') &
                         'dtime, nsplit, tstep were all >0 on input, but they disagree: ', &
                         'dtime ', dtime, ' nsplit ', nsplit, ' tstep ', tstep, ' nstep_factor ', nstep_factor
                 end if
@@ -482,12 +505,12 @@ contains
           end if
           tstep = tmp
        elseif (tstep > zero) then
-          nsplit_real = real(dtime, real_kind)/(dt_max_factor*tstep)
+          nsplit_real = dtime/(dt_max_factor*tstep)
           nsplit = idnint(nsplit_real)
           nstep_factor = dt_max_factor*nsplit
           if (abs(nsplit_real - nsplit) > divisible_tol*nsplit_real) then
              if (par%masterproc .and. .not. silent_in) then
-                write(iulog,'(a,es11.4,a,i7,a,es11.4,a,i2,a,i2,a,i2,a)') &
+                write(iulog,'(a,es11.4,a,es11.4,a,es11.4,a,i2,a,i2,a,i2,a)') &
                      'nsplit was computed as ', nsplit_real, ' based on dtime ', dtime, &
                      ', tstep ', tstep, &
                      ', and dt_max_factor = max(dt_remap_factor, dt_tracer_factor) = max(', &
@@ -529,7 +552,7 @@ contains
     end if
 
     status = 0 ! success value
-  end function timestep_make_eam_parameters_consistent
+  end function timestep_make_eam_parameters_consistent_real
 
   subroutine test_timestep_make_parameters_consistent(par, nerr)
     ! Test timestep_make_parameters_consistent.

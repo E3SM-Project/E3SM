@@ -89,6 +89,8 @@ void ZMDeepConvection::create_requests ()
   add_field<Computed>("zm_cape",              scalar2d,     J/kg,   grid_name);
   add_field<Computed>("zm_dcape",             scalar2d,   J/kg/s,   grid_name);
   add_field<Computed>("zm_activity",          scalar2d,     none,   grid_name);
+  add_field<Computed>("zm_cldtop_klev",       scalar2d,     none,   grid_name);
+  add_field<Computed>("zm_msemax_klev",       scalar2d,     none,   grid_name);
 
   add_field<Computed>("zm_detr_qc",           scalar3d_mid, kg/kg/s,grid_name, pack_size);
   add_field<Computed>("zm_detr_qi",           scalar3d_mid, kg/kg/s,grid_name, pack_size);
@@ -102,6 +104,10 @@ void ZMDeepConvection::create_requests ()
   add_field<Computed>("zm_mflx_dn",           scalar3d_mid, kg/m2/s,grid_name, pack_size);
   add_field<Computed>("zm_entr_dn",           scalar3d_mid, 1/s,    grid_name, pack_size);
 
+  // Fields needed by MAM wetscav for aerosol convective processing
+  add_field<Computed>("zm_rain_prod",          scalar3d_mid, kg/kg/s,grid_name, pack_size);  // rain production rate (rprddp)
+  add_field<Computed>("zm_icw_liq",            scalar3d_mid, kg/kg,  grid_name, pack_size);  // in-cloud liquid water (icwmrdp)
+
   add_field<Computed>("mcsp_ds_out",          scalar3d_mid, K/s,    grid_name, pack_size);
   add_field<Computed>("mcsp_dq_out",          scalar3d_mid, kg/kg/s,grid_name, pack_size);
   add_field<Computed>("mcsp_du_out",          scalar3d_mid, m/s/s,  grid_name, pack_size);
@@ -112,6 +118,11 @@ void ZMDeepConvection::create_requests ()
 
   add_field<Computed>("evap_ds_out",          scalar3d_mid, K/s,    grid_name, pack_size);
   add_field<Computed>("evap_dq_out",          scalar3d_mid, kg/kg/s,grid_name, pack_size);
+
+  // autoconversion (c0) scaling diagnostics (always computed, even if scaling is disabled)
+  add_field<Computed>("zm_c0_sat_frac",       scalar2d,     none,   grid_name);
+  add_field<Computed>("zm_c0_rh_fac",         scalar2d,     none,   grid_name);
+  add_field<Computed>("zm_c0_eff",            scalar3d_mid, 1/m,    grid_name, pack_size);
 
 } // ZMDeepConvection::create_requests
 
@@ -133,11 +144,20 @@ void ZMDeepConvection::initialize_impl (const RunType)
   //----------------------------------------------------------------------------
   ZMF::s_zm_opts.set_limcnv(m_grid);
   if (this->get_comm().am_i_root()) ZMF::s_zm_opts.print();
+
+  //----------------------------------------------------------------------------
+  // mcsp_shear is undefined where the surface is above the storm reference level
+  // (e.g. Tibetan Plateau, Antarctica), so mask those columns for output. The
+  // mask starts invalid so the field stays masked if the shear is never computed.
+  auto& mcsp_shear_f = get_field_out("mcsp_shear");
+  mcsp_shear_f.create_valid_mask(Field::MaskInit::Invalid);
 } // ZMDeepConvection::initialize_impl
 
 /*------------------------------------------------------------------------------------------------*/
-void ZMDeepConvection::run_impl (const double dt)
+void ZMDeepConvection::run_impl (const double dt_in)
 {
+  // time step in model precision, so tendency updates stay in Real
+  const Real dt = dt_in;
   const int nlev_mid = m_nlev;
   const int nlev_int = m_nlev+1;
 
@@ -200,10 +220,15 @@ void ZMDeepConvection::run_impl (const double dt)
   zm_output.mcsp_dv_out = get_field_out("mcsp_dv_out").get_view<Real**>();
   zm_output.mcsp_freq   = get_field_out("mcsp_freq")  .get_view<Real*>();
   zm_output.mcsp_shear  = get_field_out("mcsp_shear") .get_view<Real*>();
+  const auto mcsp_shear_mask = get_field_out("mcsp_shear").get_valid_mask().get_view<int*>();
   zm_output.zm_depth    = get_field_out("zm_depth")   .get_view<Real*>();
 
   zm_output.evap_ds_out = get_field_out("evap_ds_out").get_view<Real**>();
   zm_output.evap_dq_out = get_field_out("evap_dq_out").get_view<Real**>();
+
+  zm_output.c0_sat_frac = get_field_out("zm_c0_sat_frac").get_view<Real*>();
+  zm_output.c0_rh_fac   = get_field_out("zm_c0_rh_fac")  .get_view<Real*>();
+  zm_output.c0_eff      = get_field_out("zm_c0_eff")     .get_view<Real**>();
 
   //----------------------------------------------------------------------------
   // initialize output buffer variables
@@ -235,9 +260,7 @@ void ZMDeepConvection::run_impl (const double dt)
   const auto loc_zm_output_cape             = zm_output.cape;
   const auto loc_zm_output_dcape            = zm_output.dcape;
   const auto loc_zm_output_msemax_klev      = zm_output.msemax_klev;
-  const auto loc_zm_output_jctop            = zm_output.jctop;
-  const auto loc_zm_output_jcbot            = zm_output.jcbot;
-  const auto loc_zm_output_jt               = zm_output.jt;
+  const auto loc_zm_output_cldtop_klev      = zm_output.cldtop_klev;
   const auto loc_zm_output_activity         = zm_output.activity;
   const auto loc_zm_output_tend_out_t       = zm_output.tend_out_t;
   const auto loc_zm_output_tend_out_s       = zm_output.tend_out_s;
@@ -261,10 +284,16 @@ void ZMDeepConvection::run_impl (const double dt)
   const auto loc_zm_output_mcsp_dv_out      = zm_output.mcsp_dv_out;
   const auto loc_zm_output_mcsp_freq        = zm_output.mcsp_freq;
   const auto loc_zm_output_mcsp_shear       = zm_output.mcsp_shear;
+  const auto loc_zm_output_shear_u          = zm_output.shear_u;
+  const auto loc_zm_output_shear_v          = zm_output.shear_v;
   const auto loc_zm_output_zm_depth         = zm_output.zm_depth;
 
   const auto loc_zm_output_evap_ds_out      = zm_output.evap_ds_out;
   const auto loc_zm_output_evap_dq_out      = zm_output.evap_dq_out;
+
+  const auto loc_zm_output_c0_sat_frac      = zm_output.c0_sat_frac;
+  const auto loc_zm_output_c0_rh_fac        = zm_output.c0_rh_fac;
+  const auto loc_zm_output_c0_eff           = zm_output.c0_eff;
 
   const auto loc_zm_output_mflx_up          = zm_output.mflx_up;
   const auto loc_zm_output_entr_up          = zm_output.entr_up;
@@ -310,6 +339,82 @@ void ZMDeepConvection::run_impl (const double dt)
   WSM wsm( nlev_int*nwind, 16, team_policy);
 
   //--------------------------------------------------------------------------
+  // calculate the low-level shear prior to zm_conv_main() - this is used by
+  // MCSP and by the optional shear scaling of evaporation in zm_conv_evap()
+
+  const bool calc_shear = zm_opts.mcsp_enabled || zm_opts.use_shear_scaling_evap;
+
+  if (calc_shear) {
+    Kokkos::parallel_for(team_policy, KOKKOS_LAMBDA(const KT::MemberType& team) {
+      const Int i = team.league_rank();
+      const auto p_mid_i = ekat::subview(loc_zm_input_p_mid, i);
+      const auto uwind_i = ekat::subview(loc_zm_input_uwind, i);
+      const auto vwind_i = ekat::subview(loc_zm_input_vwind, i);
+      Real shear_u_i = 0;
+      Real shear_v_i = 0;
+      ZMF::zm_conv_mcsp_calculate_shear(team, nlev_mid, p_mid_i, uwind_i, vwind_i, shear_u_i, shear_v_i);
+      Kokkos::single(Kokkos::PerTeam(team), [&] () {
+        loc_zm_output_shear_u(i)    = shear_u_i;
+        loc_zm_output_shear_v(i)    = shear_v_i;
+        loc_zm_output_mcsp_shear(i) = zm_opts.calc_shear_metric(shear_u_i, shear_v_i);
+        mcsp_shear_mask(i) = (loc_zm_output_mcsp_shear(i) == constants::fill_value<Real>) ? 0 : 1;
+      });
+    });
+  } else {
+    // keep the shear buffers and output defined (and masked) when nothing uses them
+    Kokkos::deep_copy(zm_output.shear_u, 0);
+    Kokkos::deep_copy(zm_output.shear_v, 0);
+    Kokkos::deep_copy(zm_output.mcsp_shear, constants::fill_value<Real>);
+    Kokkos::deep_copy(mcsp_shear_mask, 0);
+  }
+
+  //--------------------------------------------------------------------------
+  // calculate the column saturation fraction and the autoconversion (c0)
+  // scaling factors prior to zm_conv_main(). The saturation fraction is
+  // SF = sum(qv*dp) / sum(qsat*dp) over the layer c0_sf_p_top <= p_mid <= c0_sf_p_bot,
+  // using the same qsat formula as ZM. The c0 humidity factor is passed to
+  // zm_conv_main() and is exactly one when use_rh_scaling_c0=false. The
+  // effective c0 profile is a diagnostic only; ZM recomputes the same values
+  // internally where the updraft is active.
+  {
+    const auto loc_landfrac = zm_input.landfrac;
+    Kokkos::parallel_for(team_policy, KOKKOS_LAMBDA(const KT::MemberType& team) {
+      const Int i = team.league_rank();
+      Real q_sum = 0;
+      Real qsat_sum = 0;
+      Kokkos::parallel_reduce(Kokkos::TeamVectorRange(team, nlev_mid), [&] (const Int& k, Real& val) {
+        const Real p_k = loc_zm_input_p_mid(i,k);
+        if (p_k >= zm_opts.c0_sf_p_top && p_k <= zm_opts.c0_sf_p_bot) {
+          val += loc_zm_input_qv(i,k) * loc_zm_input_p_del(i,k);
+        }
+      }, q_sum);
+      Kokkos::parallel_reduce(Kokkos::TeamVectorRange(team, nlev_mid), [&] (const Int& k, Real& val) {
+        const Real p_k = loc_zm_input_p_mid(i,k);
+        if (p_k >= zm_opts.c0_sf_p_top && p_k <= zm_opts.c0_sf_p_bot) {
+          Real es_k, qs_k;
+          ZMF::qsat_hPa(loc_zm_input_T_mid(i,k), p_k*ZMF::ZMC::pa_to_mb, es_k, qs_k);
+          val += qs_k * loc_zm_input_p_del(i,k);
+        }
+      }, qsat_sum);
+      team.team_barrier();
+      // if the layer is empty (surface above c0_sf_p_top) report saturation and
+      // apply no humidity scaling. The factor is set to one directly rather than
+      // passed through the ramp, since c0_sf_hi > 1 would otherwise still reduce c0
+      const bool sf_layer_empty = !(qsat_sum > 0);
+      const Real sat_frac  = sf_layer_empty ? Real(1) : q_sum / qsat_sum;
+      const Real c0_rh_fac = sf_layer_empty ? Real(1) : zm_opts.calc_c0_rh_factor(sat_frac);
+      const Real c0_base   = zm_opts.calc_c0_base(loc_landfrac(i));
+      Kokkos::single(Kokkos::PerTeam(team), [&] () {
+        loc_zm_output_c0_sat_frac(i) = sat_frac;
+        loc_zm_output_c0_rh_fac(i)   = c0_rh_fac;
+      });
+      Kokkos::parallel_for(Kokkos::TeamVectorRange(team, nlev_mid), [&] (const Int& k) {
+        loc_zm_output_c0_eff(i,k) = zm_opts.calc_c0(c0_base, c0_rh_fac, loc_zm_input_T_mid(i,k));
+      });
+    });
+  }
+
+  //--------------------------------------------------------------------------
   // run the main ZM scheme
   start_timer("EAMxx::zm::main");
   ZMF::zm_conv_main(zm_opts, m_ncol, nlev_mid, nlev_int, is_first_step, dt,
@@ -317,8 +422,9 @@ void ZMDeepConvection::run_impl (const double dt)
                     zm_input.p_mid, zm_input.p_int, zm_input.p_del,
                     zm_input.phis, zm_input.z_mid, zm_input.z_int,
                     zm_input.pblh, zm_input.tpert, zm_input.landfrac,
+                    zm_output.c0_rh_fac,
                     zm_input.t_prev, zm_input.q_prev,
-                    zm_output.msemax_klev, zm_output.jctop, zm_output.jcbot, zm_output.jt,
+                    zm_output.msemax_klev, zm_output.cldtop_klev,
                     zm_output.activity,
                     zm_output.prec, zm_output.tend_out_s, zm_output.tend_out_qv,
                     zm_output.cape, zm_output.dcape,
@@ -343,7 +449,7 @@ void ZMDeepConvection::run_impl (const double dt)
     Kokkos::parallel_for(team_policy, KOKKOS_LAMBDA(const KT::MemberType& team) {
       const Int i = team.league_rank();
       const auto phis_i         = loc_zm_input_phis(i);
-      const auto jctop_i        = loc_zm_output_jctop(i);
+      const auto cldtop_klev_i  = loc_zm_output_cldtop_klev(i);
       const auto z_mid_i        = ekat::subview(loc_zm_input_z_mid, i);
       const auto p_mid_i        = ekat::subview(loc_zm_input_p_mid, i);
       const auto p_int_i        = ekat::subview(loc_zm_input_p_int, i);
@@ -368,6 +474,8 @@ void ZMDeepConvection::run_impl (const double dt)
       const auto mcsp_dv_out_i  = ekat::subview(loc_zm_output_mcsp_dv_out, i);
       auto& mcsp_freq_i         = loc_zm_output_mcsp_freq(i);
       auto& mcsp_shear_i        = loc_zm_output_mcsp_shear(i);
+      const Real shear_u_i      = loc_zm_output_shear_u(i);
+      const Real shear_v_i      = loc_zm_output_shear_v(i);
       auto& zm_depth_i          = loc_zm_output_zm_depth(i);
 
       // calculate DSE for MCSP
@@ -378,7 +486,8 @@ void ZMDeepConvection::run_impl (const double dt)
 
       // call the MCSP scheme
       ZMF::zm_conv_mcsp_tend( team, wsm.get_workspace(team), zm_opts, nlev_mid, nlev_int, dt,
-        jctop_i, p_mid_i, p_int_i, p_del_i, tmp_s_mid_i, qv_i, uwind_i, vwind_i,
+        cldtop_klev_i, p_mid_i, p_int_i, p_del_i, tmp_s_mid_i, qv_i, uwind_i, vwind_i,
+        shear_u_i, shear_v_i,
         tend_out_s_i, tend_out_qv_i,
         tend_tmp_s_i, tend_tmp_qv_i, tend_tmp_u_i, tend_tmp_v_i,
         mcsp_ds_out_i, mcsp_dq_out_i, mcsp_du_out_i, mcsp_dv_out_i,
@@ -416,6 +525,9 @@ void ZMDeepConvection::run_impl (const double dt)
   // initialize intermediate output tendencies for zm_conv_evap()
   zm_output.init_tmp(m_ncol, nlev_mid);
 
+  // Zero evap_ds/dq_out for all columns before zm_conv_evap.
+  zm_output.init_out(m_ncol, nlev_mid);
+
   // perform the convective evaporation calculations
   Kokkos::parallel_for(team_policy, KOKKOS_LAMBDA(const KT::MemberType& team) {
     const Int i = team.league_rank();
@@ -443,8 +555,12 @@ void ZMDeepConvection::run_impl (const double dt)
     const auto evap_ds_out_i      = ekat::subview(loc_zm_output_evap_ds_out, i);
     const auto evap_dq_out_i      = ekat::subview(loc_zm_output_evap_dq_out, i);
 
+    // evaporation efficiency, optionally scaled by the low-level shear
+    const Real evap_efficiency_i = calc_shear ? zm_opts.calc_evap_efficiency(loc_zm_output_mcsp_shear(i))
+                                              : zm_opts.evap_efficiency_max;
+
     // call the ZM evap scheme
-    ZMF::zm_conv_evap( team, zm_opts, nlev_mid, nlev_int, dt,
+    ZMF::zm_conv_evap( team, zm_opts, nlev_mid, nlev_int, dt, evap_efficiency_i,
       p_mid_i, p_del_i, tmp_T_mid_i, tmp_qv_i, rain_prod_i, cldfrac_i,
       tend_tmp_s_i, tend_tmp_qv_i, tend_s_snwprd_i, tend_s_snwevmlt_i,
       loc_zm_output_prec(i), loc_zm_output_snow(i),
@@ -496,7 +612,7 @@ void ZMDeepConvection::run_impl (const double dt)
     ZMF::zm_transport_momentum( team, wsm.get_workspace(team), nlev_mid, nlev_int, dt,
       wind_mid_i, 2,
       mflx_up_i, mflx_dn_i, detr_up_i, entr_up_i, entr_dn_i, p_del_mb_i,
-      loc_zm_output_jt(i), loc_zm_output_msemax_klev(i), ktm, kbm,
+      loc_zm_output_cldtop_klev(i), loc_zm_output_msemax_klev(i), ktm, kbm,
       wind_tend_i,    // momentum tendency (nwind, nlev)
       tend_tmp_s_i ); // seten (KE-dissipation dry static energy tendency)
 
@@ -516,8 +632,9 @@ void ZMDeepConvection::run_impl (const double dt)
   // accumulate surface precipitation fluxes
   Kokkos::parallel_for("zm_update_precip",
     KT::RangePolicy(0, m_ncol), KOKKOS_LAMBDA (const int i) {
+    static constexpr Real zero = 0.0;
     auto prec_liq = loc_zm_output_prec(i) - loc_zm_output_snow(i);
-    precip_liq_surf_mass(i) += Kokkos::max(0.0,prec_liq) * PC::RHO_H2O.value * dt;
+    precip_liq_surf_mass(i) += Kokkos::max(zero,prec_liq) * PC::RHO_H2O.value * dt;
     precip_ice_surf_mass(i) += loc_zm_output_snow(i) * PC::RHO_H2O.value * dt;
   });
 
@@ -531,6 +648,9 @@ void ZMDeepConvection::run_impl (const double dt)
     KT::RangePolicy(0, m_ncol*nlev_mid), KOKKOS_LAMBDA (const int idx) {
     const int i = idx/nlev_mid;
     const int k = idx%nlev_mid;
+    static constexpr Real zero  = 0.0;
+    static constexpr Real three = 3.0;
+    static constexpr Real four  = 4.0;
     // partition detrained cloud water (dlf) into liquid and ice by temperature
     // (this method is equivalent to how ZM dlf was applied in CLUBB for EAMv2)
     Real ice_frac;
@@ -539,14 +659,14 @@ void ZMDeepConvection::run_impl (const double dt)
     else               ice_frac = (ZMF::ZMC::dlf_tk1 - T_mid(i,k))
                                  /(ZMF::ZMC::dlf_tk1 - ZMF::ZMC::dlf_tk2);
     // liq/ice mass detrainment tendencies
-    zm_detr_qc(i,k) = (1 - ice_frac) * Kokkos::max(loc_zm_output_dlf(i,k), 0.0);
-    zm_detr_qi(i,k) = ice_frac       * Kokkos::max(loc_zm_output_dlf(i,k), 0.0);
+    zm_detr_qc(i,k) = (1 - ice_frac) * Kokkos::max(loc_zm_output_dlf(i,k), zero);
+    zm_detr_qi(i,k) = ice_frac       * Kokkos::max(loc_zm_output_dlf(i,k), zero);
     // liq/ice number detrainment tendencies
-    zm_detr_nc(i,k) = zm_detr_qc(i,k) / ( 4.0/3.0*PC::Pi
-                                          * Kokkos::pow(ZMF::ZMC::cld_liq_radius,3.0)
+    zm_detr_nc(i,k) = zm_detr_qc(i,k) / ( four/three*PC::Pi
+                                          * Kokkos::pow(ZMF::ZMC::cld_liq_radius,three)
                                           * ZMF::ZMC::cld_liq_density);
-    zm_detr_ni(i,k) = zm_detr_qi(i,k) / ( 4.0/3.0*PC::Pi
-                                          * Kokkos::pow(ZMF::ZMC::cld_ice_radius,3.0)
+    zm_detr_ni(i,k) = zm_detr_qi(i,k) / ( four/three*PC::Pi
+                                          * Kokkos::pow(ZMF::ZMC::cld_ice_radius,three)
                                           * ZMF::ZMC::cld_ice_density);
     // convert dry static energy tendency to temperature tendency
     loc_zm_output_tend_out_t(i,k) = loc_zm_output_tend_out_s(i,k)/PC::CP.value;
@@ -577,20 +697,30 @@ void ZMDeepConvection::run_impl (const double dt)
   // Update output fields
 
   // 2D diagnostic output (no vertical dimension)
-  const auto& zm_prec       = get_field_out("zm_prec")    .get_view<Real*>();
-  const auto& zm_snow       = get_field_out("zm_snow")    .get_view<Real*>();
-  const auto& zm_cape       = get_field_out("zm_cape")    .get_view<Real*>();
-  const auto& zm_dcape      = get_field_out("zm_dcape")   .get_view<Real*>();
-  const auto& zm_activity   = get_field_out("zm_activity").get_view<Real*>();
+  const auto& zm_prec        = get_field_out("zm_prec")    .get_view<Real*>();
+  const auto& zm_snow        = get_field_out("zm_snow")    .get_view<Real*>();
+  const auto& zm_cape        = get_field_out("zm_cape")    .get_view<Real*>();
+  const auto& zm_dcape       = get_field_out("zm_dcape")   .get_view<Real*>();
+  const auto& zm_activity    = get_field_out("zm_activity").get_view<Real*>();
+  const auto& zm_cldtop_klev = get_field_out("zm_cldtop_klev")   .get_view<Real*>();
+  const auto& zm_msemax_klev = get_field_out("zm_msemax_klev")   .get_view<Real*>();
   Kokkos::parallel_for("zm_diag_outputs_2D",m_ncol, KOKKOS_LAMBDA (const int i) {
-    zm_prec    (i) = loc_zm_output_prec    (i);
-    zm_snow    (i) = loc_zm_output_snow    (i);
-    zm_cape    (i) = loc_zm_output_cape    (i);
-    zm_dcape   (i) = loc_zm_output_dcape   (i);
-    zm_activity(i) = loc_zm_output_activity(i);
-  });
+    zm_prec       (i) = loc_zm_output_prec    (i);
+    zm_snow       (i) = loc_zm_output_snow    (i);
+    zm_cape       (i) = loc_zm_output_cape    (i);
+    zm_dcape      (i) = loc_zm_output_dcape   (i);
+    zm_activity   (i) = loc_zm_output_activity(i);
+    zm_cldtop_klev(i) = loc_zm_output_cldtop_klev(i);
+    zm_msemax_klev(i) = loc_zm_output_msemax_klev(i);
+ });
 
   // 3D mid-level output
+  // zm_conv_main returns the mass fluxes in [mb/s]; convert to [kg/m2/s] to
+  // match the declared field units (mirrors EAM zm_conv_intr: mu/md * 100/g).
+  // The entrainment/detrainment rates are already in [1/s] and are not scaled.
+  // Note: the internal zm_output.mflx_up/mflx_dn stay in [mb/s] because
+  // zm_transport_momentum consumes them together with p_del_mb [mb].
+  constexpr Real mb_to_kgm2s = ZMF::ZMC::mb_to_pa / PC::gravit.value; // = 100/g
   const auto& mflx_up = get_field_out("zm_mflx_up").get_view<Real**>();
   const auto& entr_up = get_field_out("zm_entr_up").get_view<Real**>();
   const auto& detr_up = get_field_out("zm_detr_up").get_view<Real**>();
@@ -600,21 +730,37 @@ void ZMDeepConvection::run_impl (const double dt)
     KT::RangePolicy(0, m_ncol*nlev_mid), KOKKOS_LAMBDA (const int idx) {
     const int i = idx/nlev_mid;
     const int k = idx%nlev_mid;
-    mflx_up(i,k) = loc_zm_output_mflx_up(i,k);
+    mflx_up(i,k) = loc_zm_output_mflx_up(i,k) * mb_to_kgm2s;
     entr_up(i,k) = loc_zm_output_entr_up(i,k);
     detr_up(i,k) = loc_zm_output_detr_up(i,k);
-    mflx_dn(i,k) = loc_zm_output_mflx_dn(i,k);
+    mflx_dn(i,k) = loc_zm_output_mflx_dn(i,k) * mb_to_kgm2s;
     entr_dn(i,k) = loc_zm_output_entr_dn(i,k);
   });
 
+  // 3D mid-level output for MAM wetscav coupling
+  const auto& zm_rain_prod_out  = get_field_out("zm_rain_prod").get_view<Real**>();
+  const auto& zm_icw_liq        = get_field_out("zm_icw_liq").get_view<Real**>();
+  Kokkos::parallel_for("zm_aerosol_coupling_outputs",
+    KT::RangePolicy(0, m_ncol*nlev_mid), KOKKOS_LAMBDA (const int idx) {
+    const int i = idx/nlev_mid;
+    const int k = idx%nlev_mid;
+    // rain production rate (rprddp in EAM Fortran)
+    zm_rain_prod_out(i,k) = loc_zm_output_rain_prod(i,k);
+    // in-cloud liquid water mixing ratio (icwmrdp in EAM Fortran)
+    zm_icw_liq(i,k)        = loc_zm_output_ql(i,k);
+  });
+
   // 3D interface output
+  // zm_conv_main returns the convective mass flux in [mb/s]; convert to
+  // [kg/m2/s] to match the declared field units (mirrors EAM zm_conv_intr:
+  // mcon * 100/g).
   const auto loc_zm_output_mass_flux = zm_output.mass_flux;
   const auto& mass_flux_int = get_field_out("zm_mass_flux_int").get_view<Real**>();
   Kokkos::parallel_for("zm_diag_outputs_3D_int",
     KT::RangePolicy(0, m_ncol*nlev_int), KOKKOS_LAMBDA (const int idx) {
     const int i = idx/nlev_int;
     const int k = idx%nlev_int;
-    mass_flux_int(i,k) = loc_zm_output_mass_flux(i,k);
+    mass_flux_int(i,k) = loc_zm_output_mass_flux(i,k) * mb_to_kgm2s;
   });
 
 } // ZMDeepConvection::run_impl
@@ -626,23 +772,37 @@ void ZMDeepConvection::finalize_impl ()
 }
 
 /*------------------------------------------------------------------------------------------------*/
+namespace {
+// Round a byte count up to the alignment required by the Real/Scalar views carved from the buffer
+using ZMScalar = typename zm::Functions<Real, DefaultDevice>::Scalar;
+static_assert(sizeof(ZMScalar) == sizeof(Real),
+              "ZM buffer layout assumes Scalar and Real have the same size");
+constexpr size_t pad_to_buffer_alignment (const size_t nbytes)
+{
+  constexpr size_t align = alignof(Real) > alignof(ZMScalar) ? alignof(Real) : alignof(ZMScalar);
+  return ((nbytes + align - 1) / align) * align;
+}
+} // anonymous namespace
+
+/*------------------------------------------------------------------------------------------------*/
 size_t ZMDeepConvection::requested_buffer_size_in_bytes() const
 {
   const int nlev_mid = m_nlev;
   const int nlev_int = m_nlev+1;
   size_t zm_buffer_size = 0;
 
-  zm_buffer_size+= ZMF::ZmInputState::num_1d_intgr * sizeof(Int)   * m_ncol;
   zm_buffer_size+= ZMF::ZmInputState::num_1d_scalr * sizeof(Scalar)* m_ncol;
   zm_buffer_size+= ZMF::ZmInputState::num_2d_midlv * sizeof(Real)  * m_ncol * nlev_mid;
   zm_buffer_size+= ZMF::ZmInputState::num_2d_intfc * sizeof(Real)  * m_ncol * nlev_int;
   zm_buffer_size+= ZMF::ZmInputState::num_3d_midlv * sizeof(Real)  * m_ncol * nwind * nlev_mid;
 
-  zm_buffer_size+= ZMF::ZmOutputTend::num_1d_intgr * sizeof(Int)   * m_ncol;
   zm_buffer_size+= ZMF::ZmOutputTend::num_1d_scalr * sizeof(Scalar)* m_ncol;
   zm_buffer_size+= ZMF::ZmOutputTend::num_2d_midlv * sizeof(Real)  * m_ncol * nlev_mid;
   zm_buffer_size+= ZMF::ZmOutputTend::num_2d_intfc * sizeof(Real)  * m_ncol * nlev_int;
   zm_buffer_size+= ZMF::ZmOutputTend::num_3d_midlv * sizeof(Real)  * m_ncol * nwind * nlev_mid;
+
+  const size_t num_1d_intgr = ZMF::ZmInputState::num_1d_intgr + ZMF::ZmOutputTend::num_1d_intgr;
+  zm_buffer_size+= pad_to_buffer_alignment(num_1d_intgr * sizeof(Int) * m_ncol);
 
   return zm_buffer_size;
 }
@@ -663,23 +823,11 @@ void ZMDeepConvection::init_buffers(const ATMBufferManager &buffer_manager)
   constexpr auto num_2d_intfc = ZMF::ZmInputState::num_2d_intfc + ZMF::ZmOutputTend::num_2d_intfc;
 
   //----------------------------------------------------------------------------
-  Int* i_mem = reinterpret_cast<Int*>(buffer_manager.get_memory());
-  //----------------------------------------------------------------------------
-  // device 1D integer variables
-  ZMF::uview_1d<Int>* ptrs_1d_intgr[num_1d_intgr]             = { &zm_output.activity,
-                                                                  &zm_output.msemax_klev,
-                                                                  &zm_output.jctop,
-                                                                  &zm_output.jcbot,
-                                                                  &zm_output.jt,
-                                                                };
-  for (auto& v : ptrs_1d_intgr) {
-    *v = ZMF::uview_1d<Int>(i_mem, m_ncol);
-    i_mem += v->size();
-  }
-  //----------------------------------------------------------------------------
-  Scalar* scl_mem = reinterpret_cast<Scalar*>(i_mem);
+  Real* r_mem = buffer_manager.get_memory();
+
   //----------------------------------------------------------------------------
   // device 1D scalar scalars
+  Scalar* scl_mem = reinterpret_cast<Scalar*>(r_mem);
   ZMF::uview_1d<Scalar>* ptrs_1d_scalr[num_1d_scalr]          = { &zm_input.tpert,
                                                                   &zm_output.prec,
                                                                   &zm_output.snow,
@@ -687,14 +835,15 @@ void ZMDeepConvection::init_buffers(const ATMBufferManager &buffer_manager)
                                                                   &zm_output.dcape,
                                                                   &zm_output.dsubcld,
                                                                   &zm_output.rliq,
+                                                                  &zm_output.shear_u,
+                                                                  &zm_output.shear_v,
                                                                 };
   for (auto& v : ptrs_1d_scalr) {
     *v = ZMF::uview_1d<Scalar>(scl_mem, m_ncol);
     scl_mem += v->size();
   }
-  //----------------------------------------------------------------------------
 
-  Real* r_mem = reinterpret_cast<Real*>(scl_mem);
+  r_mem = reinterpret_cast<Real*>(scl_mem);
 
   //----------------------------------------------------------------------------
   // device 2D views on mid-point levels
@@ -750,7 +899,21 @@ void ZMDeepConvection::init_buffers(const ATMBufferManager &buffer_manager)
     r_mem += v->size();
   }
   //----------------------------------------------------------------------------
-  size_t used_mem = (r_mem - buffer_manager.get_memory())*sizeof(Real);
+  // device 1D integer variables
+  Int* i_mem = reinterpret_cast<Int*>(r_mem);
+  ZMF::uview_1d<Int>* ptrs_1d_intgr[num_1d_intgr]             = { &zm_output.activity,
+                                                                  &zm_output.msemax_klev,
+                                                                  &zm_output.cldtop_klev,
+                                                                };
+  for (auto& v : ptrs_1d_intgr) {
+    *v = ZMF::uview_1d<Int>(i_mem, m_ncol);
+    i_mem += v->size();
+  }
+  //----------------------------------------------------------------------------
+  const size_t real_bytes = (r_mem - buffer_manager.get_memory()) * sizeof(Real);
+  // Measure the integer block from the pointer so the check validates the actual carving
+  const size_t int_bytes  = (i_mem - reinterpret_cast<Int*>(r_mem)) * sizeof(Int);
+  size_t used_mem = real_bytes + pad_to_buffer_alignment(int_bytes);
   auto mem_chk = ( used_mem == requested_buffer_size_in_bytes() );
   EKAT_REQUIRE_MSG(mem_chk,"Error! Used memory != requested memory for ZMDeepConvection.");
   //----------------------------------------------------------------------------

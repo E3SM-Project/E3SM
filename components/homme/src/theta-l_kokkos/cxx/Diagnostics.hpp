@@ -210,7 +210,7 @@ public:
       KEner = 0.0;
       Dispatch<>::parallel_reduce(kv.team, Kokkos::ThreadVectorRange(kv.team, NUM_PHYSICAL_LEV),
                                   [&](const int ilev, Real& accumulator){
-        accumulator += ((u(ilev)*u(ilev) + v(ilev)*v(ilev))/2.0) * dpt1_real(ilev);
+        accumulator += ((u(ilev)*u(ilev) + v(ilev)*v(ilev))/Real(2.0)) * dpt1_real(ilev);
       }, KEner);
 
       if (!m_theta_hydrostatic_mode) {
@@ -218,7 +218,7 @@ public:
         auto w_i = viewAsReal(Homme::subview(m_state.m_w_i,kv.ie,t1,igp,jgp));
         Dispatch<>::parallel_reduce(kv.team,Kokkos::ThreadVectorRange(kv.team,NUM_PHYSICAL_LEV),
                                     [&](const int ilev, Real& accumulator){
-          accumulator += (w_i(ilev)*w_i(ilev) + w_i(ilev+1)*w_i(ilev+1))/4.0 *dpt1_real(ilev);
+          accumulator += (w_i(ilev)*w_i(ilev) + w_i(ilev+1)*w_i(ilev+1))/Real(4.0) *dpt1_real(ilev);
         },sum);
 
         // Only one thread can update KEner

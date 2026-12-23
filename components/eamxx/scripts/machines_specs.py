@@ -258,7 +258,7 @@ class Polaris(CrayMachine):
         compiler = "gnugpu"
 
         cls.env_setup = [f"eval $({CIMEROOT}/CIME/Tools/get_case_env -c SMS.ne4pg2_ne4pg2.F2010-SCREAMv1.{cls.name}_{compiler})"]
-        
+
         cls.batch = "qsub -q debug_scaling -l walltime=01:00:00 -A E3SM_RRM"
         cls.num_run_res = 4 # four gpus
 
@@ -287,7 +287,7 @@ class Mappy(Machine):
         super().setup_base("mappy")
 
         cls.env_setup = ["module purge",
-                          "module load sems-cmake/3.27.9 sems-git/2.42.0 sems-gcc/13.2.0 sems-openmpi-no-cuda/4.1.6 sems-netcdf-c/4.9.2 sems-netcdf-cxx/4.2 sems-netcdf-fortran/4.6.1 sems-parallel-netcdf/1.12.3 sems-openblas",
+                          "module load sems-cmake/3.27.9 sems-python/3.13.5 sems-git/2.42.0 sems-gcc/13.2.0 sems-openmpi-no-cuda/4.1.6 sems-netcdf-c/4.9.2 sems-netcdf-cxx/4.2 sems-netcdf-fortran/4.6.1 sems-parallel-netcdf/1.12.3 sems-openblas",
                           "export GATOR_INITIAL_MB=4000MB",
                          ]
         cls.baselines_dir = "/sems-data-store/ACME/baselines/scream/master-baselines"
@@ -370,6 +370,20 @@ class GHCICuda(Machine):
         cls.baselines_dir = "/projects/e3sm/data/baselines/scream/ghci-cuda"
         cls.gpu_arch = "cuda"
         cls.num_run_res = int(run_cmd_no_fail("nvidia-smi --query-gpu=name --format=csv,noheader | wc -l"))
+
+###############################################################################
+class GHCIHip(Machine):
+###############################################################################
+    concrete = True
+    @classmethod
+    def setup(cls):
+        super().setup_base(name="ghci-hip")
+        cls.baselines_dir = "/projects/e3sm/data/baselines/scream/ghci-hip"
+        cls.gpu_arch = "hip"
+        # The MPI wrappers must use hipcc as backend compiler (Kokkos HIP needs a HIP compiler as CXX)
+        cls.env_setup = ["export MPICH_CXX=hipcc", "export OMPI_CXX=hipcc"]
+        cls.num_run_res = int(run_cmd_no_fail("rocminfo 2>/dev/null | grep 'Device Type: *GPU' | wc -l"))
+        cls.num_bld_res = min(32,get_available_cpu_count())
 
 ###############################################################################
 class LLNLIntel(Machine):
@@ -584,7 +598,7 @@ def setup_mach_env(machine, ctest_j=None):
             if item.find("BASH_FUNC_") != -1 or item.find("=") == -1:
                 continue
 
-            # 2 means only 1st occurence will cause a split.
-            # Just in case some env var value contains '='
-            item_list = item.split("=",2)
+            # maxsplit=1 means only 1st occurence will cause a split.
+            # Just in case some env var value contains '=' (e.g., HIPFLAGS=--gcc-install-dir=/path)
+            item_list = item.split("=",1)
             os.environ.update( dict( { item_list[0] : item_list[1] } ) )

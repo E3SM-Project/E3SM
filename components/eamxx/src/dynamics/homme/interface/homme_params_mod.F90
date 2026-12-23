@@ -188,15 +188,19 @@ contains
     !
     ! Input(s)
     !
-    integer (kind=c_int) :: atm_dt
+    ! atm_dt is real so EAMxx can run fractional physics steps (e.g. 7.5 s)
+    ! when the physics group is subcycled within a coupling step.
+    real (kind=c_double), intent(in) :: atm_dt
     !
     ! Local(s)
     !
     integer (kind=c_int) :: nsplit_out
     integer :: ierr, nstep_factor
+    real(kind=real_kind) :: dtime
 
+    dtime = atm_dt
     nsplit_out = -1
-    ierr = compute_nsplit(par, dt_remap_factor, dt_tracer_factor, nsplit_out, nstep_factor, tstep, atm_dt)
+    ierr = compute_nsplit(par, dt_remap_factor, dt_tracer_factor, nsplit_out, nstep_factor, tstep, dtime)
     if (ierr .ne. 0) then
       call abortmp ("[get_homme_nsplit_f90] Error! Something went wrong in timestep_make_eam_parameters_consistent.")
     endif

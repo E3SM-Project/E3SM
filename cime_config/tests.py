@@ -53,6 +53,9 @@ _TESTS = {
             "ERS_Ld150.ELM_USRDAT.I1850CNPRDCTCBC.elm-snowveg_arctic",
             "ERS.ELM_USRDAT.I1850CNPRDCTCBC.elm-usrpft_default_I1850CNPRDCTCBC",
             "ERS.ELM_USRDAT.I1850CNPRDCTCBC.elm-usrpft_codetest_I1850CNPRDCTCBC",
+            "ERS.ELM_USRDAT.I1850CNPRDCTCBC.elm-usrpft_arctic_codetest_I1850CNPRDCTCBC",
+            "ERS.ELM_USRDAT.I1850CNPRDCTCBC.elm-usrpft_arctic_onsetgdd_I1850CNPRDCTCBC",
+            "ERS_Ly5.ELM_USRDAT.I1850CNPRDCTCBC.elm-usrpft_arctic_maxpft12_I1850CNPRDCTCBC",
             "ERS.1x1_icycape.I1850GSWCNPRDCTCBC.elm-polygonal_tundra",
             "SMS_Ly1.ELM_USRDAT.I1850CNPRDCTCBC.elm-kilocraft",
             )
@@ -255,6 +258,7 @@ _TESTS = {
             "ERS_Ld5_PS.ne30pg2_r05_IcoswISC30E3r5.CRYO1850-DISMF.mpaso-scaled_dib_dismf",
             "SMS_PS.ne30pg2_r05_IcoswISC30E3r5.WCYCL1850.mpaso-frazil_ice_porosity",
             "SMS_PS.ne30pg2_r05_IcoswISC30E3r5.WCYCL1850.mpassi-frazil_omega_coupling",
+            "SMS_PS.ne30pg2_r05_IcoswISC30E3r5.CRYO1850.mpaso-frazil_porosity_omega_coupling",
             )
         },
 
@@ -272,7 +276,7 @@ _TESTS = {
         },
 
     "e3sm_developer" : {
-        "inherit" : ("e3sm_land_developer", "e3sm_atm_developer", "e3sm_ice_developer", "e3sm_cryo_developer"),
+        "inherit" : ("e3sm_land_developer", "e3sm_atm_developer", "e3sm_ice_developer", "e3sm_cryo_developer", "e3sm_omega_developer"),
         "time"    : "0:45:00",
         "tests"   : (
             "ERS.ne4pg2_oQU480_rx1.A",
@@ -292,7 +296,7 @@ _TESTS = {
         },
 
     "homme_integration" : {
-        "time"    : "0:120:00",
+        "time"    : "03:00:00",
         "tests"   : (
             "HOMME_P24.f19_g16_rx1.A",
             "HOMMEBFB.f19_g16_rx1.A",
@@ -362,6 +366,7 @@ _TESTS = {
             "SMS_Vmct_D_Ld1.TL319_IcoswISC30E3r5_wQU225Icos30E3r5.GMPAS-JRA1p5-WW3.ww3-jra_1958",
             "SMS_D_Ld1.ne30pg2_r05_IcoswISC30E3r5.CRYO1850",
             "SMS_D_Ld1.ne30pg2_r05_IcoswISC30E3r5.CRYO1850-CMIP7",
+            "SMS_Ld1.ne30pg2_r05_EC30to60E2r2.WCYCLXX1850NS-OMEGA",
             )
         },
 
@@ -795,6 +800,16 @@ _TESTS = {
             )
     },
 
+	# these tests include the temporary SCREAM%BETA configuration for v4 development
+	"e3sm_eamxx_v4_beta" : {
+        "time"  : "01:00:00",
+        "tests" : (
+            "ERS_Ld1.ne4pg2_oQU240.F2010xx-BETA.eamxx-output-preset-1",
+			"PET_Ld1.ne4pg2_oQU240.F2010xx-BETA",
+			"PEM_Ld1.ne4pg2_oQU240.F2010xx-BETA",
+            )
+    },
+
     "e3sm_moab_dev" : {
         "inherit" : ("e3sm_moab_ers",
                      "e3sm_moab_pem"),
@@ -925,9 +940,9 @@ _TESTS = {
         "time"    : "1:00:00",
         "tests"   : (
             "SMS_D_Ln3.TL319_EC30to60E2r2_wQU225EC30to60E2r2.GMPAS-JRA1p5-WW3.ww3-jra_1958",
-            "ERS.ne30pg2_IcoswISC30E3r5_wQU225Icos30E3r5.WCYCL1850-WW3",
-            "PEM_P480.ne30pg2_IcoswISC30E3r5_wQU225Icos30E3r5.WCYCL1850-WW3",
-            "PET.ne30pg2_IcoswISC30E3r5_wQU225Icos30E3r5.WCYCL1850-WW3",
+            "ERS_Ld3.ne30pg2_IcoswISC30E3r5_wQU225Icos30E3r5.WCYCL1850-WW3",
+            "PEM_P960.ne30pg2_IcoswISC30E3r5_wQU225Icos30E3r5.WCYCL1850-WW3",
+            "PET_Ld1.ne30pg2_IcoswISC30E3r5_wQU225Icos30E3r5.WCYCL1850-WW3",
             "SMS_D_Ln3.ne30pg2_IcoswISC30E3r5_wQU225Icos30E3r5.WCYCL1850-WW3",
             "SMS_D_Ln3.ne30pg2_IcoswISC30E3r5_wQU225Icos30E3r5.WCYCL2010-WW3",
             )
@@ -1014,6 +1029,7 @@ _TESTS = {
         "time"  : "2:00:00",
         "tests" : (
             "ERS_Vmct.ne30pg2_f09_oEC60to30v3.SSP245_ZATM_BGC",
+            "ERS_Vmct.ne30pg2_f09_oEC60to30v3.SSP245_ZUSA_BGC",
             )
     },
 
@@ -1034,7 +1050,7 @@ _TESTS = {
             # --- B Cases (Fully coupled EAM/ELM/MOSART/MPASSI/OMEGA) ---
             "SMS_D_Ld1.ne4pg2_oQU240.WCYCLXX1850NS-OMEGA",
             "ERS_Ld3.ne4pg2_oQU240.WCYCLXX1850NS-OMEGA",
-            "PEM_D_Ld3.ne4pg2_oQU240.WCYCLXX1850NS-OMEGA",
+            "PEM_D_Ld1.ne4pg2_oQU240.WCYCLXX1850NS-OMEGA",
         )
     },
 

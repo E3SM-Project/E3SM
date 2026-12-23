@@ -29,6 +29,7 @@
     │   │   ├── mam/
     │   │   ├── nudging/
     │   │   ├── p3/
+    │   │   ├── rayleigh_friction/
     │   │   ├── rrtmgp/
     │   │   ├── share/
     │   │   ├── shoc/
@@ -37,15 +38,14 @@
     │   ├── python/
     │   ├── eamxx_config.h.in
     │   └── share/
-    ├── tests/
-    │   ├── generic/
-    │   ├── meta-tests/
-    │   ├── multi-process/
-    │   │   ├── dynamics_physics/
-    │   │   └── physics_only/
-    │   ├── python/
-    │   └── single-process/
-    └── tpls/
+    └── tests/
+        ├── generic/
+        ├── meta-tests/
+        ├── multi-process/
+        │   ├── dynamics_physics/
+        │   └── physics_only/
+        ├── python/
+        └── single-process/
     ```
 
 <!-- <div class="grid" markdown> -->
@@ -65,11 +65,7 @@
       here. We describe the contents of this directory in greater detail below.
     - `tests`: Implements standalone, end-to-end tests for various EAMxx
       components (RRTMG, HOMME, P3, SHOC, etc).
-    - `tpls`: Utilities for building EAMxx-specific third-party libraries.[^arcane]
-    [^arcane]:
-        *Here there be dragons...* These are some of the more arcane EAMxx
-        features that even the bravest of developers may never lay eyes on.
-    
+
     In addition, you'll notice the following files in `components/eamxx`:
     
     - `CMakeLists.txt`: The CMake file that defines EAMxx's configuration/build

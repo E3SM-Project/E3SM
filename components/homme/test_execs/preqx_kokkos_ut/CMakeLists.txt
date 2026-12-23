@@ -45,6 +45,10 @@ IF (HOMME_USE_MKL)
     TARGET_LINK_LIBRARIES(preqx_kokkos_ut_lib -mkl)
   ENDIF ()
 ENDIF()
+
+# Avoid issues in some preqx_kokkos kernels
+TARGET_COMPILE_DEFINITIONS(preqx_kokkos_ut_lib PUBLIC HOMMEXX_CUDA_MAX_WARP_PER_TEAM=8)
+
 IF(NOT BUILD_HOMME_WITHOUT_PIOLIBRARY)
   IF(HOMME_USE_SCORPIO)
     TARGET_LINK_LIBRARIES(preqx_kokkos_ut_lib piof pioc)

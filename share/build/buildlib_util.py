@@ -14,7 +14,23 @@ def get_macro_var(macro_dump, varname):
     return ""
 
 ###############################################################################
-def extract_from_macros(case, comp_name, extra_vars=()):
+def get_build_type(case) -> str:
+###############################################################################
+    """
+    The CMake build type (DEBUG or RELEASE) implied by the case DEBUG setting.
+    This mirrors what the E3SM CMake builds do (see components/CMakeLists.txt
+    and share/CMakeLists.txt).
+    """
+    return "DEBUG" if case.get_value("DEBUG") else "RELEASE"
+
+# CMake applies CMAKE_<VAR>_<CONFIG> on top of CMAKE_<VAR> for the active build
+# type. The sharedlibs using extract_from_macros do not go through the E3SM
+# CMake system, so we have to fold those per-config flags in ourselves.
+_BUILD_TYPE_FLAG_VARS = ("CMAKE_Fortran_FLAGS", "CMAKE_C_FLAGS", "CMAKE_CXX_FLAGS",
+                         "CMAKE_EXE_LINKER_FLAGS")
+
+###############################################################################
+def extract_from_macros(case, comp_name: str, extra_vars=()) -> list:
 ###############################################################################
     """
     Hacky way of getting stuff from Macros. We use the $case/Macros.make file,
@@ -22,12 +38,17 @@ def extract_from_macros(case, comp_name, extra_vars=()):
     variables it sets. This is currently the best method we have to query macro
     settings outside of CMake. It handles the COMP_NAME conditionals correctly,
     allowing us to customize things for specific sharedlibs.
+
+    For the CMAKE_*_FLAGS variables, the per-config variant for the case build
+    type (CMAKE_*_FLAGS_DEBUG when DEBUG is TRUE, CMAKE_*_FLAGS_RELEASE
+    otherwise) is appended to the base value, matching what CMake would do.
     """
     standard_vars = ["SFC", "SCC", "SCXX",
                      "MPIFC", "MPICC", "MPICXX",
                      "CMAKE_Fortran_FLAGS", "CMAKE_C_FLAGS", "CMAKE_CXX_FLAGS",
                      "CPPDEFS", "CMAKE_EXE_LINKER_FLAGS"]
     all_vars = standard_vars + list(extra_vars)
+    build_type = get_build_type(case)
 
     make_args = get_standard_makefile_args(case, shared_lib=True)
     macro_dump = run_cmd(f"make -f Macros.make COMP_NAME={comp_name} {make_args} -p")[1]
@@ -35,6 +56,11 @@ def extract_from_macros(case, comp_name, extra_vars=()):
     result = []
     for macro_var in all_vars:
         macro_val = get_macro_var(macro_dump, macro_var)
+        if macro_var in _BUILD_TYPE_FLAG_VARS:
+            config_val = get_macro_var(macro_dump, f"{macro_var}_{build_type}")
+            if config_val:
+                macro_val = f"{macro_val} {config_val}".strip()
+
         result.append(macro_val)
 
     return result

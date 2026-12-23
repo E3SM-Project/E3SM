@@ -36,7 +36,7 @@
 
   <entry id="CAM_TARGET">
     <type>char</type>
-    <valid_values>preqx,preqx_kokkos,preqx_acc,theta-l,theta-l_kokkos</valid_values>
+    <valid_values>preqx,preqx_kokkos,theta-l,theta-l_kokkos</valid_values>
     <default_value>theta-l</default_value>
     <group>build_component_cam</group>
     <file>env_build.xml</file>
@@ -145,6 +145,8 @@
       <value compset="SSP245(?:SOI)?_EAM.*CMIP6"        >SSP245_eam_CMIP6_chemUCI-Linoz-mam5-vbs</value>
       <value compset="SSP370(?:SOI)?_EAM.*CMIP6.*_GCAM" >SSP370_eam_CMIP6_chemUCI-Linoz-mam5-vbs_EHC</value>
       <value compset="SSP245(?:SOI)?_EAM.*CMIP6.*_GCAM" >SSP245_eam_CMIP6_chemUCI-Linoz-mam5-vbs_EHC</value>
+      <value compset="SSP370(?:SOI)?_EAM.*CMIP6.*_GCAM%USA" >SSP370_eam_CMIP6_chemUCI-Linoz-mam5-vbs_EHC_GCAM_USA</value>
+      <value compset="SSP245(?:SOI)?_EAM.*CMIP6.*_GCAM%USA" >SSP245_eam_CMIP6_chemUCI-Linoz-mam5-vbs_EHC_GCAM_USA</value>
       <value compset="SSP585(?:SOI)?_EAM.*CMIP6.*_BGC%B">SSP585_cam5_CMIP6_bgc</value>
       <value compset="20TR(?:SOI)?_EAM.*AR5sf"          >20TR_E3SMv1_superfast_ar5-emis</value>
       <value compset="20TRS_EAM.*AR5sf"                 >20TRS_E3SMv1_superfast_ar5-emis</value>

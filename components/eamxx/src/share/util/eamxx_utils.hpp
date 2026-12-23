@@ -12,6 +12,7 @@
 #include <list>
 #include <algorithm>
 #include <map>
+#include <optional>
 #include <iostream>
 #include <fstream>
 #include <sstream>
@@ -394,22 +395,20 @@ struct DefaultMetadata {
     }
   }
 
-  static std::string get_standardname(const std::string &name) {
+  static std::optional<std::string> get_standardname(const std::string &name) {
     auto it = name_2_standardname.find(name);
     if(it != name_2_standardname.end()) {
       return it->second;
-    } else {
-      return "MISSING";
     }
+    return std::nullopt;
   }
 
-  static std::string get_longname(const std::string &name) {
+  static std::optional<std::string> get_longname(const std::string &name) {
     auto it = name_2_longname.find(name);
     if(it != name_2_longname.end()) {
       return it->second;
-    } else {
-      return "MISSING";
     }
+    return std::nullopt;
   }
 
   static void read_csv_file_to_maps(
@@ -443,8 +442,12 @@ struct DefaultMetadata {
       }
 
       // Store the values to the maps, if they are not empty
-      name_2_standardname[column1] = column2.empty() ? "MISSING" : column2;
-      name_2_longname[column1]     = column3.empty() ? "MISSING" : column3;
+      if (not column2.empty()) {
+        name_2_standardname[column1] = column2;
+      }
+      if (not column3.empty()) {
+        name_2_longname[column1] = column3;
+      }
     }
     file.close();
   }

@@ -276,6 +276,7 @@ class SecondDerivativeOnCell {
    // neighbor cells, so it is technically one more than MaxEdges.
    static constexpr I4 MaxMaxEdges = HorzMesh::MaxEdgesBound + 1;
    static constexpr R8 Pii         = 3.141592653589793_Real;
+   static constexpr Real MinNorm   = std::numeric_limits<Real>::min();
 
    const bool OnSphere;
    const I4 NCellsAll;
@@ -365,7 +366,9 @@ class SecondDerivativeOnCell {
          YC[I]        = YCell(J) / sphereRadius;
          ZC[I]        = ZCell(J) / sphereRadius;
       }
-      if (ZC[0] == 1.0_Real)
+      // TODO: Switch to Math::isApprox (E3SM-Project/Omega#761)
+      if (ZC[0] == 1.0_Real ||
+          (Kokkos::abs(XC[0]) < MinNorm && Kokkos::abs(YC[0]) < MinNorm))
          ThetaAbs = Pii / 2._Real;
       else if (1 - ZC[0] < 1.0e-6)
          ThetaAbs = Pii / 2._Real - (1 - ZC[0]) * Math::atan2(YC[0], XC[0]);

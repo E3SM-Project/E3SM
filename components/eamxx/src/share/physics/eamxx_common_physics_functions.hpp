@@ -243,7 +243,7 @@ struct PhysicsFunctions
   //   dz             is the vertical layer thickness, [m]
   //   pseudo_density is the pressure level thickness, [Pa]
   //   T_virtual      is the virtual temperature - calculated using a separate function from this suite, [K]
-  //   p_mid          is the avgerage atmosphere pressure over the level, [Pa]
+  //   p_mid          is the average atmosphere pressure over the level, [Pa]
   //   g              is the graviational constant, [m s-2]
   //   Rd             is the universal gas constant for dry air, [J/kg/K]
   //   T_mid          is the atmospheric temperature, [K] - needed for T_virtual
@@ -326,24 +326,6 @@ struct PhysicsFunctions
   //-----------------------------------------------------------------------------------------------//
   KOKKOS_INLINE_FUNCTION
   static Real calculate_psl(const Real& T_ground, const Real& p_ground, const Real& phi_ground);
-
-  //-----------------------------------------------------------------------------------------------//
-  // Apply rayleigh friction. Given the decay rate profile, we compute the tendencies in u
-  // and v components of the horizontal wind using an Euler backward scheme, and then apply
-  // the negative of the kinetic energy tendency to the dry static energy.
-  // Note: We don't actually calculate dse since this is simply a tendancy of cp*T_mid.
-  // INPUTS:
-  // dt is the physics timestep
-  // otau is the decay rate
-  // INPUT/OUTPUTS:
-  // u_wind is u component of the horizontal wind (m/s)
-  // v_wind is v component of the horizontal wind (m/s)
-  // T_mid is the atmospheric temperature at the midpoints [K]
-  //-----------------------------------------------------------------------------------------------//
-  template<typename ScalarT>
-  KOKKOS_INLINE_FUNCTION
-  static void apply_rayleigh_friction(const Real dt, const ScalarT& otau,
-                                      ScalarT& u_wind, ScalarT& v_wind, ScalarT& T_mid);
 
   //-----------------------------------------------------------------------------------------------
   // Calculate a characteristic gustiness speed from turbulent kinetic energy (TKE).
@@ -534,15 +516,6 @@ struct PhysicsFunctions
                                      const InputProviderQ& qv,
                                      const InputProviderX& vmr,
                                      const view_1d<ScalarT>& mmr);
-
-  template<typename ScalarT, typename InputProviderOtau, typename MT = ekat::ManagedMemoryTrait>
-  KOKKOS_INLINE_FUNCTION
-  static void apply_rayleigh_friction (const MemberType& team,
-                                       const Real dt,
-                                       const InputProviderOtau& otau,
-                                       const view_1d<ScalarT, MT>& u_wind,
-                                       const view_1d<ScalarT, MT>& v_wind,
-                                       const view_1d<ScalarT, MT>& T_mid);
 
   //-----------------------------------------------------------------------------------------------//
   // Determines the vertical layer interface height from the vertical layer thicknesses:

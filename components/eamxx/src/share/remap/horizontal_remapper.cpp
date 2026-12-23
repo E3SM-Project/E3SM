@@ -15,6 +15,14 @@
 namespace scream
 {
 
+namespace {
+// If a mask is a broadcast of another mask, return the original mask
+const Field& root_mask (const Field& m)
+{
+  return m.get_header().is_broadcast() ? m.get_header().get_extra_data<Field>("bcast_src") : m;
+}
+} // anonymous namespace
+
 HorizontalRemapper::
 HorizontalRemapper (const grid_ptr_type& src_grid,
                     const grid_ptr_type& tgt_grid,
@@ -89,6 +97,10 @@ HorizontalRemapper (const grid_ptr_type& grid,
       }
       const auto& src_data = m_src_grid->get_geometry_data(name);
       auto tgt_data = register_field_from_src(src_data);
+      using stratts_t = std::map<std::string,std::string>;
+      const auto& src_atts = src_data.get_header().get_extra_data<stratts_t>("io: string attributes");
+      auto& tgt_atts = tgt_data.get_header().get_extra_data<stratts_t>("io: string attributes");
+      tgt_atts = src_atts;
       m_tgt_grid->set_geometry_data(tgt_data);
     }
 
@@ -129,6 +141,9 @@ registration_ends_impl ()
 {
   using namespace ShortFieldTagsNames;
 
+  // Tgt fields whose src mask is a broadcast. Their mask can only be set once the tgt mask is allocated
+  std::vector<std::pair<int,std::string>> bcast_tgt_masks;
+
   if (m_track_mask) {
     // NOTE: there are quite a few "mask" fields here, so let's recap:
     //  - src/tgt_mask: these are the int-valued fields attached to src/tgt field
@@ -144,13 +159,27 @@ registration_ends_impl ()
 
       const auto& f_name = src_hdr.get_identifier().name();
 
-      const auto& src_mask = m_src_fields[i].get_valid_mask();
+      const auto& f_src_mask = m_src_fields[i].get_valid_mask();
+
+      // If the mask is a broadcast of another (smaller) mask, we remap the original mask,
+      // and let the tgt field see the remapped mask as a broadcast too.
+      const bool bcast = f_src_mask.get_header().is_broadcast();
+      const auto& src_mask = bcast
+                           ? f_src_mask.get_header().get_extra_data<Field>("bcast_src")
+                           : f_src_mask;
       const auto& mask_name = src_mask.name();
-      const auto ps = src_hdr.get_alloc_properties().get_largest_pack_size();
+      EKAT_REQUIRE_MSG(not bcast or (src_mask.get_header().get_identifier().get_layout().rank()==1 and
+                                     src_mask.get_header().get_identifier().get_layout().has_tag(COL)),
+          "Error! The kernels only support a broadcast mask whose original mask is (ncol).\n"
+          "  - field name: " + src_hdr.get_identifier().name() + "\n"
+          "  - mask name: " + f_src_mask.name() + "\n"
+          "  - original mask layout: " + src_mask.get_header().get_identifier().get_layout().to_string() + "\n");
+      // The original mask is not packed (it's missing the dims the field is broadcast along)
+      const auto ps = bcast ? 1 : src_hdr.get_alloc_properties().get_largest_pack_size();
 
       // Check that the mask field has the correct layout
       const auto& f_lt = src_hdr.get_identifier().get_layout();
-      const auto& m_lt = src_mask.get_header().get_identifier().get_layout();
+      const auto& m_lt = f_src_mask.get_header().get_identifier().get_layout();
       EKAT_REQUIRE_MSG(f_lt == m_lt,
           "Error! Incompatible field and mask layouts.\n"
           "  - field name: " + f_name + "\n"
@@ -158,14 +187,14 @@ registration_ends_impl ()
           "  - mask layout: " + m_lt.to_string() + "\n");
 
       // Make sure fields representing masks are not themselves meant to be masked.
-      EKAT_REQUIRE_MSG(not src_mask.has_valid_mask(),
+      EKAT_REQUIRE_MSG(not f_src_mask.has_valid_mask(),
           "Error! A mask field cannot be itself masked.\n"
           "  - field name: " + f_name + "\n"
           "  - mask field name: " + mask_name + "\n");
 
       if (not m_lt.has_tag(COL)) {
         // This field doesn't really need to be remapped, so tgt can use the same mask field as src
-        m_tgt_fields[i].set_valid_mask(src_mask.alias(mask_name,get_tgt_grid()->name()));
+        m_tgt_fields[i].set_valid_mask(f_src_mask.alias(f_src_mask.name(),get_tgt_grid()->name()));
         continue;
       }
 
@@ -176,7 +205,11 @@ registration_ends_impl ()
         tgt_mask.get_header().get_alloc_properties().request_allocation(ps);
         m_name_to_src_real_mask[mask_name].get_header().get_alloc_properties().request_allocation(ps);
         m_name_to_tgt_real_mask[mask_name].get_header().get_alloc_properties().request_allocation(ps);
-        m_tgt_fields[i].set_valid_mask(tgt_mask);
+        if (bcast) {
+          bcast_tgt_masks.emplace_back(i,mask_name);
+        } else {
+          m_tgt_fields[i].set_valid_mask(tgt_mask);
+        }
         continue;
       }
 
@@ -196,7 +229,11 @@ registration_ends_impl ()
       auto tgt_fid = create_tgt_fid(src_fid);
       tgt_mask = Field(tgt_fid);
       tgt_mask.get_header().get_alloc_properties().request_allocation(ps);
-      m_tgt_fields[i].set_valid_mask(tgt_mask);
+      if (bcast) {
+        bcast_tgt_masks.emplace_back(i,mask_name);
+      } else {
+        m_tgt_fields[i].set_valid_mask(tgt_mask);
+      }
       m_name_to_tgt_int_mask[mask_name] = tgt_mask;
     }
   }
@@ -216,6 +253,12 @@ registration_ends_impl ()
     src_real_mask.allocate_view();
     tgt_real_mask.allocate_view();
     tgt_int_mask.allocate_view();
+  }
+
+  // The tgt masks of fields with a broadcast src mask are broadcasts of the remapped (original) mask
+  for (const auto& [i,name] : bcast_tgt_masks) {
+    const auto& tgt_layout = m_tgt_fields[i].get_header().get_identifier().get_layout();
+    m_tgt_fields[i].set_valid_mask(m_name_to_tgt_int_mask.at(name).broadcast_to(tgt_layout));
   }
 
   m_needs_remap.resize(m_num_fields,1);
@@ -276,16 +319,9 @@ void HorizontalRemapper::create_ov_fields ()
 
 void HorizontalRemapper::remap_fwd_impl ()
 {
-  const auto& comm = m_src_grid->get_comm();
-
   // Fire the recv requests right away, so that if some other ranks
   // is done packing before us, we can start receiving their data
-  if (not m_recv_req.empty()) {
-    int ierr = MPI_Startall(m_recv_req.size(),m_recv_req.data());
-    EKAT_REQUIRE_MSG (ierr==MPI_SUCCESS,
-        "Error! Something went wrong while starting persistent recv requests.\n"
-        "  - recv rank: " + std::to_string(comm.rank()) + "\n");
-  }
+  start_recvs();
 
   // TODO: Add check that if there are mask values they are either 1's or 0's for unmasked/masked.
 
@@ -347,19 +383,14 @@ void HorizontalRemapper::remap_fwd_impl ()
   }
 
   // Wait for all sends to be completed
-  if (not m_send_req.empty()) {
-    int ierr = MPI_Waitall(m_send_req.size(),m_send_req.data(), MPI_STATUSES_IGNORE);
-    EKAT_REQUIRE_MSG (ierr==MPI_SUCCESS,
-        "Error! Something went wrong while waiting on persistent send requests.\n"
-        "  - send rank: " + std::to_string(comm.rank()) + "\n");
-  }
+  wait_sends();
 
   // Rescale any fields that had the mask applied, and compute tgt field mask by comparing tgt_mask_real against threshold
   if (m_track_mask) {
     for (int i=0; i<m_num_fields; ++i) {
       auto& f_tgt = m_tgt_fields[i];
       if (f_tgt.has_valid_mask()) {
-        const auto& mask_name = f_tgt.get_valid_mask().name();
+        const auto& mask_name = root_mask(f_tgt.get_valid_mask()).name();
         const auto& real_mask = m_name_to_tgt_real_mask.at(mask_name);
         // TODO:
         //  1. compute mask=real_mask>thresh via compute_mask
@@ -523,6 +554,83 @@ rescale_masked_fields (const Field& x, const Field& real_mask) const
   const Real mask_threshold = m_mask_threshold;
 
   Pack fv_pack(fill_val);
+
+  if (x.get_valid_mask().get_header().is_broadcast()) {
+    // The mask of x is a broadcast of an (ncol) mask. Compute the original mask, and rescale
+    // all the entries of x along the broadcast dims with the same real mask value
+    EKAT_REQUIRE_MSG (rank>1,
+        "[HorizontalRemapper::rescale_masked_fields] Error! Broadcast mask for a rank-1 field.\n");
+    auto mr_view = real_mask.get_view<const Real*>();
+    auto m_view = root_mask(x.get_valid_mask()).get_view<int*>();
+    switch (rank) {
+      case 2:
+      {
+        auto x_view = x.get_view<Pack**>();
+        const int dim1 = PackInfo::num_packs(layout.dim(1));
+        auto policy = TPF::get_default_team_policy(ncols,dim1);
+        Kokkos::parallel_for(policy,
+                             KOKKOS_LAMBDA(const MemberType& team) {
+          const auto icol = team.league_rank();
+          const Real mr = mr_view(icol);
+          const bool valid = mr>mask_threshold;
+          Kokkos::single(Kokkos::PerTeam(team),[&](){ m_view(icol) = valid; });
+          Kokkos::parallel_for(Kokkos::TeamVectorRange(team,dim1),
+                              [&](const int j){
+            x_view(icol,j) = valid ? Pack(x_view(icol,j)/mr) : fv_pack;
+          });
+        });
+        break;
+      }
+      case 3:
+      {
+        auto x_view = x.get_view<Pack***>();
+        const int dim1 = layout.dim(1);
+        const int dim2 = PackInfo::num_packs(layout.dim(2));
+        auto policy = TPF::get_default_team_policy(ncols,dim1*dim2);
+        Kokkos::parallel_for(policy,
+                             KOKKOS_LAMBDA(const MemberType& team) {
+          const auto icol = team.league_rank();
+          const Real mr = mr_view(icol);
+          const bool valid = mr>mask_threshold;
+          Kokkos::single(Kokkos::PerTeam(team),[&](){ m_view(icol) = valid; });
+          Kokkos::parallel_for(Kokkos::TeamVectorRange(team,dim1*dim2),
+                              [&](const int idx){
+            const int j = idx / dim2;
+            const int k = idx % dim2;
+            x_view(icol,j,k) = valid ? Pack(x_view(icol,j,k)/mr) : fv_pack;
+          });
+        });
+        break;
+      }
+      case 4:
+      {
+        auto x_view = x.get_view<Pack****>();
+        const int dim1 = layout.dim(1);
+        const int dim2 = layout.dim(2);
+        const int dim3 = PackInfo::num_packs(layout.dim(3));
+        auto policy = TPF::get_default_team_policy(ncols,dim1*dim2*dim3);
+        Kokkos::parallel_for(policy,
+                             KOKKOS_LAMBDA(const MemberType& team) {
+          const auto icol = team.league_rank();
+          const Real mr = mr_view(icol);
+          const bool valid = mr>mask_threshold;
+          Kokkos::single(Kokkos::PerTeam(team),[&](){ m_view(icol) = valid; });
+          Kokkos::parallel_for(Kokkos::TeamVectorRange(team,dim1*dim2*dim3),
+                              [&](const int idx){
+            const int j = (idx / dim3) / dim2;
+            const int k = (idx / dim3) % dim2;
+            const int l =  idx % dim3;
+            x_view(icol,j,k,l) = valid ? Pack(x_view(icol,j,k,l)/mr) : fv_pack;
+          });
+        });
+        break;
+      }
+    }
+    if (m_timers_enabled)
+      stop_timer(name()+" rescale");
+    return;
+  }
+
   auto& mask = x.get_valid_mask();
   switch (rank) {
     case 1:
@@ -646,13 +754,17 @@ local_mat_vec_masked (const Field& x, const Field& y) const
   using PackInfo    = ekat::PackInfo<PackSize>;
 
   const auto& src_layout = x.get_header().get_identifier().get_layout();
-  const auto& mask_name = x.get_valid_mask().name();
+  const auto& mask_name = root_mask(x.get_valid_mask()).name();
   const auto& mask = m_name_to_src_real_mask.at(mask_name);
+  const bool bcast_mask = x.get_valid_mask().get_header().is_broadcast();
   const int rank = src_layout.rank();
   const int nrows  = m_remap_data->m_overlap_grid->get_num_local_dofs();
   auto row_offsets = m_remap_data->m_row_offsets;
   auto col_lids    = m_remap_data->m_col_lids;
   auto weights     = m_remap_data->m_weights;
+  // If the mask is a broadcast, the (original) mask has only the COL dim: mask(icol) applies to all x(icol,...) entries
+  EKAT_REQUIRE_MSG (not bcast_mask or rank>1,
+      "[HorizontalRemapper::local_mat_vec_masked] Error! Broadcast mask for a rank-1 field.\n");
   switch (rank) {
     // Note: we ASSUME mask fields are ALWAYS contiguous (they are not subfields)
     case 1:
@@ -669,7 +781,10 @@ local_mat_vec_masked (const Field& x, const Field& y) const
         const auto end = row_offsets(row+1);
         Real accum = 0;
         for (int icol=beg; icol<end; ++icol) {
-          accum += weights(icol)*x_view(col_lids(icol))*m_view(col_lids(icol));
+          // Entries of x with mask=0 are unspecified: skip them (they could be NaN)
+          if (m_view(col_lids(icol))!=0) {
+            accum += weights(icol)*x_view(col_lids(icol))*m_view(col_lids(icol));
+          }
         }
         y_view(row) = accum;
       });
@@ -679,9 +794,31 @@ local_mat_vec_masked (const Field& x, const Field& y) const
     {
       auto x_view = x.get_view<const Pack**>();
       auto y_view = y.get_view<      Pack**>();
-      auto m_view = mask.get_view<const Pack**>();
       const int dim1 = PackInfo::num_packs(src_layout.dim(1));
       auto policy = TPF::get_default_team_policy(nrows,dim1);
+      if (bcast_mask) {
+        auto mb_view = mask.get_view<const Real*>();
+        Kokkos::parallel_for(policy,
+                             KOKKOS_LAMBDA(const MemberType& team) {
+          const auto row = team.league_rank();
+          const auto beg = row_offsets(row);
+          const auto end = row_offsets(row+1);
+          Kokkos::parallel_for(Kokkos::TeamVectorRange(team,dim1),
+                              [&](const int j){
+            Pack accum = 0;
+            for (int icol=beg; icol<end; ++icol) {
+              // Entries of x with mask=0 are unspecified: skip them (they could be NaN)
+              const auto m = mb_view(col_lids(icol));
+              if (m!=0) {
+                accum += weights(icol)*x_view(col_lids(icol),j)*m;
+              }
+            }
+            y_view(row,j) = accum;
+          });
+        });
+        break;
+      }
+      auto m_view = mask.get_view<const Pack**>();
       Kokkos::parallel_for(policy,
                            KOKKOS_LAMBDA(const MemberType& team) {
         const auto row = team.league_rank();
@@ -692,7 +829,8 @@ local_mat_vec_masked (const Field& x, const Field& y) const
                             [&](const int j){
           Pack accum = 0;
           for (int icol=beg; icol<end; ++icol) {
-            accum += weights(icol)*x_view(col_lids(icol),j)*m_view(col_lids(icol),j);
+            // Entries of x with mask=0 are unspecified: skip them (they could be NaN)
+            accum.set(m_view(col_lids(icol),j)!=0, accum + weights(icol)*x_view(col_lids(icol),j)*m_view(col_lids(icol),j));
           }
           y_view(row,j) = accum;
         });
@@ -703,10 +841,34 @@ local_mat_vec_masked (const Field& x, const Field& y) const
     {
       auto x_view = x.get_view<const Pack***>();
       auto y_view = y.get_view<      Pack***>();
-      auto m_view = mask.get_view<const Pack***>();
       const int dim1 = src_layout.dim(1);
       const int dim2 = PackInfo::num_packs(src_layout.dim(2));
       auto policy = TPF::get_default_team_policy(nrows,dim1*dim2);
+      if (bcast_mask) {
+        auto mb_view = mask.get_view<const Real*>();
+        Kokkos::parallel_for(policy,
+                             KOKKOS_LAMBDA(const MemberType& team) {
+          const auto row = team.league_rank();
+          const auto beg = row_offsets(row);
+          const auto end = row_offsets(row+1);
+          Kokkos::parallel_for(Kokkos::TeamVectorRange(team,dim1*dim2),
+                              [&](const int idx){
+            const int j = idx / dim2;
+            const int k = idx % dim2;
+            Pack accum = 0;
+            for (int icol=beg; icol<end; ++icol) {
+              // Entries of x with mask=0 are unspecified: skip them (they could be NaN)
+              const auto m = mb_view(col_lids(icol));
+              if (m!=0) {
+                accum += weights(icol)*x_view(col_lids(icol),j,k)*m;
+              }
+            }
+            y_view(row,j,k) = accum;
+          });
+        });
+        break;
+      }
+      auto m_view = mask.get_view<const Pack***>();
       Kokkos::parallel_for(policy,
                            KOKKOS_LAMBDA(const MemberType& team) {
         const auto row = team.league_rank();
@@ -719,7 +881,8 @@ local_mat_vec_masked (const Field& x, const Field& y) const
           const int k = idx % dim2;
           Pack accum = 0;
           for (int icol=beg; icol<end; ++icol) {
-            accum += weights(icol)*x_view(col_lids(icol),j,k)*m_view(col_lids(icol),j,k);
+            // Entries of x with mask=0 are unspecified: skip them (they could be NaN)
+            accum.set(m_view(col_lids(icol),j,k)!=0, accum + weights(icol)*x_view(col_lids(icol),j,k)*m_view(col_lids(icol),j,k));
           }
           y_view(row,j,k) = accum;
         });
@@ -730,11 +893,36 @@ local_mat_vec_masked (const Field& x, const Field& y) const
     {
       auto x_view = x.get_view<const Pack****>();
       auto y_view = y.get_view<      Pack****>();
-      auto m_view = mask.get_view<const Pack****>();
       const int dim1 = src_layout.dim(1);
       const int dim2 = src_layout.dim(2);
       const int dim3 = PackInfo::num_packs(src_layout.dim(3));
       auto policy = TPF::get_default_team_policy(nrows,dim1*dim2*dim3);
+      if (bcast_mask) {
+        auto mb_view = mask.get_view<const Real*>();
+        Kokkos::parallel_for(policy,
+                             KOKKOS_LAMBDA(const MemberType& team) {
+          const auto row = team.league_rank();
+          const auto beg = row_offsets(row);
+          const auto end = row_offsets(row+1);
+          Kokkos::parallel_for(Kokkos::TeamVectorRange(team,dim1*dim2*dim3),
+                              [&](const int idx){
+            const int j = (idx / dim3) / dim2;
+            const int k = (idx / dim3) % dim2;
+            const int l =  idx % dim3;
+            Pack accum = 0;
+            for (int icol=beg; icol<end; ++icol) {
+              // Entries of x with mask=0 are unspecified: skip them (they could be NaN)
+              const auto m = mb_view(col_lids(icol));
+              if (m!=0) {
+                accum += weights(icol)*x_view(col_lids(icol),j,k,l)*m;
+              }
+            }
+            y_view(row,j,k,l) = accum;
+          });
+        });
+        break;
+      }
+      auto m_view = mask.get_view<const Pack****>();
       Kokkos::parallel_for(policy,
                            KOKKOS_LAMBDA(const MemberType& team) {
         const auto row = team.league_rank();
@@ -748,7 +936,8 @@ local_mat_vec_masked (const Field& x, const Field& y) const
           const int l =  idx % dim3;
           Pack accum = 0;
           for (int icol=beg; icol<end; ++icol) {
-            accum += weights(icol)*x_view(col_lids(icol),j,k,l)*m_view(col_lids(icol),j,k,l);
+            // Entries of x with mask=0 are unspecified: skip them (they could be NaN)
+            accum.set(m_view(col_lids(icol),j,k,l)!=0, accum + weights(icol)*x_view(col_lids(icol),j,k,l)*m_view(col_lids(icol),j,k,l));
           }
           y_view(row,j,k,l) = accum;
         });
@@ -775,13 +964,12 @@ void HorizontalRemapper::pack_and_send ()
 
   bool coarsen = m_remap_data->m_coarsening;
 
-  auto imp_exp = m_remap_data->m_imp_exp;
-  auto pids = coarsen ? imp_exp->import_pids() : imp_exp->export_pids();
-  auto lids = coarsen ? imp_exp->import_lids() : imp_exp->export_lids();
-  auto pids_send_offsets = coarsen ? imp_exp->import_pid_offsets() : imp_exp->export_pid_offsets();
+  auto pids = send_pids();
+  auto lids = send_lids();
+  auto pids_send_offsets = send_offsets();
   auto send_buf = m_send_buffer;
   const int num_iters = pids.size();
-  const int total_col_size = m_field_offset.back();
+  const int total_col_size = this->total_col_size();
   for (int ifield=0; ifield<m_num_fields; ++ifield) {
     if (m_needs_remap[ifield]==0)
       // No need to process this field. We'll simply deep copy src->tgt
@@ -789,7 +977,7 @@ void HorizontalRemapper::pack_and_send ()
 
     const auto& f = coarsen ? m_ov_fields[ifield] : m_src_fields[ifield];
     const auto& fl = f.get_header().get_identifier().get_layout();
-    const auto field_offset = m_field_offset[ifield];
+    const auto field_offset = field_col_offset(ifield);
     switch (fl.rank()) {
       case 1: 
       { 
@@ -901,36 +1089,22 @@ void HorizontalRemapper::pack_and_send ()
   // Ensure all threads are done packing before firing off the sends
   Kokkos::fence();
 
-  // If MPI does not use dev pointers, we need to deep copy from dev to host
-  if (not MpiOnDev) {
-    Kokkos::deep_copy (m_mpi_send_buffer,m_send_buffer);
-  }
+  copy_send_to_mpi();
 
   if (m_timers_enabled)
     stop_timer(name()+" pack");
 
-  if (not m_send_req.empty()) {
-    int ierr = MPI_Startall(m_send_req.size(),m_send_req.data());
-    EKAT_REQUIRE_MSG (ierr==MPI_SUCCESS,
-        "Error! Something went wrong while starting persistent send requests.\n"
-        "  - send rank: " + std::to_string(m_src_grid->get_comm().rank()) + "\n");
-  }
+  start_sends();
 }
 
 void HorizontalRemapper::recv_and_unpack ()
 {
-  if (not m_recv_req.empty()) {
-    check_mpi_call(MPI_Waitall(m_recv_req.size(),m_recv_req.data(), MPI_STATUSES_IGNORE),
-                   "[RefiningRemapperP2P] waiting on persistent recv requests.\n");
-  }
+  wait_recvs();
 
   if (m_timers_enabled)
     start_timer(name()+" unpack");
 
-  // If MPI does not use dev pointers, we need to deep copy from host to dev
-  if (not MpiOnDev) {
-    Kokkos::deep_copy (m_recv_buffer,m_mpi_recv_buffer);
-  }
+  copy_recv_from_mpi();
 
   if (m_remap_data->m_coarsening) {
     recv_and_unpack_coarsen();
@@ -945,15 +1119,13 @@ void HorizontalRemapper::recv_and_unpack_coarsen ()
   using TeamMember  = typename KT::MemberType;
   using TPF         = ekat::TeamPolicyFactory<typename KT::ExeSpace>;
 
-  auto imp_exp = m_remap_data->m_imp_exp;
-
   auto export_idxs = m_export_idxs_sorted_by_lid;
   auto lids_offsets = m_export_lids_offsets;
-  auto pids = imp_exp->export_pids();
-  auto pids_offsets = imp_exp->export_pid_offsets();
+  auto pids = recv_pids();
+  auto pids_offsets = recv_offsets();
   auto recv_buf = m_recv_buffer;
   const int num_tgt_cols = m_tgt_grid->get_num_local_dofs();
-  const int total_col_size = m_field_offset.back();
+  const int total_col_size = this->total_col_size();
   for (int ifield=0; ifield<m_num_fields; ++ifield) {
     if (m_needs_remap[ifield]==0)
       // No need to process this field. We'll simply deep copy src->tgt
@@ -961,7 +1133,7 @@ void HorizontalRemapper::recv_and_unpack_coarsen ()
 
           auto& f  = m_tgt_fields[ifield];
     const auto& fl = f.get_header().get_identifier().get_layout();
-    const auto field_offset = m_field_offset[ifield];
+    const auto field_offset = field_col_offset(ifield);
 
     // We accummulate contributions, so init to 0
     f.deep_copy(0);
@@ -1100,14 +1272,12 @@ void HorizontalRemapper::recv_and_unpack_refine ()
   using TeamMember  = typename KT::MemberType;
   using TPF         = ekat::TeamPolicyFactory<typename KT::ExeSpace>;
 
-  auto imp_exp = m_remap_data->m_imp_exp;
-
-  auto pids = imp_exp->import_pids();
-  auto lids = imp_exp->import_lids();
-  auto pids_offsets = imp_exp->import_pid_offsets();
+  auto pids = recv_pids();
+  auto lids = recv_lids();
+  auto pids_offsets = recv_offsets();
   auto recv_buf = m_recv_buffer;
   const int num_iters = pids.size();
-  const int total_col_size = m_field_offset.back();
+  const int total_col_size = this->total_col_size();
   for (int ifield=0; ifield<m_num_fields; ++ifield) {
     if (m_needs_remap[ifield]==0)
       // No need to process this field. We'll simply deep copy src->tgt
@@ -1115,7 +1285,7 @@ void HorizontalRemapper::recv_and_unpack_refine ()
 
           auto& f  = m_ov_fields[ifield];
     const auto& fl = f.get_header().get_identifier().get_layout();
-    const auto field_offset = m_field_offset[ifield];
+    const auto field_offset = field_col_offset(ifield);
 
     switch (fl.rank()) {
       case 1:
@@ -1233,77 +1403,14 @@ void HorizontalRemapper::setup_mpi_data_structures ()
   if (m_timers_enabled)
     start_timer(name()+" setup MPI");
 
-  using namespace ShortFieldTagsNames;
-
-  const int nranks = m_src_grid->get_comm().size();
   const bool coarsen = m_remap_data->m_coarsening;
 
-  // Compute offset of each field when we splice together a col for each
-  m_field_offset.resize(m_num_fields+1,0);
-  for (int i=0; i<m_num_fields; ++i) {
-    const auto& f = m_src_fields[i];
-    const auto& fl = f.get_header().get_identifier().get_layout();
-
-    // Fields without COL tag are nor remapped, so consider their col size as 0
-    auto col_size = m_needs_remap[i] ? fl.clone().strip_dim(COL).size() : 0;
-    m_field_offset[i+1] = m_field_offset[i] + col_size;
-  }
-  auto total_col_size = m_field_offset.back();
-
-  if (total_col_size==0) {
-    // None of the registered fields actually needs remapping
-    return;
-  }
-
-  auto ov_grid = m_remap_data->m_overlap_grid;
-  const int ncols_ov = ov_grid->get_num_local_dofs();
+  // Create the buffers and the persistent requests. For coarsening, we send the overlap
+  // grid cols to the owners. For refining, the owners send the cols to whoever needs them.
   auto imp_exp = m_remap_data->m_imp_exp;
+  setup_mpi(imp_exp,coarsen ? CommDirection::OverlapToUnique : CommDirection::UniqueToOverlap);
 
-  // ----------- Create send/recv buffers -------------- //
-
-  // Create the recv buffer(s)
-  auto recv_buf_size = coarsen ? imp_exp->num_exports()*total_col_size
-                               : ncols_ov*total_col_size;
-  m_recv_buffer = decltype(m_recv_buffer)("HorizontalRemapper::recv_buf",recv_buf_size);
-  m_mpi_recv_buffer = Kokkos::create_mirror_view(decltype(m_mpi_recv_buffer)::execution_space(),m_recv_buffer);
-  
-  // Create the send buffer(s)
-  auto send_buf_size = coarsen ? ncols_ov*total_col_size
-                               : imp_exp->num_exports()*total_col_size;
-  m_send_buffer = decltype(m_send_buffer)("HorizontalRemapper::send_buf",send_buf_size);
-  m_mpi_send_buffer = Kokkos::create_mirror_view(decltype(m_mpi_send_buffer)::execution_space(),m_send_buffer);
-
-  // ----------- Create Requests ------------ //
-
-  auto pids_recv_offsets_h = coarsen ? imp_exp->export_pid_offsets_h()
-                                     : imp_exp->import_pid_offsets_h();
-  auto pids_send_offsets_h = coarsen ? imp_exp->import_pid_offsets_h()
-                                     : imp_exp->export_pid_offsets_h();
-  
-  const auto mpi_comm = m_src_grid->get_comm().mpi_comm();
-  const auto mpi_real  = ekat::get_mpi_type<Real>();
-  for (int pid=0; pid<nranks; ++pid) {
-    // Send request
-    int ncols_send = pids_send_offsets_h(pid+1)-pids_send_offsets_h(pid);
-    if (ncols_send>0) {
-      auto send_ptr = m_mpi_send_buffer.data() + pids_send_offsets_h(pid)*total_col_size;
-      auto send_count = ncols_send*total_col_size;
-      auto& req = m_send_req.emplace_back();
-      MPI_Send_init (send_ptr, send_count, mpi_real, pid,
-                     0, mpi_comm, &req);
-    }
-    // Recv request
-    int ncols_recv = pids_recv_offsets_h(pid+1)-pids_recv_offsets_h(pid);
-    if (ncols_recv>0) {
-      auto recv_ptr = m_mpi_recv_buffer.data() + pids_recv_offsets_h(pid)*total_col_size;
-      auto recv_count = ncols_recv*total_col_size;
-      auto& req = m_recv_req.emplace_back();
-      MPI_Recv_init (recv_ptr, recv_count, mpi_real, pid,
-                     0, mpi_comm, &req);
-    }
-  }
-
-  if (m_remap_data->m_coarsening) {
+  if (coarsen and total_col_size()>0) {
     // Setup additional views needed for "reduce" unpack operations
     int num_tgt_lids = m_tgt_grid->get_num_local_dofs();
     m_export_idxs_sorted_by_lid = view_1d<int>("export_idxs_sorted_by_lid",imp_exp->num_exports());
@@ -1333,19 +1440,8 @@ void HorizontalRemapper::setup_mpi_data_structures ()
 
 void HorizontalRemapper::clean_up ()
 {
-  // Free MPI requests
-  for (auto& req : m_send_req)
-    MPI_Request_free(&req);
-  for (auto& req : m_recv_req)
-    MPI_Request_free(&req);
-
-  // Clear all MPI related structures
-  m_send_buffer     = view_1d<Real>();
-  m_recv_buffer     = view_1d<Real>();
-  m_mpi_send_buffer = mpi_view_1d<Real>();
-  m_mpi_recv_buffer = mpi_view_1d<Real>();
-  m_send_req.clear();
-  m_recv_req.clear();
+  // Free MPI requests and buffers
+  clean_mpi();
 
   // Clear all fields
   m_src_fields.clear();

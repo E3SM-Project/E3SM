@@ -75,7 +75,7 @@ def buildlib(bldroot, installpath, case):
     else:
         print ("no value found in env for Ekat_ROOT. building from scratch")
 
-    srcroot = case.get_value("SRCROOT")
+    srcroot = os.path.abspath(case.get_value("SRCROOT"))
     ekat_dir = os.path.join(srcroot, "externals", "ekat")
     ekat_cmake_files = os.path.join(ekat_dir, "cmake", "machine-files")
     mach = case.get_value("MACH")
@@ -208,6 +208,20 @@ def buildlib(bldroot, installpath, case):
                       f"(NVCC + Intel 2025.3+ Clang/21 headers incompatibility workaround)")
 
     config_if_not_configured("EKAT", bldroot, gen_makefile_cmd, logger)
+
+    # We do not support kokkos being compiled as a cmake language (it is off by default).
+    # Check the cmake cache, since the options could come from KOKKOS_OPTIONS, an ekat
+    # machine file, or the cmake command line.
+    cmake_cache = os.path.join(bldroot, "CMakeCache.txt")
+    if os.path.isfile(cmake_cache):
+        with open(cmake_cache, "r") as f:
+            cache_lines = f.read().splitlines()
+        for opt in ("Kokkos_ENABLE_COMPILE_AS_CMAKE_LANGUAGE", "Kokkos_ENABLE_MULTIPLE_CMAKE_LANGUAGES"):
+            for line in cache_lines:
+                if line.startswith(f"{opt}:") and line.split("=", 1)[-1].strip().upper() in ("ON", "TRUE", "1", "YES", "Y"):
+                    expect(False,
+                           f"Kokkos was configured with {opt}=ON, which E3SM does not support. "
+                           f"Please remove it from KOKKOS_OPTIONS (or from the ekat machine file).")
 
     gmake_j = case.get_value("GMAKE_J")
     run_bld_cmd_ensure_logging(

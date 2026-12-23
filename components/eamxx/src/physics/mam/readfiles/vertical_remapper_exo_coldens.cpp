@@ -31,8 +31,14 @@ void VerticalRemapperExoColdensMAM4::remap_fwd_impl ()
 
 void VerticalRemapperExoColdensMAM4::set_delta_pressure(const std::string& file_name, const Field& pint )
 {
+    // p_int may be computed on device; sync before reading the host view.
+    pint.sync_to_host();
     const auto pint_host = pint.get_view<const Real **, Host>();
-    const Real ptop_ref=pint_host(0,0);
+    // Model-top pressure is the same for all columns; 
+    // Model-top pressure is constant, so we do not need a reduce operation.
+    const Real ptop_ref = pint_host(0,0);
+    EKAT_REQUIRE_MSG (ptop_ref > 0,
+      "[VerticalRemapperExoColdensMAM4] Error! Invalid model-top pressure.\n");
     constexpr Real hPa2Pa = 100;
     scorpio::register_file(file_name,scorpio::FileMode::Read);
     const int n_exo_levs = scorpio::get_dimlen(file_name,"lev");

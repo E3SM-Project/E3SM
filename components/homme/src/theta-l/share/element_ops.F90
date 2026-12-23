@@ -479,7 +479,7 @@ recursive subroutine get_field(elem,name,field,hvcoord,nt,ntQ)
   !set phi, copy from 1st timelevel to all
   call tests_finalize(elem,hvcoord)
 
-
+#if !(defined(HOMMEXX_BFB_TESTING) && defined(HOMMEXX_ENABLE_GPU_F90))
   ! verify T
   call get_temperature(elem,p,hvcoord,nt)
 
@@ -491,6 +491,7 @@ recursive subroutine get_field(elem,name,field,hvcoord,nt,ntQ)
         write(iulog,*) 'T,Tnew',temperature(1,1,k),p(1,1,k)
      endif
   enddo
+#endif
 
   end subroutine set_thermostate
 

@@ -1,9 +1,5 @@
 include (ScreamUtils)
 
-# This test requires CPRNC
-include (BuildCprnc)
-BuildCprnc()
-
 # Get or create the dynamics lib
 #                 HOMME_TARGET   NP PLEV QSIZE_D
 CreateDynamicsLib("theta-l_kokkos"  4   72   10)
@@ -62,12 +58,12 @@ CreateUnitTestFromExec(model_restart_rest model_restart
 set (SRC_FILE model_output_base.AVERAGE.${HIST_FREQ_UNITS}_x${HIST_FREQ}.np${SCREAM_TEST_MAX_RANKS}.${CASE_T0}.nc)
 set (TGT_FILE model_output_rest.AVERAGE.${HIST_FREQ_UNITS}_x${HIST_FREQ}.np${SCREAM_TEST_MAX_RANKS}.${CASE_T0}.nc)
 
-add_test (NAME model_restart_check_np${SCREAM_TEST_MAX_RANKS}
-          COMMAND cmake -P ${CMAKE_BINARY_DIR}/bin/CprncTest.cmake ${SRC_FILE} ${TGT_FILE}
-          WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
-set_tests_properties (model_restart_check_np${SCREAM_TEST_MAX_RANKS} PROPERTIES
-                      RESOURCE_GROUPS "devices:1"
-                      FIXTURES_REQUIRED "base_run;rest_run")
+include (CompareNCFiles)
+CompareNCFiles (
+  TEST_NAME model_restart_check_np${SCREAM_TEST_MAX_RANKS}
+  SRC_FILE ${SRC_FILE}
+  TGT_FILE ${TGT_FILE}
+  FIXTURES_REQUIRED "base_run;rest_run")
 
 # Set homme's test options, so that we can configure the namelist correctly
 # Discretization/algorithm settings
