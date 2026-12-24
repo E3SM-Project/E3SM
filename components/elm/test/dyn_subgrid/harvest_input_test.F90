@@ -67,6 +67,20 @@ module decompMod
   type bounds_type
      integer :: level = BOUNDS_LEVEL_PROC, begg, endg
   end type
+  type(bounds_type) :: proc_bounds
+contains
+  subroutine get_proc_bounds(bounds)
+    type(bounds_type), intent(out) :: bounds
+    bounds=proc_bounds
+  end subroutine
+end module
+
+module GridcellType
+  implicit none
+  type gridcell_properties
+     integer, allocatable :: ntopounits(:)
+  end type
+  type(gridcell_properties) :: grc_pp
 end module
 
 module spmdMod
@@ -84,11 +98,17 @@ contains
     character(len=*), intent(in) :: varname, subname
     error stop 'Harvest must not request fraction-sum checking'
   end subroutine
-  subroutine check_sums_equal_1_3d(data, dim, varname, subname)
+  subroutine check_sums_equal_1_3d(data, dim, varname, subname, ntpu)
     real(r8), intent(in) :: data(:,:,:)
     integer, intent(in) :: dim
     character(len=*), intent(in) :: varname, subname
+    integer, optional, intent(in) :: ntpu(:)
     error stop 'Harvest must not request fraction-sum checking'
+  end subroutine
+  subroutine zero_inactive_topounits(data,lb,ntpu)
+    real(r8), intent(inout) :: data(:,:,:)
+    integer, intent(in) :: lb,ntpu(:)
+    error stop 'Harvest must not request fraction sanitizing'
   end subroutine
 end module
 
@@ -186,7 +206,20 @@ contains
     integer, intent(in) :: nt
     real(r8), intent(out) :: data(:,:,:)
     logical, intent(out) :: readvar
-    error stop 'Unexpected rank-three read'
+    integer :: varid,dimids(4),nspace,ntopo,ncat,i
+    real(r8), allocatable :: full_data(:,:,:)
+    call nc_check(nf90_inq_varid(ncid%id,varname,varid))
+    call nc_check(nf90_inquire_variable(ncid%id,varid,dimids=dimids))
+    call nc_check(nf90_inquire_dimension(ncid%id,dimids(1),len=nspace))
+    call nc_check(nf90_inquire_dimension(ncid%id,dimids(2),len=ntopo))
+    call nc_check(nf90_inquire_dimension(ncid%id,dimids(3),len=ncat))
+    allocate(full_data(nspace,ntopo,ncat))
+    call nc_check(nf90_get_var(ncid%id,varid,full_data,start=[1,1,1,nt],count=[nspace,ntopo,ncat,1]))
+    do i=1,size(global_points)
+       data(i,:,:)=full_data(global_points(i),:,:)
+    end do
+    reads=reads+1
+    readvar=.true.
   end subroutine
 end module
 

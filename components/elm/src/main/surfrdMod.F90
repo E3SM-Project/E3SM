@@ -15,7 +15,7 @@ module surfrdMod
   use elm_varctl      , only : iulog, scmlat, scmlon, single_column, firrig_data
   use elm_varctl      , only : create_glacier_mec_landunit
   use surfrdUtilsMod  , only : check_sums_equal_1_2d, check_sums_equal_1_3d
-  use surfrdUtilsMod  , only : collapse_crop_types, collapse_crop_var
+  use surfrdUtilsMod  , only : collapse_crop_types, collapse_crop_var, zero_inactive_topounits
   use ncdio_pio       , only : file_desc_t, var_desc_t, ncd_pio_openfile, ncd_pio_closefile
   use ncdio_pio       , only : ncd_io, check_var, ncd_inqfdims, check_dim, ncd_inqdid, ncd_inqdlen
   use pio
@@ -680,8 +680,7 @@ contains
 
     call ncd_pio_closefile(ncid)
 
-    !call check_sums_equal_1_3d(wt_lunit, begg, 'wt_lunit', subname,ldomain%num_tunits_per_grd)
-    call check_sums_equal_1_3d(wt_lunit, begg, 'wt_lunit', subname)
+    call check_sums_equal_1_3d(wt_lunit, begg, 'wt_lunit', subname, ldomain%num_tunits_per_grd)
 
     if ( masterproc )then
        write(iulog,*) 'Successfully read surface boundary data'
@@ -702,16 +701,16 @@ contains
     use landunit_varcon , only : isturb_MIN, isturb_MAX, istdlak, istwet, istice, istice_mec
     use elm_varsur      , only : wt_lunit, urban_valid, wt_glc_mec, topo_glc_mec, firrig, f_surf, f_grd
     use UrbanParamsType , only : CheckUrban
-    use topounit_varcon , only : max_topounits, has_topounit
+    use topounit_varcon , only : max_topounits
     !
     ! !ARGUMENTS:
     integer          , intent(in)    :: begg, endg 
     type(file_desc_t), intent(inout) :: ncid   ! netcdf id
     integer          , intent(in)    :: ns     ! domain size 
-    integer          , intent(in)    :: ntpu(:)     ! Number of topounits per grid
+    integer          , intent(in)    :: ntpu(begg:)     ! Number of topounits per grid
     !
     ! !LOCAL VARIABLES:
-    integer  :: n,nl,nurb,g, t,tm,ti                ! indices
+    integer  :: n,nl,nurb,g, t                ! indices
     integer  :: dimid,varid                ! netCDF id's
     real(r8) :: nlevsoidata(nlevsoifl)
     logical  :: found                      ! temporary for error check
@@ -758,14 +757,17 @@ contains
     call ncd_io(ncid=ncid, varname='PCT_WETLAND', flag='read', data=pctwet, &
          dim1name=grlnd, readvar=readvar)
     if (.not. readvar) call endrun( msg=' ERROR: PCT_WETLAND  NOT on surfdata file'//errMsg(__FILE__, __LINE__))
+    call zero_inactive_topounits(pctwet, begg, ntpu)
 
     call ncd_io(ncid=ncid, varname='PCT_LAKE'   , flag='read', data=pctlak, &
          dim1name=grlnd, readvar=readvar)
     if (.not. readvar) call endrun( msg=' ERROR: PCT_LAKE NOT on surfdata file'//errMsg(__FILE__, __LINE__))
+    call zero_inactive_topounits(pctlak, begg, ntpu)
 
     call ncd_io(ncid=ncid, varname='PCT_GLACIER', flag='read', data=pctgla, &
          dim1name=grlnd, readvar=readvar)
     if (.not. readvar) call endrun( msg=' ERROR: PCT_GLACIER NOT on surfdata file'//errMsg(__FILE__, __LINE__))
+    call zero_inactive_topounits(pctgla, begg, ntpu)
 
     ! Read urban info
     if (nlevurb == 0) then
@@ -781,6 +783,10 @@ contains
       call ncd_io(ncid=ncid, varname='URBAN_REGION_ID', flag='read', data=urban_region_id, &
            dim1name=grlnd, readvar=readvar)
       if (.not. readvar) call endrun( msg= ' ERROR: URBAN_REGION_ID NOT on surfdata file'//errMsg(__FILE__, __LINE__))
+      call zero_inactive_topounits(pcturb, begg, ntpu)
+      do nl = begg, endg
+         urban_region_id(nl,ntpu(nl)+1:) = urban_invalid_region
+      end do
       where (urban_region_id == urban_invalid_region)
          urban_valid = .false.
       elsewhere
@@ -810,14 +816,16 @@ contains
        call ncd_io(ncid=ncid, varname='PCT_GLC_MEC', flag='read', data=wt_glc_mec, &
             dim1name=grlnd, readvar=readvar)
        if (.not. readvar) call endrun( msg=' ERROR: PCT_GLC_MEC NOT on surfdata file'//errMsg(__FILE__, __LINE__))
+    call zero_inactive_topounits(wt_glc_mec, begg, ntpu)
 
        wt_glc_mec(:,:,:) = wt_glc_mec(:,:,:) / 100._r8
-       !call check_sums_equal_1_3d(wt_glc_mec, begg, 'wt_glc_mec', subname,ntpu)
-       call check_sums_equal_1_3d(wt_glc_mec, begg, 'wt_glc_mec', subname)
+
+       call check_sums_equal_1_3d(wt_glc_mec, begg, 'wt_glc_mec', subname, ntpu)
 
        call ncd_io(ncid=ncid, varname='TOPO_GLC_MEC',  flag='read', data=topo_glc_mec, &
             dim1name=grlnd, readvar=readvar)
        if (.not. readvar) call endrun( msg=' ERROR: TOPO_GLC_MEC NOT on surfdata file'//errMsg(__FILE__, __LINE__))
+    call zero_inactive_topounits(topo_glc_mec, begg, ntpu)
 
        topo_glc_mec(:,:,:) = max(topo_glc_mec(:,:,:), 0._r8)
 
@@ -839,13 +847,7 @@ contains
 
     found = .false.
     do nl = begg,endg
-       ti = (nl - begg) + 1
-       if (.not. has_topounit) then
-          tm = max_topounits          
-       else
-          tm = ntpu(ti)
-       end if
-       do t = 1, tm            
+       do t = 1, ntpu(nl)
          if (pctspec(nl,t) > 100._r8+1.e-04_r8) then
             found = .true.
             nindx = nl
@@ -901,11 +903,14 @@ contains
     call CheckUrban(begg, endg, pcturb(begg:endg,:,:), subname,ntpu)
 
     deallocate(pctgla,pctlak,pctwet,pcturb,pcturb_tot,urban_region_id,pctglc_mec_tot,pctspec)
+    call zero_inactive_topounits(firrig, begg, ntpu)
+    call zero_inactive_topounits(f_surf, begg, ntpu)
+    call zero_inactive_topounits(f_grd, begg, ntpu)
 
   end subroutine surfrd_special
 
 !-----------------------------------------------------------------------
-  subroutine surfrd_cftformat( ncid, begg, endg, wt_cft, fert_cft, fert_p_cft, cftsize, surfpft_size )
+  subroutine surfrd_cftformat( ncid, begg, endg, wt_cft, fert_cft, fert_p_cft, cftsize, surfpft_size, ntpu)
     !
     ! !DESCRIPTION:
     !     Handle generic crop types for file format where they are on their own
@@ -918,6 +923,7 @@ contains
     implicit none
     type(file_desc_t), intent(inout) :: ncid         ! netcdf id
     integer          , intent(in)    :: begg, endg
+    integer, intent(in) :: ntpu(begg:)
     integer          , intent(in)    :: cftsize      ! CFT size
     real(r8), pointer, intent(inout) :: wt_cft(:,:,:)  ! CFT weights
     integer          , intent(in)    :: surfpft_size  ! natural PFT size
@@ -977,11 +983,15 @@ contains
     if (.not. readvar) call endrun( msg=' ERROR: PCT_NAT_PFT NOT on surfdata file'//errMsg(__FILE__, __LINE__))
     wt_nat_patch(begg:,:, surfpft_lb:surfpft_size-1+surfpft_lb) = array2D(begg:,:,:)
     deallocate( array2D )
+    call zero_inactive_topounits(wt_nat_patch, begg, ntpu)
+    call zero_inactive_topounits(wt_cft, begg, ntpu)
+    call zero_inactive_topounits(fert_cft, begg, ntpu)
+    call zero_inactive_topounits(fert_p_cft, begg, ntpu)
 
   end subroutine surfrd_cftformat
 
 !-----------------------------------------------------------------------
-  subroutine surfrd_pftformat( begg, endg, ncid )
+  subroutine surfrd_pftformat(begg, endg, ncid, ntpu)
     !
     ! !DESCRIPTION:
     !     Handle generic crop types for file format where they are part of the
@@ -995,6 +1005,7 @@ contains
     ! !ARGUMENTS:
     implicit none
     integer, intent(in) :: begg, endg
+    integer, intent(in) :: ntpu(begg:)
     type(file_desc_t), intent(inout) :: ncid                    ! netcdf id
     !
     ! !LOCAL VARIABLES:
@@ -1058,6 +1069,10 @@ contains
        wt_cft      (begg:endg,1:max_topounits, cft_lb   :cft_ub   ) = array2D(begg:endg,1:max_topounits, cft_lb+1   :cft_ub+1   )
        deallocate(array2D)
     endif
+    call zero_inactive_topounits(wt_nat_patch, begg, ntpu)
+    call zero_inactive_topounits(wt_cft, begg, ntpu)
+    call zero_inactive_topounits(fert_cft, begg, ntpu)
+    call zero_inactive_topounits(fert_p_cft, begg, ntpu)
 
   end subroutine surfrd_pftformat
 
@@ -1088,7 +1103,7 @@ contains
     integer, intent(in) :: begg, endg
     type(file_desc_t),intent(inout) :: ncid   ! netcdf id
     integer          ,intent(in)    :: ns     ! domain size
-    integer          ,intent(in)    :: ntpu(:)
+    integer          ,intent(in)    :: ntpu(begg:)
     !
     ! !LOCAL VARIABLES:
     integer  :: nl, t                             ! index
@@ -1113,22 +1128,26 @@ contains
     call ncd_io(ncid=ncid, varname='PCT_NATVEG', flag='read', data=arrayl, &
          dim1name=grlnd, readvar=readvar)
     if (.not. readvar) call endrun( msg=' ERROR: PCT_NATVEG NOT on surfdata file'//errMsg(__FILE__, __LINE__))
+    call zero_inactive_topounits(arrayl, begg, ntpu)
     wt_lunit(begg:endg,1:max_topounits,istsoil) = arrayl(begg:endg,1:max_topounits)
 
     if (use_polygonal_tundra) then
       call ncd_io(ncid=ncid, varname='PCT_HCP', flag='read', data=arrayl, &
          dim1name=grlnd, readvar=readvar)
       if (.not. readvar) call endrun( msg=' ERROR: use_polygonal_tundra = .true., but PCT_HCP NOT on surfdata file'//errMsg(__FILE__, __LINE__))
+      call zero_inactive_topounits(arrayl, begg, ntpu)
       wt_polygon(begg:endg,1:max_topounits,ihighcenpoly) = arrayl(begg:endg,1:max_topounits)
 
       call ncd_io(ncid=ncid, varname='PCT_FCP', flag='read', data=arrayl, &
          dim1name=grlnd, readvar=readvar)
       if (.not. readvar) call endrun( msg=' ERROR: use_polygonal_tundra = .true., but PCT_FCP NOT on surfdata file'//errMsg(__FILE__, __LINE__))
+      call zero_inactive_topounits(arrayl, begg, ntpu)
       wt_polygon(begg:endg,1:max_topounits,iflatcenpoly) = arrayl(begg:endg,1:max_topounits)
 
       call ncd_io(ncid=ncid, varname='PCT_LCP', flag='read', data=arrayl, &
          dim1name=grlnd, readvar=readvar)
       if (.not. readvar) call endrun( msg=' ERROR: use_polygonal_tundra = .true., but PCT_LCP NOT on surfdata file'//errMsg(__FILE__, __LINE__))
+      call zero_inactive_topounits(arrayl, begg, ntpu)
       wt_polygon(begg:endg,1:max_topounits,ilowcenpoly) = arrayl(begg:endg,1:max_topounits)
     else
       wt_polygon(begg:endg,1:max_topounits,ilowcenpoly:ihighcenpoly) = 0._r8
@@ -1139,6 +1158,7 @@ contains
     call ncd_io(ncid=ncid, varname='PCT_CROP', flag='read', data=arrayl, &
          dim1name=grlnd, readvar=readvar)
     if (.not. readvar) call endrun( msg=' ERROR: PCT_CROP NOT on surfdata file'//errMsg(__FILE__, __LINE__))
+    call zero_inactive_topounits(arrayl, begg, ntpu)
     wt_lunit(begg:endg,1:max_topounits,istcrop) = arrayl(begg:endg,1:max_topounits) 
 
     deallocate(arrayl)
@@ -1150,7 +1170,7 @@ contains
        ! Format where CFT's is read in a seperate landunit
        allocate(arrayNF(begg:endg, max_topounits, cft_lb:cft_size-1+cft_lb))
        allocate(arrayPF(begg:endg, max_topounits, cft_lb:cft_size-1+cft_lb))
-       call surfrd_cftformat( ncid, begg, endg, wt_cft, arrayNF, arrayPF, cft_size, surfpft_size )
+       call surfrd_cftformat( ncid, begg, endg, wt_cft, arrayNF, arrayPF, cft_size, surfpft_size, ntpu )
        fert_cft(begg:, 1:, cft_lb:)   = arrayNF(begg:,1:, cft_lb:cft_ub)
        fert_p_cft(begg:, 1:, cft_lb:) = arrayPF(begg:,1:, cft_lb:cft_ub)
        deallocate(arrayNF)
@@ -1160,14 +1180,14 @@ contains
 
        ! Format where crop is part of the natural veg. landunit
        if ( masterproc ) write(iulog,*) "WARNING: The PFT format is an unsupported format that will be removed in the future!"
-       call surfrd_pftformat( begg, endg, ncid )
+       call surfrd_pftformat( begg, endg, ncid, ntpu )
 
     else if ( cft_dim_exists .and. .not. create_crop_landunit )then
 
        if ( use_fates ) then
           if ( masterproc ) write(iulog,*) "WARNING: When fates is on we allow new CFT based surface datasets ", &
                "to be used with create_crop_land FALSE"
-          call surfrd_fates_nocropmod( ncid, begg, endg )
+          call surfrd_fates_nocropmod( ncid, begg, endg, ntpu )
           ! Set the weighting on the crop patches to zero
           fert_cft(begg:endg,:,cft_lb:cft_ub) = 0.0_r8  ! cft_lb:cft_ub has a size of zero anyway...
           fert_p_cft(begg:endg,:,cft_lb:cft_ub) = 0.0_r8
@@ -1180,10 +1200,10 @@ contains
        ! PFTs contain the crops but create_crop_landunit = .true.
 
        ! Read the data and put them in PFT and CFT
-       call surfrd_pftformat(begg, endg, ncid)
+       call surfrd_pftformat(begg, endg, ncid, ntpu)
 
        ! Update the PFT and CFT fractions
-       call convert_pft_to_cft( begg, endg )
+       call convert_pft_to_cft( begg, endg, ntpu )
     end if
 
     ! Do some checking
@@ -1201,15 +1221,15 @@ contains
 
     if (cft_size > 0) then
        wt_cft(begg:endg,:,:) = wt_cft(begg:endg,:,:) / 100._r8
-       !call check_sums_equal_1_3d(wt_cft, begg, 'wt_cft', subname,ntpu)
-       call check_sums_equal_1_3d(wt_cft, begg, 'wt_cft', subname)
+
+       call check_sums_equal_1_3d(wt_cft, begg, 'wt_cft', subname, ntpu)
     end if
     wt_lunit(begg:endg,:,istsoil) = wt_lunit(begg:endg,:,istsoil) / 100._r8
     wt_lunit(begg:endg,:,istcrop) = wt_lunit(begg:endg,:,istcrop) / 100._r8
     wt_polygon(begg:endg,:,:) = wt_polygon(begg:endg,:,:) / 100._r8
     wt_nat_patch(begg:endg,:,:)   = wt_nat_patch(begg:endg,:,:) / 100._r8
-    !call check_sums_equal_1_3d(wt_nat_patch, begg, 'wt_nat_patch', subname,ntpu)
-    call check_sums_equal_1_3d(wt_nat_patch, begg, 'wt_nat_patch', subname)
+
+    call check_sums_equal_1_3d(wt_nat_patch, begg, 'wt_nat_patch', subname, ntpu)
 
     ! If no irrigation, merge irrigated CFTs with rainfed
     
@@ -1224,7 +1244,7 @@ contains
        end if
 
        do nl = begg,endg
-          do t = 1, max_topounits
+          do t = 1, ntpu(nl)
             ! (TODO) the following assumes that rainfed/irrigated crop are ordered side by side
             ! indexing is fixed
             wt_cft(nl,t,nc3crop)       = wt_cft(nl,t,nc3crop)  + wt_cft(nl,t,nc3irrig)
@@ -1267,7 +1287,7 @@ contains
           end do
        end do
 
-       call check_sums_equal_1_3d(wt_cft, begg, 'wt_cft', subname)
+       call check_sums_equal_1_3d(wt_cft, begg, 'wt_cft', subname, ntpu)
     end if
     if (crop_prog) then
        ! Call collapse_crop_types: allows need to maintain only 50-pft input data
@@ -1276,20 +1296,21 @@ contains
        ! For use_crop = .true. most likely collapsing 78 to the list of crops for
        !    which the CLM includes parameterizations
        ! The call collapse_crop_types also appears in subroutine dyncrop_interp
-       call collapse_crop_types(wt_cft(begg:endg,:,:), fert_cft(begg:endg,:,:), fert_p_cft(begg:endg,:,:), begg, endg, verbose=.true.)
+       call collapse_crop_types(wt_cft(begg:endg,:,:), fert_cft(begg:endg,:,:), &
+            fert_p_cft(begg:endg,:,:), begg, endg, verbose=.true., ntpu=ntpu)
 
        ! Collapse crop variables as needed
        ! The call to collapse_crop_var also appears in subroutine dyncrop_interp
        ! - fert_cft TODO Is this call redundant because it simply sets the crop
        !                 variable to 0 where is_pft_known_to_model = .false.?
-       call collapse_crop_var(fert_cft(begg:endg,:,:), begg, endg)
-       call collapse_crop_var(fert_p_cft(begg:endg,:,:), begg, endg)
+       call collapse_crop_var(fert_cft(begg:endg,:,:), begg, endg, ntpu)
+       call collapse_crop_var(fert_p_cft(begg:endg,:,:), begg, endg, ntpu)
     end if
 
     if (use_polygonal_tundra) then
       ! adjust wt_lunit(:,:,istsoil) for polygonal fraction:
       do nl = begg,endg
-        do t = 1,max_topounits
+        do t = 1,ntpu(nl)
           wt_lunit(nl,t,istlowcenpoly) = wt_lunit(nl,t,istsoil) * wt_polygon(nl,t,ilowcenpoly)
           wt_lunit(nl,t,istflatcenpoly) = wt_lunit(nl,t,istsoil) * wt_polygon(nl,t,iflatcenpoly)
           wt_lunit(nl,t,isthighcenpoly) = wt_lunit(nl,t,istsoil) * wt_polygon(nl,t,ihighcenpoly)
@@ -1702,7 +1723,7 @@ contains
   end subroutine surfrd_finetop_data
 
 
-  subroutine surfrd_fates_nocropmod( ncid, begg, endg )
+  subroutine surfrd_fates_nocropmod(ncid, begg, endg, ntpu)
 
     !--------------------------------------------------------------------------
     !     This routine evaluates the natural and crop functional
@@ -1724,6 +1745,7 @@ contains
     implicit none
     type(file_desc_t), intent(inout) :: ncid         ! netcdf id
     integer          , intent(in)    :: begg, endg
+    integer, intent(in) :: ntpu(begg:)
     
     !
     ! !LOCAL VARIABLES:
@@ -1750,10 +1772,12 @@ contains
     call ncd_io(ncid=ncid, varname='PCT_CFT', flag='read', data=array3d_cft, &
          dim1name=grlnd, readvar=readvar)
     if (.not. readvar) call endrun( msg=' ERROR: PCT_CFT NOT on surfdata file'//errMsg(__FILE__, __LINE__))
+    call zero_inactive_topounits(array3d_cft, begg, ntpu)
     
     call ncd_io(ncid=ncid, varname='PCT_NAT_PFT', flag='read', data=array3d_pft, &
          dim1name=grlnd, readvar=readvar)
     if (.not. readvar) call endrun( msg=' ERROR: PCT_NAT_PFT NOT on surfdata file'//errMsg(__FILE__, __LINE__))
+    call zero_inactive_topounits(array3d_pft, begg, ntpu)
 
     ! In fates, all the weights in both the cft and pfts go into this array
     ! It is only used by SP mode, and it can choose what PFTs to align with
@@ -1762,7 +1786,7 @@ contains
     wt_nat_patch(begg:,:,surfpft_dimlen:surfpft_dimlen+cft_dimlen-1) = array3d_cft(begg:,:,:)
     
     do g = begg, endg
-       do t = 1, max_topounits
+       do t = 1, ntpu(g)
           if ( wt_lunit(g,t,istcrop) > 0.0_r8 )then
              ! Move CFT over to PFT and do weighted average of the crop and soil parts
              wt_nat_patch(g,t,0:surfpft_dimlen-1) = wt_nat_patch(g,t,0:surfpft_dimlen-1) * wt_lunit(g,t,istsoil)

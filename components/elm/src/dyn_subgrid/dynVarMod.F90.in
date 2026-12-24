@@ -314,6 +314,11 @@ contains
     use spmdMod        , only : masterproc
     use ncdio_pio      , only : ncd_io
     use surfrdUtilsMod , only : check_sums_equal_1_2d, check_sums_equal_1_3d
+#if ({DIMS}==3)
+    use surfrdUtilsMod , only : zero_inactive_topounits
+    use decompMod      , only : bounds_type, get_proc_bounds
+    use GridcellType   , only : grc_pp
+#endif
     
     ! !ARGUMENTS:
     class(dyn_var_type) , intent(inout) :: this ! this object (needs to be intent(inout) because this%dynfile is intent(inout) in the ncd_io call)
@@ -324,6 +329,9 @@ contains
     
     ! !LOCAL VARIABLES:
     real(r8), pointer :: arrayl{DIMSTR}  ! temporary array to hold data (needs to be a pointer)
+#if ({DIMS}==3)
+    type(bounds_type) :: bounds
+#endif
     logical           :: readvar         ! whether variable was read
     logical           :: die_on_error    ! Flag if should die on error or just give a warning
 
@@ -361,6 +369,14 @@ contains
 
     if ( readvar )then
        this%data_on_file = .true.
+#if ({DIMS}==3)
+       if (this%do_check_sums_equal_1) then
+          call get_proc_bounds(bounds)
+          if (size(arrayl,1) /= bounds%endg-bounds%begg+1) &
+               call endrun(msg='Dynamic fraction gridcell extent does not match topology')
+          call zero_inactive_topounits(arrayl, 1, grc_pp%ntopounits(bounds%begg:bounds%endg))
+       end if
+#endif
        arrayl = arrayl / this%conversion_factor
 
        ! The following needs to be in an ifdef because the check_sums_equal_1_2d interface
@@ -371,7 +387,8 @@ contains
        end if
 #elif ({DIMS}==3)
        if (this%do_check_sums_equal_1) then
-          call check_sums_equal_1_3d(arrayl, 1, this%varname, subname)
+          call check_sums_equal_1_3d(arrayl, 1, this%varname, subname, &
+               ntpu=grc_pp%ntopounits(bounds%begg:bounds%endg))
        end if
 #endif
 

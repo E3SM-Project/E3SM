@@ -108,7 +108,10 @@ simulation. Multi-TGU surface inputs must contain a `topounit` dimension,
 valid `topoPerGrid` counts, `TopounitFracArea`, `TopounitAveElv`,
 `MaxTopounitElv` and `TOPO2`. Positive-area units need finite, nonmissing
 properties, and their area fractions must sum to one. Land-use PFT, crop and
-harvest arrays must use compatible topounit slots. Ordinary files without
+harvest arrays must use compatible topounit slots. Surface fraction checks use
+`topoPerGrid` to identify active slots and reject nonfinite, negative or
+unnormalized active fractions. Inactive slots are zeroed in memory before
+preprocessing; their input padding may contain fill values or NaNs. Ordinary files without
 a topounit dimension retain the single-TGU fallback and legacy harvest reader.
 
 The new TGU integration testmods cold-start ELM (`finidat = ''`); they do not
