@@ -1479,17 +1479,17 @@ contains
   end subroutine surfrd_get_grid_conn
   
   !-----------------------------------------------------------------------------------------------------
-  subroutine surfrd_topounit_data(begg, endg, lfsurdat)
+  subroutine surfrd_topounit_data(begg, endg, lfsurdat, grid_topo)
     !
     ! !DESCRIPTION:
     ! Read topounit surface properties data
     !
     ! !USES:
-    use ncdio_pio       , only : file_desc_t, var_desc_t, ncd_pio_openfile, ncd_pio_closefile
-    use ncdio_pio       , only : ncd_io, check_var, ncd_inqfdims, check_dim, ncd_inqdid, ncd_inqdlen
-    use elm_varctl      , only: fsurdat
-    use fileutils       , only : getfil   
-	use GridcellType    , only : grc_pp
+    use ncdio_pio       , only : file_desc_t, ncd_pio_openfile, ncd_pio_closefile, ncd_io, check_att
+    use ieee_arithmetic , only : ieee_is_finite
+    use elm_varcon      , only : spval, ispval
+    use fileutils       , only : getfil
+    use GridcellType    , only : grc_pp
     use elm_varsur      , only : wt_tunit, elv_tunit, slp_tunit, asp_tunit,num_tunit_per_grd
     use topounit_varcon ,  only : max_topounits, has_topounit
     
@@ -1497,111 +1497,169 @@ contains
     ! !ARGUMENTS:
     integer          , intent(in)    :: begg, endg 
     character(len=*), intent(in) :: lfsurdat    ! surface dataset filename
+    real(r8), intent(in) :: grid_topo(begg:endg)
 
     !
     ! !LOCAL VARIABLES:
-    type(var_desc_t)  :: vardesc
     integer  :: n,t                ! indices
     character(len=256):: locfn                ! local file name
-  
     logical  :: readvar
-    integer :: dimid
     type(file_desc_t)     :: ncid         ! netcdf id
-   
-    real(r8),pointer :: maxTopoElv(:)            ! Maximum topounit elevation
-    integer ,pointer :: numTopoPerGrid(:)        ! Number of topounits per grid
-    real(r8),pointer :: TopounitFracArea(:,:)    ! Topounit fractional area
-    real(r8) ,pointer :: TopounitElv(:,:)         ! Topounit elevation
-    real(r8),pointer :: TopounitSlope(:,:)       ! Topounit slope 
-    integer ,pointer :: TopounitAspect(:,:)      ! Topounit aspect
-    integer ,pointer :: num_topo_per_grid(:)      ! Topounit aspect
-    real(r8),pointer :: GridElevation(:)      ! Topounit aspect
-!    integer ,pointer :: TopounitIndices(:,:)     ! Topounit indices in each grid
-	
-    character(len=32) :: subname = 'surfrd_topounit_data'  ! subroutine name
-!-----------------------------------------------------------------------  
+    real(r8), pointer :: GridElevation(:), maxTopoElv(:)
+    real(r8) :: fill_value(6), missing_value(6)
+    character(len=*), parameter :: subname = 'surfrd_topounit_data'
+    !-----------------------------------------------------------------------
 
-    allocate(maxTopoElv(begg:endg))
-    allocate(GridElevation(begg:endg))
-    allocate(numTopoPerGrid(begg:endg))
-    allocate(TopounitFracArea(begg:endg,max_topounits))
-    allocate(TopounitElv(begg:endg,max_topounits))
-    allocate(TopounitSlope(begg:endg,max_topounits))
-    allocate(TopounitAspect(begg:endg,max_topounits))
-    allocate(num_topo_per_grid(begg:endg))
-!    allocate(TopounitIndices(begg:endg,max_topounits))
-    
-    ! Read surface data
+    allocate(GridElevation(begg:endg), maxTopoElv(begg:endg))
+    wt_tunit(:,:) = 0._r8
+    elv_tunit(:,:) = spval
+    slp_tunit(:,:) = 0._r8
+    asp_tunit(:,:) = 0
+    num_tunit_per_grd(:) = ispval
+    maxTopoElv(:) = spval
+    fill_value = spval
+    missing_value = spval
+
     call getfil( lfsurdat, locfn, 0 )
     call ncd_pio_openfile (ncid, trim(locfn), 0)
-	
-    !call check_dim(ncid, 'nlevsoi', nlevsoifl)
-    call check_var(ncid=ncid, varname='MaxTopounitElv', vardesc=vardesc, readvar=readvar)
-    if (readvar) then
+
+    if (has_topounit) then
+       call ncd_io(ncid=ncid, varname='topoPerGrid', flag='read', data=num_tunit_per_grd, &
+            dim1name=grlnd, readvar=readvar)
+       call require_field('topoPerGrid', readvar)
+       call ncd_io(ncid=ncid, varname='TopounitFracArea', flag='read', data=wt_tunit, &
+            dim1name=grlnd, readvar=readvar)
+       call require_field('TopounitFracArea', readvar)
+       call read_missing('TopounitFracArea', 1)
+       call ncd_io(ncid=ncid, varname='TopounitAveElv', flag='read', data=elv_tunit, &
+            dim1name=grlnd, readvar=readvar)
+       call require_field('TopounitAveElv', readvar)
+       call read_missing('TopounitAveElv', 2)
        call ncd_io(ncid=ncid, varname='MaxTopounitElv', flag='read', data=maxTopoElv, &
-         dim1name=grlnd, readvar=readvar)
-    endif
-
-    call check_var(ncid=ncid, varname='topoPerGrid', vardesc=vardesc, readvar=readvar)
-    if (readvar) then
-       call ncd_io(ncid=ncid, varname='topoPerGrid', flag='read', data=numTopoPerGrid, &
-         dim1name=grlnd, readvar=readvar)
-    endif
-
-    call check_var(ncid=ncid, varname='TopounitFracArea', vardesc=vardesc, readvar=readvar)
-    if (readvar) then
-       call ncd_io(ncid=ncid, varname='TopounitFracArea', flag='read', data=TopounitFracArea, &
-         dim1name=grlnd, readvar=readvar)
-    endif
-
-    call check_var(ncid=ncid, varname='TopounitAveElv', vardesc=vardesc, readvar=readvar)
-    if (readvar) then
-       call ncd_io(ncid=ncid, varname='TopounitAveElv', flag='read', data=TopounitElv, &
-         dim1name=grlnd, readvar=readvar)
-    endif
-
-    call check_var(ncid=ncid, varname='TopounitSlope', vardesc=vardesc, readvar=readvar)
-    if (readvar) then
-       call ncd_io(ncid=ncid, varname='TopounitSlope', flag='read', data=TopounitSlope, &
-         dim1name=grlnd, readvar=readvar)
-    endif
-
-    call check_var(ncid=ncid, varname='TopounitAspect', vardesc=vardesc, readvar=readvar)
-    if (readvar) then
-       call ncd_io(ncid=ncid, varname='TopounitAspect', flag='read', data=TopounitAspect, &
-         dim1name=grlnd, readvar=readvar)
-    endif
-    
-    call check_var(ncid=ncid, varname='topoPerGrid', vardesc=vardesc, readvar=readvar)
-    if (readvar) then
-       call ncd_io(ncid=ncid, varname='topoPerGrid', flag='read', data=num_topo_per_grid, &
-         dim1name=grlnd, readvar=readvar)
-    endif
-    
-    call check_var(ncid=ncid, varname='TOPO2', vardesc=vardesc, readvar=readvar)
-    if (readvar) then
+            dim1name=grlnd, readvar=readvar)
+       call require_field('MaxTopounitElv', readvar)
+       call read_missing('MaxTopounitElv', 5)
        call ncd_io(ncid=ncid, varname='TOPO2', flag='read', data=GridElevation, &
-         dim1name=grlnd, readvar=readvar)
-    endif
-    if (readvar) then
-        do n = begg,endg          
-           grc_pp%MaxElevation(n) = maxTopoElv(n) 	
-           grc_pp%elevation(n) = GridElevation(n) 
-           num_tunit_per_grd(n) = num_topo_per_grid(n)
-           grc_pp%ntopounits(n) = numTopoPerGrid(n)
-           do t = 1, max_topounits
-              wt_tunit(n,t) = TopounitFracArea(n,t)
-              elv_tunit(n,t) = TopounitElv(n,t)
-			  grc_pp%tgu_wtgcell(t,n)=TopounitFracArea(n,t)
-        !      slp_tunit(n,t) = TopounitSlope(n,t)
-        !      asp_tunit(n,t) = TopounitAspect(n,t)              
-           end do
-        end do		
-     endif	
-    deallocate(maxTopoElv,TopounitFracArea,TopounitElv,TopounitSlope,TopounitAspect,GridElevation)
-    
+            dim1name=grlnd, readvar=readvar)
+       call require_field('TOPO2', readvar)
+       call read_missing('TOPO2', 6)
+       call ncd_io(ncid=ncid, varname='TopounitSlope', flag='read', data=slp_tunit, &
+            dim1name=grlnd, readvar=readvar)
+       if (.not. readvar) then
+          slp_tunit(:,:) = 0._r8
+          if (masterproc) write(iulog,*) 'WARNING: TopounitSlope absent; assume flat terrain (slope=0)'
+       else
+          call read_missing('TopounitSlope', 3)
+       end if
+       call ncd_io(ncid=ncid, varname='TopounitAspect', flag='read', data=asp_tunit, &
+            dim1name=grlnd, readvar=readvar)
+       if (.not. readvar) then
+          asp_tunit(:,:) = 0
+          if (masterproc) write(iulog,*) 'WARNING: TopounitAspect absent; use aspect=0'
+       else
+          call read_missing('TopounitAspect', 4)
+       end if
+    else
+       num_tunit_per_grd(:) = 1
+       wt_tunit(:,1) = 1._r8
+       call ncd_io(ncid=ncid, varname='TOPO', flag='read', data=GridElevation, &
+            dim1name=grlnd, readvar=readvar)
+       if (readvar) then
+          call read_missing('TOPO', 6)
+       else
+          GridElevation(:) = grid_topo
+          if (masterproc) write(iulog,*) 'WARNING: TOPO absent; use existing grid topography for single topounit'
+       end if
+       maxTopoElv(:) = GridElevation
+       elv_tunit(:,1) = GridElevation
+       if (masterproc) write(iulog,*) 'No topounit dimension: initialize one flat topounit per gridcell'
+    end if
+
+    do n = begg,endg
+       if (num_tunit_per_grd(n) < 1 .or. num_tunit_per_grd(n) > max_topounits) &
+            call invalid_property('topoPerGrid', n, 0)
+       if (.not. valid_value(GridElevation(n), 6)) call invalid_property('grid elevation', n, 0)
+       if (.not. valid_value(maxTopoElv(n), 5)) call invalid_property('MaxTopounitElv', n, 0)
+       do t = 1, num_tunit_per_grd(n)
+          if (.not. valid_value(wt_tunit(n,t), 1)) call invalid_property('TopounitFracArea', n, t)
+          if (wt_tunit(n,t) < 0._r8 .or. wt_tunit(n,t) > 1._r8) &
+               call invalid_property('TopounitFracArea', n, t)
+          if (wt_tunit(n,t) == 0._r8) then
+             elv_tunit(n,t) = GridElevation(n)
+             slp_tunit(n,t) = 0._r8
+             asp_tunit(n,t) = 0
+          else
+             if (.not. valid_value(elv_tunit(n,t), 2)) call invalid_property('TopounitAveElv', n, t)
+             if (.not. valid_value(slp_tunit(n,t), 3)) call invalid_property('TopounitSlope', n, t)
+             if (slp_tunit(n,t) < 0._r8) call invalid_property('TopounitSlope', n, t)
+             if (.not. valid_value(real(asp_tunit(n,t), r8), 4)) call invalid_property('TopounitAspect', n, t)
+             if (asp_tunit(n,t) < 0 .or. asp_tunit(n,t) == ispval) call invalid_property('TopounitAspect', n, t)
+          end if
+       end do
+       if (abs(sum(wt_tunit(n,1:num_tunit_per_grd(n))) - 1._r8) > 1.e-12_r8) &
+            call invalid_property('TopounitFracArea sum (must equal 1)', n, 0)
+       ! Unused surface slots must not carry file fill values into later code.
+       wt_tunit(n,num_tunit_per_grd(n)+1:) = 0._r8
+       elv_tunit(n,num_tunit_per_grd(n)+1:) = GridElevation(n)
+       slp_tunit(n,num_tunit_per_grd(n)+1:) = 0._r8
+       asp_tunit(n,num_tunit_per_grd(n)+1:) = 0
+       grc_pp%elevation(n) = GridElevation(n)
+       grc_pp%MaxElevation(n) = maxTopoElv(n)
+       grc_pp%ntopounits(n) = num_tunit_per_grd(n)
+       grc_pp%tgu_wtgcell(:,n) = wt_tunit(n,:)
+    end do
+    deallocate(GridElevation, maxTopoElv)
     call ncd_pio_closefile(ncid)
-    
+
+  contains
+
+    subroutine require_field(name, found)
+      character(len=*), intent(in) :: name
+      logical, intent(in) :: found
+      if (.not. found) call endrun(msg=subname//': required field '//name//' missing from '//trim(lfsurdat))
+    end subroutine require_field
+
+    subroutine invalid_property(name, gridcell, slot)
+      character(len=*), intent(in) :: name
+      integer, intent(in) :: gridcell, slot
+      write(iulog,*) subname, ': invalid ', name, ' at gridcell=', gridcell, ' surface slot=', slot
+      call endrun(msg=subname//': invalid '//name//' in '//trim(lfsurdat))
+    end subroutine invalid_property
+
+    subroutine read_missing(name, field)
+      character(len=*), intent(in) :: name
+      integer, intent(in) :: field
+      integer :: varid, status, k
+      logical :: found
+      character(len=13), parameter :: attributes(2) = [character(len=13) :: '_FillValue', 'missing_value']
+      real(r8) :: value
+
+      status = pio_inq_varid(ncid, name, varid)
+      if (status /= pio_noerr) call endrun(msg=subname//': cannot find '//name)
+      do k = 1, 2
+         call check_att(ncid, varid, trim(attributes(k)), found)
+         if (.not. found) cycle
+         status = pio_get_att(ncid, varid, trim(attributes(k)), value)
+         if (status /= pio_noerr) call endrun(msg=subname//': cannot read missing-value attribute for '//name)
+         if (k == 1) fill_value(field) = value
+         if (k == 2) missing_value(field) = value
+      end do
+    end subroutine read_missing
+
+    logical function valid_value(value, field)
+      real(r8), intent(in) :: value
+      integer, intent(in) :: field
+      valid_value = .false.
+      if (.not. ieee_is_finite(value)) return
+      if (ieee_is_finite(fill_value(field))) then
+         if (value == fill_value(field)) return
+      end if
+      if (ieee_is_finite(missing_value(field))) then
+         if (value == missing_value(field)) return
+      end if
+      valid_value = abs(value) < spval
+    end function valid_value
+
   end subroutine surfrd_topounit_data
 
 

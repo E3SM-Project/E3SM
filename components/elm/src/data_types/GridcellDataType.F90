@@ -8,7 +8,9 @@ module GridcellDataType
   use shr_kind_mod      , only : r8 => shr_kind_r8
   use elm_varpar        , only : nlevsno, nlevgrnd, nlevlak, nlevurb
   use elm_varcon        , only : spval, ispval
-  use elm_varctl        , only : use_fates
+  use elm_varctl        , only : use_fates, iulog
+  use elm_varctl        , only : nsrest, nsrStartup
+  use abortutils        , only : endrun
   use histFileMod       , only : hist_addfld1d, hist_addfld2d, no_snow_normal
   use ncdio_pio         , only : file_desc_t, ncd_double
   use decompMod         , only : bounds_type
@@ -174,6 +176,7 @@ module GridcellDataType
 
   contains
     procedure, public :: Init    => grc_ns_init
+    procedure, public :: Restart => grc_ns_restart
     procedure, public :: Clean   => grc_ns_clean
   end type gridcell_nitrogen_state
   
@@ -206,6 +209,7 @@ module GridcellDataType
     real(r8), pointer :: errpb                    (:)     ! phosphorus balance error for the timestep (gP/m**2)
   contains
     procedure, public :: Init    => grc_ps_init
+    procedure, public :: Restart => grc_ps_restart
     procedure, public :: Clean   => grc_ps_clean
   end type gridcell_phosphorus_state
   
@@ -602,19 +606,21 @@ contains
        end if 
     end if
     
-    this%tcs_month_beg(begg:endg) = spval
-    call hist_addfld1d (fname='TCS_MONTH_BEGIN',  units='gC/m^2',  &
-         avgflag='I', long_name='total carbon storage at the beginning of a month', &
-         ptr_lnd=this%tcs_month_beg)
+    if (carbon_type == 'c12') then
+       this%tcs_month_beg(begg:endg) = spval
+       call hist_addfld1d (fname='TCS_MONTH_BEGIN',  units='gC/m^2',  &
+            avgflag='I', long_name='total carbon storage at the beginning of a month', &
+            ptr_lnd=this%tcs_month_beg)
 
-    this%tcs_month_end(begg:endg) = spval
-    call hist_addfld1d (fname='TCS_MONTH_END',  units='gC/m^2',  &
-         avgflag='I', long_name='total carbon storage at the end of a month', &
-         ptr_lnd=this%tcs_month_end)
+       this%tcs_month_end(begg:endg) = spval
+       call hist_addfld1d (fname='TCS_MONTH_END',  units='gC/m^2',  &
+            avgflag='I', long_name='total carbon storage at the end of a month', &
+            ptr_lnd=this%tcs_month_end)
 
-    call hist_addfld1d (fname='CMASS_BALANCE_ERROR',  units='gC/m^2',  &
-         avgflag='A', long_name='Gridcell carbon mass balance error', &
-         ptr_lnd=this%errcb)
+       call hist_addfld1d (fname='CMASS_BALANCE_ERROR',  units='gC/m^2',  &
+            avgflag='A', long_name='Gridcell carbon mass balance error', &
+            ptr_lnd=this%errcb)
+    end if
 
     !-----------------------------------------------------------------------
     ! set cold-start initial values for select members of grc_cs
@@ -626,10 +632,10 @@ contains
   end subroutine grc_cs_init
 
   !------------------------------------------------------------------------
-  subroutine grc_cs_restart(this, bounds, ncid, flag)
+  subroutine grc_cs_restart(this, bounds, ncid, flag, carbon_type)
     !
     ! !DESCRIPTION:
-    ! Read/Write gridcell water state information to/from restart file.
+    ! Read/write persistent gridcell carbon bookkeeping, including isotopes.
     !
     ! !USES:
     !
@@ -638,19 +644,52 @@ contains
     type(bounds_type), intent(in)    :: bounds
     type(file_desc_t), intent(inout) :: ncid
     character(len=*) , intent(in)    :: flag
+    character(len=3) , intent(in)    :: carbon_type
     !
     ! !LOCAL VARIABLES:
     logical :: readvar   ! determine if variable is on initial file
+    character(len=32) :: seed_name
     !-----------------------------------------------------------------------
-    call restartvar(ncid=ncid, flag=flag, varname='TCS_MONTH_BEGIN', xtype=ncd_double,  &
-         dim1name='gridcell', &
-         long_name='total carbon storage at the beginning of a month', units='gC/m^2', &
-          interpinic_flag='interp', readvar=readvar, data=this%tcs_month_beg)
+    select case (carbon_type)
+    case ('c12')
+       seed_name = 'SEEDC_GRC'
+    case ('c13')
+       seed_name = 'C13_SEEDC_GRC'
+    case ('c14')
+       seed_name = 'C14_SEEDC_GRC'
+    case default
+       call endrun(msg='grc_cs_restart: invalid carbon_type '//carbon_type)
+    end select
+    call restartvar(ncid=ncid, flag=flag, varname=trim(seed_name), xtype=ncd_double, &
+         dim1name='gridcell', long_name='pool for seeding new PFTs via dynamic landcover', &
+         units='gC/m^2', interpinic_flag='interp', readvar=readvar, data=this%seedc)
+    if (flag == 'read' .and. .not. readvar) then
+       if (nsrest /= nsrStartup) call endrun(msg='Missing required BGC restart field '//trim(seed_name))
+       this%seedc(bounds%begg:bounds%endg) = 0._r8
+       write(iulog,*) 'WARNING: initial-condition file lacks ', trim(seed_name), '; initialize to zero'
+    end if
 
-    call restartvar(ncid=ncid, flag=flag, varname='TCS_MONTH_END', xtype=ncd_double,  &
-         dim1name='gridcell', &
-         long_name='total carbon storage at the end of a month', units='gC/m^2', &
-          interpinic_flag='interp', readvar=readvar, data=this%tcs_month_end)
+    if (carbon_type == 'c12') then
+       call restartvar(ncid=ncid, flag=flag, varname='TCS_MONTH_BEGIN', xtype=ncd_double,  &
+            dim1name='gridcell', &
+            long_name='total carbon storage at the beginning of a month', units='gC/m^2', &
+            interpinic_flag='interp', readvar=readvar, data=this%tcs_month_beg)
+       if (flag == 'read' .and. .not. readvar) then
+          if (nsrest /= nsrStartup) call endrun(msg='Missing required BGC restart field TCS_MONTH_BEGIN')
+          this%tcs_month_beg(bounds%begg:bounds%endg) = spval
+          write(iulog,*) 'WARNING: initial-condition file lacks TCS_MONTH_BEGIN; initialize to missing'
+       end if
+
+       call restartvar(ncid=ncid, flag=flag, varname='TCS_MONTH_END', xtype=ncd_double,  &
+            dim1name='gridcell', &
+            long_name='total carbon storage at the end of a month', units='gC/m^2', &
+            interpinic_flag='interp', readvar=readvar, data=this%tcs_month_end)
+       if (flag == 'read' .and. .not. readvar) then
+          if (nsrest /= nsrStartup) call endrun(msg='Missing required BGC restart field TCS_MONTH_END')
+          this%tcs_month_end(bounds%begg:bounds%endg) = spval
+          write(iulog,*) 'WARNING: initial-condition file lacks TCS_MONTH_END; initialize to missing'
+       end if
+    end if
   end subroutine grc_cs_restart
 
   !------------------------------------------------------------------------
@@ -947,6 +986,23 @@ contains
 
 
   end subroutine grc_ns_init
+
+  subroutine grc_ns_restart(this, bounds, ncid, flag)
+    class(gridcell_nitrogen_state) :: this
+    type(bounds_type), intent(in) :: bounds
+    type(file_desc_t), intent(inout) :: ncid
+    character(len=*), intent(in) :: flag
+    logical :: readvar
+
+    call restartvar(ncid=ncid, flag=flag, varname='SEEDN_GRC', xtype=ncd_double, &
+         dim1name='gridcell', long_name='pool for seeding new PFTs via dynamic landcover', &
+         units='gN/m^2', interpinic_flag='interp', readvar=readvar, data=this%seedn)
+    if (flag == 'read' .and. .not. readvar) then
+       if (nsrest /= nsrStartup) call endrun(msg='Missing required BGC restart field SEEDN_GRC')
+       this%seedn(bounds%begg:bounds%endg) = 0._r8
+       write(iulog,*) 'WARNING: initial-condition file lacks SEEDN_GRC; initialize to zero'
+    end if
+  end subroutine grc_ns_restart
   
   !------------------------------------------------------------------------
   subroutine grc_ns_clean(this)
@@ -1097,6 +1153,23 @@ contains
 
   
   end subroutine grc_ps_init
+
+  subroutine grc_ps_restart(this, bounds, ncid, flag)
+    class(gridcell_phosphorus_state) :: this
+    type(bounds_type), intent(in) :: bounds
+    type(file_desc_t), intent(inout) :: ncid
+    character(len=*), intent(in) :: flag
+    logical :: readvar
+
+    call restartvar(ncid=ncid, flag=flag, varname='SEEDP_GRC', xtype=ncd_double, &
+         dim1name='gridcell', long_name='pool for seeding new PFTs via dynamic landcover', &
+         units='gP/m^2', interpinic_flag='interp', readvar=readvar, data=this%seedp)
+    if (flag == 'read' .and. .not. readvar) then
+       if (nsrest /= nsrStartup) call endrun(msg='Missing required BGC restart field SEEDP_GRC')
+       this%seedp(bounds%begg:bounds%endg) = 0._r8
+       write(iulog,*) 'WARNING: initial-condition file lacks SEEDP_GRC; initialize to zero'
+    end if
+  end subroutine grc_ps_restart
 
   !------------------------------------------------------------------------
   subroutine grc_ps_clean(this)

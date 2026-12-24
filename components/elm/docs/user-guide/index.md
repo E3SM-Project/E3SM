@@ -84,3 +84,95 @@ A new surface dataset for ELM is generated using `mksurfdata_map` and the notes 
 ## Generate land initial condition
 
 Initial ELM condition can be generated using `interpinic` and the notes about it are available [here](interpinic.md).
+
+## Topounit BGC restart bookkeeping
+
+For CN configurations, restart files include the topounit seed pools
+`TOP_SEEDC`, `TOP_SEEDN`, and `TOP_SEEDP`, and the corresponding gridcell pools
+`SEEDC_GRC`, `SEEDN_GRC`, and `SEEDP_GRC`. Enabled carbon isotopes have separate
+`TOP_C13_SEEDC` / `TOP_C14_SEEDC` and `C13_SEEDC_GRC` / `C14_SEEDC_GRC` fields.
+These cumulative pools must be restored rather than reset for exact continuation.
+
+Continuation and branch runs require these fields. Older restart files that lack
+them cannot provide exact continuation of this bookkeeping. When such a file is
+used as an initial-condition file instead, missing seed pools are initialized to
+zero with warnings; this is a new initialization, not an exact restart.
+
+Bulk-carbon diagnostics `TOP_TCS_MONTH_BEGIN` and `TOP_TCS_MONTH_END` use
+column-to-topounit averaging and are also saved in restart files. Their units are
+carbon mass per unit topounit area. They follow the gridcell monthly diagnostic
+timing: beginning storage is captured at simulation initialization on a month
+boundary, and ending storage is reported at month-end timesteps; otherwise the
+ending diagnostic is missing. Both topounit monthly fields are required for
+continuation and branch runs. Missing initial-condition values remain missing
+until calculated. These diagnostic names are registered only for bulk carbon,
+not reused by isotope instances.
+
+## Topounit surface-property initialization
+
+Surface files with a `topounit` dimension must provide `topoPerGrid`,
+`TopounitFracArea`, `TopounitAveElv`, `MaxTopounitElv`, and `TOPO2`.
+Counts must be within the available surface slots; fractions must be
+nonnegative and sum to one within `1e-12` over the counted slots.
+Missing required fields, nonfinite values, and declared `_FillValue` or
+`missing_value` entries on positive-area topounits stop initialization with
+an indexed diagnostic.
+
+`TopounitSlope` and `TopounitAspect` are optional. An absent field defaults to
+zero with a warning; supplied nonnegative values are retained in the existing
+surface representation without angular-unit conversion. Invalid supplied
+values on positive-area topounits are rejected, not replaced by flat terrain.
+Unused and zero-area slots have zero angles and gridcell elevation.
+
+Files without a `topounit` dimension initialize one flat topounit per
+gridcell, with weight one and elevation from surface `TOPO`. If `TOPO` is
+absent, the existing domain topography is used with a warning (the domain
+default is zero unless a land topography file was read). The corresponding
+gridcell mean and maximum elevations are initialized consistently.
+
+## Transient natural-PFT consistency
+
+With `check_dynpft_consistency = .true.` (the default), the first time slice
+of transient `PCT_NAT_PFT` must match the surface natural-PFT fractions in
+every configured topounit slot of each gridcell, not just slot one.
+Percentages are converted to fractions and compared with the existing
+absolute tolerance of `1e-13`. Nonfinite values are rejected. Unused padding
+slots beyond the gridcell's topounit count are not compared; counted slots,
+including zero-area topounits, are checked. Mismatch diagnostics identify the
+gridcell and the local surface topounit slot and print both PFT vectors.
+The existing `check_dynpft_consistency = .false.` override remains available.
+
+## FNM precipitation conservation
+
+When `precip_downscaling_method = 'FNM'`, the height-rise-based rain and snow
+increments are corrected using topounit gridcell-area weights, rather than an
+arithmetic mean over topounits. Each phase is centered on its weighted mean and
+added to the gridcell forcing. If that would make precipitation negative while
+the gridcell forcing is nonnegative, the centered anomalies are scaled toward
+zero only as much as necessary to keep every positive-area topounit
+nonnegative. This retains the area-weighted gridcell mean while reducing FNM
+contrast in those cases. The correction is applied before the temperature-based
+rain/snow repartitioning; repartitioning preserves total precipitation, not
+necessarily each phase separately.
+
+Coupled, coupler-bypass, and legacy downscaling paths share this correction.
+Zero-area topounits do not contribute to the mean and receive the gridcell
+flux. Invalid weights or nonfinite positive-area increments stop with an
+explicit diagnostic.
+
+## ERMM precipitation conservation
+
+When `precip_downscaling_method` selects ERMM, rain and snow are separately
+corrected before temperature-based rain/snow repartitioning so their
+topounit-area-weighted means equal the gridcell rain and snow forcing. The
+correction centers each ERMM field on its weighted mean and adds it to the
+gridcell forcing. If that would make a phase negative while its gridcell
+forcing is nonnegative, the centered anomaly is scaled toward zero only as
+much as necessary to keep every positive-area topounit flux nonnegative; this
+preserves the weighted mean while limiting the ERMM contrast in that case.
+Zero-area topounits receive the gridcell forcing and do not affect the mean.
+Invalid weights or nonfinite inputs stop with an indexed diagnostic.
+
+Coupled, coupler-bypass, and legacy downscaling paths use the same ERMM
+correction. As with FNM, the later temperature-based repartitioning conserves
+total precipitation, but not necessarily each phase independently.

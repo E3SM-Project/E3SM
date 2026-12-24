@@ -2612,7 +2612,7 @@ contains
     type(bounds_type), intent(in) :: bounds
     real(r8), intent(in)  :: tarr( bounds%begt: )  ! input topounit array
     real(r8), intent(out) :: garr( bounds%begg: )  ! output gridcell array
-	integer :: t2g_scale_type
+	integer, intent(in) :: t2g_scale_type
     !
     ! !LOCAL VARIABLES:
     integer  :: t,g,index                       ! indices
@@ -2620,7 +2620,6 @@ contains
     real(r8) :: scale_t2g(bounds%begt:bounds%endt) ! scale factor
     real(r8) :: sumwt(bounds%begg:bounds%endg)     ! sum of weights
     !------------------------------------------------------------------------
-    t2g_scale_type = 0
 	call build_scale_t2g_gpu(bounds, t2g_scale_type, &  ! TKT for TGU
          scale_t2g)
 
@@ -2663,7 +2662,7 @@ contains
     integer , intent(in)  :: num2d                     ! size of second dimension
     real(r8), intent(in)  :: tarr( bounds%begt: , 1: ) ! input topounit array
     real(r8), intent(out) :: garr( bounds%begg: , 1: ) ! output gridcell array
-	integer :: t2g_scale_type
+	integer, intent(in) :: t2g_scale_type
     !
     ! !LOCAL VARIABLES:
     integer  :: j,g,t,index                         ! indices
@@ -2671,7 +2670,6 @@ contains
     real(r8) :: scale_t2g(bounds%begt:bounds%endt)     ! scale factor
     real(r8) :: sumwt(bounds%begg:bounds%endg)         ! sum of weights
     !------------------------------------------------------------------------
-	t2g_scale_type = 0
     call build_scale_t2g_gpu(bounds, t2g_scale_type, &  ! TKT for TGU
          scale_t2g)
 
@@ -2937,7 +2935,8 @@ contains
        end do
 	else
 	   do t = bounds%begt,bounds%endt  
-         scale_t2g(t) = top_pp%wtgcell(t)
+         ! t2g already applies the topounit area fraction.
+         scale_t2g(t) = 1.0_r8
       end do
     end if
 	
@@ -2971,7 +2970,8 @@ contains
        end do
 	else
 	   do t = bounds%begt,bounds%endt  
-         scale_t2g(t) = top_pp%wtgcell(t)
+         ! t2g already applies the topounit area fraction.
+         scale_t2g(t) = 1.0_r8
       end do
     end if
 	

@@ -119,15 +119,15 @@ contains
     use elm_varsur, only : wt_nat_patch
     use elm_varpar, only : natpft_size
     use ncdio_pio
+    use ieee_arithmetic, only : ieee_is_finite
     
     ! !ARGUMENTS:
     type(bounds_type), intent(in) :: bounds  ! proc-level bounds
     
     ! !LOCAL VARIABLES:
     logical             :: check_dynpft_consistency ! whether to do the consistency check in this routine
-    integer             :: g                        ! index
+    integer             :: g, t                     ! gridcell and surface topounit slot
     real(r8), pointer   :: wtpatch_time1(:,:,:)       ! weight of each pft in each grid cell at first time
-    !real(r8), pointer   :: wt_nat_patch_2d(:,:)     ! This is a temporary solution to stop DLU from complaining about changes related to topounit
     logical             :: readvar                  ! whether variable was read
     real(r8), parameter :: tol = 1.e-13_r8          ! tolerance for checking equality
 
@@ -137,10 +137,7 @@ contains
     call dynpft_read_consistency_nl(check_dynpft_consistency)
 
     if (check_dynpft_consistency) then
-       !allocate(wt_nat_patch_2d(bounds%begg:bounds%endg, natpft_size)) 
-       !wt_nat_patch_2d = wt_nat_patch(bounds%begg:bounds%endg,1,natpft_size)
-
-       ! Read first time slice of PCT_NAT_PATCH
+       ! Read first time slice of PCT_NAT_PFT.
        
        allocate(wtpatch_time1(bounds%begg:bounds%endg,max_topounits, natpft_size)) 
        call ncd_io(ncid=dynpft_file, varname=varname, flag='read', data=wtpatch_time1, &
@@ -150,29 +147,41 @@ contains
                errMsg(__FILE__, __LINE__))
        end if
 
-       ! Convert from PCT to weight on grid cell
+       ! Convert from percent to weight within each natural vegetation landunit.
        wtpatch_time1(bounds%begg:bounds%endg,:,:) = wtpatch_time1(bounds%begg:bounds%endg,:,:) / 100._r8   
     
        ! Compare with values read from surface dataset
        do g = bounds%begg, bounds%endg
-          if (any(abs(wtpatch_time1(g,1,:) - wt_nat_patch(g,1,:)) > tol)) then
-             write(iulog,*) subname//' mismatch between PCT_NAT_PATCH at initial time and that obtained from surface dataset'
-             write(iulog,*) 'On landuse_timeseries file: ', wtpatch_time1(g,1,:)
-             write(iulog,*) 'On surface dataset: ', wt_nat_patch(g,1,:)
-             write(iulog,*) ' '
-             write(iulog,*) 'Confirm that the year of your surface dataset'
-             write(iulog,*) 'corresponds to the first year of your landuse_timeseries file'
-             write(iulog,*) '(e.g., for a landuse_timeseries file starting at year 1850, which is typical,'
-             write(iulog,*) 'you should be using an 1850 surface dataset),'
-             write(iulog,*) 'and that your landuse_timeseries file is compatible with the surface dataset.'
-             write(iulog,*) ' '
-             write(iulog,*) 'If you are confident that you are using the correct landuse_timeseries file'
-             write(iulog,*) 'and the correct surface dataset, then you can bypass this check by setting:'
-             write(iulog,*) '  check_dynpft_consistency = .false.'
-             write(iulog,*) 'in user_nl_elm'
-             write(iulog,*) ' '
-             call endrun(decomp_index=g, elmlevel=nameg, msg=errMsg(__FILE__, __LINE__))
+          if (grc_pp%ntopounits(g) < 1 .or. grc_pp%ntopounits(g) > max_topounits) then
+             write(iulog,*) subname, ': invalid topounit count at gridcell=', g, ' count=', grc_pp%ntopounits(g)
+             call endrun(decomp_index=g, elmlevel=nameg, msg=subname//': invalid topounit count')
           end if
+          do t = 1, grc_pp%ntopounits(g)
+             if (.not. all(ieee_is_finite(wtpatch_time1(g,t,:))) .or. &
+                  .not. all(ieee_is_finite(wt_nat_patch(g,t,:)))) then
+                write(iulog,*) subname, ': nonfinite PCT_NAT_PFT at gridcell=', g, ' surface topounit slot=', t
+                call endrun(decomp_index=g, elmlevel=nameg, msg=subname//': nonfinite PFT weights')
+             end if
+             if (any(abs(wtpatch_time1(g,t,:) - wt_nat_patch(g,t,:)) > tol)) then
+                write(iulog,*) subname//' mismatch between PCT_NAT_PFT at initial time and that obtained from surface dataset'
+                write(iulog,*) 'Gridcell=', g, ' surface topounit slot=', t
+                write(iulog,*) 'On landuse_timeseries file: ', wtpatch_time1(g,t,:)
+                write(iulog,*) 'On surface dataset: ', wt_nat_patch(g,t,:)
+                write(iulog,*) ' '
+                write(iulog,*) 'Confirm that the year of your surface dataset'
+                write(iulog,*) 'corresponds to the first year of your landuse_timeseries file'
+                write(iulog,*) '(e.g., for a landuse_timeseries file starting at year 1850, which is typical,'
+                write(iulog,*) 'you should be using an 1850 surface dataset),'
+                write(iulog,*) 'and that your landuse_timeseries file is compatible with the surface dataset.'
+                write(iulog,*) ' '
+                write(iulog,*) 'If you are confident that you are using the correct landuse_timeseries file'
+                write(iulog,*) 'and the correct surface dataset, then you can bypass this check by setting:'
+                write(iulog,*) '  check_dynpft_consistency = .false.'
+                write(iulog,*) 'in user_nl_elm'
+                write(iulog,*) ' '
+                call endrun(decomp_index=g, elmlevel=nameg, msg=errMsg(__FILE__, __LINE__))
+             end if
+          end do
        end do
 
        deallocate(wtpatch_time1)

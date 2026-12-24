@@ -10,8 +10,7 @@ module topounit_varcon
   use ncdio_pio       , only : ncd_io, check_var, ncd_inqfdims, check_dim, ncd_inqdid, ncd_inqdlen
   use elm_varctl      , only: fsurdat, iulog
   use shr_kind_mod    , only : r8 => shr_kind_r8
-  use shr_log_mod     , only : errMsg => shr_log_errMsg
-  !use abortutils      , only : endrun
+  use shr_sys_mod     , only : shr_sys_abort
   use elm_varcon      , only : grlnd
   use pio
   use spmdMod
@@ -100,19 +99,26 @@ module topounit_varcon
        call ncd_inqdlen(ncid, dimid, topounits_size)  ! Get the dimension size of topounit from file
        max_topounits = topounits_size
     endif
-    if(max_topounits > 1) then
+    if (max_topounits < 1) call shr_sys_abort('topounit_varcon_init: empty topounit dimension')
+    ldomain%num_tunits_per_grd(:) = 1
+    if (has_topounit) then
        call check_var(ncid=ncid, varname='topoPerGrid', vardesc=vardesc, readvar=readvar)
        if (readvar) then
           call ncd_io(ncid=ncid, varname= 'topoPerGrid', flag='read', data=ldomain%num_tunits_per_grd, &
              dim1name=grlnd, readvar=readvar)
        endif    
        if (.not. readvar) then
-          write(iulog,*)' ERROR: While reading number of topounits per grid from lfsurfdat file '
-          !call endrun(msg=errMsg(__FILE__, __LINE__))
+          call shr_sys_abort('topounit_varcon_init: required topoPerGrid missing from surface dataset')
         end if
   
        ! Make sure the number of topounits per grid consistent with the land mask
        do n = begg,endg
+          if (ldomain%num_tunits_per_grd(n) < 0 .or. ldomain%num_tunits_per_grd(n) > max_topounits .or. &
+               (ldomain%mask(n) /= 0 .and. ldomain%num_tunits_per_grd(n) < 1)) then
+             write(iulog,*) trim(subname), ' invalid topoPerGrid at gridcell=', n, &
+                  ' value=', ldomain%num_tunits_per_grd(n)
+             call shr_sys_abort('topounit_varcon_init: invalid topoPerGrid')
+          end if
           if (ldomain%num_tunits_per_grd(n)>1 .and. ldomain%mask(n)==0) then
              write(iulog,*)trim(subname),&
                   'initialize1: landmask/Number of topounits mismatch'

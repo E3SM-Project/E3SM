@@ -21,7 +21,8 @@ module atm2lndMod
   use LandunitType   , only : lun_pp                
   use ColumnType     , only : col_pp
   use GridCellType   , only : grc_pp
-  use TopounitDataType, only: top_af
+  use TopounitDataType, only: top_af, top_as
+  use TopounitType    , only : top_pp
   use lnd2atmType    , only : lnd2atm_type
   !
   ! !PUBLIC TYPES:
@@ -55,6 +56,7 @@ contains
     use elm_varcon      , only : glcmec_rain_snow_threshold
     use landunit_varcon , only : istice_mec 
     use elm_varctl      , only : glcmec_downscale_rain_snow_convert
+    use elm_varctl      , only : use_atm_downscaling_to_topunit
     use domainMod       , only : ldomain
     use QsatMod         , only : Qsat
     !
@@ -65,7 +67,7 @@ contains
     type(atm2lnd_type) , intent(inout) :: atm2lnd_vars
     !
     ! !LOCAL VARIABLES:
-    integer :: g, l, c, fc         ! indices
+    integer :: g, l, c, fc, t      ! indices
     integer :: clo, cc
 
     ! temporaries for topo downscaling
@@ -103,13 +105,20 @@ contains
          if (col_pp%active(c)) then
             g = col_pp%gridcell(c)
 
-            forc_t_c(c)     = forc_t_g(g)
-            forc_th_c(c)    = forc_th_g(g)
-            forc_q_c(c)     = forc_q_g(g)
-            forc_pbot_c(c)  = forc_pbot_g(g)
-            forc_rho_c(c)   = forc_rho_g(g)
-            forc_rain_c(c)  = forc_rain_g(g)
-            forc_snow_c(c)  = forc_snow_g(g)
+            if (use_atm_downscaling_to_topunit) then
+               t = col_pp%topounit(c)
+               call copy_topunit_forcing_to_column(t, &
+                    forc_t_c(c), forc_th_c(c), forc_q_c(c), forc_pbot_c(c), forc_rho_c(c), &
+                    forc_rain_c(c), forc_snow_c(c))
+            else
+               forc_t_c(c)     = forc_t_g(g)
+               forc_th_c(c)    = forc_th_g(g)
+               forc_q_c(c)     = forc_q_g(g)
+               forc_pbot_c(c)  = forc_pbot_g(g)
+               forc_rho_c(c)   = forc_rho_g(g)
+               forc_rain_c(c)  = forc_rain_g(g)
+               forc_snow_c(c)  = forc_snow_g(g)
+            end if
          end if
       end do
 
@@ -124,13 +133,23 @@ contains
          ! This is a simple downscaling procedure 
          ! Note that forc_hgt, forc_u, and forc_v are not downscaled.
 
-         hsurf_g = ldomain%topo(g)                       ! gridcell sfc elevation
          hsurf_c = col_pp%glc_topo(c)                       ! column sfc elevation
-         tbot_g  = forc_t_g(g)                           ! atm sfc temp
-         thbot_g = forc_th_g(g)                          ! atm sfc pot temp
-         qbot_g  = forc_q_g(g)                           ! atm sfc spec humid
-         pbot_g  = forc_pbot_g(g)                        ! atm sfc pressure
-         zbot_g  = atm2lnd_vars%forc_hgt_grc(g)          ! atm ref height
+         if (use_atm_downscaling_to_topunit) then
+            t = col_pp%topounit(c)
+            hsurf_g = top_pp%elevation(t)
+            tbot_g  = top_as%tbot(t)
+            thbot_g = top_as%thbot(t)
+            qbot_g  = top_as%qbot(t)
+            pbot_g  = top_as%pbot(t)
+            zbot_g  = top_as%zbot(t)
+         else
+            hsurf_g = ldomain%topo(g)                       ! gridcell sfc elevation
+            tbot_g  = forc_t_g(g)                           ! atm sfc temp
+            thbot_g = forc_th_g(g)                          ! atm sfc pot temp
+            qbot_g  = forc_q_g(g)                           ! atm sfc spec humid
+            pbot_g  = forc_pbot_g(g)                        ! atm sfc pressure
+            zbot_g  = atm2lnd_vars%forc_hgt_grc(g)          ! atm ref height
+         end if
          zbot_c  = zbot_g
          tbot_c  = tbot_g-lapse_glcmec*(hsurf_c-hsurf_g) ! sfc temp for column
          Hbot    = rair*0.5_r8*(tbot_g+tbot_c)/grav      ! scale ht at avg temp
@@ -153,12 +172,15 @@ contains
          !         = tbot_c * (exp(zbot_c/Hbot))^(rair/cpair)
          !         = tbot_c * exp((zbot_c/Hbot) * (rair/cpair))
 
-         thbot_c= tbot_c*exp((zbot_c/Hbot)*(rair/cpair))  ! pot temp calc
-
          call Qsat(tbot_g,pbot_g,es_g,dum1,qs_g,dum2)
          call Qsat(tbot_c,pbot_c,es_c,dum1,qs_c,dum2)
 
          qbot_c = qbot_g*(qs_c/qs_g)
+         if (use_atm_downscaling_to_topunit) then
+            thbot_c = thbot_g*(tbot_c/tbot_g)*(pbot_g/pbot_c)**(rair/cpair)
+         else
+            thbot_c = tbot_c*exp((zbot_c/Hbot)*(rair/cpair))  ! pot temp calc
+         end if
          egcm_c = qbot_c*pbot_c/(0.622+0.378*qbot_c)
          rhos_c = (pbot_c-0.378*egcm_c) / (rair*tbot_c)
 
@@ -193,6 +215,20 @@ contains
   end subroutine downscale_forcings
 
   !-----------------------------------------------------------------------
+  subroutine copy_topunit_forcing_to_column(t, forc_t, forc_th, forc_q, forc_pbot, forc_rho, forc_rain, forc_snow)
+    integer, intent(in) :: t
+    real(r8), intent(out) :: forc_t, forc_th, forc_q, forc_pbot, forc_rho, forc_rain, forc_snow
+
+    forc_t     = top_as%tbot(t)
+    forc_th    = top_as%thbot(t)
+    forc_q     = top_as%qbot(t)
+    forc_pbot  = top_as%pbot(t)
+    forc_rho   = top_as%rhobot(t)
+    forc_rain  = top_af%rain(t)
+    forc_snow  = top_af%snow(t)
+  end subroutine copy_topunit_forcing_to_column
+
+  !-----------------------------------------------------------------------
   subroutine downscale_longwave(bounds, num_do_smb_c, filter_do_smb_c, atm2lnd_vars)
     !
     ! !DESCRIPTION:
@@ -204,6 +240,7 @@ contains
     use landunit_varcon , only : istice_mec 
     use elm_varcon      , only : lapse_glcmec
     use elm_varctl      , only : glcmec_downscale_longwave
+    use elm_varctl      , only : use_atm_downscaling_to_topunit
     !
     ! !ARGUMENTS:
     type(bounds_type)  , intent(in)    :: bounds  
@@ -212,7 +249,7 @@ contains
     type(atm2lnd_type) , intent(inout) :: atm2lnd_vars
     !
     ! !LOCAL VARIABLES:
-    integer  :: c,l,g,fc     ! indices
+    integer  :: c,l,g,t,fc     ! indices
     real(r8) :: hsurf_c      ! column-level elevation (m)
     real(r8) :: hsurf_g      ! gridcell-level elevation (m)
 
@@ -220,6 +257,10 @@ contains
     real(r8), dimension(bounds%begg : bounds%endg) :: sum_wts_g      ! sum of weights that contribute to sum_lwrad_g
     real(r8), dimension(bounds%begg : bounds%endg) :: lwrad_norm_g   ! normalization factors
     real(r8), dimension(bounds%begg : bounds%endg) :: newsum_lwrad_g ! weighted sum of column-level lwrad after normalization
+    real(r8), dimension(bounds%begt : bounds%endt) :: sum_lwrad_t
+    real(r8), dimension(bounds%begt : bounds%endt) :: sum_wts_t
+    real(r8), dimension(bounds%begt : bounds%endt) :: lwrad_norm_t
+    real(r8), dimension(bounds%begt : bounds%endt) :: newsum_lwrad_t
 
     character(len=*), parameter :: subname = 'downscale_longwave'
     !-----------------------------------------------------------------------
@@ -231,20 +272,67 @@ contains
          
          ! Column-level (downscaled) fields:
          forc_t_c     => atm2lnd_vars%forc_t_downscaled_col        , & ! Input:  [real(r8) (:)]  atmospheric temperature (Kelvin)        
-         forc_lwrad_c => atm2lnd_vars%forc_lwrad_downscaled_col      & ! Output: [real(r8) (:)]  downward longwave (W/m**2)
+         forc_lwrad_c => atm2lnd_vars%forc_lwrad_downscaled_col      , & ! Output: [real(r8) (:)]  downward longwave (W/m**2)
+         forc_lwrad_t => top_af%lwrad                               , &
+         forc_t_t     => top_as%tbot                                  &
          )
     
       ! Initialize column forcing (needs to be done for ALL active columns)
       do c = bounds%begc, bounds%endc
          if (col_pp%active(c)) then
             g = col_pp%gridcell(c)
-            forc_lwrad_c(c) = forc_lwrad_g(g)
+            if (use_atm_downscaling_to_topunit) then
+               t = col_pp%topounit(c)
+               forc_lwrad_c(c) = forc_lwrad_t(t)
+            else
+               forc_lwrad_c(c) = forc_lwrad_g(g)
+            end if
          end if
       end do
 
       ! Optionally, downscale the longwave radiation, conserving energy
       if (glcmec_downscale_longwave) then
 
+         if (use_atm_downscaling_to_topunit) then
+            sum_lwrad_t(bounds%begt:bounds%endt) = 0._r8
+            sum_wts_t(bounds%begt:bounds%endt) = 0._r8
+            newsum_lwrad_t(bounds%begt:bounds%endt) = 0._r8
+
+            do fc = 1, num_do_smb_c
+               c = filter_do_smb_c(fc)
+               t = col_pp%topounit(c)
+               hsurf_g = top_pp%elevation(t)
+               hsurf_c = col_pp%glc_topo(c)
+               forc_lwrad_c(c) = forc_lwrad_t(t) - &
+                    4._r8 * forc_lwrad_t(t)/(0.5_r8*(forc_t_c(c)+forc_t_t(t))) * &
+                    lapse_glcmec * (hsurf_c - hsurf_g)
+               sum_lwrad_t(t) = sum_lwrad_t(t) + col_pp%wttopounit(c)*forc_lwrad_c(c)
+               sum_wts_t(t) = sum_wts_t(t) + col_pp%wttopounit(c)
+            end do
+
+            call build_normalization(orig_field=forc_lwrad_t(bounds%begt:bounds%endt), &
+                 sum_field=sum_lwrad_t(bounds%begt:bounds%endt), &
+                 sum_wts=sum_wts_t(bounds%begt:bounds%endt), &
+                 norms=lwrad_norm_t(bounds%begt:bounds%endt))
+
+            do fc = 1, num_do_smb_c
+               c = filter_do_smb_c(fc)
+               t = col_pp%topounit(c)
+               forc_lwrad_c(c) = forc_lwrad_c(c)*lwrad_norm_t(t)
+               newsum_lwrad_t(t) = newsum_lwrad_t(t) + col_pp%wttopounit(c)*forc_lwrad_c(c)
+            end do
+
+            do t = bounds%begt, bounds%endt
+               if (sum_wts_t(t) > 0._r8) then
+                  if (abs(newsum_lwrad_t(t)/sum_wts_t(t)-forc_lwrad_t(t)) > 1.e-8_r8) then
+                     write(iulog,*) 't, newsum_lwrad_t, sum_wts_t, forc_lwrad_t: ', &
+                          t, newsum_lwrad_t(t), sum_wts_t(t), forc_lwrad_t(t)
+                     call endrun(msg=' ERROR: Topounit energy conservation error downscaling longwave'//&
+                          errMsg(__FILE__, __LINE__))
+                  end if
+               end if
+            end do
+         else
          ! Initialize variables related to normalization
          do g = bounds%begg, bounds%endg
             sum_lwrad_g(g) = 0._r8
@@ -312,6 +400,7 @@ contains
          end do
 
       end if    ! glcmec_downscale_longwave
+         end if
 
     end associate
 
@@ -389,12 +478,15 @@ contains
     ! because it checks some things outside that filter.
     !
     ! !ARGUMENTS:
+    use elm_varctl      , only : use_atm_downscaling_to_topunit
     implicit none
     type(bounds_type) , intent(in) :: bounds  
     type(atm2lnd_type), intent(in) :: atm2lnd_vars
     !
     ! !LOCAL VARIABLES:
-    integer :: g, l, c    ! indices
+    integer :: g, l, c, t    ! indices
+    real(r8) :: forc_t_ref, forc_th_ref, forc_q_ref, forc_pbot_ref
+    real(r8) :: forc_rho_ref, forc_rain_ref, forc_snow_ref, forc_lwrad_ref
     character(len=*), parameter :: subname = 'check_downscale_consistency'
     !-----------------------------------------------------------------------
 
@@ -431,16 +523,37 @@ contains
             g = col_pp%gridcell(c)
 
             if (lun_pp%urbpoi(l)) then
-               if (forc_t_c(c)     /= forc_t_g(g)    .or. &
-                    forc_th_c(c)    /= forc_th_g(g)   .or. &
-                    forc_q_c(c)     /= forc_q_g(g)    .or. &
-                    forc_pbot_c(c)  /= forc_pbot_g(g) .or. &
-                    forc_rho_c(c)   /= forc_rho_g(g)  .or. &
-                    forc_rain_c(c)  /= forc_rain_g(g) .or. &
-                    forc_snow_c(c)  /= forc_snow_g(g) .or. &
-                    forc_lwrad_c(c) /= forc_lwrad_g(g)) then
-                  write(iulog,*) subname//' ERROR: column-level forcing differs from gridcell-level forcing for urban point'
-                  write(iulog,*) 'c, g = ', c, g
+               if (use_atm_downscaling_to_topunit) then
+                  t = col_pp%topounit(c)
+                  forc_t_ref = top_as%tbot(t)
+                  forc_th_ref = top_as%thbot(t)
+                  forc_q_ref = top_as%qbot(t)
+                  forc_pbot_ref = top_as%pbot(t)
+                  forc_rho_ref = top_as%rhobot(t)
+                  forc_rain_ref = top_af%rain(t)
+                  forc_snow_ref = top_af%snow(t)
+                  forc_lwrad_ref = top_af%lwrad(t)
+               else
+                  forc_t_ref = forc_t_g(g)
+                  forc_th_ref = forc_th_g(g)
+                  forc_q_ref = forc_q_g(g)
+                  forc_pbot_ref = forc_pbot_g(g)
+                  forc_rho_ref = forc_rho_g(g)
+                  forc_rain_ref = forc_rain_g(g)
+                  forc_snow_ref = forc_snow_g(g)
+                  forc_lwrad_ref = forc_lwrad_g(g)
+               end if
+
+               if (forc_t_c(c)     /= forc_t_ref     .or. &
+                    forc_th_c(c)    /= forc_th_ref    .or. &
+                    forc_q_c(c)     /= forc_q_ref     .or. &
+                    forc_pbot_c(c)  /= forc_pbot_ref  .or. &
+                    forc_rho_c(c)   /= forc_rho_ref   .or. &
+                    forc_rain_c(c)  /= forc_rain_ref  .or. &
+                    forc_snow_c(c)  /= forc_snow_ref  .or. &
+                    forc_lwrad_c(c) /= forc_lwrad_ref) then
+                  write(iulog,*) subname//' ERROR: column-level forcing differs from reference forcing for urban point'
+                  write(iulog,*) 'c, g, t = ', c, g, col_pp%topounit(c)
                   call endrun(msg=errMsg(__FILE__, __LINE__))
                end if  ! inequal
             end if  ! urbpoi
@@ -462,6 +575,7 @@ contains
     use shr_orb_mod
     use shr_const_mod   , only : SHR_CONST_PI
     use elm_varpar      , only : numrad, ndir_horizon_angle
+    use elm_varctl      , only : use_atm_downscaling_to_topunit, use_finetop_rad
     !
     ! !ARGUMENTS:
     type(bounds_type)  , intent(in)    :: bounds
@@ -479,6 +593,9 @@ contains
     real(r8) :: aspect_rad
     real(r8) :: deg2rad
     real(r8) :: horizon_angle_twd_sun_rad
+    real(r8) :: sum_lwrad_topo
+    real(r8) :: sum_wts_topo
+    real(r8) :: lwrad_correction
 
     character(len=*), parameter :: subname = 'topographic_effects_on_radiation'
     !-----------------------------------------------------------------------
@@ -602,12 +719,32 @@ contains
 
          forc_lwrad_grc(g) = forc_lwrad_grc(g) * f_long_dif(g) + f_long_refl(g)
 
+         lwrad_correction = 0._r8
+         if (use_finetop_rad .and. use_atm_downscaling_to_topunit) then
+            sum_lwrad_topo = 0._r8
+            sum_wts_topo = 0._r8
+            do topo = grc_pp%topi(g), grc_pp%topf(g)
+               sum_lwrad_topo = sum_lwrad_topo + top_pp%wtgcell(topo)*top_af%lwrad(topo)
+               sum_wts_topo = sum_wts_topo + top_pp%wtgcell(topo)
+            end do
+            if (sum_wts_topo <= 0._r8) then
+               call endrun(msg=' ERROR: No topounit area weights for fineTOP longwave correction'//&
+                    errMsg(__FILE__, __LINE__))
+            end if
+            ! Preserve topounit contrasts while shifting their weighted mean to fineTOP forcing.
+            lwrad_correction = forc_lwrad_grc(g) - sum_lwrad_topo/sum_wts_topo
+         end if
+
          ! copy radiation values from gridcell to topounit
          do topo = grc_pp%topi(g), grc_pp%topf(g)
             top_af%solad(topo,:) = forc_solad_grc(g,:)
             top_af%solai(topo,:) = forc_solai_grc(g,:)
             top_af%solar(topo)   = forc_solar_grc(g)
-            top_af%lwrad(topo)   = forc_lwrad_grc(g)
+            if (use_finetop_rad .and. use_atm_downscaling_to_topunit) then
+               top_af%lwrad(topo) = top_af%lwrad(topo) + lwrad_correction
+            else
+               top_af%lwrad(topo) = forc_lwrad_grc(g)
+            end if
          end do
 
      end do

@@ -383,9 +383,7 @@ contains
     call grc_pp%Init (bounds_proc%begg_all, bounds_proc%endg_all)
 
     ! Read topounit information from fsurdat
-    if (has_topounit) then
-         call surfrd_topounit_data(begg, endg, fsurdat)
-    end if
+    call surfrd_topounit_data(begg, endg, fsurdat, ldomain%topo)
 
     ! Initialize the topographic unit data types
     call top_pp%Init (bounds_proc%begt_all, bounds_proc%endt_all) ! topology and physical properties

@@ -11,6 +11,7 @@ module TopounitDataType
   use abortutils     , only : endrun
   use elm_varcon     , only : spval, ispval
   use elm_varctl     , only : iulog, use_cn, use_fates, use_lch4, use_IM2_hillslope_hydrology
+  use elm_varctl     , only : nsrest, nsrStartup
   use elm_varpar     , only : numrad
   use histFileMod    , only : hist_addfld1d, hist_addfld2d
   use ncdio_pio      , only : file_desc_t, ncd_double
@@ -153,6 +154,20 @@ module TopounitDataType
   ! Define the data structure that holds water flux information at the gridcell level.
   !-----------------------------------------------------------------------
   type, public :: topounit_water_flux
+    ! Surface and subsurface runoff at topounit level
+    real(r8), pointer :: qflx_surf             (:)   ! surface runoff (mm H2O /s)
+    real(r8), pointer :: qflx_drain            (:)   ! sub-surface runoff (mm H2O /s)
+    real(r8), pointer :: qflx_runoff           (:)   ! total runoff (mm H2O /s)
+    real(r8), pointer :: qflx_runoff_r         (:)   ! Rural total runoff (mm H2O /s)
+    real(r8), pointer :: qflx_runoff_u         (:)   ! Urban total runoff (mm H2O /s)
+    real(r8), pointer :: index_r               (:)   ! topounit index as real (for history output)
+    ! Additional water flux fields
+    real(r8), pointer :: qflx_h2osfc_surf      (:)   ! surface water runoff (mm H2O /s)
+    real(r8), pointer :: qflx_drain_perched    (:)   ! sub-surface runoff from perched wt (mm H2O /s)
+    real(r8), pointer :: qflx_qrgwl            (:)   ! runoff at glaciers, wetlands, lakes (mm H2O /s)
+    real(r8), pointer :: qflx_rain_grnd        (:)   ! rainfall on ground after interception (mm H2O /s)
+    real(r8), pointer :: qflx_snow_grnd        (:)   ! snowfall on ground after interception (mm H2O /s)
+
     ! Dynamic land cover change
     real(r8), pointer :: qflx_liq_dynbal      (:)   ! liq dynamic land cover change conversion runoff flux
     real(r8), pointer :: qflx_ice_dynbal      (:)   ! ice dynamic land cover change conversion runoff flux
@@ -241,6 +256,7 @@ module TopounitDataType
 
   contains
     procedure, public :: Init    => top_ns_init
+    procedure, public :: Restart => top_ns_restart
     procedure, public :: Clean   => top_ns_clean
   end type topounit_nitrogen_state
   
@@ -273,6 +289,7 @@ module TopounitDataType
     real(r8), pointer :: errpb                    (:)     ! phosphorus balance error for the timestep (gP/m**2)
   contains
     procedure, public :: Init    => top_ps_init
+    procedure, public :: Restart => top_ps_restart
     procedure, public :: Clean   => top_ps_clean
   end type topounit_phosphorus_state
   
@@ -1096,6 +1113,19 @@ module TopounitDataType
     !-----------------------------------------------------------------------
     ! allocate for each member of top_wf
     !-----------------------------------------------------------------------
+    ! Surface and subsurface runoff fields
+    allocate(this%qflx_surf            (begt:endt))              ; this%qflx_surf            (:)   = nan
+    allocate(this%qflx_drain           (begt:endt))              ; this%qflx_drain           (:)   = nan
+    allocate(this%qflx_runoff          (begt:endt))              ; this%qflx_runoff          (:)   = nan
+    allocate(this%qflx_runoff_r        (begt:endt))              ; this%qflx_runoff_r        (:)   = nan
+    allocate(this%qflx_runoff_u        (begt:endt))              ; this%qflx_runoff_u        (:)   = nan
+    allocate(this%index_r              (begt:endt))              ; this%index_r              (:)   = nan
+    allocate(this%qflx_h2osfc_surf     (begt:endt))              ; this%qflx_h2osfc_surf     (:)   = nan
+    allocate(this%qflx_drain_perched   (begt:endt))              ; this%qflx_drain_perched   (:)   = nan
+    allocate(this%qflx_qrgwl           (begt:endt))              ; this%qflx_qrgwl           (:)   = nan
+    allocate(this%qflx_rain_grnd       (begt:endt))              ; this%qflx_rain_grnd       (:)   = nan
+    allocate(this%qflx_snow_grnd       (begt:endt))              ; this%qflx_snow_grnd       (:)   = nan
+
     allocate(this%qflx_liq_dynbal      (begt:endt))              ; this%qflx_liq_dynbal      (:)   = spval
     allocate(this%qflx_ice_dynbal      (begt:endt))              ; this%qflx_ice_dynbal      (:)   = spval
 
@@ -1112,6 +1142,84 @@ module TopounitDataType
     !-----------------------------------------------------------------------
     ! initialize history fields for select members of top_wf
     !-----------------------------------------------------------------------
+    ! Topounit-level surface and subsurface runoff (Option 2: inactive by default)
+    ! Also output topounit metadata for grid connection tracking
+    
+    ! Topounit index (coordinate field)
+    call hist_addfld1d (fname='TOPO_INDEX',  units='index',  &
+         avgflag='I', long_name='topounit index', &
+         ptr_topo=top_wf%index_r, default='inactive')
+
+    ! Topounit longitude (coordinate field)
+    call hist_addfld1d (fname='TOPO_LON',  units='degrees_east',  &
+         avgflag='I', long_name='topounit longitude', &
+         ptr_topo=top_pp%lon, default='inactive')
+
+    ! Topounit latitude (coordinate field)
+    call hist_addfld1d (fname='TOPO_LAT',  units='degrees_north',  &
+         avgflag='I', long_name='topounit latitude', &
+         ptr_topo=top_pp%lat, default='inactive')
+
+    ! Surface runoff
+    this%qflx_surf(begt:endt) = spval
+    call hist_addfld1d (fname='TOPO_QOVER',  units='mm/s',  &
+         avgflag='A', long_name='topounit surface runoff', &
+         ptr_topo=this%qflx_surf, default='inactive')
+
+    ! Subsurface drainage
+    this%qflx_drain(begt:endt) = spval
+    call hist_addfld1d (fname='TOPO_QDRAI',  units='mm/s',  &
+         avgflag='A', long_name='topounit subsurface drainage', &
+         ptr_topo=this%qflx_drain, default='inactive')
+
+    ! Total runoff
+    this%qflx_runoff(begt:endt) = spval
+    call hist_addfld1d (fname='TOPO_QRUNOFF',  units='mm/s',  &
+         avgflag='A', long_name='topounit total runoff', &
+         ptr_topo=this%qflx_runoff, default='inactive')
+
+    ! Rural total runoff
+    this%qflx_runoff_r(begt:endt) = spval
+    call hist_addfld1d (fname='TOPO_QRUNOFF_R',  units='mm/s',  &
+         avgflag='A', long_name='topounit rural total runoff', &
+         ptr_topo=this%qflx_runoff_r, default='inactive')
+
+    ! Urban total runoff
+    this%qflx_runoff_u(begt:endt) = spval
+    call hist_addfld1d (fname='TOPO_QRUNOFF_U',  units='mm/s',  &
+         avgflag='A', long_name='topounit urban total runoff', &
+         ptr_topo=this%qflx_runoff_u, default='inactive')
+
+    ! Surface water runoff
+    this%qflx_h2osfc_surf(begt:endt) = spval
+    call hist_addfld1d (fname='TOPO_QH2OSFC',  units='mm/s',  &
+         avgflag='A', long_name='topounit surface water runoff', &
+         ptr_topo=this%qflx_h2osfc_surf, default='inactive')
+
+    ! Perched water drainage
+    this%qflx_drain_perched(begt:endt) = spval
+    call hist_addfld1d (fname='TOPO_QDRAI_PERCH',  units='mm/s',  &
+         avgflag='A', long_name='topounit perched water drainage', &
+         ptr_topo=this%qflx_drain_perched, default='inactive')
+
+    ! Groundwater runoff
+    this%qflx_qrgwl(begt:endt) = spval
+    call hist_addfld1d (fname='TOPO_QRGWL',  units='mm/s',  &
+         avgflag='A', long_name='topounit groundwater runoff', &
+         ptr_topo=this%qflx_qrgwl, default='inactive')
+
+    ! Rainfall on ground after interception
+    this%qflx_rain_grnd(begt:endt) = spval
+    call hist_addfld1d (fname='TOPO_RAIN_GRND',  units='mm/s',  &
+         avgflag='A', long_name='topounit rainfall on ground after interception', &
+         ptr_topo=this%qflx_rain_grnd, default='inactive')
+
+    ! Snowfall on ground after interception
+    this%qflx_snow_grnd(begt:endt) = spval
+    call hist_addfld1d (fname='TOPO_SNOW_GRND',  units='mm/s',  &
+         avgflag='A', long_name='topounit snowfall on ground after interception', &
+         ptr_topo=this%qflx_snow_grnd, default='inactive')
+
     this%qflx_liq_dynbal(begt:endt) = spval
     call hist_addfld1d (fname='TOP_QFLX_LIQ_DYNBAL',  units='mm/s',  &  
          avgflag='A', long_name='liq dynamic land cover change conversion runoff flux', &              
@@ -1151,6 +1259,17 @@ module TopounitDataType
     ! !ARGUMENTS:
     class(topounit_water_flux) :: this
     !------------------------------------------------------------------------
+    deallocate(this%qflx_surf)
+    deallocate(this%qflx_drain)
+    deallocate(this%qflx_runoff)
+    deallocate(this%qflx_runoff_r)
+    deallocate(this%qflx_runoff_u)
+    deallocate(this%index_r)
+    deallocate(this%qflx_h2osfc_surf)
+    deallocate(this%qflx_drain_perched)
+    deallocate(this%qflx_qrgwl)
+    deallocate(this%qflx_rain_grnd)
+    deallocate(this%qflx_snow_grnd)
     deallocate(this%qflx_liq_dynbal)
     deallocate(this%qflx_ice_dynbal)
 
@@ -1223,19 +1342,21 @@ module TopounitDataType
        end if 
     end if
     
-    this%tcs_month_beg(begt:endt) = spval
-    call hist_addfld1d (fname='TOP_TCS_MONTH_BEGIN',  units='gC/m^2',  &
-         avgflag='I', long_name='total carbon storage at the beginning of a month', &
-         ptr_topo=this%tcs_month_beg)
+    if (carbon_type == 'c12') then
+       this%tcs_month_beg(begt:endt) = spval
+       call hist_addfld1d (fname='TOP_TCS_MONTH_BEGIN',  units='gC/m^2',  &
+            avgflag='I', long_name='total carbon storage at the beginning of a month', &
+            ptr_topo=this%tcs_month_beg)
 
-    this%tcs_month_end(begt:endt) = spval
-    call hist_addfld1d (fname='TOP_TCS_MONTH_END',  units='gC/m^2',  &
-         avgflag='I', long_name='total carbon storage at the end of a month', &
-         ptr_topo=this%tcs_month_end)
+       this%tcs_month_end(begt:endt) = spval
+       call hist_addfld1d (fname='TOP_TCS_MONTH_END',  units='gC/m^2',  &
+            avgflag='I', long_name='total carbon storage at the end of a month', &
+            ptr_topo=this%tcs_month_end)
 
-    call hist_addfld1d (fname='TOP_CMASS_BALANCE_ERROR',  units='gC/m^2',  &
-         avgflag='A', long_name='Topounit carbon mass balance error', &
-         ptr_topo=this%errcb)
+       call hist_addfld1d (fname='TOP_CMASS_BALANCE_ERROR',  units='gC/m^2',  &
+            avgflag='A', long_name='Topounit carbon mass balance error', &
+            ptr_topo=this%errcb)
+    end if
 
     !-----------------------------------------------------------------------
     ! set cold-start initial values for select members of top_cs
@@ -1247,10 +1368,10 @@ module TopounitDataType
   end subroutine top_cs_init
 
   !------------------------------------------------------------------------
-  subroutine top_cs_restart(this, bounds, ncid, flag)
+  subroutine top_cs_restart(this, bounds, ncid, flag, carbon_type)
     !
     ! !DESCRIPTION:
-    ! Read/Write topounit water state information to/from restart file.
+    ! Read/write persistent topounit carbon bookkeeping, including isotopes.
     !
     ! !USES:
     !
@@ -1259,19 +1380,53 @@ module TopounitDataType
     type(bounds_type), intent(in)    :: bounds
     type(file_desc_t), intent(inout) :: ncid
     character(len=*) , intent(in)    :: flag
+    character(len=3) , intent(in)    :: carbon_type
     !
     ! !LOCAL VARIABLES:
     logical :: readvar   ! determine if variable is on initial file
+    character(len=32) :: seed_name
     !-----------------------------------------------------------------------
-    call restartvar(ncid=ncid, flag=flag, varname='TOP_TCS_MONTH_BEGIN', xtype=ncd_double,  &
-         dim1name='topounit', &
-         long_name='total carbon storage at the beginning of a month', units='gC/m^2', &
-          interpinic_flag='interp', readvar=readvar, data=this%tcs_month_beg)
+    select case (carbon_type)
+    case ('c12')
+       seed_name = 'TOP_SEEDC'
+    case ('c13')
+       seed_name = 'TOP_C13_SEEDC'
+    case ('c14')
+       seed_name = 'TOP_C14_SEEDC'
+    case default
+       call endrun(msg='top_cs_restart: invalid carbon_type '//carbon_type)
+    end select
+    call restartvar(ncid=ncid, flag=flag, varname=trim(seed_name), xtype=ncd_double, &
+         dim1name='topounit', long_name='pool for seeding new PFTs via dynamic landcover', &
+         units='gC/m^2', interpinic_flag='interp', readvar=readvar, data=this%seedc)
+    if (flag == 'read' .and. .not. readvar) then
+       if (nsrest /= nsrStartup) call endrun(msg='Missing required BGC restart field '//trim(seed_name))
+       this%seedc(bounds%begt:bounds%endt) = 0._r8
+       write(iulog,*) 'WARNING: initial-condition file lacks ', trim(seed_name), '; initialize to zero'
+    end if
 
-    call restartvar(ncid=ncid, flag=flag, varname='TOP_TCS_MONTH_END', xtype=ncd_double,  &
-         dim1name='topounit', &
-         long_name='total carbon storage at the end of a month', units='gC/m^2', &
-          interpinic_flag='interp', readvar=readvar, data=this%tcs_month_end)
+    ! Monthly diagnostics are calculated for bulk carbon only.
+    if (carbon_type == 'c12') then
+       call restartvar(ncid=ncid, flag=flag, varname='TOP_TCS_MONTH_BEGIN', xtype=ncd_double,  &
+            dim1name='topounit', &
+            long_name='total carbon storage at the beginning of a month', units='gC/m^2', &
+            interpinic_flag='interp', readvar=readvar, data=this%tcs_month_beg)
+       if (flag == 'read' .and. .not. readvar) then
+          if (nsrest /= nsrStartup) call endrun(msg='Missing required BGC restart field TOP_TCS_MONTH_BEGIN')
+          this%tcs_month_beg(bounds%begt:bounds%endt) = spval
+          write(iulog,*) 'WARNING: initial-condition file lacks TOP_TCS_MONTH_BEGIN; initialize to missing'
+       end if
+
+       call restartvar(ncid=ncid, flag=flag, varname='TOP_TCS_MONTH_END', xtype=ncd_double,  &
+            dim1name='topounit', &
+            long_name='total carbon storage at the end of a month', units='gC/m^2', &
+            interpinic_flag='interp', readvar=readvar, data=this%tcs_month_end)
+       if (flag == 'read' .and. .not. readvar) then
+          if (nsrest /= nsrStartup) call endrun(msg='Missing required BGC restart field TOP_TCS_MONTH_END')
+          this%tcs_month_end(bounds%begt:bounds%endt) = spval
+          write(iulog,*) 'WARNING: initial-condition file lacks TOP_TCS_MONTH_END; initialize to missing'
+       end if
+    end if
   end subroutine top_cs_restart
 
   !------------------------------------------------------------------------
@@ -1568,6 +1723,23 @@ module TopounitDataType
 
 
   end subroutine top_ns_init
+
+  subroutine top_ns_restart(this, bounds, ncid, flag)
+    class(topounit_nitrogen_state) :: this
+    type(bounds_type), intent(in) :: bounds
+    type(file_desc_t), intent(inout) :: ncid
+    character(len=*), intent(in) :: flag
+    logical :: readvar
+
+    call restartvar(ncid=ncid, flag=flag, varname='TOP_SEEDN', xtype=ncd_double, &
+         dim1name='topounit', long_name='pool for seeding new PFTs via dynamic landcover', &
+         units='gN/m^2', interpinic_flag='interp', readvar=readvar, data=this%seedn)
+    if (flag == 'read' .and. .not. readvar) then
+       if (nsrest /= nsrStartup) call endrun(msg='Missing required BGC restart field TOP_SEEDN')
+       this%seedn(bounds%begt:bounds%endt) = 0._r8
+       write(iulog,*) 'WARNING: initial-condition file lacks TOP_SEEDN; initialize to zero'
+    end if
+  end subroutine top_ns_restart
   
   !------------------------------------------------------------------------
   subroutine top_ns_clean(this)
@@ -1718,6 +1890,23 @@ module TopounitDataType
 
   
   end subroutine top_ps_init
+
+  subroutine top_ps_restart(this, bounds, ncid, flag)
+    class(topounit_phosphorus_state) :: this
+    type(bounds_type), intent(in) :: bounds
+    type(file_desc_t), intent(inout) :: ncid
+    character(len=*), intent(in) :: flag
+    logical :: readvar
+
+    call restartvar(ncid=ncid, flag=flag, varname='TOP_SEEDP', xtype=ncd_double, &
+         dim1name='topounit', long_name='pool for seeding new PFTs via dynamic landcover', &
+         units='gP/m^2', interpinic_flag='interp', readvar=readvar, data=this%seedp)
+    if (flag == 'read' .and. .not. readvar) then
+       if (nsrest /= nsrStartup) call endrun(msg='Missing required BGC restart field TOP_SEEDP')
+       this%seedp(bounds%begt:bounds%endt) = 0._r8
+       write(iulog,*) 'WARNING: initial-condition file lacks TOP_SEEDP; initialize to zero'
+    end if
+  end subroutine top_ps_restart
 
   !------------------------------------------------------------------------
   subroutine top_ps_clean(this)

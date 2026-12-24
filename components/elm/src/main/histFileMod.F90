@@ -1935,7 +1935,11 @@ contains
     call ncd_defdim(lnfid, 'numrad' , numrad , dimid)
     call ncd_defdim(lnfid, 'month'  , nmonth,  dimid)
     call ncd_defdim(lnfid, 'levsno' , nlevsno , dimid)
-    call ncd_defdim(lnfid, 'ltype', max_lunit, dimid)
+    if (use_polygonal_tundra) then
+       call ncd_defdim(lnfid, 'ltype', max_lunit, dimid)
+    else
+       call ncd_defdim(lnfid, 'ltype', max_non_poly_lunit, dimid)
+    end if
     call ncd_defdim(lnfid, 'nvegwcs',nvegwcs, dimid)
     call htape_add_ltype_metadata(lnfid)
     call ncd_defdim(lnfid, 'natpft', natpft_size, dimid)
@@ -3977,7 +3981,7 @@ contains
           call ncd_io('mfilt',   tape(t)%mfilt,   'write', ncid_hist(t) )
           call ncd_io('ncprec',  tape(t)%ncprec,  'write', ncid_hist(t) )
           call ncd_io('begtime',      tape(t)%begtime, 'write', ncid_hist(t) )
-          allocate(tmpstr(tape(t)%nflds,7 ),tname(tape(t)%nflds), &
+          allocate(tmpstr(tape(t)%nflds,8 ),tname(tape(t)%nflds), &
                    tavgflag(tape(t)%nflds),tunits(tape(t)%nflds),tlongname(tape(t)%nflds))
           do f=1,tape(t)%nflds
              tname(f)  = tape(t)%hlist(f)%field%name

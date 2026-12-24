@@ -1120,7 +1120,7 @@ contains
   subroutine CBudget_SetBeginningMonthlyStates(bounds, col_cs, grc_cs, top_cs)
     !
     ! !DESCRIPTION:
-    ! Set grid-level carbon states at the beginning of a month
+    ! Set gridcell- and topounit-level carbon states at the beginning of a month.
     !
     ! !USES:
     use subgridAveMod    , only : p2c, c2g,c2t
@@ -1160,6 +1160,10 @@ contains
               begcb(bounds%begc:bounds%endc), &
               tcs_month_beg_grc(bounds%begg:bounds%endg), &
               c2l_scale_type= 'unity', l2g_scale_type='unity' )
+         call c2t( bounds, &
+              begcb(bounds%begc:bounds%endc), &
+              tcs_month_beg_top(bounds%begt:bounds%endt), &
+              c2l_scale_type='unity', l2t_scale_type='unity' )
       endif
 
     end associate
@@ -1170,7 +1174,7 @@ contains
   subroutine CBudget_SetEndingMonthlyStates(bounds, col_cs, grc_cs, top_cs)
     !
     ! !DESCRIPTION:
-    ! Set grid-level carbon states at the beginning of a month
+    ! Set gridcell- and topounit-level carbon states at the end of a month.
     !
     ! !USES:
     use subgridAveMod    , only : p2c, c2g, c2t
@@ -1211,6 +1215,10 @@ contains
               endcb(bounds%begc:bounds%endc), &
               tcs_month_end_grc(bounds%begg:bounds%endg), &
               c2l_scale_type= 'unity', l2g_scale_type='unity' )
+         call c2t( bounds, &
+              endcb(bounds%begc:bounds%endc), &
+              tcs_month_end_top(bounds%begt:bounds%endt), &
+              c2l_scale_type='unity', l2t_scale_type='unity' )
       else
          tcs_month_end_grc(bounds%begg:bounds%endg) = spval
          tcs_month_end_top(bounds%begt:bounds%endt) = spval

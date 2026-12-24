@@ -595,7 +595,11 @@ contains
     
     col_pp%wtlunit(ci) = wtlunit
     col_pp%itype(ci) = ctype
-    
+
+    if (present(is_soil)) col_pp%is_soil(ci) = is_soil
+    if (present(is_crop)) col_pp%is_crop(ci) = is_crop
+    if (present(is_lake)) col_pp%is_lake(ci) = is_lake
+
   end subroutine add_column
 
   !-----------------------------------------------------------------------

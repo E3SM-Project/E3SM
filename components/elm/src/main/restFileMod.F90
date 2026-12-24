@@ -52,6 +52,7 @@ module restFileMod
   use CropType             , only : crop_type
   use GridcellDataType     , only : grc_wf
   use TopounitDataType     , only : top_es, top_ws
+  use TopounitDataType     , only : top_cs, c13_top_cs, c14_top_cs, top_ns, top_ps
   use LandunitDataType     , only : lun_es, lun_ws
   use ColumnDataType       , only : col_es, col_ef, col_ws, col_wf
   use ColumnDataType       , only : col_cs, c13_col_cs, c14_col_cs
@@ -64,6 +65,7 @@ module restFileMod
   use VegetationDataType   , only : veg_ns, veg_nf
   use VegetationDataType   , only : veg_ps, veg_pf
   use GridcellDataType     , only : grc_cs, grc_ws 
+  use GridcellDataType     , only : c13_grc_cs, c14_grc_cs, grc_ns, grc_ps
   
   !
   ! !PUBLIC TYPES:
@@ -270,7 +272,20 @@ contains
        call veg_pf%Restart(bounds, ncid, flag='define')
        call crop_vars%Restart(bounds, ncid, flag='define')
 
-       call grc_cs%Restart(bounds, ncid, flag='define')
+       call grc_cs%Restart(bounds, ncid, flag='define', carbon_type='c12')
+       call top_cs%Restart(bounds, ncid, flag='define', carbon_type='c12')
+       call grc_ns%Restart(bounds, ncid, flag='define')
+       call top_ns%Restart(bounds, ncid, flag='define')
+       call grc_ps%Restart(bounds, ncid, flag='define')
+       call top_ps%Restart(bounds, ncid, flag='define')
+       if (use_c13) then
+          call c13_grc_cs%Restart(bounds, ncid, flag='define', carbon_type='c13')
+          call c13_top_cs%Restart(bounds, ncid, flag='define', carbon_type='c13')
+       end if
+       if (use_c14) then
+          call c14_grc_cs%Restart(bounds, ncid, flag='define', carbon_type='c14')
+          call c14_top_cs%Restart(bounds, ncid, flag='define', carbon_type='c14')
+       end if
 
     end if
 
@@ -409,7 +424,20 @@ contains
        call veg_pf%Restart(bounds, ncid, flag='write')
        call crop_vars%Restart(bounds, ncid, flag='write')
 
-       call grc_cs%Restart(bounds, ncid, flag='write')
+       call grc_cs%Restart(bounds, ncid, flag='write', carbon_type='c12')
+       call top_cs%Restart(bounds, ncid, flag='write', carbon_type='c12')
+       call grc_ns%Restart(bounds, ncid, flag='write')
+       call top_ns%Restart(bounds, ncid, flag='write')
+       call grc_ps%Restart(bounds, ncid, flag='write')
+       call top_ps%Restart(bounds, ncid, flag='write')
+       if (use_c13) then
+          call c13_grc_cs%Restart(bounds, ncid, flag='write', carbon_type='c13')
+          call c13_top_cs%Restart(bounds, ncid, flag='write', carbon_type='c13')
+       end if
+       if (use_c14) then
+          call c14_grc_cs%Restart(bounds, ncid, flag='write', carbon_type='c14')
+          call c14_top_cs%Restart(bounds, ncid, flag='write', carbon_type='c14')
+       end if
     end if
 
 
@@ -636,7 +664,20 @@ contains
        call veg_pf%Restart(bounds, ncid, flag='read')
        call crop_vars%Restart(bounds, ncid, flag='read')
 
-       call grc_cs%Restart(bounds, ncid, flag='read')
+       call grc_cs%Restart(bounds, ncid, flag='read', carbon_type='c12')
+       call top_cs%Restart(bounds, ncid, flag='read', carbon_type='c12')
+       call grc_ns%Restart(bounds, ncid, flag='read')
+       call top_ns%Restart(bounds, ncid, flag='read')
+       call grc_ps%Restart(bounds, ncid, flag='read')
+       call top_ps%Restart(bounds, ncid, flag='read')
+       if (use_c13) then
+          call c13_grc_cs%Restart(bounds, ncid, flag='read', carbon_type='c13')
+          call c13_top_cs%Restart(bounds, ncid, flag='read', carbon_type='c13')
+       end if
+       if (use_c14) then
+          call c14_grc_cs%Restart(bounds, ncid, flag='read', carbon_type='c14')
+          call c14_top_cs%Restart(bounds, ncid, flag='read', carbon_type='c14')
+       end if
     end if
 
     if (use_fates) then
@@ -1440,6 +1481,5 @@ contains
 
 
 end module restFileMod
-
 
 

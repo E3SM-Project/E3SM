@@ -36,6 +36,8 @@ module lnd_downscale_atm_forcing
   ! !PUBLIC MEMBER FUNCTIONS:
   public :: downscale_atm_forcing_to_topounit    ! Calls downscaling subroutines of forcing fields from gridcell to topounit
   public :: downscale_atm_forcing_to_topounit_cpl_bypass    ! Calls downscaling subroutines of forcing fields from gridcell to topounit, for use within the CPL_BYPASS code
+  public :: conserve_fnm_precipitation ! Shared by coupled, bypass and legacy downscaling paths
+  public :: conserve_ermm_precipitation ! Shared by coupled, bypass and legacy downscaling paths
   !
   ! !PRIVATE MEMBER FUNCTIONS:
   private :: downscale_atm_state_to_topounit    ! Downscale atmosperic state fields from gridcell to topounit
@@ -118,7 +120,6 @@ contains
     real(r8), allocatable :: deltaSnow(:)      ! Deviation of subgrid snow from grid snow
     real(r8) :: deltaR              ! Temporary deltaRain
     real(r8) :: deltaS              ! Temporary deltaSnow
-    real(r8) :: sum_of_hrise        ! Sum of height rise of air parcel of all subgrids of a grid
     real(r8) :: hrise               ! Temporary height rise
     real(r8) :: elvrnge             ! Elevation range between lowest and highest tpu
     real(r8) :: ave_elv
@@ -163,7 +164,6 @@ contains
     sum_lwrad_g = 0._r8
     sum_wtslw_g = 0._r8
     
-    sum_of_hrise = 0._r8
     t_th = 273.15_r8   ! Freezing temperature in K
     Ta_th1 = 273.65_r8 ! Lowest threshold for snow calculation
     Ta_th2 = 275.15_r8 ! Middle threshold for rain/snow partitioning
@@ -210,7 +210,6 @@ contains
                 call downscale_precip_to_topounit_FNM(mxElv,uovern_t,grdElv,topoElv,rain_g,snow_g,deltaR,deltaS,hrise) !Use FNM method
                 deltaRain(t2) = deltaR 
                 deltaSnow(t2) = deltaS             
-                sum_of_hrise = sum_of_hrise + hrise              
              else
                 call downscale_precip_to_topounit_ERMM(t,mxElv,grdElv,topoElv,rain_g, snow_g,elv_flag,elvrnge) ! Use ERMM method                
              end if
@@ -305,19 +304,11 @@ contains
           end if 
        end do
        if (precip_downscaling_method == 'FNM') then
-          do t = grc_pp%topi(g), grc_pp%topf(g)
-             t2 = t - grc_pp%topi(g) + 1
-             if (mxElv == 0.) then  ! avoid dividing by 0
-                top_af%rain(t) = rain_g
-                top_af%snow(t) = snow_g
-             else
-                top_af%rain(t) = rain_g + (deltaRain(t2) - (rain_g/mxElv)*(sum_of_hrise/numt_pg))
-                top_af%snow(t) = snow_g + (deltaSnow(t2) - (snow_g/mxElv)*(sum_of_hrise/numt_pg))
-             end if
-
-          end do
+          call conserve_fnm_precipitation(g, rain_g, snow_g, deltaRain, deltaSnow)
           deallocate(deltaRain)
           deallocate(deltaSnow)
+       else
+          call conserve_ermm_precipitation(g, rain_g, snow_g)
        end if
        
 	   ! Precipitation partitioning using simple method following Jordan (1991)
@@ -665,6 +656,137 @@ contains
        deltaS = (snow_g*(hrise/mxEl))
     end if
   end subroutine downscale_precip_to_topounit_FNM  
+
+  !-----------------------------------------------------------------------
+  subroutine conserve_fnm_precipitation(g, rain_g, snow_g, deltaRain, deltaSnow)
+    use ieee_arithmetic, only : ieee_is_finite
+    use elm_varcon, only : nameg
+
+    integer, intent(in) :: g
+    real(r8), intent(in) :: rain_g, snow_g
+    real(r8), intent(in) :: deltaRain(:), deltaSnow(:)
+    integer :: begt, endt, t, slot
+    real(r8) :: sum_weights, mean_delta_rain, mean_delta_snow, weight
+    real(r8) :: alpha_rain, alpha_snow, rain_anomaly, snow_anomaly
+    character(len=*), parameter :: subname = 'conserve_fnm_precipitation'
+
+    begt = grc_pp%topi(g)
+    endt = grc_pp%topf(g)
+    if (size(deltaRain) /= endt-begt+1 .or. size(deltaSnow) /= endt-begt+1) &
+         call endrun(decomp_index=g, elmlevel=nameg, msg=subname//': inconsistent topounit array sizes')
+    sum_weights = 0._r8
+    mean_delta_rain = 0._r8
+    mean_delta_snow = 0._r8
+    do t = begt, endt
+       weight = top_pp%wtgcell(t)
+       if (.not. ieee_is_finite(weight)) &
+            call endrun(decomp_index=g, elmlevel=nameg, msg=subname//': nonfinite topounit weight')
+       if (weight < 0._r8) &
+            call endrun(decomp_index=g, elmlevel=nameg, msg=subname//': negative topounit weight')
+       if (weight == 0._r8) cycle
+       slot = t-begt+1
+       if (.not. ieee_is_finite(deltaRain(slot)) .or. .not. ieee_is_finite(deltaSnow(slot))) &
+            call endrun(decomp_index=g, elmlevel=nameg, msg=subname//': nonfinite FNM precipitation increment')
+       sum_weights = sum_weights + weight
+       mean_delta_rain = mean_delta_rain + weight*deltaRain(slot)
+       mean_delta_snow = mean_delta_snow + weight*deltaSnow(slot)
+    end do
+    if (sum_weights <= 0._r8 .or. abs(sum_weights-1._r8) > 1.e-12_r8) &
+         call endrun(decomp_index=g, elmlevel=nameg, msg=subname//': topounit weights must sum to one')
+    mean_delta_rain = mean_delta_rain/sum_weights
+    mean_delta_snow = mean_delta_snow/sum_weights
+
+    ! Scale centered anomalies only as much as needed to keep nonnegative
+    ! gridcell precipitation nonnegative on every positive-area topounit.
+    alpha_rain = 1._r8
+    alpha_snow = 1._r8
+    do t = begt, endt
+       if (top_pp%wtgcell(t) == 0._r8) cycle
+       slot = t-begt+1
+       rain_anomaly = deltaRain(slot)-mean_delta_rain
+       snow_anomaly = deltaSnow(slot)-mean_delta_snow
+       if (rain_g >= 0._r8 .and. rain_anomaly < -rain_g) &
+            alpha_rain = min(alpha_rain, rain_g/(-rain_anomaly))
+       if (snow_g >= 0._r8 .and. snow_anomaly < -snow_g) &
+            alpha_snow = min(alpha_snow, snow_g/(-snow_anomaly))
+    end do
+
+    ! Subtract the area-weighted increments, not an arithmetic mean of height rise.
+    do t = begt, endt
+       slot = t-begt+1
+       if (top_pp%wtgcell(t) == 0._r8) then
+          top_af%rain(t) = rain_g
+          top_af%snow(t) = snow_g
+       else
+          top_af%rain(t) = rain_g + alpha_rain*(deltaRain(slot)-mean_delta_rain)
+          top_af%snow(t) = snow_g + alpha_snow*(deltaSnow(slot)-mean_delta_snow)
+       end if
+    end do
+  end subroutine conserve_fnm_precipitation
+
+  !-----------------------------------------------------------------------
+  subroutine conserve_ermm_precipitation(g, rain_g, snow_g)
+    use ieee_arithmetic, only : ieee_is_finite
+    use elm_varcon, only : nameg
+
+    integer, intent(in) :: g
+    real(r8), intent(in) :: rain_g, snow_g
+    integer :: begt, endt, t
+    real(r8) :: sum_weights, mean_rain, mean_snow, alpha_rain, alpha_snow
+    real(r8) :: weight, rain_anomaly, snow_anomaly
+    character(len=*), parameter :: subname = 'conserve_ermm_precipitation'
+
+    begt = grc_pp%topi(g)
+    endt = grc_pp%topf(g)
+    if (.not. ieee_is_finite(rain_g) .or. .not. ieee_is_finite(snow_g)) &
+         call endrun(decomp_index=g, elmlevel=nameg, msg=subname//': nonfinite gridcell precipitation')
+
+    sum_weights = 0._r8
+    mean_rain = 0._r8
+    mean_snow = 0._r8
+    do t = begt, endt
+       weight = top_pp%wtgcell(t)
+       if (.not. ieee_is_finite(weight)) &
+            call endrun(decomp_index=g, elmlevel=nameg, msg=subname//': nonfinite topounit weight')
+       if (weight < 0._r8) &
+            call endrun(decomp_index=g, elmlevel=nameg, msg=subname//': negative topounit weight')
+       if (weight == 0._r8) cycle
+       if (.not. ieee_is_finite(top_af%rain(t)) .or. .not. ieee_is_finite(top_af%snow(t))) &
+            call endrun(decomp_index=g, elmlevel=nameg, msg=subname//': nonfinite ERMM precipitation')
+       sum_weights = sum_weights + weight
+       mean_rain = mean_rain + weight*top_af%rain(t)
+       mean_snow = mean_snow + weight*top_af%snow(t)
+    end do
+    if (sum_weights <= 0._r8 .or. abs(sum_weights-1._r8) > 1.e-12_r8) &
+         call endrun(decomp_index=g, elmlevel=nameg, msg=subname//': topounit weights must sum to one')
+    mean_rain = mean_rain/sum_weights
+    mean_snow = mean_snow/sum_weights
+
+    ! Center each ERMM field on its weighted mean. Limit the centered anomaly
+    ! only when needed to prevent negative fluxes for nonnegative grid forcing.
+    alpha_rain = 1._r8
+    alpha_snow = 1._r8
+    do t = begt, endt
+       weight = top_pp%wtgcell(t)
+       if (weight == 0._r8) cycle
+       rain_anomaly = top_af%rain(t)-mean_rain
+       snow_anomaly = top_af%snow(t)-mean_snow
+       if (rain_g >= 0._r8 .and. rain_anomaly < -rain_g) &
+            alpha_rain = min(alpha_rain, rain_g/(-rain_anomaly))
+       if (snow_g >= 0._r8 .and. snow_anomaly < -snow_g) &
+            alpha_snow = min(alpha_snow, snow_g/(-snow_anomaly))
+    end do
+
+    do t = begt, endt
+       if (top_pp%wtgcell(t) == 0._r8) then
+          top_af%rain(t) = rain_g
+          top_af%snow(t) = snow_g
+       else
+          top_af%rain(t) = rain_g + alpha_rain*(top_af%rain(t)-mean_rain)
+          top_af%snow(t) = snow_g + alpha_snow*(top_af%snow(t)-mean_snow)
+       end if
+    end do
+  end subroutine conserve_ermm_precipitation
   
   !-------------------------------------------------------
   ! Elevation Range with Maximum elevation Method (ERMM) utilizes only topographic characteristics 
@@ -856,7 +978,6 @@ contains
     real(r8), allocatable :: deltaSnow(:)      ! Deviation of subgrid snow from grid snow
     real(r8) :: deltaR              ! Temporary deltaRain
     real(r8) :: deltaS              ! Temporary deltaSnow
-    real(r8) :: sum_of_hrise        ! Sum of height rise of air parcel of all subgrids of a grid
     real(r8) :: hrise               ! Temporary height rise
     real(r8) :: elvrnge             ! Elevation range between lowest and highest tpu
     real(r8) :: ave_elv
@@ -901,7 +1022,6 @@ contains
     sum_lwrad_g = 0._r8
     sum_wtslw_g = 0._r8
     
-    sum_of_hrise = 0._r8
     t_th = 273.15_r8   ! Freezing temperature in K
     Ta_th1 = 273.65_r8 ! Lowest threshold for snow calculation
     Ta_th2 = 275.15_r8 ! Middle threshold for rain/snow partitioning
@@ -948,7 +1068,6 @@ contains
                 call downscale_precip_to_topounit_FNM(mxElv,uovern_t,grdElv,topoElv,rain_g,snow_g,deltaR,deltaS,hrise) !Use FNM method
                 deltaRain(t2) = deltaR 
                 deltaSnow(t2) = deltaS             
-                sum_of_hrise = sum_of_hrise + hrise              
              else
                 call downscale_precip_to_topounit_ERMM(t,mxElv,grdElv,topoElv,rain_g, snow_g,elv_flag,elvrnge) ! Use ERMM method                
              end if
@@ -1031,19 +1150,11 @@ contains
           end if 
        end do
        if (precip_downscaling_method == 'FNM') then
-          do t = grc_pp%topi(g), grc_pp%topf(g)
-             t2 = t - grc_pp%topi(g) + 1
-             if (mxElv == 0.) then  ! avoid dividing by 0
-                top_af%rain(t) = rain_g
-                top_af%snow(t) = snow_g
-             else
-                top_af%rain(t) = rain_g + (deltaRain(t2) - (rain_g/mxElv)*(sum_of_hrise/numt_pg))
-                top_af%snow(t) = snow_g + (deltaSnow(t2) - (snow_g/mxElv)*(sum_of_hrise/numt_pg))
-             end if
-
-          end do
+          call conserve_fnm_precipitation(g, rain_g, snow_g, deltaRain, deltaSnow)
           deallocate(deltaRain)
           deallocate(deltaSnow)
+       else
+          call conserve_ermm_precipitation(g, rain_g, snow_g)
        end if
        
 	   ! Precipitation partitioning using simple method following Jordan (1991)

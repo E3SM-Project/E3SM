@@ -8,7 +8,7 @@ module dynColumnTemplateMod
   !
   ! For example, if a glacier column (with no carbon/nitrogen information) shrinks, and we
   ! want to assume that its carbon and nitrogen state implicitly matches the state of the
-  ! vegetated landunit in that grid cell, then we can use a routine in this module to find
+  ! vegetated landunit in that topounit, then we can use a routine in this module to find
   ! that vegetated lanadunit.
   !
   ! !USES:
@@ -16,9 +16,9 @@ module dynColumnTemplateMod
   use shr_kind_mod    , only : r8 => shr_kind_r8
   use shr_log_mod     , only : errMsg => shr_log_errMsg
   use decompMod       , only : bounds_type
-  use GridcellType    , only : grc_pp
   use LandunitType    , only : lun_pp
   use ColumnType      , only : col_pp
+  use TopounitType    , only : top_pp
   use elm_varcon      , only : ispval
 
   !
@@ -64,9 +64,9 @@ contains
     !
     ! Looks for a landunit of the type given by landunit_type (e.g., istsoil,
     ! istcrop). Looks for the first active column on this landunit type, in the same grid
-    ! cell; order of columns within a landunit is arbitrary (given by their order in
+    ! topounit; order of columns within a landunit is arbitrary (given by their order in
     ! memory). Returns the column index of the first such column found. If there are no
-    ! active columns in this landunit in this grid cell, returns TEMPLATE_NONE_FOUND.
+    ! active columns in this landunit in this topounit, returns TEMPLATE_NONE_FOUND.
     !
     ! Note that it is often most appropriate for cactive to be the active flags from the
     ! *prior* time step, so that we don't identify a point that just became active for the
@@ -84,7 +84,7 @@ contains
     !
     ! !LOCAL VARIABLES:
     logical :: found  ! whether a suitable template column has been found
-    integer :: g,l,c  ! indices of grid cell, landunit, column
+    integer :: t,l,c  ! indices of topounit, landunit, column
 
     !character(len=*), parameter :: subname = 'template_col_from_landunit'
     !-----------------------------------------------------------------------
@@ -92,10 +92,10 @@ contains
     !SHR_ASSERT_ALL((ubound(cactive) == (/bounds%endc/)), errMsg(sourcefile, __LINE__))
 
     found = .false.
-    g = col_pp%gridcell(c_target)
-    l = grc_pp%landunit_indices(landunit_type, g)
+    t = col_pp%topounit(c_target)
+    l = top_pp%landunit_indices(landunit_type, t)
 
-    ! If this landunit exists on this grid cell...
+    ! If this landunit exists on this topounit...
     if (l /= ispval) then
 
        ! Loop through columns on this landunit; stop if as soon as we find an active
@@ -130,8 +130,8 @@ contains
     ! the target column.
     !
     ! For each column: Looks for the first active column on the natural veg landunit in
-    ! the same grid cell as the target column. If there are no active columns in the
-    ! natural veg landunit in this grid cell, assigns TEMPLATE_NONE_FOUND.
+    ! the same topounit as the target column. If there are no active columns in the
+    ! natural veg landunit in this topounit, assigns TEMPLATE_NONE_FOUND.
     !
     ! Note: If there are multiple columns on the natural veg. landunit, then a given
     ! natural veg column may have a template col that differs from itself! The caller is

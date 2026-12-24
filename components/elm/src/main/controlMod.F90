@@ -23,7 +23,7 @@ module controlMod
   use histFileMod             , only: hist_nhtfrq, hist_ndens, hist_mfilt, hist_fincl1, hist_fincl2, hist_fincl3
   use histFileMod             , only: hist_fincl4, hist_fincl5, hist_fincl6, hist_fexcl1, hist_fexcl2, hist_fexcl3
   use histFileMod             , only: hist_fexcl4, hist_fexcl5, hist_fexcl6
-  use LakeCon                 , only: deepmixing_depthcrit, deepmixing_mixfact
+  use LakeCon                 , only: deepmixing_depthcrit, deepmixing_mixfact 
   use AllocationMod           , only: suplnitro
   use AllocationMod           , only: suplphos
   use ColumnDataType          , only: nfix_timeconst

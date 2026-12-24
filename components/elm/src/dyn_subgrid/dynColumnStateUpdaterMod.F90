@@ -19,6 +19,11 @@ module dynColumnStateUpdaterMod
   !
   ! All calls must be made from within a loop over clumps.
   !
+  ! Column area changes redistribute state only within the parent topounit, whose
+  ! area is fixed. With one topounit per gridcell this is the gridcell-wide pool.
+  ! Column weights and non-conserved mass retain gridcell-area units, so gridcell
+  ! totals are the area-weighted aggregate of the topounit pools.
+  !
   ! The following methods are available for state updates:
   !
   !    - update_column_state_no_special_handling
@@ -815,7 +820,7 @@ contains
     real(r8), optional, intent(inout) :: adjustment( bounds%begc: )
     !
     ! !LOCAL VARIABLES:
-    integer  :: c, g
+    integer  :: c, g, t
 
     ! whether vals_input /= var in the columns where it should be equal
     logical :: bad_vals_input(bounds%begc:bounds%endc)
@@ -826,16 +831,14 @@ contains
     ! area-weighted amount lost from a given column
     real(r8) :: area_weighted_loss
 
-    ! area-weighted amount lost from decreasing weights, in each grid cell
-    ! ((mass-per-unit-area) * (fractional area lost))
-    real(r8) :: total_loss_grc(bounds%begg:bounds%endg)
+    ! mass lost in each topounit, per unit gridcell area
+    real(r8) :: total_loss_top(bounds%begt:bounds%endt)
 
-    ! total area lost by columns decreasing in area (fractional area of grid cell)
-    ! Note that this should exactly equal the total area gained by columns increasing in area
-    real(r8) :: total_area_lost_grc(bounds%begg:bounds%endg)
+    ! area lost in each topounit (fraction of gridcell area); must match area gained
+    real(r8) :: total_area_lost_top(bounds%begt:bounds%endt)
 
     ! amount of state gain needed per unit area of area gained
-    real(r8) :: gain_per_unit_area_grc(bounds%begg:bounds%endg)
+    real(r8) :: gain_per_unit_area_top(bounds%begt:bounds%endt)
 
     ! mass gained by a given column ((mass-gained-per-unit-area) * (fractional area gained))
     real(r8) :: mass_gained
@@ -857,12 +860,13 @@ contains
     ! Begin main work
     ! ------------------------------------------------------------------------
 
-    ! Determine the total mass loss for each grid cell, along with the gross area loss
+    ! Determine the total mass loss for each topounit, along with the gross area loss
     ! (which should match the gross area gain)
-    total_loss_grc(bounds%begg:bounds%endg) = 0._r8
-    total_area_lost_grc(bounds%begg:bounds%endg) = 0._r8
+    total_loss_top(bounds%begt:bounds%endt) = 0._r8
+    total_area_lost_top(bounds%begt:bounds%endt) = 0._r8
     do c = bounds%begc, bounds%endc
        g = col_pp%gridcell(c)
+       t = col_pp%topounit(c)
        if (this%area_gained_col(c) < 0._r8) then
           if (.not. vals_input_valid(c)) then
 #ifndef _OPENACC
@@ -871,9 +875,9 @@ contains
 #endif
           end if
           area_lost = -1._r8 * this%area_gained_col(c)
-          total_area_lost_grc(g) = total_area_lost_grc(g) + area_lost
+          total_area_lost_top(t) = total_area_lost_top(t) + area_lost
           area_weighted_loss = area_lost * vals_input(c) * fractional_area_old(c)
-          total_loss_grc(g) = total_loss_grc(g) + area_weighted_loss
+          total_loss_top(t) = total_loss_top(t) + area_weighted_loss
 
           if (.not. has_prognostic_state(c)) then
              ! If a column doesn't model this state variable, then its vals_input value is
@@ -884,22 +888,22 @@ contains
        end if
     end do
 
-    ! Determine the mass loss per unit area for each grid cell. We essentially lump all of
-    ! the loss together in a "loss" pool in each grid cell, so that we can then
-    ! distribute that loss amongst the growing columns.
-    do g = bounds%begg, bounds%endg
-       if (total_area_lost_grc(g) > 0._r8) then
-          gain_per_unit_area_grc(g) = total_loss_grc(g) / total_area_lost_grc(g)
+    ! The common topounit area factor cancels in this ratio of gridcell-area quantities.
+    ! Keep separate pools so land-cover changes cannot transfer state between topounits.
+    do t = bounds%begt, bounds%endt
+       if (total_area_lost_top(t) > 0._r8) then
+          gain_per_unit_area_top(t) = total_loss_top(t) / total_area_lost_top(t)
        else
-          gain_per_unit_area_grc(g) = 0._r8
+          gain_per_unit_area_top(t) = 0._r8
        end if
     end do
 
     ! Distribute gain to growing columns
     do c = bounds%begc, bounds%endc
        g = col_pp%gridcell(c)
+       t = col_pp%topounit(c)
        if (this%area_gained_col(c) > 0._r8) then
-          mass_gained = this%area_gained_col(c) * gain_per_unit_area_grc(g)
+          mass_gained = this%area_gained_col(c) * gain_per_unit_area_top(t)
           if (has_prognostic_state(c)) then
              val_old = var(c)
 

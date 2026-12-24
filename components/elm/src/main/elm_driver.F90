@@ -47,6 +47,7 @@ module elm_driver
   !
   use HydrologyNoDrainageMod , only : HydrologyNoDrainage ! (formerly Hydrology2Mod)
   use HydrologyDrainageMod   , only : HydrologyDrainage   ! (formerly Hydrology2Mod)
+  use TopounitHydrologyMod   , only : computeTopounitRunoff
   use CanopyHydrologyMod     , only : CanopyHydrology     ! (formerly Hydrology1Mod)
   use LakeHydrologyMod       , only : LakeHydrology
   !
@@ -1267,6 +1268,11 @@ contains
        end if
 
        call t_stopf('hydro2 drainage')
+
+       ! Compute topounit-level runoff fields
+       call t_startf('topo_hydro')
+       call computeTopounitRunoff(bounds_clump, waterflux_vars)
+       call t_stopf('topo_hydro')
 
        if (use_betr) then
           call t_startf('betr drainage')

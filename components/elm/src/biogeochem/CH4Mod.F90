@@ -172,7 +172,7 @@ module CH4Mod
      real(r8), pointer :: p3_col                     (:)   =>null()! col coefficient for determining finundated (m)
      real(r8), pointer :: pH_col                     (:)   =>null()! col pH values for methane production
     !
-     real(r8), pointer :: c_atm_grc                  (:,:) =>null()! grc atmospheric conc of CH4, O2, CO2 (mol/m3)
+     real(r8), pointer :: c_atm_top                  (:,:) =>null()! topounit atmospheric conc of CH4, O2, CO2 (mol/m3)
      real(r8), pointer :: ch4co2f_grc                (:)   =>null()! grc CO2 production from CH4 oxidation (g C/m**2/s)
      real(r8), pointer :: ch4prodg_grc               (:)   =>null()! grc average CH4 production (g C/m^2/s)
      !
@@ -234,11 +234,13 @@ contains
     integer  :: begp, endp
     integer  :: begc, endc
     integer  :: begg, endg
+    integer  :: begt, endt
     !---------------------------------------------------------------------
 
     begp = bounds%begp; endp = bounds%endp
     begc = bounds%begc; endc = bounds%endc
     begg = bounds%begg; endg = bounds%endg
+    begt = bounds%begt; endt = bounds%endt
 
     allocate(this%ch4_prod_depth_sat_col     (begc:endc,1:nlevgrnd)) ;  this%ch4_prod_depth_sat_col     (:,:) = nan
     allocate(this%ch4_prod_depth_unsat_col   (begc:endc,1:nlevgrnd)) ;  this%ch4_prod_depth_unsat_col   (:,:) = nan
@@ -296,7 +298,7 @@ contains
     allocate(this%pH_col                     (begc:endc))            ;  this%pH_col                     (:)   = nan
     allocate(this%ch4_surf_flux_tot_col      (begc:endc))            ;  this%ch4_surf_flux_tot_col      (:)   = nan
 
-    allocate(this%c_atm_grc                  (begg:endg,1:ngases))   ;  this%c_atm_grc                  (:,:) = nan
+    allocate(this%c_atm_top                  (begt:endt,1:ngases))   ;  this%c_atm_top                  (:,:) = nan
     allocate(this%ch4co2f_grc                (begg:endg))            ;  this%ch4co2f_grc                (:)   = nan
     allocate(this%ch4prodg_grc               (begg:endg))            ;  this%ch4prodg_grc               (:)   = nan
 
@@ -1423,7 +1425,7 @@ contains
          qflx_surf_lag        =>   ch4_vars%qflx_surf_lag_col                , & ! Output: [real(r8) (:)   ]  time-lagged surface runoff (mm H2O /s)
          finundated_lag       =>   ch4_vars%finundated_lag_col               , & ! Output: [real(r8) (:)   ]  time-lagged fractional inundated area
          layer_sat_lag        =>   ch4_vars%layer_sat_lag_col                , & ! Output: [real(r8) (:,:) ]  Lagged saturation status of soil layer in the unsaturated zone (1 = sat)
-         c_atm                =>   ch4_vars%c_atm_grc                        , & ! Output: [real(r8) (:,:) ]  CH4, O2, CO2 atmospheric conc  (mol/m3)
+         c_atm                =>   ch4_vars%c_atm_top                        , & ! Output: [real(r8) (:,:) ]  CH4, O2, CO2 atmospheric conc  (mol/m3)
          ch4co2f              =>   ch4_vars%ch4co2f_grc                      , & ! Output: [real(r8) (:)   ]  gridcell CO2 production from CH4 oxidation (g C/m**2/s)
          ch4prodg             =>   ch4_vars%ch4prodg_grc                     , & ! Output: [real(r8) (:)   ]  gridcell average CH4 production (g C/m^2/s)
          ch4_surf_flux_tot    =>   ch4_vars%ch4_surf_flux_tot_col            , & ! Output: [real(r8) (:)   ]  col CH4 flux to atm. (kg C/m**2/s)
@@ -1462,24 +1464,20 @@ contains
       ! Adjustment to NEE for methane production - oxidation
       nem_col(begc:endc)           = 0._r8
 
-      do g= begg, endg
-         ! using the first topounit on this gridcell for access to atmospheric forcing
-         ! PET 8/10/2018 - replace this later once gas concentrations (c_atm) are also being tracked at
-         ! topounit level
-         t = grc_pp%topi(g)
+      do t = bounds%begt, bounds%endt
          if (ch4offline) then
             forc_pch4(t) = atmch4*forc_pbot(t)
          else
             if (forc_pch4(t) == 0._r8) then
                write(iulog,*) 'not using ch4offline, but methane concentration not passed from the atmosphere'//&
-                     'to land model! CLM Model is stopping.'
+                     'to land model for topounit ', t, '! CLM Model is stopping.'
                call endrun(msg=' ERROR: Methane not being passed to atmosphere'//&
                      errMsg(__FILE__, __LINE__))
             end if
          end if
-         c_atm(g,1) =  forc_pch4(t) / rgasm / forc_t(t) ! [mol/m3 air]
-         c_atm(g,2) =  forc_po2(t)  / rgasm / forc_t(t) ! [mol/m3 air]
-         c_atm(g,3) =  forc_pco2(t) / rgasm / forc_t(t) ! [mol/m3 air]
+         c_atm(t,1) =  forc_pch4(t) / rgasm / forc_t(t) ! [mol/m3 air]
+         c_atm(t,2) =  forc_po2(t)  / rgasm / forc_t(t) ! [mol/m3 air]
+         c_atm(t,3) =  forc_pco2(t) / rgasm / forc_t(t) ! [mol/m3 air]
       end do
 
       ! Initialize CH4 balance and calculate finundated
@@ -1618,19 +1616,11 @@ contains
            grnd_ch4_cond_patch(bounds%begp:bounds%endp), &
            grnd_ch4_cond_col(bounds%begc:bounds%endc))
 
-      ! Set the gridcell atmospheric CH4 and O2 concentrations
-      do fc = 1, num_soilc
-         c = filter_soilc(fc)
-         g = col_pp%gridcell(c)
-
-         ! using the first topounit on this gridcell for access to atmospheric forcing
-         ! PET 8/10/2018 - replace this later once gas concentrations (c_atm) are also being tracked at
-         ! topounit level
-         t = grc_pp%topi(g)
-         c_atm(g,1) =  forc_pch4(t) / rgasm / forc_t(t) ! [mol/m3 air]
-         c_atm(g,2) =  forc_po2(t)  / rgasm / forc_t(t) ! [mol/m3 air]
-        !c_atm(g,3) =  forc_pco2(t) / rgasm / forc_t(t) ! [mol/m3 air] - Not currently used
-      enddo
+      ! Refresh topounit gas concentrations for the soil/lake transport path.
+      do t = bounds%begt, bounds%endt
+         c_atm(t,1) = forc_pch4(t) / rgasm / forc_t(t)
+         c_atm(t,2) = forc_po2(t)  / rgasm / forc_t(t)
+      end do
 
       !-------------------------------------------------
       ! Loop over saturated and unsaturated, non-lakes
@@ -2515,7 +2505,7 @@ contains
          annavg_bgnpp  =>    veg_cf%annavg_bgnpp  , & ! Input:  [real(r8) (:)    ]  (gC/m2/s) annual average belowground NPP
 
          grnd_ch4_cond =>    ch4_vars%grnd_ch4_cond_patch        , & ! Input:  [real(r8) (:)    ]  tracer conductance for boundary layer [m/s]
-         c_atm         =>    ch4_vars%c_atm_grc                    & ! Input:  [real(r8) (: ,:) ]  CH4, O2, CO2 atmospheric conc  (mol/m3)
+         c_atm         =>    ch4_vars%c_atm_top                    & ! Input:  [real(r8) (: ,:) ]  CH4, O2, CO2 atmospheric conc  (mol/m3)
          )
 
       if (sat == 0) then                                   ! unsaturated
@@ -2602,7 +2592,7 @@ contains
                  conc_ch4(c,1:nlevsoi), rootr(p,1:nlevsoi), qflx_tran_veg(p), jwt(c), &
                  annsum_npp_ptr, annavg_agnpp_ptr, annavg_bgnpp_ptr, &
                  elai(p), frootc_ptr, poros_tiller, rootfr_vr(1:nlevsoi), &
-                 grnd_ch4_cond(p), conc_o2(c,1:nlevsoi), c_atm(g,1:2), &
+                 grnd_ch4_cond(p), conc_o2(c,1:nlevsoi), c_atm(col_pp%topounit(c),1:2), &
                  z(c,1:nlevsoi), dz(c,1:nlevsoi), sat, & 
                  tranloss(1:nlevsoi), &    ! Out
                  aere(1:nlevsoi), &         ! Out
@@ -3055,7 +3045,7 @@ contains
          h2osno        =>    col_ws%h2osno      , & ! Input:  [real(r8) (:)   ]  snow water (mm H2O)
          h2osfc        =>    col_ws%h2osfc      , & ! Input:  [real(r8) (:)   ]  surface water (mm)
 
-         c_atm         =>    ch4_vars%c_atm_grc              , & ! Input:  [real(r8) (:,:) ]  CH4, O2, CO2 atmospheric conc  (mol/m3)
+         c_atm         =>    ch4_vars%c_atm_top              , & ! Input:  [real(r8) (:,:) ]  CH4, O2, CO2 atmospheric conc  (mol/m3)
 
          grnd_ch4_cond =>    ch4_vars%grnd_ch4_cond_col        & ! Output: [real(r8) (:)   ]  tracer conductance for boundary layer [m/s]
          )
@@ -3280,8 +3270,8 @@ contains
             g = col_pp%gridcell(c)
 
             if (j == 0) then
-               conc_ch4_rel(c,j) = c_atm(g,1)
-               conc_o2_rel(c,j)  = c_atm(g,2)
+               conc_ch4_rel(c,j) = c_atm(col_pp%topounit(c),1)
+               conc_o2_rel(c,j)  = c_atm(col_pp%topounit(c),2)
             else
                h2osoi_vol_min(c,j) = min(watsat(c,j), h2osoi_vol(c,j))
                if (ch4frzout) then
@@ -3472,7 +3462,7 @@ contains
                   at(c,j) = 0._r8
                   bt(c,j) = 1._r8
                   ct(c,j) = 0._r8
-                  rt(c,j) = c_atm(g,s) ! 0th level stays at constant atmospheric conc
+                  rt(c,j) = c_atm(col_pp%topounit(c),s) ! 0th level stays at constant atmospheric conc
                elseif (j < nlevsoi .and. j == jwt(c)) then ! concentration inside needs to be mult. by k_h_cc for dp1_zp1 term
                   at(c,j) = -0.5_r8 / dzj * dm1_zm1(c,j)
                   bt(c,j) = epsilon_t(c,j,s) / dtime_ch4 + 0.5_r8 / dzj * (dp1_zp1(c,j)*k_h_cc(c,j,s) + dm1_zm1(c,j))
@@ -3565,13 +3555,13 @@ contains
                g = col_pp%gridcell(c)
                if (jwt(c) /= 0) then ! WT not at the surface
                   ch4_surf_diff(c) = dm1_zm1(c,1) * ( (conc_ch4_rel(c,1)+conc_ch4_rel_old(c,1))/2._r8 &
-                       - c_atm(g,s)) ! [mol/m2/s]
+                       - c_atm(col_pp%topounit(c),s)) ! [mol/m2/s]
                   ch4_surf_ebul(c) = 0._r8 ! all the ebullition has already come out in the soil column (added to source)
                   ! Try adding directly to atm. to prevent destabilization of diffusion
                   !ch4_surf_ebul(c) = ch4_ebul_total(c) ! [mol/m2/s]
                else ! WT at the surface; i.e., jwt(c)==0
                   ch4_surf_diff(c) = dm1_zm1(c,1) * ( (conc_ch4_rel(c,1)+conc_ch4_rel_old(c,1))/2._r8 &
-                       - c_atm(g,s)*k_h_cc(c,0,s)) ! [mol/m2/s]
+                       - c_atm(col_pp%topounit(c),s)*k_h_cc(c,0,s)) ! [mol/m2/s]
                   ! atmospheric concentration gets mult. by k_h_cc as above
                   ch4_surf_ebul(c) = ch4_ebul_total(c) ! [mol/m2/s]
                endif
@@ -3665,7 +3655,8 @@ contains
                   ! In case of pathologically large aerenchyma conductance. Should be OK in general but
                   ! this will maintain stability even if a PFT with very small weight somehow has an absurd NPP or LAI.
                   ! Also, oxygen above ambient will probably bubble.
-                  conc_o2_rel(c,j) = min (conc_o2_rel(c,j), c_atm(g,2)/epsilon_t(c,j,2))
+                  conc_o2_rel(c,j) = min (conc_o2_rel(c,j), &
+                       c_atm(col_pp%topounit(c),2)/epsilon_t(c,j,2))
                enddo
             enddo
 

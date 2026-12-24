@@ -60,7 +60,7 @@ module dynHarvestMod
   ! HARVEST_SH2 = harvest from secondary young forest
   ! HARVEST_SH3 = harvest from secondary non-forest
   ! note that these are summed for CNHarvest in harvest(:) and applied to total forest area only
-  ! the individual category rates are passed to fates in harvest_rates(:,:)
+  ! the individual category rates are passed to fates in harvest_rates(:,:,:)
 
   ! for FATES: capacity for passing harvest data in units of carbon harvested per year (per grid cell) has been added
   ! but these data are not yet included in the input file
@@ -79,7 +79,7 @@ module dynHarvestMod
   ! this flag is accessed only if namelist do_cn_harvest is TRUE
 
   integer, public, parameter    :: wood_harvest_units = 2    ! 1 = area fraction, 2 = carbon
-  real(r8), allocatable, public :: harvest_rates(:,:,:) ! harvest rates ! TKT changed to 3d
+  real(r8), allocatable, public :: harvest_rates(:,:,:) ! (harvest category, topounit slot, gridcell)
   logical, public              :: do_cn_harvest ! whether we're in a period when we should do harvest
   !---------------------------------------------------------------------------
 
@@ -104,7 +104,7 @@ contains
     
     ! !LOCAL VARIABLES:
     integer :: varnum     ! counter for harvest variables
-    integer :: harvest_shape(2)  ! harvest shape  ! TKT changed from harvest_shape(1) harvest_shape(2)
+    integer :: harvest_shape(2)  ! (local gridcells, topounit slots)
     integer :: num_points ! number of spatial points
     integer :: ier        ! error code
     
@@ -113,11 +113,11 @@ contains
 
     SHR_ASSERT_ALL(bounds%level == BOUNDS_LEVEL_PROC, subname // ': argument must be PROC-level bounds')
 
-    allocate(harvest_rates(num_harvest_vars,1:max_topounits,bounds%begg:bounds%endg),stat=ier)  ! TKT added max_topounits
-    harvest_rates(:,:,bounds%begg:bounds%endg) = 0._r8                                        ! TKT added ,:
+    allocate(harvest_rates(num_harvest_vars,1:max_topounits,bounds%begg:bounds%endg),stat=ier)
     if (ier /= 0) then
        call endrun(msg=' allocation error for harvest_rates'//errMsg(__FILE__, __LINE__))
     end if
+    harvest_rates(:,:,bounds%begg:bounds%endg) = 0._r8
 
     !dynHarvest_file = dyn_file_type(harvest_filename, YEAR_POSITION_START_OF_TIMESTEP)
     dynHarvest_file = dyn_file_type(harvest_filename, YEAR_POSITION_END_OF_TIMESTEP)
@@ -125,8 +125,8 @@ contains
     ! Get initial harvest data
     if (use_cn .or. use_fates) then
        num_points = (bounds%endg - bounds%begg + 1)
-       ! harvest_shape(1) = num_points 
-	   harvest_shape = [max_topounits,num_points]    !TKT changed to indlude topounit dimension
+       ! dyn_var_type and unswitched ncd_io require the spatial dimension first.
+       harvest_shape = [num_points,max_topounits]
        do varnum = 1, num_harvest_vars
           harvest_vars(varnum) = dyn_var_time_uninterp_type( &
                dyn_file=dynHarvest_file, varname=harvest_varnames(varnum), &
@@ -163,7 +163,7 @@ contains
     
     ! !LOCAL VARIABLES:
     integer               :: varnum       ! counter for harvest variables
-    real(r8), allocatable :: this_data(:,:) ! data for a single harvest variable ! TKT changed to 2d
+    real(r8), allocatable :: this_data(:,:) ! (local gridcells, topounit slots)
     character(len=*), parameter :: subname = 'dynHarvest_interp_harvest_types'
     !-----------------------------------------------------------------------
     SHR_ASSERT_ALL(bounds%level == BOUNDS_LEVEL_PROC, subname // ': argument must be PROC-level bounds')
@@ -181,11 +181,10 @@ contains
           ! means that harvest rates will be maintained at the rate given in the last
           ! year of the file for all years past the end of this specified time series.
           do_cn_harvest = .true.
-          ! Right now we don't account for the topounit in plant harvest
-          allocate(this_data(1:max_topounits,bounds%begg:bounds%endg))   ! TKT introduced max_topounits
+          allocate(this_data(bounds%begg:bounds%endg,1:max_topounits))
           do varnum = 1, num_harvest_vars
              call harvest_vars(varnum)%get_current_data(this_data)
-             harvest_rates(varnum,:,bounds%begg:bounds%endg) = this_data(:,bounds%begg:bounds%endg)  ! TKT changed to 2d
+             harvest_rates(varnum,:,bounds%begg:bounds%endg) = transpose(this_data)
           end do
           deallocate(this_data)
        end if

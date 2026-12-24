@@ -27,6 +27,7 @@ module lnd_disagg_forc
   use LandunitType   , only : lun_pp                
   use ColumnType     , only : col_pp  
   use spmdmod          , only: masterproc
+  use lnd_downscale_atm_forcing, only : conserve_fnm_precipitation, conserve_ermm_precipitation
   !
   ! !PUBLIC TYPES:
   implicit none
@@ -114,7 +115,6 @@ contains
     real(r8), allocatable :: deltaSnow(:)      ! Deviation of subgrid snow from grid snow
     real(r8) :: deltaR              ! Temporary deltaRain
     real(r8) :: deltaS              ! Temporary deltaSnow
-    real(r8) :: sum_of_hrise        ! Sum of height rise of air parcel of all subgrids of a grid
     real(r8) :: hrise               ! Temporary height rise
     real(r8) :: elvrnge             ! Elevation range between lowest and highest tpu
     real(r8) :: ave_elv
@@ -159,7 +159,6 @@ contains
     sum_lwrad_g = 0.
     sum_wtslw_g = 0.
     
-    sum_of_hrise = 0.
     t_th = 273.15_r8   ! Freezing temperature in K
     Ta_th1 = 273.65_r8 ! Lowest threshold for snow calculation
     Ta_th2 = 275.15_r8 ! Middle threshold for rain/snow partitioning
@@ -206,7 +205,6 @@ contains
                 call downscale_precip_to_topounit_FNM(mxElv,uovern_t,grdElv,topoElv,rain_g,snow_g,deltaR,deltaS,hrise) !Use FNM method
                 deltaRain(t2) = deltaR 
                 deltaSnow(t2) = deltaS             
-                sum_of_hrise = sum_of_hrise + hrise              
              else
                 call downscale_precip_to_topounit_ERMM(t,mxElv,grdElv,topoElv,rain_g, snow_g,elv_flag,elvrnge) ! Use ERMM method                
              end if
@@ -289,19 +287,11 @@ contains
           end if 
        end do
        if (precip_downscaling_method == 'FNM') then
-          do t = grc_pp%topi(g), grc_pp%topf(g)
-             t2 = t - grc_pp%topi(g) + 1
-             if (mxElv == 0.) then  ! avoid dividing by 0
-                top_af%rain(t) = rain_g
-                top_af%snow(t) = snow_g
-             else
-                top_af%rain(t) = rain_g + (deltaRain(t2) - (rain_g/mxElv)*(sum_of_hrise/numt_pg))
-                top_af%snow(t) = snow_g + (deltaSnow(t2) - (snow_g/mxElv)*(sum_of_hrise/numt_pg))
-             end if
-
-          end do
+          call conserve_fnm_precipitation(g, rain_g, snow_g, deltaRain, deltaSnow)
           deallocate(deltaRain)
           deallocate(deltaSnow)
+       else
+          call conserve_ermm_precipitation(g, rain_g, snow_g)
        end if
        
 	   ! Precipitation partitioning using simple method following Jordan (1991)
