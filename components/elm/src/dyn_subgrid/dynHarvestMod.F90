@@ -25,7 +25,7 @@ module dynHarvestMod
   use ColumnDataType        , only : col_cf, col_nf, col_pf  
   use VegetationType        , only : veg_pp                
   use VegetationDataType    , only : veg_cs, veg_cf, veg_ns, veg_nf  
-  use topounit_varcon       , only : max_topounits
+  use topounit_varcon       , only : max_topounits, has_topounit
   use VegetationDataType    , only : veg_ps, veg_pf
   use elm_varctl            , only : use_cn, use_fates, iulog
   use FatesConstantsMod      , only : hlm_harvest_area_fraction
@@ -104,7 +104,7 @@ contains
     
     ! !LOCAL VARIABLES:
     integer :: varnum     ! counter for harvest variables
-    integer :: harvest_shape(2)  ! (local gridcells, topounit slots)
+    integer, allocatable :: harvest_shape(:) ! spatial-first, with an optional topounit axis
     integer :: num_points ! number of spatial points
     integer :: ier        ! error code
     
@@ -126,7 +126,11 @@ contains
     if (use_cn .or. use_fates) then
        num_points = (bounds%endg - bounds%begg + 1)
        ! dyn_var_type and unswitched ncd_io require the spatial dimension first.
-       harvest_shape = [num_points,max_topounits]
+       if (has_topounit) then
+          harvest_shape = [num_points,max_topounits]
+       else
+          harvest_shape = [num_points]
+       end if
        do varnum = 1, num_harvest_vars
           harvest_vars(varnum) = dyn_var_time_uninterp_type( &
                dyn_file=dynHarvest_file, varname=harvest_varnames(varnum), &
@@ -164,6 +168,7 @@ contains
     ! !LOCAL VARIABLES:
     integer               :: varnum       ! counter for harvest variables
     real(r8), allocatable :: this_data(:,:) ! (local gridcells, topounit slots)
+    real(r8), allocatable :: legacy_data(:) ! ordinary single-TGU input without a topounit dimension
     character(len=*), parameter :: subname = 'dynHarvest_interp_harvest_types'
     !-----------------------------------------------------------------------
     SHR_ASSERT_ALL(bounds%level == BOUNDS_LEVEL_PROC, subname // ': argument must be PROC-level bounds')
@@ -181,12 +186,21 @@ contains
           ! means that harvest rates will be maintained at the rate given in the last
           ! year of the file for all years past the end of this specified time series.
           do_cn_harvest = .true.
-          allocate(this_data(bounds%begg:bounds%endg,1:max_topounits))
-          do varnum = 1, num_harvest_vars
-             call harvest_vars(varnum)%get_current_data(this_data)
-             harvest_rates(varnum,:,bounds%begg:bounds%endg) = transpose(this_data)
-          end do
-          deallocate(this_data)
+          if (has_topounit) then
+             allocate(this_data(bounds%begg:bounds%endg,1:max_topounits))
+             do varnum = 1, num_harvest_vars
+                call harvest_vars(varnum)%get_current_data(this_data)
+                harvest_rates(varnum,:,bounds%begg:bounds%endg) = transpose(this_data)
+             end do
+             deallocate(this_data)
+          else
+             allocate(legacy_data(bounds%begg:bounds%endg))
+             do varnum = 1, num_harvest_vars
+                call harvest_vars(varnum)%get_current_data(legacy_data)
+                harvest_rates(varnum,1,bounds%begg:bounds%endg) = legacy_data
+             end do
+             deallocate(legacy_data)
+          end if
        end if
 
        ! FATES does not make use of the get_do_cn_harvest mechanism.  Make sure this is always false for fates runs.

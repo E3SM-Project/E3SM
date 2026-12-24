@@ -42,7 +42,7 @@ def main():
   use decompMod, only : bounds_type, BOUNDS_LEVEL_PROC
   use dynFileMod, only : dyn_file_type
   use dynVarTimeUninterpMod, only : dyn_var_time_uninterp_type
-  use topounit_varcon, only : max_topounits
+  use topounit_varcon, only : max_topounits, has_topounit
   use elm_varcon, only : grlnd
   implicit none
   type(dyn_file_type), target :: dynHarvest_file
@@ -87,6 +87,9 @@ def main():
                 [str(path / "test"), str(points), str(topounits)],
                 cwd=path, check=True,
             )
+
+        # The unchanged non-TGU compsets use gridcell/time files with no TGU axis.
+        subprocess.run([str(path / "test"), "3", "1", "legacy"], cwd=path, check=True)
 
 
 if __name__ == "__main__":

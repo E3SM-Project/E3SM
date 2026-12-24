@@ -58,6 +58,7 @@ end module
 module topounit_varcon
   implicit none
   integer :: max_topounits
+  logical :: has_topounit = .true.
 end module
 
 module decompMod
@@ -165,7 +166,18 @@ contains
     integer, intent(in) :: nt
     real(r8), intent(out) :: data(:)
     logical, intent(out) :: readvar
-    error stop 'Unexpected rank-one read'
+    integer :: varid, dimids(2), nspace, i
+    real(r8), allocatable :: full_data(:)
+    call nc_check(nf90_inq_varid(ncid%id,varname,varid))
+    call nc_check(nf90_inquire_variable(ncid%id,varid,dimids=dimids))
+    call nc_check(nf90_inquire_dimension(ncid%id,dimids(1),len=nspace))
+    allocate(full_data(nspace))
+    call nc_check(nf90_get_var(ncid%id,varid,full_data,start=[1,nt],count=[nspace,1]))
+    do i=1,size(global_points)
+       data(i)=full_data(global_points(i))
+    end do
+    reads=reads+1
+    readvar=.true.
   end subroutine
 
   subroutine read_3d(ncid, varname, flag, data, dim1name, nt, readvar)
@@ -252,6 +264,8 @@ program test_harvest_input
   read(arg,*) npoints
   call get_command_argument(2, arg)
   read(arg,*) max_topounits
+  call get_command_argument(3,arg)
+  has_topounit=trim(arg)/="legacy"
   bounds%begg = 7
   bounds%endg = bounds%begg + npoints - 1
   global_points = [4,2,5]
@@ -260,10 +274,14 @@ program test_harvest_input
   allocate(data(5,max_topounits,2))
   call nc_check(nf90_create('harvest.nc', nf90_clobber, ncid))
   call nc_check(nf90_def_dim(ncid, 'gridcell', 5, dims(1)))
-  call nc_check(nf90_def_dim(ncid, 'topounit', max_topounits, dims(2)))
+  if (has_topounit) call nc_check(nf90_def_dim(ncid, 'topounit', max_topounits, dims(2)))
   call nc_check(nf90_def_dim(ncid, 'time', 2, dims(3)))
   do h = 1, num_harvest_vars
-     call nc_check(nf90_def_var(ncid, trim(harvest_varnames(h)), nf90_double, dims, ids(h)))
+     if (has_topounit) then
+        call nc_check(nf90_def_var(ncid,trim(harvest_varnames(h)),nf90_double,dims,ids(h)))
+     else
+        call nc_check(nf90_def_var(ncid,trim(harvest_varnames(h)),nf90_double,dims([1,3]),ids(h)))
+     end if
   end do
   call nc_check(nf90_enddef(ncid))
   do h = 1, num_harvest_vars
@@ -274,7 +292,11 @@ program test_harvest_input
            end do
         end do
      end do
-     call nc_check(nf90_put_var(ncid, ids(h), data))
+     if (has_topounit) then
+        call nc_check(nf90_put_var(ncid,ids(h),data))
+     else
+        call nc_check(nf90_put_var(ncid,ids(h),data(:,1,:)))
+     end if
   end do
   call nc_check(nf90_close(ncid))
 
@@ -282,8 +304,12 @@ program test_harvest_input
   if (any(harvest_rates /= 0._r8)) error stop 'Rates not initialized to zero'
   if (any(lbound(harvest_rates) /= [1,1,bounds%begg])) error stop 'Public lower bounds changed'
   do h = 1, num_harvest_vars
-     if (any(harvest_vars(h)%get_data_shape() /= [npoints,max_topounits])) &
-          error stop 'Harvest reader metadata is not spatial-first'
+     if (has_topounit) then
+        if (any(harvest_vars(h)%get_data_shape()/=[npoints,max_topounits])) &
+             error stop 'Harvest reader metadata is not spatial-first'
+     else
+        if (any(harvest_vars(h)%get_data_shape()/=[npoints])) error stop 'Legacy harvest rank changed'
+     end if
   end do
   model_year = 0
   call dynHarvest_interp_harvest_types(bounds)
