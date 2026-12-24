@@ -226,7 +226,12 @@ module ocn_diagnostics_variables
 
    ! Split-explicit AB3 Array Pointers
    real (kind=RKIND), dimension(:,:), pointer :: normalVelocityTendOld2, CoriolisTermOld2
-   integer, pointer :: numVelocityTendOld
+   real (kind=RKIND), dimension(:,:), pointer :: normalThicknessFluxOld, normalThicknessFluxOld2
+   real (kind=RKIND), dimension(:,:), pointer :: layerThicknessTendOld, layerThicknessTendOld2
+   real (kind=RKIND), dimension(:,:,:), pointer :: activeTracersTendOld, activeTracersTendOld2
+   real (kind=RKIND), dimension(:,:), pointer :: layerThicknessForcingTend
+   real (kind=RKIND), dimension(:,:,:), pointer :: activeTracersForcingTend
+   integer, pointer :: numAB3TendOld, enabledAB3TendOld
 
    ! Dissipative forward-backward barotropic stepper Array Pointers
    real (kind=RKIND), dimension(:), pointer :: normalBarotropicVelocitySubcycleOld, &
@@ -772,7 +777,16 @@ contains
       if (trim(config_time_integrator) == 'split_explicit_ab3') then
          call mpas_pool_get_array(diagnosticsPool, 'normalVelocityTendOld2', normalVelocityTendOld2)
          call mpas_pool_get_array(diagnosticsPool, 'CoriolisTermOld2', CoriolisTermOld2)
-         call mpas_pool_get_array(diagnosticsPool, 'numVelocityTendOld', numVelocityTendOld)
+         call mpas_pool_get_array(diagnosticsPool, 'normalThicknessFluxOld', normalThicknessFluxOld)
+         call mpas_pool_get_array(diagnosticsPool, 'normalThicknessFluxOld2', normalThicknessFluxOld2)
+         call mpas_pool_get_array(diagnosticsPool, 'layerThicknessTendOld', layerThicknessTendOld)
+         call mpas_pool_get_array(diagnosticsPool, 'layerThicknessTendOld2', layerThicknessTendOld2)
+         call mpas_pool_get_array(diagnosticsPool, 'activeTracersTendOld', activeTracersTendOld)
+         call mpas_pool_get_array(diagnosticsPool, 'activeTracersTendOld2', activeTracersTendOld2)
+         call mpas_pool_get_array(diagnosticsPool, 'layerThicknessForcingTend', layerThicknessForcingTend)
+         call mpas_pool_get_array(diagnosticsPool, 'activeTracersForcingTend', activeTracersForcingTend)
+         call mpas_pool_get_array(diagnosticsPool, 'numAB3TendOld', numAB3TendOld)
+         call mpas_pool_get_array(diagnosticsPool, 'enabledAB3TendOld', enabledAB3TendOld)
       end if
       if (trim(config_btr_stepper) == 'dissipative-forward-backward') then
          call mpas_pool_get_array(diagnosticsPool, 'normalBarotropicVelocitySubcycleOld', &

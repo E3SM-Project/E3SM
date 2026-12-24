@@ -210,7 +210,7 @@ Default: Defined in namelist_defaults.xml
 
 <entry id="config_baroclinic_stepper" type="char*1024"
 	category="time_integration" group="time_integration">
-Baroclinic time stepping scheme of the split-explicit time integrator, used if config_time_integrator = 'split_explicit_ab2'. 'AB2' is the second-order Adams-Bashforth scheme. 'AB3' uses the third-order Adams-Bashforth scheme for the normal velocity, the same as config_time_integrator = 'split_explicit_ab3'. 'RK2' is the predictor-corrector scheme with config_n_ts_iter iterations per time step, the same as config_time_integrator = 'split_explicit'. Other choices of config_time_integrator ignore this option.
+Baroclinic time stepping scheme of the split-explicit time integrator, used if config_time_integrator = 'split_explicit_ab2'. 'AB2' is the second-order Adams-Bashforth scheme. 'AB3' uses the third-order Adams-Bashforth scheme for the normal velocity, layer thickness and active tracers, the same as config_time_integrator = 'split_explicit_ab3'. 'RK2' is the predictor-corrector scheme with config_n_ts_iter iterations per time step, the same as config_time_integrator = 'split_explicit'. Other choices of config_time_integrator ignore this option.
 
 Valid values: 'AB2', 'AB3' or 'RK2'
 Default: Defined in namelist_defaults.xml

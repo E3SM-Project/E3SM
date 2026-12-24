@@ -16,9 +16,8 @@
 !>  This module contains the routine for the split explicit time
 !>  integration scheme, where the third-order Adams Bashforth (AB3)
 !>  time stepping method is applied to the momentum equation of
-!>  the baroclinic system.
-!>  Only the normal velocity uses AB3. Layer thickness and tracers are
-!>  advanced as in the split explicit AB2 scheme. The first two time
+!>  the baroclinic system, the layer thickness and the active tracers.
+!>  The other tracer groups use forward Euler. The first two time
 !>  steps of a cold start use the two-iteration (RK2) path of the split
 !>  explicit scheme, which provides the tendencies of the two previous
 !>  time steps that AB3 needs.
@@ -53,6 +52,7 @@ module ocn_time_integration_split_ab3
    use ocn_vertical_advection
    use ocn_vertical_remap
    use ocn_time_average_coupled
+   use ocn_time_integration_ab3_thick_tracer
 
    use ocn_surface_land_ice_fluxes
    use ocn_transport_tests
@@ -115,11 +115,6 @@ module ocn_time_integration_split_ab3
       useAB3   ! true if the tendencies of the two previous time steps
                ! are available, otherwise use the two-iteration path
 
-   real (kind=RKIND), parameter :: &! AB3 weights of the tendencies at
-      ab3Weight1 = 23.0_RKIND/12.0_RKIND, &! time n
-      ab3Weight2 =  4.0_RKIND/ 3.0_RKIND, &! time n-1 (subtracted)
-      ab3Weight3 =  5.0_RKIND/12.0_RKIND   ! time n-2
-
 !***********************************************************************
 
    contains
@@ -134,9 +129,10 @@ module ocn_time_integration_split_ab3
 !> \details
 !>  This routine integrates the ocean model forward one master time
 !>  step (dt) using a split-explicit AB3 method for the momentum
-!>  equation of the baroclinic system in which the fast barotropic mode
-!>  is sub-cycled using a shorter explicit time step (continuity:
-!>  Forward-backward; tracer: Forward-Euler method).
+!>  equation of the baroclinic system, the layer thickness and the
+!>  active tracers, in which the fast barotropic mode is sub-cycled
+!>  using a shorter explicit time step (other tracers: Forward-Euler
+!>  method).
 !>  This routine was developed based on the original split explicit code
 !>  written by Mark Petersen, Doug Jacobsen, and Todd Ringler.
 !
@@ -216,6 +212,18 @@ module ocn_time_integration_split_ab3
 
       real (kind=RKIND), dimension(:,:), allocatable:: &
          uTemp
+
+      ! State for the vertical ALE transport of thickness and tracers
+      real (kind=RKIND) :: &
+         dtALE               ! time step
+      real (kind=RKIND), dimension(:), allocatable, target :: &
+         sshAB3              ! ssh at time n plus previous AB3 tendencies
+      real (kind=RKIND), dimension(:,:), allocatable, target :: &
+         layerThicknessAB3   ! same for layer thickness
+      real (kind=RKIND), dimension(:), pointer :: &
+         sshALE              ! ssh to start from
+      real (kind=RKIND), dimension(:,:), pointer :: &
+         layerThicknessALE   ! layer thickness to start from
 
       real (kind=RKIND), dimension(:), allocatable :: &
          btrvel_temp,      &
@@ -330,10 +338,10 @@ module ocn_time_integration_split_ab3
       !*** Start main time step timer
       call mpas_timer_start("se timestep")
 
-      ! AB3 needs the velocity tendencies of the two previous time steps.
+      ! AB3 needs the tendencies of the two previous time steps.
       ! They are not available in the first two time steps of a cold start,
       ! or after a restart from a file that does not contain both of them.
-      useAB3 = ( numVelocityTendOld >= 2 )
+      useAB3 = ( numAB3TendOld >= 2 )
 
       ! Specify numTS and numClinic if using AB3
       if ( useAB3 ) then
@@ -1658,6 +1666,12 @@ module ocn_time_integration_split_ab3
          call mpas_dmpar_exch_group_destroy(domain,finalBtrGroupName)
          call mpas_timer_stop("se halo F and btr vel")
 
+         ! Save the thickness and tracer tendencies at time n for AB3
+         if ( .not. useAB3 .and. splitExplicitStep == 1 ) then
+            call ocn_ab3_start_tend(domain, dt, &
+                         thickEdgeFluxChoice == thickEdgeFluxUpwind)
+         end if
+
          ! Check that you can compute SSH using the total sum or the
          ! individual increments over the barotropic subcycles.
          ! efficiency: This next block of code is really a check for
@@ -1733,6 +1747,15 @@ module ocn_time_integration_split_ab3
                                              layerThicknessCur(k,cell2))
                   end if
                end do
+               if (config_use_spatially_variable_upwind) then
+                  do k = minLevelEdgeBot(iEdge), maxLevelEdgeTop(iEdge)
+                     layerThickEdgeFlux(k,iEdge) = &
+                          upwindFactor(iEdge)*layerThickEdgeFlux(k,iEdge) &
+                        + (1.0_RKIND - upwindFactor(iEdge))*0.5_RKIND* &
+                          (layerThicknessCur(k,cell1) + &
+                           layerThicknessCur(k,cell2))
+                  end do
+               end if
             endif
             ! thicknessSum is initialized outside the loop because
             ! on land boundaries maxLevelEdgeTop=0, but I want to
@@ -1789,6 +1812,29 @@ module ocn_time_integration_split_ab3
             activeTracersOnly = .false.
          endif
 
+         ! AB3 uses the thickness and active tracer tendencies at time n.
+         ! Tendencies of other tracer groups are computed before that.
+         if ( useAB3 ) then
+            call ocn_ab3_transport_velocity(.true., &
+                         thickEdgeFluxChoice == thickEdgeFluxUpwind, &
+                         layerThicknessCur, normalBarotropicVelocityCur, &
+                         normalBaroclinicVelocityCur)
+            call ocn_ab3_other_tracer_tend(domain, dt)
+            call ocn_ab3_save_flux()
+
+            allocate(layerThicknessAB3(nVertLevels,nCellsAll), &
+                     sshAB3(nCellsAll))
+            call ocn_ab3_previous_tend(dt, layerThicknessCur, sshCur, &
+                                       layerThicknessAB3, sshAB3)
+            layerThicknessALE => layerThicknessAB3
+            sshALE => sshAB3
+            dtALE  = ab3Weight1*dt
+         else
+            layerThicknessALE => layerThicknessCur
+            sshALE => sshCur
+            dtALE  = dt
+         end if
+
          ! Thickness tendency computations and thickness halo updates
          ! are completed before tracer tendency computations to allow
          ! monotonic advection.
@@ -1802,7 +1848,7 @@ module ocn_time_integration_split_ab3
          ! been computed for time level 2.
          call mpas_timer_start('thick vert trans vel top')
 #ifdef MPAS_OPENACC
-         !$acc enter data copyin(layerThicknessCur, sshCur)
+         !$acc enter data copyin(layerThicknessALE, sshALE)
          !$acc update device(layerThickEdgeFlux, normalTransportVelocity)
 #endif
          if (associated(highFreqThicknessNew)) then
@@ -1810,22 +1856,23 @@ module ocn_time_integration_split_ab3
             !$acc enter data copyin(highFreqThicknessNew)
 #endif
             call ocn_vert_transport_velocity_top( &
-                 verticalMeshPool, layerThicknessCur, &
-                 layerThickEdgeFlux, normalTransportVelocity, sshCur, &
-                 dt, vertAleTransportTop, err, highFreqThicknessNew)
+                 verticalMeshPool, layerThicknessALE, &
+                 layerThickEdgeFlux, normalTransportVelocity, sshALE, &
+                 dtALE, vertAleTransportTop, err, highFreqThicknessNew)
 #ifdef MPAS_OPENACC
             !$acc exit data delete(highFreqThicknessNew)
 #endif
          else
             call ocn_vert_transport_velocity_top( &
-                 verticalMeshPool, layerThicknessCur, &
-                 layerThickEdgeFlux, normalTransportVelocity, sshCur, &
-                 dt, vertAleTransportTop, err)
+                 verticalMeshPool, layerThicknessALE, &
+                 layerThickEdgeFlux, normalTransportVelocity, sshALE, &
+                 dtALE, vertAleTransportTop, err)
          endif
 #ifdef MPAS_OPENACC
-         !$acc exit data delete(layerThicknessCur, sshCur)
+         !$acc exit data delete(layerThicknessALE, sshALE)
          !$acc update host(vertAleTransportTop, normalTransportVelocity)
 #endif
+         if ( useAB3 ) deallocate(layerThicknessAB3, sshAB3)
          call mpas_timer_stop('thick vert trans vel top')
 
          call ocn_tend_thick(tendPool, forcingPool)
@@ -1842,7 +1889,8 @@ module ocn_time_integration_split_ab3
          call mpas_timer_start('se tracer tend', .false.)
          call ocn_tend_tracer(tendPool, statePool, forcingPool, &
                               meshPool, swForcingPool, &
-                              dt, activeTracersOnly, 2)
+                              dt, activeTracersOnly .or. useAB3, 2)
+         if ( useAB3 ) call ocn_ab3_forcing_tend(domain)
 
          call mpas_pool_get_array(tracersPool, 'activeTracers', &
                                                 tracersGroupCur, 1)
@@ -2080,10 +2128,16 @@ module ocn_time_integration_split_ab3
 
          elseif (splitExplicitStep == numTSIterations) then
 
-            ! The predictor-corrector scheme is applied to the layer thickenss
-            ! equation.
-            ! h_{*}   = h_{n} + hTend_{h_{n}}
-            ! h_{n+1} = h_{n} + hTend_{0.5*(h_{n}+h_{*})}
+            ! Layer thickness at time n+1
+            if ( useAB3 ) then
+
+               call ocn_ab3_advance_thickness(dt, layerThicknessCur, &
+                            layerThicknessTend, layerThicknessNew)
+#ifdef MPAS_OPENACC
+               !$acc update device(layerThicknessNew)
+#endif
+
+            else
 
 #ifdef MPAS_OPENACC
             !$acc parallel loop gang present (layerThicknessNew,   &
@@ -2098,7 +2152,7 @@ module ocn_time_integration_split_ab3
             !$acc loop vector
 #endif
             do k = minLevelCell(iCell), maxLevelCell(iCell)
-               ! this is h_{*}
+               ! this is h_{n+1}
                layerThicknessNew(k,iCell) = &
                                      layerThicknessCur(k,iCell) + &
                                   dt*layerThicknessTend(k,iCell)
@@ -2107,224 +2161,6 @@ module ocn_time_integration_split_ab3
 #ifndef MPAS_OPENACC
             !$omp end do
             !$omp end parallel
-#endif
-
-            ! Compute layerThicknessTend again
-            !   layerThickTend from 0.5 * (h_{n} + h_{*})
-            if ( useAB3 ) then
-
-               ! With upwind thickness, layerThickEdgeFlux is computed below
-               ! because it needs the velocity. Constant thickness stays as is.
-               if (thickEdgeFluxChoice == thickEdgeFluxCenter) then
-#ifdef MPAS_OPENACC
-               !$acc parallel loop present(layerThickEdgeFlux,layerThicknessNew, &
-               !$acc    layerThicknessCur, minLevelEdgeBot, maxLevelEdgeTop, &
-               !$acc    cellsOnEdge)
-#else
-               !$omp parallel
-               !$omp do schedule(runtime) private(cell1, cell2, k)
-#endif
-               do iEdge = 1, nEdgesAll
-                 ! initialize layerThicknessFlux to avoid divide by zero and NaN problems.
-                 layerThickEdgeFlux(:, iEdge) = -1.0e34_RKIND
-                 cell1 = cellsOnEdge(1,iEdge)
-                 cell2 = cellsOnEdge(2,iEdge)
-                 do k = minLevelEdgeBot(iEdge), maxLevelEdgeTop(iEdge)
-                   ! central differenced
-                   layerThickEdgeFlux(k,iEdge) = &
-                      0.25_RKIND * (layerThicknessNew(k,cell1) + layerThicknessNew(k,cell2)) &
-                    + 0.25_RKIND * (layerThicknessCur(k,cell1) + layerThicknessCur(k,cell2))
-                 end do
-               end do
-#ifndef MPAS_OPENACC
-               !$omp end do
-               !$omp end parallel
-#endif
-               end if ! centered thickness
-
-               allocate(uTemp(nVertLevels,nEdgesAll))
-
-               !Compute uTemp
-               ! velocity for normalVelocityCorrectionection is
-               ! normalBarotropicVelocity +
-               ! normalBaroclinicVelocity + uBolus
-               !$omp parallel
-               !$omp do schedule(runtime)
-               do iEdge = 1, nEdges
-                  uTemp(:,iEdge) = normalBarotropicVelocityNew(iEdge) &
-                               + normalBaroclinicVelocityNew(:,iEdge)
-               end do
-               !$omp end do
-               !$omp end parallel
-
-               call ocn_GM_add_to_transport_vel(uTemp, nEdges, &
-                                                nVertLevels)
-               call ocn_MLE_add_to_transport_vel(uTemp, nEdges)
-
-               !$omp parallel
-               !$omp do schedule(runtime) &
-               !$omp private(k)
-               do iEdge = 1, nEdges
-                  do k = 1, nVertLevels
-                     normalTransportVelocity(k,iEdge) =  &
-                                normalBarotropicVelocityNew(iEdge)   + &
-                                normalBaroclinicVelocityNew(k,iEdge)
-                  end do
-               end do
-               !$omp end do
-               !$omp end parallel
-
-               call ocn_GM_add_to_transport_vel(normalTransportVelocity, nEdges, &
-                                                nVertLevels)
-               call ocn_MLE_add_to_transport_vel(normalTransportVelocity, nEdges)
-
-#ifdef MPAS_OPENACC
-               if (thickEdgeFluxChoice == thickEdgeFluxUpwind) then
-                  !$acc update host(layerThicknessNew, layerThicknessCur)
-               end if
-#endif
-               !$omp parallel
-               !$omp do schedule(runtime) &
-               !$omp private(cell1, cell2, k, normalThicknessFluxSum, &
-               !$omp         thicknessSum, normalVelocityCorrection)
-               do iEdge = 1, nEdges
-
-                  if (thickEdgeFluxChoice == thickEdgeFluxUpwind) then
-                     cell1 = cellsOnEdge(1,iEdge)
-                     cell2 = cellsOnEdge(2,iEdge)
-                     layerThickEdgeFlux(:,iEdge) = -1.0e34_RKIND
-                     do k = minLevelEdgeBot(iEdge), maxLevelEdgeTop(iEdge)
-                        if (uTemp(k,iEdge) > 0.0_RKIND) then
-                           layerThickEdgeFlux(k,iEdge) = 0.5_RKIND* &
-                              (layerThicknessNew(k,cell1) + &
-                               layerThicknessCur(k,cell1))
-                        elseif (uTemp(k,iEdge) < 0.0_RKIND) then
-                           layerThickEdgeFlux(k,iEdge) = 0.5_RKIND* &
-                              (layerThicknessNew(k,cell2) + &
-                               layerThicknessCur(k,cell2))
-                        else
-                           layerThickEdgeFlux(k,iEdge) = 0.5_RKIND* &
-                              max(layerThicknessNew(k,cell1) + &
-                                  layerThicknessCur(k,cell1),  &
-                                  layerThicknessNew(k,cell2) + &
-                                  layerThicknessCur(k,cell2))
-                        end if
-                     end do
-                  end if
-
-                  ! thicknessSum is initialized outside the loop because
-                  ! on land boundaries maxLevelEdgeTop=0, but I want to
-                  ! initialize thicknessSum with a nonzero value to avoid
-                  ! a NaN.
-                  normalThicknessFluxSum = layerThickEdgeFlux(minLevelEdgeBot(iEdge),iEdge)* &
-                                           uTemp(minLevelEdgeBot(iEdge),iEdge)
-                  thicknessSum  = layerThickEdgeFlux(minLevelEdgeBot(iEdge),iEdge)
-
-                  do k = minLevelEdgeBot(iEdge)+1, maxLevelEdgeTop(iEdge)
-                     normalThicknessFluxSum = normalThicknessFluxSum + &
-                                              layerThickEdgeFlux(k,iEdge)*&
-                                              uTemp(k,iEdge)
-                     thicknessSum = thicknessSum + &
-                                    layerThickEdgeFlux(k,iEdge)
-                  enddo
-
-                     normalVelocityCorrection = useVelocityCorrection* &
-                                   ((barotropicThicknessFlux(iEdge) - &
-                                     normalThicknessFluxSum)/thicknessSum)
-
-                  do k = 1, nVertLevels
-                     normalTransportVelocity(k,iEdge) = edgeMask(k,iEdge)*( &
-                                normalTransportVelocity(k,iEdge) + &
-                                normalVelocityCorrection)
-                  enddo
-
-               end do ! iEdge
-               !$omp end do
-               !$omp end parallel
-#ifdef MPAS_OPENACC
-               if (thickEdgeFluxChoice == thickEdgeFluxUpwind) then
-                  !$acc update device(layerThickEdgeFlux)
-               end if
-#endif
-
-               deallocate(uTemp)
-
-#ifdef MPAS_OPENACC
-               !$acc parallel loop gang vector &
-               !$acc          present(maxLevelCell, zMid, zTop, layerThicknessNew, &
-               !$acc          layerThicknessCur, bottomDepth, minLevelCell) &
-               !$acc          private(k)
-#else
-               !$omp parallel
-               !$omp do schedule(runtime) private(k)
-#endif
-               do iCell = 1, nCellsAll
-
-                  ! Compute zMid, the z-coordinate of the middle of the layer.
-                  ! Compute zTop, the z-coordinate of the top of the layer.
-                  ! Note the negative sign, since bottomDepth is positive
-                  ! and z-coordinates are negative below the surface.
-                  k = maxLevelCell(iCell)
-                  zMid(k:nVertLevels,iCell) = -bottomDepth(iCell) + &
-                     0.5_RKIND*(0.5*(layerThicknessNew(k,iCell)+layerThicknessCur(k,iCell)))
-                  zTop(k:nVertLevels,iCell) = -bottomDepth(iCell) + &
-                     (0.5*(layerThicknessNew(k,iCell)+layerThicknessCur(k,iCell)))
-
-                  do k = maxLevelCell(iCell)-1, minLevelCell(iCell), -1
-                     zMid(k,iCell) = zMid(k+1,iCell)  &
-                       + 0.25_RKIND*(  layerThicknessNew(k+1,iCell) &
-                                    +  layerThicknessNew(k  ,iCell)) &
-                       + 0.25_RKIND*(  layerThicknessCur(k+1,iCell) &
-                                    +  layerThicknessCur(k  ,iCell))
-
-                     zTop(k,iCell) = zTop(k+1,iCell)  &
-                       + (0.5*(layerThicknessNew(k  ,iCell)+layerThicknessCur(k  ,iCell)))
-                  end do
-
-               end do
-#ifndef MPAS_OPENACC
-               !$omp end do
-               !$omp end parallel
-#endif
-
-
-#ifdef MPAS_OPENACC
-               !$acc update device(normalTransportVelocity)
-#endif
-
-               call ocn_vert_transport_velocity_top( &
-                    verticalMeshPool, layerThicknessCur, &
-                    layerThickEdgeFlux, normalTransportVelocity,sshCur, dt, &
-                    vertAleTransportTop, err)
-
-               call ocn_tend_thick(tendPool, forcingPool)
-
-               call mpas_timer_start("se halo thickness")
-               call mpas_dmpar_field_halo_exch(domain, 'tendLayerThickness')
-               call mpas_timer_stop("se halo thickness")
-
-#ifdef MPAS_OPENACC
-            !$acc parallel loop gang present (layerThicknessNew,   &
-            !$acc    minLevelCell, maxLevelCell,layerThicknessCur, &
-            !$acc    layerThicknessTend)
-#else
-            !$omp parallel
-            !$omp do schedule(runtime) private(k)
-#endif
-               do iCell = 1, nCellsAll
-#ifdef MPAS_OPENACC
-            !$acc loop vector
-#endif
-               do k = minLevelCell(iCell), maxLevelCell(iCell)
-                  ! this is h_{n+1} = h_{n} + dt * hTend_{n+0.5}
-                  layerThicknessNew(k,iCell) = &
-                                         layerThicknessCur(k,iCell) + &
-                                     dt*layerThicknessTend(k,iCell)
-               end do
-               end do
-#ifndef MPAS_OPENACC
-               !$omp end do
-               !$omp end parallel
 #endif
 
             endif ! useAB3
@@ -2470,6 +2306,16 @@ module ocn_time_integration_split_ab3
                                               modifiedGroupName, &
                                               tracersGroupTend)
 
+                     if ( useAB3 .and. trim(groupItr%memberName) == &
+                          'activeTracers' ) then
+
+                     call ocn_ab3_advance_active_tracers(dt, &
+                                  layerThicknessCur, layerThicknessNew, &
+                                  tracersGroupCur, tracersGroupTend, &
+                                  tracersGroupNew)
+
+                     else
+
                      !$omp parallel
                      !$omp do schedule(runtime) private(k)
                      do iCell = 1, nCellsAll
@@ -2483,6 +2329,8 @@ module ocn_time_integration_split_ab3
                      end do
                      !$omp end do
                      !$omp end parallel
+
+                     end if ! useAB3
 
                      ! limit salinity in separate loop
                      if (trim(groupItr%memberName) == &
@@ -2555,6 +2403,9 @@ module ocn_time_integration_split_ab3
                   end if ! use tracer group
                end if ! tracer
             end do ! tracer group
+
+            ! Save the tendencies at time n for the next time steps
+            if ( useAB3 ) call ocn_ab3_save_tend(tendPool)
 
 #ifdef MPAS_OPENACC
             !$acc update device(layerThicknessNew)
@@ -3099,14 +2950,14 @@ module ocn_time_integration_split_ab3
 
       deallocate(bottomDepthEdge)
 
-      ! Count the previous time steps with saved velocity tendencies. If
+      ! Count the previous time steps with saved AB3 tendencies. If
       ! all tendencies are disabled, the large iteration loop saves none.
       if (config_disable_thick_all_tend .and. &
           config_disable_vel_all_tend .and. &
           config_disable_tr_all_tend) then
-         numVelocityTendOld = 0
+         numAB3TendOld = 0
       else
-         numVelocityTendOld = min(numVelocityTendOld + 1, 2)
+         numAB3TendOld = min(numAB3TendOld + 1, 2)
       end if
 
       call mpas_timer_stop('se fini')
@@ -3204,12 +3055,8 @@ module ocn_time_integration_split_ab3
          nBtrSubcycles = nBtrSubcycles + 1
       end if
 
-      !*** A cold start has no velocity tendencies of previous time steps.
-      !*** For a restart, their number is read from the restart file. It
-      !*** stays zero if the file was not written by an AB3 run.
-      if (.not. config_do_restart) numVelocityTendOld = 0
-      call mpas_log_write( 'Split explicit AB3: velocity tendencies of $i previous time steps are available', &
-         intArgs=(/ numVelocityTendOld /) )
+      !*** Check the tendencies of previous time steps for AB3
+      call ocn_ab3_thick_tracer_init(domain)
 
       !*** Set mask for using velocity correction
       if (config_vel_correction) then
@@ -3254,7 +3101,7 @@ module ocn_time_integration_split_ab3
       !*** The time steps before AB3 need at least two iterations: a
       !*** predictor and a corrector
       numTSIterations     = max(config_n_ts_iter, 2)
-      if (config_n_ts_iter < 2 .and. numVelocityTendOld < 2) then
+      if (config_n_ts_iter < 2 .and. numAB3TendOld < 2) then
          call mpas_log_write( 'Split explicit AB3: config_n_ts_iter is $i, but the time steps before AB3 starts use 2.', &
             MPAS_LOG_WARN, intArgs=(/ config_n_ts_iter /) )
       end if
