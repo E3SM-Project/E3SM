@@ -866,9 +866,9 @@ void RRTMGPRadiation::run_impl (const double dt) {
           team.team_barrier();
 
           // Calculate T_int from longwave flux up from the surface, assuming
-          // blackbody emission with emissivity of 1.
-          // TODO: Does land model assume something other than emissivity of 1? If so
-          // we should use that here rather than assuming perfect blackbody emission.
+          // blackbody emission with emissivity of 1. RRTMGP is also run with surface
+          // emissivity 1 (see rrtmgp_lw), so that its upward LW at the surface
+          // reproduces surf_lw_flux_up from the surface models.
           // NOTE: RRTMGP can accept vertical ordering surface to toa, or toa to
           // surface. The input data for the standalone test is ordered surface to
           // toa, but SCREAM in general assumes data is toa to surface. We account
