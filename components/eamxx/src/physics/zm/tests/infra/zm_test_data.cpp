@@ -588,6 +588,7 @@ void compute_dilute_parcel(ComputeDiluteParcelData& d)
 
   WSM wsm(d.pver, 7, policy);
   ZMF::ZmRuntimeOpt init_cp = ZMF::s_zm_opts;
+  if (d.tpert_fac >= 0) init_cp.tpert_fac = d.tpert_fac;
 
   // unpack data scalars because we do not want the lambda to capture d
   const Int num_msg = d.num_msg;
@@ -1388,6 +1389,7 @@ void zm_cloud_properties(ZmCloudPropertiesData& d, const ZmC0ScalingTestOpts& c0
   // Override the turbulent mixing knobs from the test data (default to 0).
   init_cp.frac_turb_entr = d.frac_turb_entr;
   init_cp.frac_turb_detr = d.frac_turb_detr;
+  if (d.tpert_fac >= 0) init_cp.tpert_fac = d.tpert_fac;
   WSM wsm(d.pverp, 21, policy);
 
   // apply the optional c0 scaling settings (no-op for the legacy defaults)

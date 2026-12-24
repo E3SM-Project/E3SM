@@ -179,7 +179,6 @@ struct Functions {
       dmpdz               = params.get<Real>("dmpdz",               ZMC::dmpdz);
       frac_turb_entr      = params.get<Real>("frac_turb_entr",      0);
       frac_turb_detr      = params.get<Real>("frac_turb_detr",      0);
-      tpert_fix           = params.get<bool>("tpert_fix",           true);
       tpert_fac           = params.get<Real>("tpert_fac",           2);
       tiedke_add          = params.get<Real>("tiedke_add",          ZMC::tiedke_add);
       c0_lnd              = params.get<Real>("c0_lnd",              ZMC::c0);
@@ -317,7 +316,6 @@ struct Functions {
       os << indent << "dmpdz           : " << dmpdz          << "\n";
       os << indent << "frac_turb_entr  : " << frac_turb_entr << "\n";
       os << indent << "frac_turb_detr  : " << frac_turb_detr << "\n";
-      os << indent << "tpert_fix       : " << tpert_fix      << "\n";
       os << indent << "tpert_fac       : " << tpert_fac      << "\n";
       os << indent << "tiedke_add      : " << tiedke_add     << "\n";
       os << indent << "c0_lnd          : " << c0_lnd         << "\n";
@@ -460,7 +458,6 @@ struct Functions {
     Real dmpdz;             // fractional mass entrainment rate [1/m]
     Real frac_turb_entr;    // turbulent fractional entrainment rate added to the updraft [1/m]; positive increases mixing (0 disables)
     Real frac_turb_detr;    // turbulent fractional detrainment rate added to the updraft [1/m]; positive increases mixing (0 disables)
-    bool tpert_fix;         // flag to disable using applying tpert to PBL-rooted convection
     Real tpert_fac;         // tunable temperature perturbation factor
     Real tiedke_add;        // tunable temperature perturbation
     Real c0_lnd;            // autoconversion coefficient over land
@@ -800,6 +797,15 @@ struct Functions {
   //
   // --------- Functions ---------
   //
+
+  // PBL temperature perturbation seen by a plume launched at level klaunch:
+  // tpert for PBL-rooted plumes, zero for plumes launched above the PBL top
+  // (klaunch < pblt, since k increases downward). Used for both the CAPE
+  // parcel (compute_dilute_parcel) and the updraft (zm_cloud_properties).
+  KOKKOS_INLINE_FUNCTION
+  static Real calc_pbl_tpert(const Int& klaunch, const Int& pblt, const Real& tpert) {
+    return (klaunch < pblt) ? Real(0) : tpert;
+  }
 
   KOKKOS_FUNCTION
   static void invert_entropy(

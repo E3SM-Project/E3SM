@@ -47,11 +47,9 @@ void Functions<S,D>::compute_dilute_parcel(
   // level, which is in PBL. The dcape_ull or ull trigger enables ZM scheme to treat
   // elevated convection with launch level above PBL. If parcel launch level is
   // above PBL top, temperature perturbation in PBL should not be able to influence
-  // it. In this situation, the temporary variable tpert_loc is reset to zero.
-  Real tpert_loc = tpert;
-  if (runtime_opt.tpert_fix && klaunch < pblt) {
-    tpert_loc = 0;
-  }
+  // it. In this situation, the temporary variable tpert_loc is reset to zero. The same
+  // rule is applied to the updraft in zm_cloud_properties (see zm_conv_main).
+  const Real tpert_loc = calc_pbl_tpert(klaunch, pblt, tpert);
 
   // Initialize arrays
   Kokkos::parallel_for(Kokkos::TeamVectorRange(team, pver), [&] (const Int& k) {

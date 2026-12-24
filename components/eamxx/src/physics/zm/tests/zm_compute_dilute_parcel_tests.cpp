@@ -85,6 +85,51 @@ struct UnitWrap::UnitTest<D>::TestComputeDiluteParcel : public UnitWrap::UnitTes
     }
   } // run_bfb
 
+  //----------------------------------------------------------------------------
+  // The PBL perturbation applies only to plumes launched in the PBL
+  // (klaunch >= pblt, k increasing downward). Check the shared rule directly,
+  // then check that the CAPE parcel follows it for launch levels above, at
+  // and below the PBL top, and that tpert_fac = 0 disables it.
+  void run_tpert_gate()
+  {
+    using Functions = typename UnitWrap::UnitTest<D>::Functions;
+    REQUIRE(Functions::calc_pbl_tpert(9,  10, Real(1)) == 0); // above the PBL top
+    REQUIRE(Functions::calc_pbl_tpert(10, 10, Real(1)) == 1); // at the PBL top
+    REQUIRE(Functions::calc_pbl_tpert(11, 10, Real(1)) == 1); // inside the PBL
+
+    auto engine = Base::get_engine();
+    //                                   pcols, ncol, pver, num_msg
+    for (const Real tpert_fac : {Real(-1), Real(0)}) {
+      for (const Int offset : {1, 0, -1}) { // pblt = klaunch + offset
+        ComputeDiluteParcelData base(1, 1, 72, 20);
+        base.randomize(engine);
+        base.pblt[0]  = base.klaunch[0] + offset;
+        base.tpert[0] = 0;
+        ComputeDiluteParcelData pert(base);
+        pert.tpert[0] = 1;
+        base.tpert_fac = tpert_fac;
+        pert.tpert_fac = tpert_fac;
+
+        compute_dilute_parcel(base);
+        compute_dilute_parcel(pert);
+
+        const Int kl = base.klaunch[0];
+        // tpert only changes the buoyancy, never the parcel temperature
+        for (Int k = 0; k < base.pver; ++k) {
+          REQUIRE(pert.parcel_temp[k] == base.parcel_temp[k]);
+        }
+        const bool applied = (offset <= 0) && (tpert_fac != 0);
+        if (applied) {
+          REQUIRE(pert.parcel_vtemp[kl] > base.parcel_vtemp[kl]);
+        } else {
+          for (Int k = 0; k < base.pver; ++k) {
+            REQUIRE(pert.parcel_vtemp[k] == base.parcel_vtemp[k]);
+          }
+        }
+      }
+    }
+  } // run_tpert_gate
+
 };
 
 } // namespace unit_test
@@ -99,6 +144,14 @@ TEST_CASE("compute_dilute_parcel_bfb", "[zm]")
 
   TestStruct t;
   t.run_bfb();
+}
+
+TEST_CASE("compute_dilute_parcel_tpert_gate", "[zm]")
+{
+  using TestStruct = scream::zm::unit_test::UnitWrap::UnitTest<scream::DefaultDevice>::TestComputeDiluteParcel;
+
+  TestStruct t;
+  t.run_tpert_gate();
 }
 
 } // empty namespace
