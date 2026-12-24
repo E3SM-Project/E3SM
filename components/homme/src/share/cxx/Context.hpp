@@ -88,10 +88,11 @@ ConcreteType& Context::create_if_not_there (Args&&... args) {
   // We could do emplace(name,ConcreteType()), but then we would be assuming
   // that ConcreteType *has* a move constructor. This implementation here is
   // probably the most cumbersome, but also the safest.
-  auto it_bool = m_members.emplace(typeid(ConcreteType).name(),Homme::any());
+  Homme::any a;
+  auto it_bool = m_members.emplace(typeid(ConcreteType).name(), std::move(a));
   if (it_bool.second) {
     // We created it, so init it.
-    it_bool.first->second.reset<ConcreteType>(args...);
+    it_bool.first->second.template reset<ConcreteType>(args...);
     m_is_ref_wrapper[typeid(ConcreteType).name()] = false;
   }
   return *any_ptr_cast<ConcreteType>(it_bool.first->second);
@@ -106,10 +107,11 @@ ConcreteType& Context::create (Args&&... args) {
   // We could do emplace(name,ConcreteType()), but then we would be assuming
   // that ConcreteType *has* a move constructor. This implementation here is
   // probably the most cumbersome, but also the safest.
-  auto it_bool = m_members.emplace(typeid(ConcreteType).name(),Homme::any());
+  Homme::any a;
+  auto it_bool = m_members.emplace(typeid(ConcreteType).name(), std::move(a));
   Errors::runtime_check(it_bool.second, "Error! Something went wrong when inserting a new element in the context. "
                                         "This is an internal error. Please, contact developers.\n", -1);
-  it_bool.first->second.reset<ConcreteType>(args...);
+  it_bool.first->second.template reset<ConcreteType>(args...);
   m_is_ref_wrapper[typeid(ConcreteType).name()] = false;
 
   return *any_ptr_cast<ConcreteType>(it_bool.first->second);
@@ -121,12 +123,13 @@ void Context::create_ref (ConcreteType& src) {
   // We could do emplace(name,ConcreteType()), but then we would be assuming
   // that ConcreteType *has* a move constructor. This implementation here is
   // probably the most cumbersome, but also the safest.
-  auto it_bool = m_members.emplace(typeid(ConcreteType).name(),Homme::any());
+  Homme::any a;
+  auto it_bool = m_members.emplace(typeid(ConcreteType).name(), std::move(a));
   Errors::runtime_check(it_bool.second, "Error! Something went wrong when inserting a new element in the context. "
                                         "This is an internal error. Please, contact developers.\n", -1);
 
   auto ref = std::ref(src);
-  it_bool.first->second.reset<std::reference_wrapper<ConcreteType>>(ref);
+  it_bool.first->second.template reset<std::reference_wrapper<ConcreteType>>(ref);
   m_is_ref_wrapper[typeid(ConcreteType).name()] = true;
 }
 
