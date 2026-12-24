@@ -19,7 +19,9 @@ module dynConsBiogeochemMod
   use CNStateType              , only : cnstate_type
   use GridcellDataType         , only : grc_cf, c13_grc_cf, c14_grc_cf
   use GridcellDataType         , only : grc_nf, grc_pf
+  use TopounitDataType         , only : top_cf, top_pf, top_nf, c13_top_cf, c14_top_cf
   use LandunitType             , only : lun_pp
+  use TopounitType             , only : top_pp
   use ColumnType               , only : col_pp
   use ColumnDataType           , only : column_carbon_state, column_nitrogen_state
   use ColumnDataType           , only : column_phosphorus_state
@@ -31,7 +33,7 @@ module dynConsBiogeochemMod
   use VegetationDataType       , only : vegetation_phosphorus_state
   use VegetationDataType       , only : veg_cf, c13_veg_cf, c14_veg_cf
   use VegetationDataType       , only : veg_nf, veg_pf
-  use elm_varcon               , only : c14ratio
+  use elm_varcon               , only : c14ratio, namet
   use dynPatchStateUpdaterMod  , only : patch_state_updater_type
   use dynSubgridAdjustmentsMod , only : dyn_veg_cs_Adjustments, dyn_col_cs_Adjustments
   use dynSubgridAdjustmentsMod , only : dyn_veg_ns_Adjustments, dyn_col_ns_Adjustments
@@ -94,9 +96,11 @@ contains
 
     !
     ! !LOCAL VARIABLES:
-    integer   :: p,c,l,g,j,fp               ! indices
+    integer   :: p,c,l,g,j,fp,t               ! indices
     integer   :: ier                           ! error code
     real(r8)  :: dwt                           ! change in pft weight (relative to column)
+    real(r8)  :: seed_area_scale               ! gridcell-area to topounit-area conversion
+    logical   :: has_seeding                   ! any elemental or isotope seed addition
     real(r8)  :: dwt_leafc_seed(1:num_soilp_with_inactive) ! pft-level mass gain due to seeding of new area
     real(r8)  :: dwt_leafn_seed(1:num_soilp_with_inactive) ! pft-level mass gain due to seeding of new area
     real(r8)  :: dwt_deadstemc_seed(1:num_soilp_with_inactive) ! pft-level mass gain due to seeding of new area
@@ -245,7 +249,7 @@ contains
        p = filter_soilp_with_inactive(fp)
        c = veg_pp%column(p)
        l = veg_pp%landunit(p)
-       if (.not.(veg_pp%is_on_soil_col(p) .or. veg_pp%is_on_crop_col(p)) ) Then
+       if (.not.(veg_pp%is_on_soil_col(p) .or. veg_pp%is_on_crop_col(p)) ) Then ! if (.not.(lun_pp%itype(l) == istsoil .or. lun_pp%itype(l) == istcrop) ) Then
          print *, "istsoil,istcrop",istsoil, istcrop
          print *, lun_pp%itype(l)
        end if
@@ -418,10 +422,34 @@ contains
            )
     end do
 
-    ! calculate column-level seeding fluxes
+    ! Seed additions are per gridcell area. Only topounit bookkeeping needs
+    ! division by the parent topounit's fixed gridcell-area fraction.
+    ! calculate patch-, gridcell- and topounit-level seeding fluxes
     do fp = 1, num_soilp_with_inactive
        p = filter_soilp_with_inactive(fp)
        g = veg_pp%gridcell(p)
+       t = veg_pp%topounit(p)
+
+       seed_area_scale = 0._r8
+       if (top_pp%wtgcell(t) > 0._r8) then
+          seed_area_scale = 1._r8 / top_pp%wtgcell(t)
+       else
+          if (.not. (top_pp%wtgcell(t) == 0._r8)) then
+             call endrun(decomp_index=t, elmlevel=namet, &
+                  msg='Invalid topounit area fraction for dynamic seeding'//errMsg(__FILE__, __LINE__))
+          end if
+          has_seeding = any([dwt_leafc_seed(fp), dwt_deadstemc_seed(fp), &
+               dwt_leafn_seed(fp), dwt_deadstemn_seed(fp), dwt_npool_seed(fp), &
+               dwt_leafp_seed(fp), dwt_deadstemp_seed(fp), dwt_ppool_seed(fp)] /= 0._r8)
+          if (use_c13) has_seeding = has_seeding .or. &
+               any([dwt_leafc13_seed(fp), dwt_deadstemc13_seed(fp)] /= 0._r8)
+          if (use_c14) has_seeding = has_seeding .or. &
+               any([dwt_leafc14_seed(fp), dwt_deadstemc14_seed(fp)] /= 0._r8)
+          if (has_seeding) then
+             call endrun(decomp_index=t, elmlevel=namet, &
+                  msg='Nonzero dynamic seeding on a zero-area topounit'//errMsg(__FILE__, __LINE__))
+          end if
+       end if
 
        ! C fluxes
        veg_cf%dwt_seedc_to_leaf(p) = dwt_leafc_seed(fp)/dt
@@ -429,33 +457,57 @@ contains
             grc_cf%dwt_seedc_to_leaf(g) + &
             veg_cf%dwt_seedc_to_leaf(p)
 
+	   top_cf%dwt_seedc_to_leaf(t)   = &           ! TKT added for the TGU
+            top_cf%dwt_seedc_to_leaf(t) + &
+            veg_cf%dwt_seedc_to_leaf(p) * seed_area_scale
+
        veg_cf%dwt_seedc_to_deadstem(p) = dwt_deadstemc_seed(fp)/dt
        grc_cf%dwt_seedc_to_deadstem(g)   = &
             grc_cf%dwt_seedc_to_deadstem(g) + &
             veg_cf%dwt_seedc_to_deadstem(p)
 
+	   top_cf%dwt_seedc_to_deadstem(t)   = &         ! TKT added for the TGU
+            top_cf%dwt_seedc_to_deadstem(t) + &
+            veg_cf%dwt_seedc_to_deadstem(p) * seed_area_scale
+
        if ( use_c13 ) then
-          c13_veg_cf%dwt_seedc_to_leaf(p) = dwt_leafc_seed(fp)/dt
+          c13_veg_cf%dwt_seedc_to_leaf(p) = dwt_leafc13_seed(fp)/dt
           c13_grc_cf%dwt_seedc_to_leaf(g)   = &
                c13_grc_cf%dwt_seedc_to_leaf(g) + &
                c13_veg_cf%dwt_seedc_to_leaf(p)
 
-          c13_veg_cf%dwt_seedc_to_deadstem(p) = dwt_deadstemc_seed(fp)/dt
+		  c13_top_cf%dwt_seedc_to_leaf(t)   = &           ! TKT added for the TGU
+               c13_top_cf%dwt_seedc_to_leaf(t) + &
+               c13_veg_cf%dwt_seedc_to_leaf(p) * seed_area_scale
+
+          c13_veg_cf%dwt_seedc_to_deadstem(p) = dwt_deadstemc13_seed(fp)/dt
           c13_grc_cf%dwt_seedc_to_deadstem(g)   = &
                c13_grc_cf%dwt_seedc_to_deadstem(g) + &
                c13_veg_cf%dwt_seedc_to_deadstem(p)
+
+		  c13_top_cf%dwt_seedc_to_deadstem(t)   = &         ! TKT added for the TGU
+               c13_top_cf%dwt_seedc_to_deadstem(t) + &
+               c13_veg_cf%dwt_seedc_to_deadstem(p) * seed_area_scale
        endif
 
        if ( use_c14 ) then
-          c14_veg_cf%dwt_seedc_to_leaf(p) = dwt_leafc_seed(fp)/dt
+          c14_veg_cf%dwt_seedc_to_leaf(p) = dwt_leafc14_seed(fp)/dt
           c14_grc_cf%dwt_seedc_to_leaf(g)   = &
                c14_grc_cf%dwt_seedc_to_leaf(g) + &
                c14_veg_cf%dwt_seedc_to_leaf(p)
 
-          c14_veg_cf%dwt_seedc_to_deadstem(p) = dwt_deadstemc_seed(fp)/dt
+		  c14_top_cf%dwt_seedc_to_leaf(t)   = &             ! TKT added for the TGU
+               c14_top_cf%dwt_seedc_to_leaf(t) + &
+               c14_veg_cf%dwt_seedc_to_leaf(p) * seed_area_scale
+
+          c14_veg_cf%dwt_seedc_to_deadstem(p) = dwt_deadstemc14_seed(fp)/dt
           c14_grc_cf%dwt_seedc_to_deadstem(g)   = &
                c14_grc_cf%dwt_seedc_to_deadstem(g) + &
                c14_veg_cf%dwt_seedc_to_deadstem(p)
+
+		  c14_top_cf%dwt_seedc_to_deadstem(t)   = &          ! TKT added for the TGU
+               c14_top_cf%dwt_seedc_to_deadstem(t) + &
+               c14_veg_cf%dwt_seedc_to_deadstem(p) * seed_area_scale
        endif
 
        ! N fluxes
@@ -464,10 +516,18 @@ contains
             grc_nf%dwt_seedn_to_leaf(g) + &
             veg_nf%dwt_seedn_to_leaf(p)
 
+	   top_nf%dwt_seedn_to_leaf(t)     = &              ! TKT added for the TGU
+            top_nf%dwt_seedn_to_leaf(t) + &
+            veg_nf%dwt_seedn_to_leaf(p) * seed_area_scale
+
        veg_nf%dwt_seedn_to_deadstem(p) = dwt_deadstemn_seed(fp)/dt
        grc_nf%dwt_seedn_to_deadstem(g)   = &
             grc_nf%dwt_seedn_to_deadstem(g) + &
             veg_nf%dwt_seedn_to_deadstem(p)
+
+	   top_nf%dwt_seedn_to_deadstem(t)   = &              ! TKT added for the TGU
+            top_nf%dwt_seedn_to_deadstem(t) + &
+            veg_nf%dwt_seedn_to_deadstem(p) * seed_area_scale
 
 
        veg_nf%dwt_seedn_to_npool(p) = dwt_npool_seed(fp)/dt
@@ -475,22 +535,37 @@ contains
             grc_nf%dwt_seedn_to_npool(g) + &
             veg_nf%dwt_seedn_to_npool(p)
 
+	   top_nf%dwt_seedn_to_npool(t)   = &                  ! TKT added for the TGU
+            top_nf%dwt_seedn_to_npool(t) + &
+            veg_nf%dwt_seedn_to_npool(p) * seed_area_scale
+
        ! P fluxes
        veg_pf%dwt_seedp_to_leaf(p)   = dwt_leafp_seed(fp)/dt
        grc_pf%dwt_seedp_to_leaf(g)     = &
             grc_pf%dwt_seedp_to_leaf(g) + &
             veg_pf%dwt_seedp_to_leaf(p)
 
+	   top_pf%dwt_seedp_to_leaf(t)     = &              ! TKT added for the TGU
+            top_pf%dwt_seedp_to_leaf(t) + &
+            veg_pf%dwt_seedp_to_leaf(p) * seed_area_scale
+
        veg_pf%dwt_seedp_to_deadstem(p) = dwt_deadstemp_seed(fp)/dt
        grc_pf%dwt_seedp_to_deadstem(g)   = &
             grc_pf%dwt_seedp_to_deadstem(g) + &
             veg_pf%dwt_seedp_to_deadstem(p)
 
+	   top_pf%dwt_seedp_to_deadstem(t)   = &             ! TKT added for the TGU
+            top_pf%dwt_seedp_to_deadstem(t) + &
+            veg_pf%dwt_seedp_to_deadstem(p) * seed_area_scale
 
-       veg_pf%dwt_seedp_to_ppool(p) = dwt_npool_seed(fp)/dt
+       veg_pf%dwt_seedp_to_ppool(p) = dwt_ppool_seed(fp)/dt
        grc_pf%dwt_seedp_to_ppool(g)   = &
             grc_pf%dwt_seedp_to_ppool(g) + &
             veg_pf%dwt_seedp_to_ppool(p)
+
+	   top_pf%dwt_seedp_to_ppool(t)   = &                 ! TKT added for the TGU
+            top_pf%dwt_seedp_to_ppool(t) + &
+            veg_pf%dwt_seedp_to_ppool(p) * seed_area_scale
 
     end do
 
@@ -671,6 +746,7 @@ contains
        p = filter_soilp_with_inactive(fp)
        c = veg_pp%column(p)
        g = veg_pp%gridcell(p)
+	   t = veg_pp%topounit(p)           ! TKT for TGU
 
        ! column-level fluxes are accumulated as positive fluxes.
        ! column-level C flux updates
@@ -681,9 +757,11 @@ contains
 
        veg_cf%dwt_prod10c_gain(p) = - prod10_cflux(fp)/dt
        grc_cf%dwt_prod10c_gain(g)   = grc_cf%dwt_prod10c_gain(g) + veg_cf%dwt_prod10c_gain(p)
+	   top_cf%dwt_prod10c_gain(t)   = top_cf%dwt_prod10c_gain(t) + veg_cf%dwt_prod10c_gain(p)                ! TKT for TGU
 
        veg_cf%dwt_prod100c_gain(p) = - prod100_cflux(fp)/dt
        grc_cf%dwt_prod100c_gain(g)   = grc_cf%dwt_prod100c_gain(g) + veg_cf%dwt_prod100c_gain(p)
+	   top_cf%dwt_prod100c_gain(t)   = top_cf%dwt_prod100c_gain(t) + veg_cf%dwt_prod100c_gain(p)          ! TKT for TGU
 
        veg_cf%dwt_crop_productc_gain(p) = - crop_product_cflux(fp)/dt
 
@@ -696,9 +774,11 @@ contains
 
           c13_veg_cf%dwt_prod10c_gain(p) = - prod10_c13flux(fp)/dt
           c13_grc_cf%dwt_prod10c_gain(g)   = c13_grc_cf%dwt_prod10c_gain(g) + c13_veg_cf%dwt_prod10c_gain(p)
+		  c13_top_cf%dwt_prod10c_gain(t)   = c13_top_cf%dwt_prod10c_gain(t) + c13_veg_cf%dwt_prod10c_gain(p)          ! TKT for TGU
 
           c13_veg_cf%dwt_prod100c_gain(p) = - prod100_c13flux(fp)/dt
           c13_grc_cf%dwt_prod100c_gain(g)   = c13_grc_cf%dwt_prod100c_gain(g) + c13_veg_cf%dwt_prod100c_gain(p)
+		  c13_top_cf%dwt_prod100c_gain(t)   = c13_top_cf%dwt_prod100c_gain(t) + c13_veg_cf%dwt_prod100c_gain(p)     ! TKT for TGU
 
           c13_veg_cf%dwt_crop_productc_gain(p) = - crop_product_c13flux(fp)/dt
 
@@ -713,9 +793,11 @@ contains
 
           c14_veg_cf%dwt_prod10c_gain(p) = - prod10_c14flux(fp)/dt
           c14_grc_cf%dwt_prod10c_gain(g)   = c14_grc_cf%dwt_prod10c_gain(g) + c14_veg_cf%dwt_prod10c_gain(p)
+		  c14_top_cf%dwt_prod10c_gain(t)   = c14_top_cf%dwt_prod10c_gain(t) + c14_veg_cf%dwt_prod10c_gain(p)        ! TKT for TGU
 
           c14_veg_cf%dwt_prod100c_gain(p) = - prod100_c14flux(fp)/dt
           c14_grc_cf%dwt_prod100c_gain(g)   = c14_grc_cf%dwt_prod100c_gain(g) + c14_veg_cf%dwt_prod100c_gain(p)
+		  c14_top_cf%dwt_prod100c_gain(t)   = c14_top_cf%dwt_prod100c_gain(t) + c14_veg_cf%dwt_prod100c_gain(p)            ! TKT for TGU
 
           c14_veg_cf%dwt_crop_productc_gain(p) = - crop_product_c14flux(fp)/dt
 
@@ -729,9 +811,11 @@ contains
 
        veg_nf%dwt_prod10n_gain(p) = -prod10_nflux(fp)/dt
        grc_nf%dwt_prod10n_gain(g)   = grc_nf%dwt_prod10n_gain(g) + veg_nf%dwt_prod10n_gain(p)
+	   top_nf%dwt_prod10n_gain(t)   = top_nf%dwt_prod10n_gain(t) + veg_nf%dwt_prod10n_gain(p)             ! TKT for TGU
 
        veg_nf%dwt_prod100n_gain(p)= -prod100_nflux(fp)/dt
        grc_nf%dwt_prod100n_gain(g)  = grc_nf%dwt_prod100n_gain(g) + veg_nf%dwt_prod100n_gain(p)
+	   top_nf%dwt_prod100n_gain(t)  = top_nf%dwt_prod100n_gain(t) + veg_nf%dwt_prod100n_gain(p)          ! TKT for TGU
 
        veg_nf%dwt_crop_productn_gain(p) = -crop_product_nflux(fp)/dt
 
@@ -744,9 +828,11 @@ contains
 
        veg_pf%dwt_prod10p_gain(p) = -prod10_pflux(fp)/dt
        grc_pf%dwt_prod10p_gain(g)   = grc_pf%dwt_prod10p_gain(g) + veg_pf%dwt_prod10p_gain(p)
+	   top_pf%dwt_prod10p_gain(t)   = top_pf%dwt_prod10p_gain(t) + veg_pf%dwt_prod10p_gain(p)              ! TKT for TGU
 
        veg_pf%dwt_prod100p_gain(p)= -prod100_pflux(fp)/dt
        grc_pf%dwt_prod100p_gain(g)  = grc_pf%dwt_prod100p_gain(g) + veg_pf%dwt_prod100p_gain(p)
+	   top_pf%dwt_prod100p_gain(t)  = top_pf%dwt_prod100p_gain(t) + veg_pf%dwt_prod100p_gain(p)          ! TKT for TGU
 
        veg_pf%dwt_crop_productp_gain(p) = -crop_product_pflux(fp)/dt
 
@@ -755,6 +841,7 @@ contains
     do fp = 1, num_soilp_with_inactive
        p = filter_soilp_with_inactive(fp)
        g = veg_pp%gridcell(p)
+	   t = veg_pp%topounit(p)                 ! TKT for TGU
 
        ! Note that patch-level fluxes are stored per unit GRIDCELL area - thus, we don't
        ! need to multiply by the patch's gridcell weight when translating patch-level
@@ -765,11 +852,19 @@ contains
             grc_cf%dwt_conv_cflux(g) + &
             veg_cf%dwt_conv_cflux(p)
 
+	   top_cf%dwt_conv_cflux(t) = &                         ! TKT for TGU
+            top_cf%dwt_conv_cflux(t) + &
+            veg_cf%dwt_conv_cflux(p)
+
        if ( use_c13 ) then
           ! C13 column-level flux updates
           c13_veg_cf%dwt_conv_cflux(p) = -conv_c13flux(fp)/dt
           c13_grc_cf%dwt_conv_cflux(g) = &
                c13_grc_cf%dwt_conv_cflux(g) + &
+               c13_veg_cf%dwt_conv_cflux(p)
+
+		  c13_top_cf%dwt_conv_cflux(t) = &                       ! TKT for TGU
+               c13_top_cf%dwt_conv_cflux(t) + &
                c13_veg_cf%dwt_conv_cflux(p)
        endif
 
@@ -779,6 +874,10 @@ contains
           c14_grc_cf%dwt_conv_cflux(g) = &
                c14_grc_cf%dwt_conv_cflux(g) + &
                c14_veg_cf%dwt_conv_cflux(p)
+
+		  c14_top_cf%dwt_conv_cflux(t) = &                       ! TKT for TGU
+               c14_top_cf%dwt_conv_cflux(t) + &
+               c14_veg_cf%dwt_conv_cflux(p)
        endif
 
        veg_nf%dwt_conv_nflux(p) = -conv_nflux(fp)/dt
@@ -786,9 +885,17 @@ contains
             grc_nf%dwt_conv_nflux(g) + &
             veg_nf%dwt_conv_nflux(p)
 
+	   top_nf%dwt_conv_nflux(t) = &                              ! TKT for TGU
+            top_nf%dwt_conv_nflux(t) + &
+            veg_nf%dwt_conv_nflux(p)
+
        veg_pf%dwt_conv_pflux(p) = -conv_pflux(fp)/dt
        grc_pf%dwt_conv_pflux(g) = &
             grc_pf%dwt_conv_pflux(g) + &
+            veg_pf%dwt_conv_pflux(p)
+
+	   top_pf%dwt_conv_pflux(t) = &                              ! TKT for TGU
+            top_pf%dwt_conv_pflux(t) + &
             veg_pf%dwt_conv_pflux(p)
 
     end do

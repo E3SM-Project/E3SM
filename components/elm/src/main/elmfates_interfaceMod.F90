@@ -123,6 +123,7 @@ module ELMFatesInterfaceMod
 
    use GridcellType      , only : grc_pp
    use TopounitDataType  , only : top_as
+   use TopounitType      , only : top_pp
    use ColumnType        , only : col_pp
    use ColumnDataType    , only : col_es, col_ws, col_wf, col_cs, col_cf
    use ColumnDataType    , only : col_nf, col_pf
@@ -1329,7 +1330,7 @@ contains
          ! this will eventually change
          ! the harvest data are zero if today is before the start of the harvest time series
          if (trim(fates_harvest_mode) == fates_harvest_hlmlanduse) then
-            this%fates(nc)%bc_in(s)%hlm_harvest_rates = harvest_rates(:,g)
+            this%fates(nc)%bc_in(s)%hlm_harvest_rates = harvest_rates(:,top_pp%topo_grc_ind(col_pp%topounit(c)),g)
             this%fates(nc)%bc_in(s)%hlm_harvest_catnames = harvest_varnames
             this%fates(nc)%bc_in(s)%hlm_harvest_units = wood_harvest_units
          else if (trim(fates_harvest_mode) == fates_harvest_luh_area .or. &
