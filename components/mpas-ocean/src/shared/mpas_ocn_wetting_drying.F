@@ -150,7 +150,8 @@ contains
           ! Note: wetting-drying currently not supported for either of these time integration methods
           if (trim(config_time_integrator) == 'split_explicit' .or. &
               trim(config_time_integrator) == 'split_implicit' .or. &
-              trim(config_time_integrator) == 'split_explicit_ab2') then
+              trim(config_time_integrator) == 'split_explicit_ab2' .or. &
+              trim(config_time_integrator) == 'split_explicit_ab3') then
             layerThick = min(layerThicknessNew(k, iCell), &
                              (sshSubcycleNew(iCell) + bottomDepth(iCell))/maxLevelCell(iCell))
           else

@@ -39,6 +39,8 @@ list(APPEND RAW_SOURCES
   core_ocean/mode_forward/mpas_ocn_time_integration_fblts.F
   core_ocean/mode_forward/mpas_ocn_time_integration_split_ab2.F
   core_ocean/mode_forward/mpas_ocn_time_integration_split_ab2_DFB.F
+  core_ocean/mode_forward/mpas_ocn_time_integration_split_ab3.F
+  core_ocean/mode_forward/mpas_ocn_time_integration_split_ab3_DFB.F
   core_ocean/mode_forward/mpas_ocn_time_integration_split_explicit_DFB.F
 
   core_ocean/mode_analysis/mpas_ocn_analysis_mode.F

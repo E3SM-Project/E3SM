@@ -37,6 +37,8 @@ module ocn_time_integration
    use ocn_time_integration_fblts
    use ocn_time_integration_split_ab2
    use ocn_time_integration_split_ab2_dfb
+   use ocn_time_integration_split_ab3
+   use ocn_time_integration_split_ab3_dfb
    use ocn_time_integration_split_explicit_dfb
 
 
@@ -64,8 +66,11 @@ module ocn_time_integration
        timeIntSplitExplicitAB2 = 7, &! split-explicit AB2 baroclinic
        timeIntSplitExplicitAB2DFB = 8, &! split-explicit AB2 baroclinic with
                                         ! dissipative forward-backward barotropic
-       timeIntSplitExplicitDFB    = 9   ! split-explicit with dissipative
+       timeIntSplitExplicitDFB    = 9, &! split-explicit with dissipative
                                         ! forward-backward barotropic
+       timeIntSplitExplicitAB3 = 10, &! split-explicit AB3 baroclinic
+       timeIntSplitExplicitAB3DFB = 11  ! split-explicit AB3 baroclinic with
+                                        ! dissipative forward-backward barotropic
 
    !--------------------------------------------------------------------
    !
@@ -151,6 +156,10 @@ module ocn_time_integration
          call ocn_time_integrator_split_ab2(domain, dt)
       case (timeIntSplitExplicitAB2DFB)
          call ocn_time_integrator_split_ab2_dfb(domain, dt)
+      case (timeIntSplitExplicitAB3)
+         call ocn_time_integrator_split_ab3(domain, dt)
+      case (timeIntSplitExplicitAB3DFB)
+         call ocn_time_integrator_split_ab3_dfb(domain, dt)
       case (timeIntSplitExplicitDFB)
          call ocn_time_integrator_split_explicit_dfb(domain, dt)
       end select
@@ -233,13 +242,14 @@ module ocn_time_integration
 
       case ('dissipative-forward-backward')
          if (trim(config_time_integrator) /= 'split_explicit' .and. &
-             trim(config_time_integrator) /= 'split_explicit_ab2') then
+             trim(config_time_integrator) /= 'split_explicit_ab2' .and. &
+             trim(config_time_integrator) /= 'split_explicit_ab3') then
             err = 1
             timeIntegratorChoice = timeIntUnknown
             call mpas_log_write( &
                'config_btr_stepper = ''dissipative-forward-backward'' ' // &
                'requires config_time_integrator = ' // &
-               'split_explicit or split_explicit_ab2, but it is: ' // &
+               'split_explicit, split_explicit_ab2 or split_explicit_ab3, but it is: ' // &
                 trim(config_time_integrator), MPAS_LOG_ERR)
             return
          end if
@@ -298,6 +308,15 @@ module ocn_time_integration
             call ocn_time_integration_split_ab2_init(domain)
          end if
 
+      case ('split_explicit_ab3')
+         if (trim(config_btr_stepper) == 'dissipative-forward-backward') then
+            timeIntegratorChoice = timeIntSplitExplicitAB3DFB
+            call ocn_time_integration_split_ab3_dfb_init(domain)
+         else
+            timeIntegratorChoice = timeIntSplitExplicitAB3
+            call ocn_time_integration_split_ab3_init(domain)
+         end if
+
       case default
 
          err = 1
@@ -307,7 +326,7 @@ module ocn_time_integration
              trim(config_time_integrator) // &
              '   choices are: RK4, split_explicit, ' // &
                  'unsplit_explicit, split_implicit, LTS, ' // &
-                 'split_explicit_ab2', MPAS_LOG_ERR)
+                 'split_explicit_ab2, split_explicit_ab3', MPAS_LOG_ERR)
 
       end select
 

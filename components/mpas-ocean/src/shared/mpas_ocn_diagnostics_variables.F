@@ -221,8 +221,12 @@ module ocn_diagnostics_variables
    real (kind=RKIND), dimension(:), pointer :: SIvec_w0,SIvec_w1 ,SIvec_wh0,SIvec_wh1,SIvec_y0
    real (kind=RKIND), dimension(:), pointer :: SIvec_z0,SIvec_z1 ,SIvec_zh0,SIvec_zh1
 
-   ! Split-explicit AB2 Array Pointers
+   ! Split-explicit AB2 and AB3 Array Pointers
    real (kind=RKIND), dimension(:,:), pointer :: normalVelocityTendOld, CoriolisTermOld
+
+   ! Split-explicit AB3 Array Pointers
+   real (kind=RKIND), dimension(:,:), pointer :: normalVelocityTendOld2, CoriolisTermOld2
+   integer, pointer :: numVelocityTendOld
 
    ! Dissipative forward-backward barotropic stepper Array Pointers
    real (kind=RKIND), dimension(:), pointer :: normalBarotropicVelocitySubcycleOld, &
@@ -760,9 +764,15 @@ contains
          call mpas_pool_get_array(diagnosticsPool, 'SIvec_zh1', SIvec_zh1)
       end if
 
-      if (trim(config_time_integrator) == 'split_explicit_ab2') then
+      if (trim(config_time_integrator) == 'split_explicit_ab2' .or. &
+          trim(config_time_integrator) == 'split_explicit_ab3') then
          call mpas_pool_get_array(diagnosticsPool, 'normalVelocityTendOld', normalVelocityTendOld)
          call mpas_pool_get_array(diagnosticsPool, 'CoriolisTermOld', CoriolisTermOld)
+      end if
+      if (trim(config_time_integrator) == 'split_explicit_ab3') then
+         call mpas_pool_get_array(diagnosticsPool, 'normalVelocityTendOld2', normalVelocityTendOld2)
+         call mpas_pool_get_array(diagnosticsPool, 'CoriolisTermOld2', CoriolisTermOld2)
+         call mpas_pool_get_array(diagnosticsPool, 'numVelocityTendOld', numVelocityTendOld)
       end if
       if (trim(config_btr_stepper) == 'dissipative-forward-backward') then
          call mpas_pool_get_array(diagnosticsPool, 'normalBarotropicVelocitySubcycleOld', &
@@ -975,8 +985,12 @@ contains
          !$acc                   barotropicCoriolisTerm &
          !$acc                   )
       end if
-      if ( trim(config_time_integrator) == 'split_explicit_ab2' ) then
+      if ( trim(config_time_integrator) == 'split_explicit_ab2' .or. &
+           trim(config_time_integrator) == 'split_explicit_ab3' ) then
          !$acc enter data create(normalVelocityTendOld, CoriolisTermOld)
+      end if
+      if ( trim(config_time_integrator) == 'split_explicit_ab3' ) then
+         !$acc enter data create(normalVelocityTendOld2, CoriolisTermOld2)
       end if
 
       !$acc enter data create(                                         &
@@ -1241,8 +1255,12 @@ contains
          !$acc                   barotropicCoriolisTerm &
          !$acc                   )
       end if
-      if ( trim(config_time_integrator) == 'split_explicit_ab2' ) then
+      if ( trim(config_time_integrator) == 'split_explicit_ab2' .or. &
+           trim(config_time_integrator) == 'split_explicit_ab3' ) then
          !$acc exit data delete(normalVelocityTendOld, CoriolisTermOld)
+      end if
+      if ( trim(config_time_integrator) == 'split_explicit_ab3' ) then
+         !$acc exit data delete(normalVelocityTendOld2, CoriolisTermOld2)
       end if
 
       !$acc exit data delete(                                          &

@@ -9,6 +9,8 @@ OBJS = mpas_ocn_forward_mode.o \
        mpas_ocn_time_integration_fblts.o \
        mpas_ocn_time_integration_split_ab2.o \
        mpas_ocn_time_integration_split_ab2_DFB.o \
+       mpas_ocn_time_integration_split_ab3.o \
+       mpas_ocn_time_integration_split_ab3_DFB.o \
        mpas_ocn_time_integration_split_explicit_DFB.o
 
 all: forward_mode
@@ -22,6 +24,8 @@ mpas_ocn_time_integration.o: mpas_ocn_time_integration_rk4.o \
 							 mpas_ocn_time_integration_fblts.o \
 							 mpas_ocn_time_integration_split_ab2.o \
 							 mpas_ocn_time_integration_split_ab2_DFB.o \
+							 mpas_ocn_time_integration_split_ab3.o \
+							 mpas_ocn_time_integration_split_ab3_DFB.o \
 							 mpas_ocn_time_integration_split_explicit_DFB.o
 
 mpas_ocn_time_integration_rk4.o: 
@@ -40,6 +44,8 @@ mpas_ocn_forward_mode.o: mpas_ocn_time_integration.o \
 					     mpas_ocn_time_integration_fblts.o \
                          mpas_ocn_time_integration_split_ab2.o \
                          mpas_ocn_time_integration_split_ab2_DFB.o \
+                         mpas_ocn_time_integration_split_ab3.o \
+                         mpas_ocn_time_integration_split_ab3_DFB.o \
                          mpas_ocn_time_integration_split_explicit_DFB.o
 
 clean:
