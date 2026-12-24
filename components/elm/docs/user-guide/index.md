@@ -81,6 +81,60 @@ provides guidance on enabling these different FATES run modes.
 
 A new surface dataset for ELM is generated using `mksurfdata_map` and the notes about it are available [here](surface_dataset.md)
 
+## Core topounit crop configurations
+
+The core topounit (TGU) implementation provides topounit-local state,
+area-weighted averaging, dynamic-subgrid C/N/P and isotope bookkeeping,
+restart persistence, and atmospheric forcing. The following GSWP3 crop
+configurations combine it with TOP radiation, plant hydraulics and irrigation:
+
+| Alias | Period |
+|---|---|
+| `I1850GSWCNPRDCTCBCTOPPHSWFMCROPTGU` | Preindustrial control |
+| `I20TRGSWCNPRDCTCBCTOPPHSWFMCROPTGU` | Historical transient |
+
+The existing TOP crop aliases without the `TGU` suffix remain available,
+including their water-cycle forcing variants. TGU cases require compatible
+surface and land-use inputs, rather than just a different compset name.
+The r05 TGU use cases select:
+
+- `lnd/clm2/surfdata_map/surfdata_0.5x0.5_50pfts_20250528_tgus.nc`
+- For transient cases,
+  `lnd/clm2/surfdata_map/landuse.timeseries_0.5x0.5_hist_50pfts_simyr1850-2015_c260205_tgus.nc`
+
+These names are relative to `DIN_LOC_ROOT`. Check availability and scientific
+suitability at the intended site; matching headers alone do not validate a
+simulation. Multi-TGU surface inputs must contain a `topounit` dimension,
+valid `topoPerGrid` counts, `TopounitFracArea`, `TopounitAveElv`,
+`MaxTopounitElv` and `TOPO2`. Positive-area units need finite, nonmissing
+properties, and their area fractions must sum to one. Land-use PFT, crop and
+harvest arrays must use compatible topounit slots. Ordinary files without
+a topounit dimension retain the single-TGU fallback and legacy harvest reader.
+
+The new TGU integration testmods cold-start ELM (`finidat = ''`); they do not
+reuse a non-TGU spinup restart. For production runs, select initial conditions
+consistent with the surface, PFT/crop, topounit and simulation-year metadata.
+The TGU testmods leave consistency checks enabled.
+
+Core restart files preserve gridcell/topounit seed C/N/P and isotope pools.
+Missing fields may be initialized for a startup run, but are errors in a
+continuation/branch restart where the state is required. Restart compatibility
+and conservation should be checked with the intended transient datasets.
+
+FATES HLM harvest selects each column's parent topounit; the current gridcell
+LUH input contract is retained. Multi-TGU GCAM harvest allocation requires an
+explicit redistribution policy and is rejected rather than silently applying
+all harvest to slot 1.
+
+The separate topounit runoff generation and runoff-output feature is not
+included here. Existing gridcell runoff, MOSART coupling and irrigation
+oversupply handling remain in use.
+
+Compiled regression runners are in `components/elm/test/dyn_subgrid/`.
+They exercise production routines with serial adapters and do not replace
+full CIME/MPI/PIO builds, exact-restart tests or decomposition tests. Run the
+NetCDF-backed tests with compatible `FC` and `NF_CONFIG` settings.
+
 ## Generate land initial condition
 
 Initial ELM condition can be generated using `interpinic` and the notes about it are available [here](interpinic.md).

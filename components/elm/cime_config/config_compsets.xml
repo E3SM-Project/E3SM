@@ -1062,4 +1062,16 @@
 
   </entries>
 
+
+  <compset>
+    <alias>I1850GSWCNPRDCTCBCTOPPHSWFMCROPTGU</alias>
+    <lname>1850_DATM%GSWP3v1_ELM%CNPRDCTCBCTOPPHSWFMCROPTGU_SICE_SOCN_MOSART_SGLC_SWAV</lname>
+  </compset>
+
+
+  <compset>
+    <alias>I20TRGSWCNPRDCTCBCTOPPHSWFMCROPTGU</alias>
+    <lname>20TR_DATM%GSWP3v1_ELM%CNPRDCTCBCTOPPHSWFMCROPTGU_SICE_SOCN_MOSART_SGLC_SWAV</lname>
+  </compset>
+
 </compsets>
