@@ -65,7 +65,7 @@ def main():
         for module in ("dynVarMod", "dynVarTimeUninterpMod"):
             result = subprocess.check_output(
                 ["perl", str(root / "cime/CIME/non_py/externals/genf90/genf90.pl"),
-                 str(source_dir / f"{module}.F90.in")], text=True,
+                 str(source_dir / f"{module}.F90.in")], text=True, cwd=path,
             )
             filename = path / f"{module}.F90"
             filename.write_text(result)

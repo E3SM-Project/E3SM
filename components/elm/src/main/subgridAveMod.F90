@@ -2140,10 +2140,6 @@ contains
     real(r8) :: scale_c2l(bounds%begc:bounds%endc) ! scale factor
     real(r8) :: scale_l2t(bounds%begl:bounds%endl) ! scale factor
     real(r8) :: sumwt(bounds%begt:bounds%endt)     ! sum of weights
-	real(r8) :: tmpsumwt !TKT
-	integer :: t_err   ! TKT
-	integer :: lndi, lndf, coli,colf,pfti,pftf,nlnd,ncols,nptfts
-	real(r8) :: pftcolwt, pftlndwt, pfttguwt,pftgwt,collndwt,coltguwt,colgwt,lndtguwt,lndgwt,tgugwt
     !------------------------------------------------------------------------
 
     ! Enforce expected array sizes
@@ -2168,25 +2164,6 @@ contains
              tarr(t) = tarr(t) + carr(c) * scale_c2l(c) * scale_l2t(l) * col_pp%wttopounit(c)
              sumwt(t) = sumwt(t) + col_pp%wttopounit(c)
 
-			 ! TKT debugging
-		!	 write(iulog,*)'TKT sumwt(t) ===> ',sumwt(t)
-		!	 write(iulog,*)'TKT col_pp%wttopounit(c) ===> ',col_pp%wttopounit(c)
-		!	 write(iulog,*)'TKT c2t col_pp%wtgcell(c) ===> ',col_pp%wtgcell(c)
-		!	 write(iulog,*)'TKT c2t c ===> ',c
-		!	 write(iulog,*)'TKT c2t t ===> ',t
-		!	 write(iulog,*)'TKT c2t l ===> ',l
-		!	 write(iulog,*)'TKT c2t scale_l2t(l) ===> ',scale_l2t(l)
-		!	 write(iulog,*)'TKT c2t scale_c2l(c) ===> ',scale_c2l(c)
-		!	 write(iulog,*)'TKT c2t top_pp%wtgcell(t) ===> ',top_pp%wtgcell(t)
-		!	 write(iulog,*)'TKT c2t lun_pp%wtgcell(l) ===> ',lun_pp%wtgcell(l)
-		!	 write(iulog,*)'TKT c2t top_pp%nlandunits(t) ===> ',top_pp%nlandunits(t)
-		!	 write(iulog,*)'TKT c2t top_pp%ncolumns(t) ===> ',top_pp%ncolumns(t)
-		!	 write(iulog,*)'TKT c2t top_pp%npfts(t) ===> ',top_pp%npfts(t)
-		!	 write(iulog,*)'TKT c2t lun_pp%ncolumns(l) ===> ',lun_pp%ncolumns(l)
-		!	 write(iulog,*)'TKT c2t lun_pp%npfts(l) ===> ',lun_pp%npfts(l)
-
-			 ! end TKT debugging
-
           end if
        end if
     end do
@@ -2195,19 +2172,6 @@ contains
        if (sumwt(t) > 1.0_r8 + 1.e-6_r8) then
           found = .true.
           index = t
-		  ! TKT debugging
-		  tmpsumwt = sumwt(t)
-		  tgugwt = top_pp%wtgcell(t)
-		  lndi = top_pp%lndi(t)
-		  lndf = top_pp%lndf(t)
-		  coli = top_pp%coli(t)
-		  colf = top_pp%colf(t)
-		  pfti = top_pp%pfti(t)
-		  pftf = top_pp%pftf(t)
-		  nlnd = top_pp%nlandunits(t)
-		  ncols = top_pp%ncolumns(t)
-		  nptfts = top_pp%npfts(t)
-		  ! end TKT debugging
 
        else if (sumwt(t) /= 0._r8) then
           tarr(t) = tarr(t)/sumwt(t)
@@ -2215,36 +2179,6 @@ contains
     end do
     if (found) then
        write(iulog,*)'c2t_1d_gpu error: sumwt is greater than 1.0 at t= ',index
-    !   ! TKT debugging
-	!   write(iulog,*)'TKT sumwt ===> ',tmpsumwt
-	!   write(iulog,*)'TKT begt===>',bounds%begt
-	!   write(iulog,*)'TKT endt===>',bounds%endt
-	!   write(iulog,*)'TKT tgugwt===>',tgugwt
-	!   write(iulog,*)'TKT lndi ===> ',lndi
-	!   write(iulog,*)'TKT lndf ===> ',lndf
-	!   write(iulog,*)'TKT coli ===> ',coli
-	!   write(iulog,*)'TKT colf ===> ',colf
-	!   write(iulog,*)'TKT pfti ===> ',pfti
-	!   write(iulog,*)'TKT pftf ===> ',pftf
-	!   write(iulog,*)'TKT nlnd ===> ',nlnd
-	!   write(iulog,*)'TKT ncols ===> ',ncols
-	!   write(iulog,*)'TKT nptfts ===> ',nptfts
-	!   write(iulog,*)'TKT veg_pp%wttopounit(pfti) ===> ',veg_pp%wttopounit(pfti)
-	!   write(iulog,*)'TKT veg_pp%wttopounit(pftf) ===> ',veg_pp%wttopounit(pftf)
-	!!
-	!   write(iulog,*)'TKT col_pp%wttopounit(coli) ===> ',col_pp%wttopounit(coli)
-	!   write(iulog,*)'TKT col_pp%wttopounit(colf) ===> ',col_pp%wttopounit(colf)
-	!
-	!   write(iulog,*)'TKT lun_pp%wttopounit(lndi) ===> ',lun_pp%wttopounit(lndi)
-	!   write(iulog,*)'TKT lun_pp%wttopounit(lndf) ===> ',lun_pp%wttopounit(lndf)
-	!
-	!   write(iulog,*)'TKT scale_c2l(coli) ===> ',scale_c2l(coli)
-	!   write(iulog,*)'TKT scale_c2l(coli) ===> ',scale_c2l(coli)
-	!   write(iulog,*)'TKT scale_l2t(lndi) ===> ',scale_l2t(lndi)
-	!   write(iulog,*)'TKT scale_l2t(lndf) ===> ',scale_l2t(lndf)
-	!   write(iulog,*)'TKT top_pp%landunit_indices(:,index) ===> ',top_pp%landunit_indices(:,index)
-
-	   ! TKT debugging ends
 	   call endrun(decomp_index=index, elmlevel=namet, msg=errMsg(__FILE__, __LINE__))
     end if
 
@@ -2348,7 +2282,7 @@ contains
     do l = bounds%begl,bounds%endl
        if (lun_pp%active(l) .and. lun_pp%wttopounit(l) /= 0._r8) then
           if (larr(l) /= spval .and. scale_l2t(l) /= spval) then
-             t = lun_pp%wttopounit(l)
+             t = lun_pp%topounit(l)
              if (sumwt(t) == 0._r8) tarr(t) = 0._r8
              tarr(t) = tarr(t) + larr(l) * scale_l2t(l) * lun_pp%wttopounit(l)
              sumwt(t) = sumwt(t) + lun_pp%wttopounit(l)
@@ -2406,7 +2340,7 @@ contains
        do l = bounds%begl,bounds%endl
           if (lun_pp%active(l) .and. lun_pp%wttopounit(l) /= 0._r8) then
              if (larr(l,j) /= spval .and. scale_l2t(l) /= spval) then
-                t = lun_pp%wttopounit(l)
+                t = lun_pp%topounit(l)
                 if (sumwt(t) == 0._r8) tarr(t,j) = 0._r8
                 tarr(t,j) = tarr(t,j) + larr(l,j) * scale_l2t(l) * lun_pp%wttopounit(l)
                 sumwt(t) = sumwt(t) + lun_pp%wttopounit(l)

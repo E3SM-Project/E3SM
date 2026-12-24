@@ -1012,11 +1012,6 @@ contains
        do f = 1,tape(t)%nflds
           numdims = tape(t)%hlist(f)%field%numdims
           if ( numdims == 1) then
-            ! write(iulog,*) trim(subname),' TKT type1d tape(t)%hlist(f)%field%name===> ', tape(t)%hlist(f)%field%name
-	! write(iulog,*) trim(subname),' TKT type1d tape(t)%hlist(f)%field%p2c_scale_type===> ', tape(t)%hlist(f)%field%p2c_scale_type
-	! write(iulog,*) trim(subname),' TKT type1d tape(t)%hlist(f)%field%c2l_scale_type===> ', tape(t)%hlist(f)%field%c2l_scale_type
-	!write(iulog,*) trim(subname),' TKT type1d tape(t)%hlist(f)%field%l2t_scale_type===> ', tape(t)%hlist(f)%field%l2t_scale_type
-	! write(iulog,*) trim(subname),' TKT type1d tape(t)%hlist(f)%field%t2g_scale_type===> ', tape(t)%hlist(f)%field%t2g_scale_type
 
              call hist_update_hbuf_field_1d (t, f, bounds)
           else
@@ -1107,14 +1102,6 @@ contains
                p2c_scale_type, c2l_scale_type, l2g_scale_type)
           map2gcell = .true.
        else if (type1d == namec) then
-         if (trim(l2t_scale_type) == '') then
-!             print *, 'WARNING: scale_type is empty!'
-             write(iulog,*) trim(subname),' TKT type1dtape(t)%hlist(f)%field%name===> ', tape(t)%hlist(f)%field%name
-             write(iulog,*) trim(subname),' TKT type1d p2c_scale_type===> ',p2c_scale_type
-             write(iulog,*) trim(subname),' TKT type1d c2l_scale_type===>',c2l_scale_type
-             write(iulog,*) trim(subname),' TKT type1d l2t_scale_type===>',l2t_scale_type
-             write(iulog,*) trim(subname),' TKT type1d t2g_scale_type===>',t2g_scale_type
-         end if
           call c2g(bounds, &
                field, &
                field_gcell(bounds%begg:bounds%endg), &
@@ -1205,11 +1192,6 @@ contains
 
        select case (avgflag)
        case ('I') ! Instantaneous
-          ! TKT debugging
-          !write(iulog,*) trim(subname),' TKT beg1d and end1d ===> ', beg1d, ' and ', end1d
-          !write(iulog,*) trim(subname),' TKT type1d ===> ', type1d
-		  !write(iulog,*) trim(subname),' TKT type1d tape(t)%hlist(f)%field%name===> ', tape(t)%hlist(f)%field%name
-          ! end TKT debugging
           do k = beg1d,end1d
              valid = .true.
              if (check_active) then

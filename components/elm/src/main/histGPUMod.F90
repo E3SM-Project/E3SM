@@ -48,7 +48,7 @@ module histGPUMod
      integer, pointer :: c2l_scale_type => null() ! scale factor when averaging column to landunit
      integer, pointer :: l2g_scale_type => null() ! scale factor when averaging landunit to gridcell
      integer, pointer :: l2t_scale_type => null() ! scale factor when averaging landunit to topounit
-   integer, pointer :: t2g_scale_type => null() ! scale factor when averaging topounit to gridcell
+     integer, pointer :: t2g_scale_type => null() ! scale factor when averaging topounit to gridcell
      integer, pointer :: no_snow_behavior => null()        ! for multi-layer snow fields, flag saying how to treat times when a given snow layer is absent
      !
      character(len=1), pointer  :: avgflag => null()   ! time averaging flag
@@ -72,6 +72,7 @@ module histGPUMod
 contains
 
   subroutine htape_gpu_init()
+    use abortutils, only : endrun
     ! ---- subroutine to store tape data into type for gpu
     ! ----
     use histFileMod, only : tape, ntapes
@@ -179,13 +180,32 @@ contains
            stop
         end if
 
-	if(trim(tape(t)%hlist(f)%field%t2g_scale_type) =='unity') then  ! TKT for TGU
-            tape_gpu%hlist(field)%t2g_scale_type = tgu_unity
-        elseif(trim(tape(t)%hlist(f)%field%t2g_scale_type) =='topounit')Then
-            tape_gpu%hlist(field)%t2g_scale_type = tgu_level
-        end if
+        select case (trim(tape(t)%hlist(f)%field%l2t_scale_type))
+        case ('unity')
+           tape_gpu%hlist(field)%l2t_scale_type = unity
+        case ('natveg')
+           tape_gpu%hlist(field)%l2t_scale_type = natveg
+        case ('veg')
+           tape_gpu%hlist(field)%l2t_scale_type = veg
+        case ('ice')
+           tape_gpu%hlist(field)%l2t_scale_type = ice
+        case ('nonurb')
+           tape_gpu%hlist(field)%l2t_scale_type = nonurb
+        case ('lake')
+           tape_gpu%hlist(field)%l2t_scale_type = lake
+        case default
+           call endrun(msg='Unsupported landunit-to-topounit history scale')
+        end select
 
-        !tape_gpu%hlist(field)%t2g_scale_type   = tape(t)%hlist(f)%field%t2g_scale_type
+        select case (trim(tape(t)%hlist(f)%field%t2g_scale_type))
+        case ('unity')
+           tape_gpu%hlist(field)%t2g_scale_type = tgu_unity
+        case ('topounit')
+           tape_gpu%hlist(field)%t2g_scale_type = tgu_level
+        case default
+           call endrun(msg='Unsupported topounit-to-gridcell history scale')
+        end select
+
         tape_gpu%hlist(field)%no_snow_behavior = tape(t)%hlist(f)%field%no_snow_behavior
         field = field + 1
       end do
