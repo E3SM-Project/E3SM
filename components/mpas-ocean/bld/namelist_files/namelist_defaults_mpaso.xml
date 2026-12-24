@@ -63,6 +63,7 @@
 <config_dt ocn_grid="u04-oi6to18">'00:05:00'</config_dt>
 <config_dt ocn_grid="u05-oi6to18">'00:05:00'</config_dt>
 <config_time_integrator>'split_explicit_ab2'</config_time_integrator>
+<config_baroclinic_stepper>'AB2'</config_baroclinic_stepper>
 <config_number_of_time_levels>2</config_number_of_time_levels>
 
 <!-- lateral_walls -->
@@ -688,6 +689,8 @@
 <config_n_bcl_iter_end>2</config_n_bcl_iter_end>
 
 <!-- split_explicit_ts -->
+<config_btr_stepper>'predictor-corrector'</config_btr_stepper>
+<config_btr_dissipation_theta>0.10</config_btr_dissipation_theta>
 <config_btr_dt>'0000_00:00:15'</config_btr_dt>
 <config_btr_dt ocn_grid="oQU480">'0000_00:05:00'</config_btr_dt>
 <config_btr_dt ocn_grid="oQU240">'0000_00:03:00'</config_btr_dt>

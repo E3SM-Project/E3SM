@@ -224,6 +224,10 @@ module ocn_diagnostics_variables
    ! Split-explicit AB2 Array Pointers
    real (kind=RKIND), dimension(:,:), pointer :: normalVelocityTendOld, CoriolisTermOld
 
+   ! Dissipative forward-backward barotropic stepper Array Pointers
+   real (kind=RKIND), dimension(:), pointer :: normalBarotropicVelocitySubcycleOld, &
+                                               normalBarotropicVelocitySubcycleOlder
+
    !--------------------------------------------------------------------
    !
    ! Public member functions
@@ -759,6 +763,12 @@ contains
       if (trim(config_time_integrator) == 'split_explicit_ab2') then
          call mpas_pool_get_array(diagnosticsPool, 'normalVelocityTendOld', normalVelocityTendOld)
          call mpas_pool_get_array(diagnosticsPool, 'CoriolisTermOld', CoriolisTermOld)
+      end if
+      if (trim(config_btr_stepper) == 'dissipative-forward-backward') then
+         call mpas_pool_get_array(diagnosticsPool, 'normalBarotropicVelocitySubcycleOld', &
+                                                    normalBarotropicVelocitySubcycleOld)
+         call mpas_pool_get_array(diagnosticsPool, 'normalBarotropicVelocitySubcycleOlder', &
+                                                    normalBarotropicVelocitySubcycleOlder)
       end if
 
       ! Copy diagnostic variables to accelerator

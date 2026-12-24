@@ -96,7 +96,8 @@ module ocn_time_integration_split_ab2
       thickEdgeFluxChoice ! choice of thickness flux type
    integer, parameter :: &
       thickEdgeFluxCenter   = 1, &! use mean thickness of cell neighbors
-      thickEdgeFluxUpwind   = 2   ! use upwind cell thickness at edge
+      thickEdgeFluxUpwind   = 2, &! use upwind cell thickness at edge
+      thickEdgeFluxConstant = 3   ! use constant thickness in time
 
    real (kind=RKIND) :: &
       useVelocityCorrection,&! mask for velocity correction
@@ -757,7 +758,17 @@ module ocn_time_integration_split_ab2
 
             ! Put f*normalBaroclinicVelocity^{perp} in
             ! normalVelocityNew as a work variable
-            call ocn_fuperp(statePool, meshPool, 2)
+            if (config_disable_vel_coriolis) then
+               !$omp parallel
+               !$omp do schedule(runtime)
+               do iEdge = 1, nEdgesOwned
+                  normalVelocityNew(:,iEdge) = 0.0_RKIND
+               end do
+               !$omp end do
+               !$omp end parallel
+            else
+               call ocn_fuperp(statePool, meshPool, 2)
+            end if
 
             !TODO: look at loop optimizations here
             ! Only need to loop over owned cells, since there is a halo
@@ -932,8 +943,13 @@ module ocn_time_integration_split_ab2
                   thicknessSum = thicknessSum + &
                                  layerThickEdgeFlux(k,iEdge)
                enddo
-               bottomDepthEdge(iEdge) = thicknessSum &
-                  - 0.5_RKIND*(sshNew(cell1) + sshNew(cell2))
+               if (thickEdgeFluxChoice == thickEdgeFluxCenter) then
+                  bottomDepthEdge(iEdge) = thicknessSum &
+                     - 0.5_RKIND*(sshNew(cell1) + sshNew(cell2))
+               else
+                  ! btr_solve_wctEdge adds the SSH change to this
+                  bottomDepthEdge(iEdge) = thicknessSum
+               end if
             enddo ! iEdge
             !$omp end do
             !$omp end parallel
@@ -1113,7 +1129,7 @@ module ocn_time_integration_split_ab2
                !$omp         temp_mask)
                do iEdge = 1, nEdges
 
-                  temp_mask = edgeMask(1, iEdge)
+                  temp_mask = edgeMask(minLevelEdgeBot(iEdge),iEdge)
 
                   cell1 = cellsOnEdge(1,iEdge)
                   cell2 = cellsOnEdge(2,iEdge)
@@ -1127,6 +1143,7 @@ module ocn_time_integration_split_ab2
                           normalBarotropicVelocitySubcycleCur(eoe)* &
                                     fEdge(eoe)
                   end do
+                  if (config_disable_vel_coriolis) CoriolisTerm = 0.0_RKIND
 
                   normalBarotropicVelocitySubcycleNew(iEdge) = &
                         temp_mask* &
@@ -1199,8 +1216,8 @@ module ocn_time_integration_split_ab2
 
             ! Compute barotropic thickness at the edge. Note this
             ! matches the sum of baroclinic thicknesses at this edge.
-            call ocn_diagnostic_solve_wctEdge(btrvel_temp, sshSubcycleCur, &
-                      bottomDepthEdge, wctEdge)
+            call btr_solve_wctEdge(btrvel_temp, sshSubcycleCur, sshNew, &
+                                   bottomDepthEdge, wctEdge)
 
             !$omp parallel
             !$omp do schedule(runtime) &
@@ -1354,7 +1371,7 @@ module ocn_time_integration_split_ab2
                !$omp         sshCell1, sshCell2, temp_mask)
                do iEdge = 1, nEdges
 
-                  temp_mask = edgeMask(1,iEdge)
+                  temp_mask = edgeMask(minLevelEdgeBot(iEdge),iEdge)
 
                   cell1 = cellsOnEdge(1,iEdge)
                   cell2 = cellsOnEdge(2,iEdge)
@@ -1367,6 +1384,7 @@ module ocn_time_integration_split_ab2
                                   + weightsOnEdge(i,iEdge)* &
                                     btrvel_temp(eoe)*fEdge(eoe)
                   end do
+                  if (config_disable_vel_coriolis) CoriolisTerm = 0.0_RKIND
 
                   ! In this final solve for velocity, SSH is a
                   ! linear combination of SSHold and SSHnew.
@@ -1470,8 +1488,8 @@ module ocn_time_integration_split_ab2
                !$omp end do
                !$omp end parallel
 
-               call ocn_diagnostic_solve_wctEdge(btrvel_temp, sshTemp, &
-                      bottomDepthEdge, wctEdge)
+               call btr_solve_wctEdge(btrvel_temp, sshTemp, sshNew, &
+                                      bottomDepthEdge, wctEdge)
 
                !$omp parallel
                !$omp do schedule(runtime) &
@@ -1511,8 +1529,8 @@ module ocn_time_integration_split_ab2
                !$omp end do
                !$omp end parallel
 
-               call ocn_diagnostic_solve_wctEdge(btrvel_temp, sshTemp, &
-                      bottomDepthEdge, wctEdge)
+               call btr_solve_wctEdge(btrvel_temp, sshTemp, sshNew, &
+                                      bottomDepthEdge, wctEdge)
 
                ! compute barotropic thickness flux on edges
                !$omp parallel
@@ -2069,6 +2087,9 @@ module ocn_time_integration_split_ab2
             !   layerThickTend from 0.5 * (h_{n} + h_{*})
             if ( nowTimeStamp /= initialTimeStamp .or. config_do_restart ) then
 
+               ! With upwind thickness, layerThickEdgeFlux is computed below
+               ! because it needs the velocity. Constant thickness stays as is.
+               if (thickEdgeFluxChoice == thickEdgeFluxCenter) then
 #ifdef MPAS_OPENACC
                !$acc parallel loop present(layerThickEdgeFlux,layerThicknessNew, &
                !$acc    layerThicknessCur, minLevelEdgeBot, maxLevelEdgeTop, &
@@ -2093,6 +2114,7 @@ module ocn_time_integration_split_ab2
                !$omp end do
                !$omp end parallel
 #endif
+               end if ! centered thickness
 
                allocate(uTemp(nVertLevels,nEdgesAll))
 
@@ -2130,11 +2152,39 @@ module ocn_time_integration_split_ab2
                                                 nVertLevels)
                call ocn_MLE_add_to_transport_vel(normalTransportVelocity, nEdges)
 
+#ifdef MPAS_OPENACC
+               if (thickEdgeFluxChoice == thickEdgeFluxUpwind) then
+                  !$acc update host(layerThicknessNew, layerThicknessCur)
+               end if
+#endif
                !$omp parallel
                !$omp do schedule(runtime) &
-               !$omp private(k, normalThicknessFluxSum, &
+               !$omp private(cell1, cell2, k, normalThicknessFluxSum, &
                !$omp         thicknessSum, normalVelocityCorrection)
                do iEdge = 1, nEdges
+
+                  if (thickEdgeFluxChoice == thickEdgeFluxUpwind) then
+                     cell1 = cellsOnEdge(1,iEdge)
+                     cell2 = cellsOnEdge(2,iEdge)
+                     layerThickEdgeFlux(:,iEdge) = -1.0e34_RKIND
+                     do k = minLevelEdgeBot(iEdge), maxLevelEdgeTop(iEdge)
+                        if (uTemp(k,iEdge) > 0.0_RKIND) then
+                           layerThickEdgeFlux(k,iEdge) = 0.5_RKIND* &
+                              (layerThicknessNew(k,cell1) + &
+                               layerThicknessCur(k,cell1))
+                        elseif (uTemp(k,iEdge) < 0.0_RKIND) then
+                           layerThickEdgeFlux(k,iEdge) = 0.5_RKIND* &
+                              (layerThicknessNew(k,cell2) + &
+                               layerThicknessCur(k,cell2))
+                        else
+                           layerThickEdgeFlux(k,iEdge) = 0.5_RKIND* &
+                              max(layerThicknessNew(k,cell1) + &
+                                  layerThicknessCur(k,cell1),  &
+                                  layerThicknessNew(k,cell2) + &
+                                  layerThicknessCur(k,cell2))
+                        end if
+                     end do
+                  end if
 
                   ! thicknessSum is initialized outside the loop because
                   ! on land boundaries maxLevelEdgeTop=0, but I want to
@@ -2165,6 +2215,11 @@ module ocn_time_integration_split_ab2
                end do ! iEdge
                !$omp end do
                !$omp end parallel
+#ifdef MPAS_OPENACC
+               if (thickEdgeFluxChoice == thickEdgeFluxUpwind) then
+                  !$acc update device(layerThickEdgeFlux)
+               end if
+#endif
 
                deallocate(uTemp)
 
@@ -3153,6 +3208,8 @@ module ocn_time_integration_split_ab2
 
       if (trim(config_thickness_flux_type) == 'upwind') then
          thickEdgeFluxChoice = thickEdgeFluxUpwind
+      elseif (trim(config_thickness_flux_type) == 'constant') then
+         thickEdgeFluxChoice = thickEdgeFluxConstant
       else
          thickEdgeFluxChoice = thickEdgeFluxCenter
       end if
@@ -3318,6 +3375,61 @@ module ocn_time_integration_split_ab2
 
       end if
    end subroutine ocn_time_integration_split_ab2_init!}}}
+
+!***********************************************************************
+!
+!  routine btr_solve_wctEdge
+!
+!> \brief   Compute water column thickness at edges for a subcycle
+!> \author  Hyun Kang
+!> \date    December 2026
+!> \details
+!>  This routine computes the water column thickness at edges that goes
+!>  with the SSH of a barotropic subcycle, for the choice made with
+!>  config_thickness_flux_type. For 'centered', bottomDepthEdge is the
+!>  bottom depth at the edge, to which the mean SSH is added. For
+!>  'upwind' and 'constant', it is the water column thickness of the last
+!>  baroclinic state, so only the SSH change since that state is passed on.
+!
+!-----------------------------------------------------------------------
+
+   subroutine btr_solve_wctEdge(btrVelocity, sshBtr, sshBcl, &
+                                bottomDepthEdge, wctEdge)!{{{
+
+      real (kind=RKIND), dimension(:), intent(in) :: &
+         btrVelocity,    &!< [in] velocity, for the upwind direction
+         sshBtr,         &!< [in] ssh of the barotropic subcycle
+         sshBcl,         &!< [in] ssh of the last baroclinic state
+         bottomDepthEdge  !< [in] see details
+
+      real (kind=RKIND), dimension(:), intent(inout) :: &
+         wctEdge          !< [inout] water column thickness at edges
+
+      integer :: iCell
+
+      real (kind=RKIND), dimension(:), allocatable :: &
+         deltaSSH         ! ssh change since the last baroclinic state
+
+      if (thickEdgeFluxChoice == thickEdgeFluxCenter) then
+         call ocn_diagnostic_solve_wctEdge(btrVelocity, sshBtr, &
+                                           bottomDepthEdge, wctEdge)
+      else
+         allocate(deltaSSH(nCellsAll+1))
+         deltaSSH(nCellsAll+1) = 0.0_RKIND
+         !$omp parallel
+         !$omp do schedule(runtime)
+         do iCell = 1, nCellsAll
+            deltaSSH(iCell) = sshBtr(iCell) - sshBcl(iCell)
+         end do
+         !$omp end do
+         !$omp end parallel
+
+         call ocn_diagnostic_solve_wctEdge(btrVelocity, deltaSSH, &
+                                           bottomDepthEdge, wctEdge)
+         deallocate(deltaSSH)
+      end if
+
+   end subroutine btr_solve_wctEdge!}}}
 
 !***********************************************************************
 

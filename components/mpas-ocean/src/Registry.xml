@@ -216,6 +216,10 @@
 					description="Time integration method. These options are only supported in standalone, not E3SM: 'LTS', 'FB_LTS'."
 					possible_values="'split_explicit', 'RK4', 'unsplit_explicit', 'split_implicit', 'split_explicit_ab2', 'LTS', 'FB_LTS'"
 		/>
+		<nml_option name="config_baroclinic_stepper" type="character" default_value="AB2"
+					description="Baroclinic time stepping scheme of the split-explicit time integrator, used if config_time_integrator = 'split_explicit_ab2'. 'AB2' is the second-order Adams-Bashforth scheme. 'RK2' is the predictor-corrector scheme with config_n_ts_iter iterations per time step, the same as config_time_integrator = 'split_explicit'. Other choices of config_time_integrator ignore this option."
+					possible_values="'AB2' or 'RK2'"
+		/>
 		<nml_option name="config_number_of_time_levels" type="integer" default_value="2"
 					description="The number of time levels in the time-stepping scheme. This is used for array allocation."
 					possible_values="Any integer greater than or equal to 2."
@@ -1538,6 +1542,14 @@
 		/>
 	</nml_record>
 	<nml_record name="split_explicit_ts" mode="forward">
+		<nml_option name="config_btr_stepper" type="character" default_value="predictor-corrector"
+					description="Time stepping scheme for the barotropic subcycles of the split-explicit time integrators, with either choice of config_baroclinic_stepper. 'predictor-corrector' is a forward-backward predictor-corrector scheme that subcycles over config_btr_subcycle_loop_factor baroclinic time steps and averages the barotropic velocity. 'dissipative-forward-backward' subcycles over one baroclinic time step without a time average and damps fast barotropic waves through config_btr_dissipation_theta; it ignores config_n_btr_cor_iter, config_btr_subcycle_loop_factor, config_btr_gam1_velWt1, config_btr_gam2_SSHWt1, config_btr_gam3_velWt2 and config_btr_solve_SSH2. The other time integrators, including 'unsplit_explicit' and 'split_implicit', only support 'predictor-corrector'."
+					possible_values="'predictor-corrector' or 'dissipative-forward-backward'"
+		/>
+		<nml_option name="config_btr_dissipation_theta" type="real" default_value="0.10"
+					description="Dissipation parameter of the 'dissipative-forward-backward' barotropic stepper. Larger values damp fast barotropic gravity waves more strongly but reduce the maximum stable barotropic time step."
+					possible_values="any non-negative real, but typically 0.05 to 0.3"
+		/>
 		<nml_option name="config_btr_dt" type="character" default_value="0000_00:00:15"
 					description="Timestep to use for the barotropic mode in the split explicit time integrator"
 					possible_values="Any time stamp in 'YYYY-MM-DD_hh:mm:ss' format. Items can be removed from the left if they are unused."
@@ -1944,6 +1956,7 @@
 
 		<package name="splitTimeIntegrator" description="This package includes variables required for either the split or unsplit explicit time integrators."/>
 		<package name="splitAB2TimeIntegrator" description="This package includes variables required for the split explicit AB2 time integrators."/>
+		<package name="btrDissipativeFB" description="This package includes variables required for the dissipative forward-backward barotropic stepper."/>
 		<package name="semiImplicitTimePKG" description="This package includes variables required for split-implicit time integrators."/>
 		<package name="thicknessFilter" description="This package includes variables required for frequency filtered thickness."/>
 		<package name="windStressBulkPKG" description="This package includes varibles required for bulk wind stress forcing."/>
@@ -3943,6 +3956,14 @@
 		<var name="CoriolisTermOld" type="real" dimensions="nVertLevels nEdges Time" units="m s^-2"
 			description="Coriolis term at the previous time step used in the split-explicit AB2 time stepping"
 			packages="splitAB2TimeIntegrator"
+		/>
+		<var name="normalBarotropicVelocitySubcycleOld" type="real" dimensions="nEdges Time" units="m s^-1"
+			description="barotropic velocity one subcycle back, used in subcycling with the dissipative forward-backward barotropic stepper"
+			packages="btrDissipativeFB"
+		/>
+		<var name="normalBarotropicVelocitySubcycleOlder" type="real" dimensions="nEdges Time" units="m s^-1"
+			description="barotropic velocity two subcycles back, used in subcycling with the dissipative forward-backward barotropic stepper"
+			packages="btrDissipativeFB"
 		/>
 		<var name="layerThicknessCellWetDry" type="real" dimensions="nVertLevels nCells Time" units="m"
 			description="intermediate estimate total layer thickness for wetting/drying purposes"

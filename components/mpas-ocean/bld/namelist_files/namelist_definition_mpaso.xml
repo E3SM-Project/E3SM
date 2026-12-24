@@ -208,6 +208,14 @@ Valid values: 'split_explicit', 'RK4', 'unsplit_explicit', 'split_implicit', 'sp
 Default: Defined in namelist_defaults.xml
 </entry>
 
+<entry id="config_baroclinic_stepper" type="char*1024"
+	category="time_integration" group="time_integration">
+Baroclinic time stepping scheme of the split-explicit time integrator, used if config_time_integrator = 'split_explicit_ab2'. 'AB2' is the second-order Adams-Bashforth scheme. 'RK2' is the predictor-corrector scheme with config_n_ts_iter iterations per time step, the same as config_time_integrator = 'split_explicit'. Other choices of config_time_integrator ignore this option.
+
+Valid values: 'AB2' or 'RK2'
+Default: Defined in namelist_defaults.xml
+</entry>
+
 <entry id="config_number_of_time_levels" type="integer"
 	category="time_integration" group="time_integration">
 The number of time levels in the time-stepping scheme. This is used for array allocation.
@@ -2479,6 +2487,22 @@ Default: Defined in namelist_defaults.xml
 
 
 <!-- split_explicit_ts -->
+
+<entry id="config_btr_stepper" type="char*1024"
+	category="split_explicit_ts" group="split_explicit_ts">
+Time stepping scheme for the barotropic subcycles of the split-explicit time integrators, with either choice of config_baroclinic_stepper. 'predictor-corrector' is a forward-backward predictor-corrector scheme that subcycles over config_btr_subcycle_loop_factor baroclinic time steps and averages the barotropic velocity. 'dissipative-forward-backward' subcycles over one baroclinic time step without a time average and damps fast barotropic waves through config_btr_dissipation_theta; it ignores config_n_btr_cor_iter, config_btr_subcycle_loop_factor, config_btr_gam1_velWt1, config_btr_gam2_SSHWt1, config_btr_gam3_velWt2 and config_btr_solve_SSH2. The other time integrators, including 'unsplit_explicit' and 'split_implicit', only support 'predictor-corrector'.
+
+Valid values: 'predictor-corrector' or 'dissipative-forward-backward'
+Default: Defined in namelist_defaults.xml
+</entry>
+
+<entry id="config_btr_dissipation_theta" type="real"
+	category="split_explicit_ts" group="split_explicit_ts">
+Dissipation parameter of the 'dissipative-forward-backward' barotropic stepper. Larger values damp fast barotropic gravity waves more strongly but reduce the maximum stable barotropic time step.
+
+Valid values: any non-negative real, but typically 0.05 to 0.3
+Default: Defined in namelist_defaults.xml
+</entry>
 
 <entry id="config_btr_dt" type="char*1024"
 	category="split_explicit_ts" group="split_explicit_ts">
