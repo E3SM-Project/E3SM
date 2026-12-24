@@ -37,6 +37,7 @@ module CanopyHydrologyMod
   !
   ! !PUBLIC MEMBER FUNCTIONS:
   public :: CanopyHydrology_readnl ! Read namelist
+  public :: IrrigationDemandAdvance
   public :: CanopyHydrology        ! Run
   !
   ! !PRIVATE MEMBER FUNCTIONS:
@@ -49,6 +50,49 @@ module CanopyHydrologyMod
 
 contains
 
+  !-----------------------------------------------------------------------
+  subroutine IrrigationDemandAdvance(bounds, land_time, land_dt, river_dt, river_phase)
+    !
+    ! !DESCRIPTION:
+    ! Advance the patch surface-water irrigation request pipeline 
+    !
+    ! !USES:
+    use IrrigationAllocationMod, only : IrrigationDemandWindow, IrrigationWindowCloses
+    use elm_time_manager, only : get_step_size
+    !
+    ! !ARGUMENTS:
+    type(bounds_type), intent(in) :: bounds ! processor patch bounds [-]
+    real(r8), intent(in) :: land_time            ! current land component clock time since reference date [days]
+    integer, intent(in) :: land_dt               ! land coupling interval [s]; must equal the ELM step size
+    integer, intent(in) :: river_dt              ! river coupling interval, i.e. length of the irrigation request window [s]
+    integer, intent(in) :: river_phase           ! river-run phase within river_dt on the land component clock [s]
+    !
+    ! !LOCAL VARIABLES:
+    integer :: begp, endp                        ! patch bounds
+
+    if (.not. (irrigate .and. tw_irr)) return
+
+    ! The current ELM interface exports the last internal step, rather than
+    ! averaging substeps. Do not silently construct different request windows.
+    if (river_dt <= 0 .or. land_dt /= get_step_size()) &
+         call endrun('Demand irrigation requires one ELM step per land coupling interval')
+
+    if (mod(river_dt,land_dt) /= 0) &
+         call endrun('Demand irrigation requires the river coupling interval to be a multiple of the land coupling interval')
+    ! Compare to the current land clock, not an absolute phase of zero: the
+    ! reference date and the start/restart time need not be land-step aligned.
+    if (.not. IrrigationWindowCloses(land_time,land_dt,river_phase)) &
+         call endrun('Demand irrigation requires the river run phase to fall on a land coupling step')
+
+    begp = bounds%begp
+    endp = bounds%endp
+    
+    ! Land imports precede the river run at a shared driver tick. A window
+    ! closed now is delivered starting at the NEXT land import.
+    call IrrigationDemandWindow(veg_wf%irrig_demand_accum(begp:endp), &
+         veg_wf%irrig_demand_pending(begp:endp), veg_wf%irrig_demand_lag(begp:endp), &
+         IrrigationWindowCloses(land_time,river_dt,river_phase), river_dt)
+  end subroutine IrrigationDemandAdvance
   !-----------------------------------------------------------------------
   subroutine CanopyHydrology_readnl( NLFilename )
     !
@@ -125,6 +169,7 @@ contains
      use elm_time_manager   , only : get_step_size
      use subgridAveMod      , only : p2c,p2g
      use elm_time_manager   , only : get_step_size, get_prev_date, get_nstep
+     use IrrigationAllocationMod, only : IrrigationDemandFlux
      use SnowHydrologyMod   , only : NewSnowBulkDensity
      !
      ! !ARGUMENTS:
@@ -176,6 +221,11 @@ contains
      real(r8) :: qflx_irrig_grid(bounds%begg:bounds%endg)      ! irrigation at grid level [mm/s] 
      integer :: irrigated_ppg(bounds%begg:bounds%endg)        ! irrigated pft per grid
      integer :: gg
+     real(r8) :: grid_request(bounds%begg:bounds%endg)      ! patch-weighted lagged surface request [mm/s per gridcell area]
+     real(r8) :: recipient_area(bounds%begg:bounds%endg)    ! summed gridcell weight of active non-lake, non-urban patches [-]
+     real(r8) :: unmatched_supply(bounds%begg:bounds%endg)  ! river supply in a gridcell with no request [mm/s per gridcell area]
+     real(r8) :: allocated_surface, allocated_groundwater
+
      !-----------------------------------------------------------------------
 
      associate(                                                     & 
@@ -265,6 +315,38 @@ contains
              irrigated_ppg(g) = irrigated_ppg(g) + 1
           endif
        end do
+       grid_request = 0._r8
+       recipient_area = 0._r8
+       do f = 1, num_nolakep
+          p = filter_nolakep(f)
+          g = pgridcell(p)
+          c = pcolumn(p)
+          if (.not. col_pp%active(c) .or. pgwgt(p) <= 0._r8) cycle
+          ! Urban columns are excluded: lnd2atm scales urban wall and road runoff
+          ! (urbanf), so a uniform per-area rate there would export more water
+          ! than was supplied.
+          if (.not. urbpoi(plandunit(p))) recipient_area(g) = recipient_area(g) + pgwgt(p)
+          if ((col_pp%is_soil(c) .or. col_pp%is_crop(c)) .and. irrigated(veg_pp%itype(p)) == 1) then
+             grid_request(g) = grid_request(g) + pgwgt(p)*veg_wf%irrig_demand_lag(p)
+          end if
+       end do
+       ! The river extracts no more than the land requested, so all of the supply
+       ! is applied to the requesting patches. Supply that arrives in a gridcell
+       ! with no request (patch weights changed since the request was made, or
+       ! the land and river grids differ) becomes surface runoff of the non-lake,
+       ! non-urban columns and flows back to the river with the rest of the runoff.
+       unmatched_supply = 0._r8
+       if (irrigate .and. tw_irr) then
+          do g = bounds%begg, bounds%endg
+             if (grid_request(g) <= 0._r8) then
+                unmatched_supply(g) = max(0._r8, atm2lnd_vars%supply_grc(g))
+                if (unmatched_supply(g) > 0._r8 .and. recipient_area(g) <= 0._r8) then
+                   call endrun('Irrigation supply has no non-lake, non-urban area to receive it')
+                end if
+             end if
+          end do
+       end if
+
        ! Start pft loop
 
        do f = 1, num_nolakep
@@ -382,37 +464,33 @@ contains
           ! Note that it's still possible that (some of) this irrigation water will runoff (as runoff is computed later)
           if(irrigate) then          
             if (tw_irr) then ! else one way  
-               if (pgwgt(p) > 0._r8) then
-                  qflx_supply(p) = atm2lnd_vars%supply_grc(g)*(1-wt_lunit(g,tpu_ind,istdlak))/pgwgt(p) ! original supply at grid level (mm/s) concentrate to pft level. Take lake fraction into consideration
-               else
-                  qflx_supply(p) = 0._r8
-               end if
-               qflx_real_irrig(p) = 0._r8 
+               qflx_supply(p) = 0._r8
+               qflx_real_irrig(p) = 0._r8
                qflx_surf_irrig(p) = 0._r8
                qflx_grnd_irrig(p) = 0._r8
                qflx_over_supply(p) = 0._r8
-               
-               if (qflx_irrig(p) > 0._r8 .or. qflx_supply(p) > 0._r8) then	!this pft needs water or have supply             
-                  if  (irrigated(veg_pp%itype(p)) == 1._r8) then ! this pft is irrigated
-                     qflx_surf_irrig(p) = qflx_supply(p)/irrigated_ppg(g)  ! surface water irrgation from MOSART, with time step shift                   
-                     qflx_grnd_irrig(p) = f_grd(g,tpu_ind)*qflx_irrig(p) ! groundwater irrigation based on demand in ELM, same time step
-                     
-                     if (extra_gw_irr) then ! if always met by additional extra gw pumping
-                        if (qflx_supply(p) > 0._r8) then				
-                           if (pgwgt(p) > 0._r8) then	 
-                              qflx_grnd_irrig(p) = atm2lnd_vars%deficit_grc(g)/pgwgt(p)/irrigated_ppg(g) + f_grd(g,tpu_ind)*qflx_irrig(p)
-                              !groundwater irrigation based on deficit from MOSART (with time step shift), not demand from ELM
-                           end if
-                        else if (qflx_irrig(p) > 0._r8) then
-                           qflx_grnd_irrig(p) = f_grd(g,tpu_ind)*qflx_irrig(p)
-                        else
-                           qflx_grnd_irrig(p) = 0._r8
-                        endif	
-                     endif			   
-                     qflx_real_irrig(p) = qflx_surf_irrig(p) + qflx_grnd_irrig(p) ! actual irrigation, including groundwater irrigation
-                     qflx_prec_grnd_rain(p) = qflx_prec_grnd_rain(p) + qflx_real_irrig(p)   
-                  end if		
-               end if       
+               if (col_pp%active(c) .and. pgwgt(p) > 0._r8 .and. unmatched_supply(g) > 0._r8 .and. &
+                    .not. urbpoi(plandunit(p))) then
+                  qflx_over_supply(p) = unmatched_supply(g)/recipient_area(g)
+               end if
+               if (col_pp%active(c) .and. pgwgt(p) > 0._r8 .and. &
+                    (col_pp%is_soil(c) .or. col_pp%is_crop(c))) then
+                  if (irrigated(veg_pp%itype(p)) == 1) then
+                     !distribute irrigation by relative demand
+                     call IrrigationDemandFlux(veg_wf%irrig_demand_lag(p), grid_request(g), &
+                          atm2lnd_vars%supply_grc(g), atm2lnd_vars%deficit_grc(g), &
+                          extra_gw_irr, allocated_surface, allocated_groundwater)
+                     qflx_supply(p) = allocated_surface
+                     qflx_surf_irrig(p) = allocated_surface
+                     qflx_grnd_irrig(p) = allocated_groundwater + f_grd(g,tpu_ind)*qflx_irrig(p)
+                     qflx_real_irrig(p) = qflx_surf_irrig(p) + qflx_grnd_irrig(p)
+                     qflx_prec_grnd_rain(p) = qflx_prec_grnd_rain(p) + qflx_real_irrig(p)
+                     ! The initial nstep=0 export is overwritten before the first
+                     ! driver accumulation; all subsequent land steps are exported.
+                     if (get_nstep() > 0) veg_wf%irrig_demand_accum(p) = veg_wf%irrig_demand_accum(p) &
+                          + max(0._r8, f_surf(g,tpu_ind)*qflx_irrig(p))*dtime
+                  end if
+               end if
             else  ! one way coupling
                qflx_surf_irrig(p) = f_surf(g,tpu_ind)*qflx_irrig(p)
                qflx_grnd_irrig(p) = f_grd(g,tpu_ind)*qflx_irrig(p)
@@ -452,6 +530,24 @@ contains
           endif
 
        end do ! (end pft loop)
+
+       ! Verify the delivered volume reaches irrigation or surface runoff.
+       if (irrigate .and. tw_irr) then
+          qflx_irrig_grid = 0._r8
+          do f = 1, num_nolakep
+             p = filter_nolakep(f)
+             g = pgridcell(p)
+             if (col_pp%active(pcolumn(p)) .and. pgwgt(p) > 0._r8) &
+                  qflx_irrig_grid(g) = qflx_irrig_grid(g) + pgwgt(p)*(qflx_surf_irrig(p)+qflx_over_supply(p))
+          end do
+          do g = bounds%begg, bounds%endg
+             allocated_surface = max(0._r8,atm2lnd_vars%supply_grc(g))
+             if (abs(qflx_irrig_grid(g)-allocated_surface) > &
+                  1.e-12_r8*max(allocated_surface,tiny(1._r8))) &
+                  call endrun('Demand irrigation allocation does not conserve delivered surface water')
+          end do
+       end if
+
 
        ! Determine the fraction of foliage covered by water and the
        ! fraction of foliage that is dry and transpiring.

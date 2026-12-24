@@ -21,7 +21,7 @@ module rof_comp_mct
                                 seq_infodata_start_type_start, seq_infodata_start_type_cont,   &
                                 seq_infodata_start_type_brnch
   use seq_comm_mct     , only : seq_comm_suffix, seq_comm_inst, seq_comm_name
-  use RunoffMod        , only : rtmCTL, TRunoff, THeat, TUnit, Tctl
+  use RunoffMod        , only : rtmCTL, TRunoff, THeat, Tctl
   use RtmVar           , only : rtmlon, rtmlat, ice_runoff, iulog, &
                                 nsrStartup, nsrContinue, nsrBranch, & 
                                 inst_index, inst_suffix, inst_name, RtmVarSet, &
@@ -715,7 +715,7 @@ contains
     !
     ! ARGUMENTS:
     implicit none
-    real(r8), intent(in) :: x2r_r(:,:)
+    real(r8), intent(in) :: x2r_r(:,:) ! coupler imports [water: kg/m2/s per river cell area; other units per field]
     !
     ! LOCAL VARIABLES
     integer :: n2, n, nt, begr, endr, nliq, nfrz, nmud, nsan
@@ -775,7 +775,9 @@ contains
           rtmCTL%qdto(n,nliq) = 0.0_r8
        endif
        if (wrmflag) then
-          rtmCTL%qdem(n,nliq) = x2r_r(index_x2r_Flrl_demand,n2) / TUnit%domainfrac(n) * (rtmCTL%area(n)*0.001_r8)
+          ! The coupler has already scaled the demand by the land fraction, as it
+          ! does the runoff fluxes, so it is a rate over the whole cell area here.
+          rtmCTL%qdem(n,nliq) = x2r_r(index_x2r_Flrl_demand,n2) * (rtmCTL%area(n)*0.001_r8)
        else
           rtmCTL%qdem(n,nliq) = 0.0_r8
        endif

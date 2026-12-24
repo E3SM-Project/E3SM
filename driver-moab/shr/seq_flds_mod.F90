@@ -324,9 +324,9 @@ contains
     use seq_infodata_mod, only : seq_infodata_type, seq_infodata_getdata
 
     ! !INPUT/OUTPUT PARAMETERS:
-    character(len=*), intent(in) :: nmlfile   ! Name-list filename
-    integer         , intent(in) :: ID        ! seq_comm ID
-    type(seq_infodata_type), intent(in) :: infodata
+    character(len=*), intent(in) :: nmlfile ! driver namelist file path [-]
+    integer         , intent(in) :: ID ! component communicator identifier [-]
+    type(seq_infodata_type), intent(in) :: infodata ! driver component configuration metadata [-]
 
     ! !LOCAL VARIABLES:
     integer :: mpicom             ! MPI communicator

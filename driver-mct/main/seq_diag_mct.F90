@@ -891,11 +891,11 @@ contains
 
   subroutine seq_diag_lnd_mct( lnd, frac_l, infodata, do_l2x, do_x2l)
 
-    type(component_type)    , intent(in)           :: lnd    ! component type for instance1
-    type(mct_aVect)         , intent(in)           :: frac_l ! frac bundle
-    type(seq_infodata_type) , intent(in)           :: infodata
-    logical                 , intent(in), optional :: do_l2x
-    logical                 , intent(in), optional :: do_x2l
+    type(component_type)    , intent(in)           :: lnd ! lnd component instance [-]
+    type(mct_aVect)         , intent(in)           :: frac_l ! component area fractions [-]
+    type(seq_infodata_type) , intent(in)           :: infodata ! driver configuration metadata [-]
+    logical                 , intent(in), optional :: do_l2x ! diagnose land exports when present [-]
+    logical                 , intent(in), optional :: do_x2l ! diagnose land imports when present [-]
 
     !EOP
 
@@ -1164,9 +1164,9 @@ contains
 
   subroutine seq_diag_rof_mct( rof, frac_r, infodata)
 
-    type(component_type)    , intent(in) :: rof    ! component type for instance1
-    type(mct_aVect)         , intent(in) :: frac_r ! frac bundle
-    type(seq_infodata_type) , intent(in) :: infodata
+    type(component_type)    , intent(in) :: rof ! rof component instance [-]
+    type(mct_aVect)         , intent(in) :: frac_r ! component area fractions [-]
+    type(seq_infodata_type) , intent(in) :: infodata ! driver configuration metadata [-]
 
     !EOP
 
