@@ -56,6 +56,7 @@ module ocn_time_integration_split_ab3
 
    use ocn_surface_land_ice_fluxes
    use ocn_transport_tests
+   use ocn_sea_ice_load
 
    implicit none
    private
@@ -767,8 +768,18 @@ module ocn_time_integration_split_ab3
          endif
 #endif
 
+         ! Use the sea-ice load that was received for this step
+         if (config_sync_seaice_pressure_in_time .and. splitExplicitStep == 1) then
+            call ocn_sea_ice_load_start(statePool, forcingPool)
+         end if
+
          call ocn_tend_vel(domain, tendPool, statePool, forcingPool, &
                            stage1_tend_time, domain % dminfo, dt)
+
+         ! Do not extrapolate the sea-ice load with AB3
+         if (config_sync_seaice_pressure_in_time) then
+            call ocn_sea_ice_load_remove_from_tend(normalVelocityTend)
+         end if
 
          call mpas_timer_stop('se bcl vel tend')
 
@@ -999,6 +1010,10 @@ module ocn_time_integration_split_ab3
 
          end do  ! do j=1,config_n_bcl_iter
 
+         if (config_sync_seaice_pressure_in_time) then
+            call ocn_sea_ice_load_add_to_forcing(barotropicForcing)
+         end if
+
          call mpas_timer_start('se halo barotropicForcing')
          call mpas_dmpar_field_halo_exch(domain, 'barotropicForcing')
          call mpas_timer_stop('se halo barotropicForcing')
@@ -1190,6 +1205,13 @@ module ocn_time_integration_split_ab3
                end do ! edges
                !$omp end do
                !$omp end parallel
+
+               if (config_sync_seaice_pressure_in_time) then
+                  call ocn_sea_ice_load_btr_vel(statePool, &
+                          oldBtrSubcycleTime, newBtrSubcycleTime, 0.0_RKIND, &
+                          dt/nBtrSubcycles, nEdges, &
+                          normalBarotropicVelocitySubcycleNew)
+               end if
 
             endif ! config_btr_gam1_velWt1>1.0e-12
 
@@ -1446,6 +1468,13 @@ module ocn_time_integration_split_ab3
                end do
                !$omp end do
                !$omp end parallel
+
+               if (config_sync_seaice_pressure_in_time) then
+                  call ocn_sea_ice_load_btr_vel(statePool, &
+                          oldBtrSubcycleTime, newBtrSubcycleTime, config_btr_gam2_SSHWt1, &
+                          dt/nBtrSubcycles, nEdges, &
+                          normalBarotropicVelocitySubcycleNew)
+               end if
 
                edgeHaloComputeCounter = edgeHaloComputeCounter - 1
                if (BtrCorIter >= 1 .or. &

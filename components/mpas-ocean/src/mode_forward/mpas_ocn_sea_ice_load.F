@@ -17,16 +17,16 @@
 !>  load on the ocean lags the waves, the waves can grow (Hallberg 2014).
 !>  By default, the split-explicit steppers use a lagged load:
 !>  the pressure is computed at the end of a time step, before the load
-!>  of the next step is received, the AB2 stepper extrapolates the load
-!>  in time, and the load is constant during the barotropic subcycles.
+!>  of the next step is received, the AB2 and AB3 steppers extrapolate the
+!>  load in time, and the load is constant during the barotropic subcycles.
 !>
 !>  With config_sync_seaice_pressure_in_time,
 !>   1. the pressure is recomputed with the latest surface pressures at
 !>      the start of the step (ocn_sea_ice_load_start),
 !>   2. the acceleration by the sea-ice load is removed from the velocity
-!>      tendency of AB2 and added to the barotropic forcing, so that it
-!>      is not extrapolated (ocn_sea_ice_load_remove_from_tend and
-!>      ocn_sea_ice_load_add_to_forcing),
+!>      tendency of AB2 and AB3 and added to the barotropic forcing, so
+!>      that it is not extrapolated (ocn_sea_ice_load_remove_from_tend
+!>      and ocn_sea_ice_load_add_to_forcing),
 !>   3. the load changes with the SSH during the subcycles as if the ice
 !>      moved with the depth-mean flow (ocn_sea_ice_load_btr_vel):
 !>        load/(rho_sw*gravity) = h_ice + h_ice/H*(ssh - sshStart)
@@ -84,6 +84,10 @@ module ocn_sea_ice_load
       loadRatio,       &! sea-ice load in meters of water / bottom depth
       loadAcceleration  ! acceleration by the sea-ice load [m s^-2]
 
+   ! mask the barotropic velocity with layer 1 instead of the first active
+   ! layer of the edge, as the stepper that is used does
+   logical :: maskWithLayer1
+
 !***********************************************************************
 
    contains
@@ -104,10 +108,11 @@ module ocn_sea_ice_load
       if (.not. config_sync_seaice_pressure_in_time) return
 
       if (trim(config_time_integrator) /= 'split_explicit' .and. &
-          trim(config_time_integrator) /= 'split_explicit_ab2') then
+          trim(config_time_integrator) /= 'split_explicit_ab2' .and. &
+          trim(config_time_integrator) /= 'split_explicit_ab3') then
          call mpas_log_write('config_sync_seaice_pressure_in_time ' // &
-            'requires config_time_integrator = split_explicit or ' // &
-            'split_explicit_ab2', MPAS_LOG_CRIT)
+            'requires config_time_integrator = split_explicit, ' // &
+            'split_explicit_ab2 or split_explicit_ab3', MPAS_LOG_CRIT)
          err = 1
       end if
 
@@ -137,6 +142,10 @@ module ocn_sea_ice_load
       allocate(loadRatio(nCellsAll+1), loadAcceleration(nEdgesAll+1))
       loadRatio(:) = 0.0_RKIND
       loadAcceleration(:) = 0.0_RKIND
+
+      maskWithLayer1 = &
+         trim(config_time_integrator) == 'split_explicit' .and. &
+         trim(config_btr_stepper) == 'predictor-corrector'
 
       call mpas_log_write('The sea-ice load on the ocean is ' // &
                           'synchronized in time')
@@ -296,7 +305,7 @@ module ocn_sea_ice_load
       real (kind=RKIND), dimension(:), intent(inout) :: &
          btrVelocity     !< [inout] barotropic velocity
 
-      integer :: iEdge, cell1, cell2
+      integer :: iEdge, cell1, cell2, k
 
       real (kind=RKIND) :: change1, change2
 
@@ -311,7 +320,8 @@ module ocn_sea_ice_load
       if (weightNew == 0.0_RKIND) sshNew => sshOld
 
       !$omp parallel
-      !$omp do schedule(runtime) private(cell1, cell2, change1, change2)
+      !$omp do schedule(runtime) &
+      !$omp private(cell1, cell2, k, change1, change2)
       do iEdge = 1, nEdges
          cell1 = cellsOnEdge(1,iEdge)
          cell2 = cellsOnEdge(2,iEdge)
@@ -321,7 +331,9 @@ module ocn_sea_ice_load
          change2 = loadRatio(cell2)* &
                    ((1.0_RKIND - weightNew)*sshOld(cell2) &
                     + weightNew*sshNew(cell2) - sshStart(cell2))
-         btrVelocity(iEdge) = btrVelocity(iEdge) - edgeMask(1,iEdge) &
+         k = minLevelEdgeBot(iEdge)
+         if (maskWithLayer1) k = 1
+         btrVelocity(iEdge) = btrVelocity(iEdge) - edgeMask(k,iEdge) &
                             *btrDt*gravity*(change2 - change1)/dcEdge(iEdge)
       end do
       !$omp end do

@@ -64,6 +64,7 @@ module ocn_time_integration_split_ab3_dfb
 
    use ocn_surface_land_ice_fluxes
    use ocn_transport_tests
+   use ocn_sea_ice_load
 
    implicit none
    private
@@ -766,8 +767,18 @@ module ocn_time_integration_split_ab3_dfb
          endif
 #endif
 
+         ! Use the sea-ice load that was received for this step
+         if (config_sync_seaice_pressure_in_time .and. splitExplicitStep == 1) then
+            call ocn_sea_ice_load_start(statePool, forcingPool)
+         end if
+
          call ocn_tend_vel(domain, tendPool, statePool, forcingPool, &
                            stage1_tend_time, domain % dminfo, dt)
+
+         ! Do not extrapolate the sea-ice load with AB3
+         if (config_sync_seaice_pressure_in_time) then
+            call ocn_sea_ice_load_remove_from_tend(normalVelocityTend)
+         end if
 
          call mpas_timer_stop('se bcl vel tend')
 
@@ -997,6 +1008,10 @@ module ocn_time_integration_split_ab3_dfb
             call mpas_timer_stop('bcl iters on linear Coriolis')
 
          end do  ! do j=1,config_n_bcl_iter
+
+         if (config_sync_seaice_pressure_in_time) then
+            call ocn_sea_ice_load_add_to_forcing(barotropicForcing)
+         end if
 
          call mpas_timer_start('se halo barotropicForcing')
          call mpas_dmpar_field_halo_exch(domain, 'barotropicForcing')
@@ -1247,9 +1262,18 @@ module ocn_time_integration_split_ab3_dfb
 
             end do ! edges
             !$omp end do
+            !$omp end parallel
+
+            ! The sea-ice load changes with the SSH of this subcycle.
+            ! There is no change yet in the backward start.
+            if (config_sync_seaice_pressure_in_time) then
+               call ocn_sea_ice_load_btr_vel(statePool, 1, 1, 0.0_RKIND, &
+                                             btrDt, nEdges, btrVelNew)
+            end if
 
             ! The continuity equation uses the new velocity extrapolated
             ! by theta times its increment, which damps gravity waves
+            !$omp parallel
             !$omp do schedule(runtime)
             do iEdge = 1, nEdges
                btrvel_temp(iEdge) = btrVelNew(iEdge) + btrTheta* &
