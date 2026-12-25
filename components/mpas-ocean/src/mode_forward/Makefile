@@ -8,6 +8,7 @@ OBJS = mpas_ocn_forward_mode.o \
        mpas_ocn_time_integration_lts.o \
        mpas_ocn_time_integration_fblts.o \
        mpas_ocn_time_integration_split_ab2.o \
+       mpas_ocn_time_integration_btr_theta.o \
        mpas_ocn_time_integration_split_ab2_DFB.o \
        mpas_ocn_time_integration_ab3_thick_tracer.o \
        mpas_ocn_time_integration_split_ab3.o \
@@ -39,7 +40,12 @@ mpas_ocn_time_integration_lts.o:
 
 mpas_ocn_time_integration_split_ab3.o: mpas_ocn_time_integration_ab3_thick_tracer.o
 
-mpas_ocn_time_integration_split_ab3_DFB.o: mpas_ocn_time_integration_ab3_thick_tracer.o
+mpas_ocn_time_integration_split_ab2_DFB.o: mpas_ocn_time_integration_btr_theta.o
+
+mpas_ocn_time_integration_split_ab3_DFB.o: mpas_ocn_time_integration_ab3_thick_tracer.o \
+                                           mpas_ocn_time_integration_btr_theta.o
+
+mpas_ocn_time_integration_split_explicit_DFB.o: mpas_ocn_time_integration_btr_theta.o
 
 mpas_ocn_forward_mode.o: mpas_ocn_time_integration.o \
                          mpas_ocn_time_integration_rk4.o \

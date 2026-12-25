@@ -61,6 +61,7 @@ module ocn_time_integration_split_ab3_dfb
    use ocn_vertical_remap
    use ocn_time_average_coupled
    use ocn_time_integration_ab3_thick_tracer
+   use ocn_time_integration_btr_theta
 
    use ocn_surface_land_ice_fluxes
    use ocn_transport_tests
@@ -232,6 +233,9 @@ module ocn_time_integration_split_ab3_dfb
          btrThickFlux,     &! barotropic thickness flux of one subcycle
          wctEdge,          &! flux water column thickness at edge
          bottomDepthEdge
+
+      real (kind=RKIND), dimension(:), allocatable, target :: &
+         sshPressureDamped  ! sshPressure with variable dissipation
 
       ! State Array Pointers
       real (kind=RKIND), dimension(:), pointer :: &
@@ -1024,9 +1028,15 @@ module ocn_time_integration_split_ab3_dfb
          ! theta damps fast barotropic gravity waves in place of a time
          ! filter, so normalBarotropicVelocityNew is u^{M} and
          ! barotropicThicknessFlux is the mean of F over the subcycles.
+         ! With config_btr_dfb_variable_theta, theta increases under sea
+         ! ice. The increase dtheta is applied in the pressure gradient,
+         !   grad(ssh^{m} + dtheta*(ssh^{m} - ssh^{m-1})),
+         ! see ocn_time_integration_btr_theta.
 
          btrDt = dt/nBtrSubcycles
          btrTheta = config_btr_dissipation_theta
+         if (config_btr_dfb_variable_theta) &
+            call ocn_btr_theta_update(seaIcePressure)
 
          ! Initialize variables for barotropic subcycling
          call mpas_timer_start('btr vel se init')
@@ -1085,6 +1095,8 @@ module ocn_time_integration_split_ab3_dfb
          btrThickFlux(:) = 0.0_RKIND
          allocate(wctEdge(nEdgesAll+1))
          wctEdge(:) = 0.0_RKIND
+         allocate(sshPressureDamped(nCellsAll+1))
+         sshPressureDamped(:) = 0.0_RKIND
 
          ! With nValidHalos = n, the SSH is valid on cells out to halo
          ! layer n and the velocities on all edges of those cells. Each
@@ -1188,9 +1200,36 @@ module ocn_time_integration_split_ab3_dfb
                !$omp end do
                !$omp end parallel
 
+               ! The variable dissipation needs the SSH one subcycle
+               ! before the start
+               if (config_btr_dfb_variable_theta) then
+                  call btr_solve_wctEdge(btrVelCur, sshSubcycle, sshNew, &
+                                         bottomDepthEdge, wctEdge)
+                  call ocn_btr_theta_ssh_start(nCellsHalo(nValidHalos-1), &
+                                         btrDt, btrVelCur, wctEdge, &
+                                         sshSubcycle, sshSubcycleOld)
+               end if
+
                nValidHalos = nValidHalos - 1
 
             end if ! backward start
+
+            ! Add the variable part of the dissipation to the SSH of
+            ! the pressure gradient, and keep the SSH for the next subcycle
+            if (config_btr_dfb_variable_theta) then
+               call ocn_btr_theta_pressure(nCellsHalo(nValidHalos), &
+                                           sshSubcycle, sshSubcycleOld, &
+                                           sshPressure, sshPressureDamped)
+               sshPressure => sshPressureDamped
+
+               !$omp parallel
+               !$omp do schedule(runtime)
+               do iCell = 1, nCellsAll
+                  sshSubcycleOld(iCell) = sshSubcycle(iCell)
+               end do
+               !$omp end do
+               !$omp end parallel
+            end if
 
             !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
             ! Barotropic subcycle: VELOCITY, forward in SSH
@@ -1313,6 +1352,7 @@ module ocn_time_integration_split_ab3_dfb
          deallocate(btrvel_temp)
          deallocate(btrThickFlux)
          deallocate(wctEdge)
+         deallocate(sshPressureDamped)
 
          !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
          ! END Barotropic subcycle loop
@@ -2742,6 +2782,8 @@ module ocn_time_integration_split_ab3_dfb
 
       integer (kind=I8KIND) :: nBtrSubcyclesI8
 
+      real (kind=RKIND) :: dt ! baroclinic time step (s)
+
       ! End preamble
       !-----------------------------------------------------------------
       ! Begin code
@@ -2789,6 +2831,9 @@ module ocn_time_integration_split_ab3_dfb
             'config_btr_dissipation_theta must not be negative: $r', &
             MPAS_LOG_CRIT, realArgs=(/ config_btr_dissipation_theta /))
       end if
+
+      call mpas_get_timeInterval(fullTimeStep, dt=dt)
+      call ocn_btr_theta_init(domain, dt/nBtrSubcycles)
 
       !*** Determine the time integration type and set associated masks
 
@@ -2954,6 +2999,10 @@ module ocn_time_integration_split_ab3_dfb
       call mpas_dmpar_exch_group_add_field(domain, subcycleGroupName, &
                                   'normalBarotropicVelocitySubcycleOlder', &
                                    timeLevel=1)
+      if (config_btr_dfb_variable_theta) then
+         call mpas_dmpar_exch_group_add_field(domain, subcycleGroupName, &
+                                  'sshSubcycleOld', timeLevel=1)
+      end if
       call mpas_dmpar_exch_group_build_reusable_buffers(domain, &
                                                      subcycleGroupName)
 

@@ -235,7 +235,8 @@ module ocn_diagnostics_variables
 
    ! Dissipative forward-backward barotropic stepper Array Pointers
    real (kind=RKIND), dimension(:), pointer :: normalBarotropicVelocitySubcycleOld, &
-                                               normalBarotropicVelocitySubcycleOlder
+                                               normalBarotropicVelocitySubcycleOlder, &
+                                               sshSubcycleOld, btrDissipationThetaCell
 
    !--------------------------------------------------------------------
    !
@@ -793,6 +794,8 @@ contains
                                                     normalBarotropicVelocitySubcycleOld)
          call mpas_pool_get_array(diagnosticsPool, 'normalBarotropicVelocitySubcycleOlder', &
                                                     normalBarotropicVelocitySubcycleOlder)
+         call mpas_pool_get_array(diagnosticsPool, 'sshSubcycleOld', sshSubcycleOld)
+         call mpas_pool_get_array(diagnosticsPool, 'btrDissipationThetaCell', btrDissipationThetaCell)
       end if
 
       ! Copy diagnostic variables to accelerator

@@ -1550,6 +1550,14 @@
 					description="Dissipation parameter of the 'dissipative-forward-backward' barotropic stepper. Larger values damp fast barotropic gravity waves more strongly but reduce the maximum stable barotropic time step."
 					possible_values="any non-negative real, but typically 0.05 to 0.3"
 		/>
+		<nml_option name="config_btr_dfb_variable_theta" type="logical" default_value=".false."
+					description="Raise the dissipation parameter of the 'dissipative-forward-backward' barotropic stepper under sea ice where the water is shallow. There, theta is config_btr_dissipation_theta times 5000 m divided by the bottom depth, up to config_btr_dfb_variable_theta_max and to the stability limit of the barotropic time step, so that fast barotropic waves are damped as strongly as in deep water. The increase of theta is proportional to the sea-ice pressure up to 1000 Pa (about 0.1 m of ice) and full above. theta is config_btr_dissipation_theta where there is no sea ice. Used only if config_btr_stepper = 'dissipative-forward-backward'."
+					possible_values=".true. or .false."
+		/>
+		<nml_option name="config_btr_dfb_variable_theta_max" type="real" default_value="3.0"
+					description="Upper limit of the dissipation parameter theta if config_btr_dfb_variable_theta is true. Larger values damp fast barotropic waves under sea ice more strongly in shallow water, but also tides. In 20-day tests with moving sea ice on a 30-km mesh, 3.0 was large enough with 'split_explicit' and 'split_explicit_ab3', while 'split_explicit_ab2' needed 4.0."
+					possible_values="any real that is not smaller than config_btr_dissipation_theta, but typically 3.0 to 5.0"
+		/>
 		<nml_option name="config_btr_dt" type="character" default_value="0000_00:00:15"
 					description="Timestep to use for the barotropic mode in the split explicit time integrator"
 					possible_values="Any time stamp in 'YYYY-MM-DD_hh:mm:ss' format. Items can be removed from the left if they are unused."
@@ -4034,6 +4042,14 @@
 		/>
 		<var name="normalBarotropicVelocitySubcycleOlder" type="real" dimensions="nEdges Time" units="m s^-1"
 			description="barotropic velocity two subcycles back, used in subcycling with the dissipative forward-backward barotropic stepper"
+			packages="btrDissipativeFB"
+		/>
+		<var name="sshSubcycleOld" type="real" dimensions="nCells Time" units="m"
+			description="sea surface height one subcycle back, used in subcycling with the dissipative forward-backward barotropic stepper if config_btr_dfb_variable_theta is true"
+			packages="btrDissipativeFB"
+		/>
+		<var name="btrDissipationThetaCell" type="real" dimensions="nCells Time" units="1"
+			description="dissipation parameter theta of the dissipative forward-backward barotropic stepper at cell centers"
 			packages="btrDissipativeFB"
 		/>
 		<var name="layerThicknessCellWetDry" type="real" dimensions="nVertLevels nCells Time" units="m"
