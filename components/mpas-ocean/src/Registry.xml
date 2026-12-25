@@ -1551,7 +1551,7 @@
 					possible_values="any non-negative real, but typically 0.05 to 0.3"
 		/>
 		<nml_option name="config_btr_dfb_variable_theta" type="logical" default_value=".false."
-					description="Raise the dissipation parameter of the 'dissipative-forward-backward' barotropic stepper under sea ice where the water is shallow. There, theta is config_btr_dissipation_theta times 5000 m divided by the bottom depth, up to config_btr_dfb_variable_theta_max and to the stability limit of the barotropic time step, so that fast barotropic waves are damped as strongly as in deep water. The increase of theta is proportional to the sea-ice pressure up to 1000 Pa (about 0.1 m of ice) and full above. theta is config_btr_dissipation_theta where there is no sea ice. Used only if config_btr_stepper = 'dissipative-forward-backward'."
+					description="Raise the dissipation parameter of the 'dissipative-forward-backward' barotropic stepper under sea ice where the water is shallow. There, theta is config_btr_dissipation_theta times 5000 m divided by the bottom depth, up to config_btr_dfb_variable_theta_max and to the stability limit of the barotropic time step, so that fast barotropic waves are damped as strongly as in deep water. The increase of theta is proportional to the sea-ice pressure up to 18000 Pa (about 2 m of ice) and full above. theta is config_btr_dissipation_theta where there is no sea ice. Used only if config_btr_stepper = 'dissipative-forward-backward'."
 					possible_values=".true. or .false."
 		/>
 		<nml_option name="config_btr_dfb_variable_theta_max" type="real" default_value="3.0"

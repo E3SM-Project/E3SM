@@ -28,8 +28,9 @@
 !>                       *(min(theta(H), thetaMax, stability) - theta0)
 !>  where theta0 is config_btr_dissipation_theta, thetaMax is
 !>  config_btr_dfb_variable_theta_max and stability is the largest theta
-!>  for which the subcycles are stable. theta equals theta0 where there
-!>  is no sea ice.
+!>  for which the subcycles are stable. The increase is proportional to
+!>  the sea-ice pressure up to 2 m of ice, because thicker ice needs more
+!>  damping. theta equals theta0 where there is no sea ice.
 !>
 !>  theta0 stays in the continuity equation, as in Demange et al. (2019).
 !>  The increase is applied in the pressure gradient instead, which uses
@@ -78,8 +79,8 @@ module ocn_time_integration_btr_theta
 
    real (kind=RKIND), parameter :: &
       refDepth       = 5000.0_RKIND, &! depth with the same damping (m)
-      refIcePressure = 1000.0_RKIND, &! sea-ice pressure with the full
-                                      ! increase of theta, 0.1 m of ice (Pa)
+      refIcePressure = 18000.0_RKIND,&! sea-ice pressure with the full
+                                      ! increase of theta, 2 m of ice (Pa)
       stabilityLimit = 4.0_RKIND,    &! see ocn_btr_theta_init
       safetyFactor   = 0.8_RKIND      ! fraction of stabilityLimit used
 
