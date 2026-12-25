@@ -890,7 +890,8 @@ module ocn_forward_mode
       call ocn_meshDestroy(ierr)
 
       if ( config_time_integrator == 'split_explicit' .or. &
-           config_time_integrator == 'split_explicit_ab2'      ) then
+           config_time_integrator == 'split_explicit_ab2' .or. &
+           config_time_integrator == 'split_explicit_ab3'      ) then
          call mpas_dmpar_exch_group_destroy_reusable_buffers(domain, 'subcycleFields')
       else if ( config_time_integrator == 'split_implicit') then
          call ocn_time_integrator_si_variable_destroy()

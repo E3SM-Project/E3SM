@@ -46,6 +46,7 @@ add_default($nl, 'config_proc_decomp_file_prefix');
 
 add_default($nl, 'config_dt');
 add_default($nl, 'config_time_integrator');
+add_default($nl, 'config_baroclinic_stepper');
 add_default($nl, 'config_number_of_time_levels');
 
 #################################
@@ -478,6 +479,8 @@ add_default($nl, 'config_n_bcl_iter_end');
 # Namelist group: split_explicit_ts #
 #####################################
 
+add_default($nl, 'config_btr_stepper');
+add_default($nl, 'config_btr_dissipation_theta');
 add_default($nl, 'config_btr_dt');
 add_default($nl, 'config_n_btr_cor_iter');
 add_default($nl, 'config_vel_correction');

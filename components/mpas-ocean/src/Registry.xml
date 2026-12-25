@@ -214,7 +214,11 @@
 		/>
 		<nml_option name="config_time_integrator" type="character" default_value="split_explicit_ab2"
 					description="Time integration method. These options are only supported in standalone, not E3SM: 'LTS', 'FB_LTS'."
-					possible_values="'split_explicit', 'RK4', 'unsplit_explicit', 'split_implicit', 'split_explicit_ab2', 'LTS', 'FB_LTS'"
+					possible_values="'split_explicit', 'RK4', 'unsplit_explicit', 'split_implicit', 'split_explicit_ab2', 'split_explicit_ab3', 'LTS', 'FB_LTS'"
+		/>
+		<nml_option name="config_baroclinic_stepper" type="character" default_value="AB2"
+					description="Baroclinic time stepping scheme of the split-explicit time integrator, used if config_time_integrator = 'split_explicit_ab2'. 'AB2' is the second-order Adams-Bashforth scheme. 'AB3' uses the third-order Adams-Bashforth scheme for the normal velocity, layer thickness and active tracers, the same as config_time_integrator = 'split_explicit_ab3'. 'RK2' is the predictor-corrector scheme with config_n_ts_iter iterations per time step, the same as config_time_integrator = 'split_explicit'. Other choices of config_time_integrator ignore this option."
+					possible_values="'AB2', 'AB3' or 'RK2'"
 		/>
 		<nml_option name="config_number_of_time_levels" type="integer" default_value="2"
 					description="The number of time levels in the time-stepping scheme. This is used for array allocation."
@@ -1521,7 +1525,7 @@
 	</nml_record>
 	<nml_record name="split_timestep_share" mode="forward">
 		<nml_option name="config_n_ts_iter" type="integer" default_value="2"
-					description="number of large iterations over stages 1-3; For the split_explicit_ab2 time integrator, this value only affects the first time step when it is not a restart run. For restart runs, this value has no effect on the split_explicit_ab2 time integrator."
+					description="number of large iterations over stages 1-3; For the split_explicit_ab2 time integrator, this value only affects the first time step when it is not a restart run. For restart runs, this value has no effect on the split_explicit_ab2 time integrator. For the split_explicit_ab3 time integrator, it affects the first two time steps instead of the first, which use at least 2 iterations."
 					possible_values="any positive integer, but typically 1, 2, or 3"
 		/>
 		<nml_option name="config_n_bcl_iter_beg" type="integer" default_value="1"
@@ -1538,6 +1542,14 @@
 		/>
 	</nml_record>
 	<nml_record name="split_explicit_ts" mode="forward">
+		<nml_option name="config_btr_stepper" type="character" default_value="predictor-corrector"
+					description="Time stepping scheme for the barotropic subcycles of the split-explicit time integrators, with either choice of config_baroclinic_stepper. 'predictor-corrector' is a forward-backward predictor-corrector scheme that subcycles over config_btr_subcycle_loop_factor baroclinic time steps and averages the barotropic velocity. 'dissipative-forward-backward' subcycles over one baroclinic time step without a time average and damps fast barotropic waves through config_btr_dissipation_theta; it ignores config_n_btr_cor_iter, config_btr_subcycle_loop_factor, config_btr_gam1_velWt1, config_btr_gam2_SSHWt1, config_btr_gam3_velWt2 and config_btr_solve_SSH2. The other time integrators, including 'unsplit_explicit' and 'split_implicit', only support 'predictor-corrector'."
+					possible_values="'predictor-corrector' or 'dissipative-forward-backward'"
+		/>
+		<nml_option name="config_btr_dissipation_theta" type="real" default_value="0.10"
+					description="Dissipation parameter of the 'dissipative-forward-backward' barotropic stepper. Larger values damp fast barotropic gravity waves more strongly but reduce the maximum stable barotropic time step."
+					possible_values="any non-negative real, but typically 0.05 to 0.3"
+		/>
 		<nml_option name="config_btr_dt" type="character" default_value="0000_00:00:15"
 					description="Timestep to use for the barotropic mode in the split explicit time integrator"
 					possible_values="Any time stamp in 'YYYY-MM-DD_hh:mm:ss' format. Items can be removed from the left if they are unused."
@@ -1948,6 +1960,8 @@
 
 		<package name="splitTimeIntegrator" description="This package includes variables required for either the split or unsplit explicit time integrators."/>
 		<package name="splitAB2TimeIntegrator" description="This package includes variables required for the split explicit AB2 time integrators."/>
+		<package name="splitAB3TimeIntegrator" description="This package includes variables required for the split explicit AB3 time integrators."/>
+		<package name="btrDissipativeFB" description="This package includes variables required for the dissipative forward-backward barotropic stepper."/>
 		<package name="semiImplicitTimePKG" description="This package includes variables required for split-implicit time integrators."/>
 		<package name="thicknessFilter" description="This package includes variables required for frequency filtered thickness."/>
 		<package name="windStressBulkPKG" description="This package includes varibles required for bulk wind stress forcing."/>
@@ -2281,8 +2295,18 @@
 			<var name="landIcePressureRampStart"/>
 			<var name="seaIcePressure"/>
 			<var name="atmosphericPressure"/>
-			<var name="normalVelocityTendOld" packages="splitAB2TimeIntegrator" />
-			<var name="CoriolisTermOld" packages="splitAB2TimeIntegrator" />
+			<var name="normalVelocityTendOld" packages="splitAB2TimeIntegrator;splitAB3TimeIntegrator" />
+			<var name="CoriolisTermOld" packages="splitAB2TimeIntegrator;splitAB3TimeIntegrator" />
+			<var name="normalVelocityTendOld2" packages="splitAB3TimeIntegrator" />
+			<var name="CoriolisTermOld2" packages="splitAB3TimeIntegrator" />
+			<var name="normalThicknessFluxOld" packages="splitAB3TimeIntegrator" />
+			<var name="normalThicknessFluxOld2" packages="splitAB3TimeIntegrator" />
+			<var name="layerThicknessTendOld" packages="splitAB3TimeIntegrator" />
+			<var name="layerThicknessTendOld2" packages="splitAB3TimeIntegrator" />
+			<var_array name="activeTracersTendOld" packages="splitAB3TimeIntegrator" />
+			<var_array name="activeTracersTendOld2" packages="splitAB3TimeIntegrator" />
+			<var name="numAB3TendOld" packages="splitAB3TimeIntegrator" />
+			<var name="enabledAB3TendOld" packages="splitAB3TimeIntegrator" />
                         <var name="totalParamEddyEnergyTendOld" packages="gmGeometric" />
 			<var_array name="tracersSurfaceValue"/>
 			<var_array name="surfaceVelocity"/>
@@ -3939,14 +3963,82 @@
 			description="Gradient of barotropic pressure perturbation due to self-attraction and loading"
 			packages="tidalPotentialForcingPKG"
 		/>
-		<!-- FIELD split_explicit AB2 time stepping -->
+		<!-- FIELD split_explicit AB2 and AB3 time stepping -->
 		<var name="normalVelocityTendOld" type="real" dimensions="nVertLevels nEdges Time" units="m s^-2"
-			description="time tendency of normal component of velocity at the previous time step used in the split-explicit AB2 time stepping"
-			packages="splitAB2TimeIntegrator"
+			description="time tendency of normal component of velocity at the previous time step used in the split-explicit AB2 and AB3 time stepping"
+			packages="splitAB2TimeIntegrator;splitAB3TimeIntegrator"
 		/>
 		<var name="CoriolisTermOld" type="real" dimensions="nVertLevels nEdges Time" units="m s^-2"
-			description="Coriolis term at the previous time step used in the split-explicit AB2 time stepping"
-			packages="splitAB2TimeIntegrator"
+			description="Coriolis term at the previous time step used in the split-explicit AB2 and AB3 time stepping"
+			packages="splitAB2TimeIntegrator;splitAB3TimeIntegrator"
+		/>
+		<var name="normalVelocityTendOld2" type="real" dimensions="nVertLevels nEdges Time" units="m s^-2"
+			description="time tendency of normal component of velocity two time steps back used in the split-explicit AB3 time stepping"
+			packages="splitAB3TimeIntegrator"
+		/>
+		<var name="CoriolisTermOld2" type="real" dimensions="nVertLevels nEdges Time" units="m s^-2"
+			description="Coriolis term two time steps back used in the split-explicit AB3 time stepping"
+			packages="splitAB3TimeIntegrator"
+		/>
+		<var name="normalThicknessFluxOld" type="real" dimensions="nVertLevels nEdges Time" units="m^2 s^-1"
+			description="thickness flux of the thickness and tracer tendencies at the previous time step used in the split-explicit AB3 time stepping"
+			packages="splitAB3TimeIntegrator"
+		/>
+		<var name="normalThicknessFluxOld2" type="real" dimensions="nVertLevels nEdges Time" units="m^2 s^-1"
+			description="thickness flux of the thickness and tracer tendencies two time steps back used in the split-explicit AB3 time stepping"
+			packages="splitAB3TimeIntegrator"
+		/>
+		<var name="layerThicknessTendOld" type="real" dimensions="nVertLevels nCells Time" units="m s^-1"
+			description="time tendency of layer thickness at the previous time step, without the forcing tendencies, used in the split-explicit AB3 time stepping"
+			packages="splitAB3TimeIntegrator"
+		/>
+		<var name="layerThicknessTendOld2" type="real" dimensions="nVertLevels nCells Time" units="m s^-1"
+			description="time tendency of layer thickness two time steps back, without the forcing tendencies, used in the split-explicit AB3 time stepping"
+			packages="splitAB3TimeIntegrator"
+		/>
+		<var_array name="activeTracersTendOld" type="real" dimensions="nVertLevels nCells Time" packages="splitAB3TimeIntegrator">
+			<var name="temperatureTendOld" array_group="activeTracersTendOldGroup" units="C m s^-1"
+				description="time tendency of potential temperature times layerThickness at the previous time step, without the forcing tendencies, used in the split-explicit AB3 time stepping"
+			/>
+			<var name="salinityTendOld" array_group="activeTracersTendOldGroup" units="m 1.e-3 s^-1"
+				description="time tendency of salinity times layerThickness at the previous time step, without the forcing tendencies, used in the split-explicit AB3 time stepping"
+			/>
+		</var_array>
+		<var_array name="activeTracersTendOld2" type="real" dimensions="nVertLevels nCells Time" packages="splitAB3TimeIntegrator">
+			<var name="temperatureTendOld2" array_group="activeTracersTendOld2Group" units="C m s^-1"
+				description="time tendency of potential temperature times layerThickness two time steps back, without the forcing tendencies, used in the split-explicit AB3 time stepping"
+			/>
+			<var name="salinityTendOld2" array_group="activeTracersTendOld2Group" units="m 1.e-3 s^-1"
+				description="time tendency of salinity times layerThickness two time steps back, without the forcing tendencies, used in the split-explicit AB3 time stepping"
+			/>
+		</var_array>
+		<var name="numAB3TendOld" type="integer" dimensions="Time" units="unitless"
+			description="number of previous time steps (0, 1 or 2) with saved velocity, thickness and active tracer tendencies for the split-explicit AB3 time stepping, which starts when it is 2"
+			packages="splitAB3TimeIntegrator"
+		/>
+		<var name="enabledAB3TendOld" type="integer" dimensions="Time" units="unitless"
+			description="sum of the numbers of the tendencies that were enabled when the tendencies for the split-explicit AB3 time stepping were saved: 1 for velocity, 2 for the Coriolis term, 4 for thickness and 8 for active tracers"
+			packages="splitAB3TimeIntegrator"
+		/>
+		<var name="layerThicknessForcingTend" type="real" dimensions="nVertLevels nCells Time" units="m s^-1"
+			description="time tendency of layer thickness due to surface fluxes, frazil ice formation and tidal forcing, which the split-explicit AB3 time stepping adds with forward Euler"
+			packages="splitAB3TimeIntegrator"
+		/>
+		<var_array name="activeTracersForcingTend" type="real" dimensions="nVertLevels nCells Time" packages="splitAB3TimeIntegrator">
+			<var name="temperatureForcingTend" array_group="activeTracersForcingTendGroup" units="C m s^-1"
+				description="time tendency of potential temperature times layerThickness due to surface fluxes and frazil ice formation, which the split-explicit AB3 time stepping adds with forward Euler"
+			/>
+			<var name="salinityForcingTend" array_group="activeTracersForcingTendGroup" units="m 1.e-3 s^-1"
+				description="time tendency of salinity times layerThickness due to surface fluxes and frazil ice formation, which the split-explicit AB3 time stepping adds with forward Euler"
+			/>
+		</var_array>
+		<var name="normalBarotropicVelocitySubcycleOld" type="real" dimensions="nEdges Time" units="m s^-1"
+			description="barotropic velocity one subcycle back, used in subcycling with the dissipative forward-backward barotropic stepper"
+			packages="btrDissipativeFB"
+		/>
+		<var name="normalBarotropicVelocitySubcycleOlder" type="real" dimensions="nEdges Time" units="m s^-1"
+			description="barotropic velocity two subcycles back, used in subcycling with the dissipative forward-backward barotropic stepper"
+			packages="btrDissipativeFB"
 		/>
 		<var name="layerThicknessCellWetDry" type="real" dimensions="nVertLevels nCells Time" units="m"
 			description="intermediate estimate total layer thickness for wetting/drying purposes"

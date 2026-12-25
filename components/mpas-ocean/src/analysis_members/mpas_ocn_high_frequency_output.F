@@ -355,7 +355,8 @@ contains
 
          ! split explicit specific arrays
          if ( config_time_integrator == trim('split_explicit') .or.  config_time_integrator == trim('split_implicit') &
-                                                               .or.  config_time_integrator == trim('split_explicit_ab2') ) then
+                                                               .or.  config_time_integrator == trim('split_explicit_ab2') &
+                                                               .or.  config_time_integrator == trim('split_explicit_ab3') ) then
            call mpas_pool_get_array(statePool, 'normalBaroclinicVelocity', normalBaroclinicVelocity, 1)
            call mpas_pool_get_array(statePool, 'normalBarotropicVelocity', normalBarotropicVelocity, 1)
          endif
@@ -549,7 +550,8 @@ contains
          end do
 
          if ( config_time_integrator == trim('split_explicit') .or.  config_time_integrator == trim('split_implicit') &
-                                                               .or.  config_time_integrator == trim('split_explicit_ab2') ) then
+                                                               .or.  config_time_integrator == trim('split_explicit_ab2') &
+                                                               .or.  config_time_integrator == trim('split_explicit_ab3') ) then
 
            do iEdge = 1, nEdges
              normalBarotropicVel(iEdge) = normalBarotropicVelocity(iEdge)

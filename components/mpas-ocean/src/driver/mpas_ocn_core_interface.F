@@ -116,6 +116,8 @@ module ocn_core_interface
       logical, pointer :: splitTimeIntegratorActive
       logical, pointer :: semiImplicitTimePKGActive
       logical, pointer :: splitAB2TimeIntegratorActive
+      logical, pointer :: splitAB3TimeIntegratorActive
+      logical, pointer :: btrDissipativeFBActive
       logical, pointer :: windStressBulkPKGActive
       logical, pointer :: variableBottomDragPKGActive
       logical, pointer :: tracerBudgetActive
@@ -185,6 +187,8 @@ module ocn_core_interface
       logical, pointer :: config_use_precip_scaling
 
       character (len=StrKIND), pointer :: config_time_integrator
+      character (len=StrKIND), pointer :: config_baroclinic_stepper
+      character (len=StrKIND), pointer :: config_btr_stepper
       character (len=StrKIND), pointer :: config_ocean_run_mode
       character (len=StrKIND), pointer :: config_pressure_gradient_type
       character (len=StrKIND), pointer :: config_sw_absorption_type
@@ -230,11 +234,54 @@ module ocn_core_interface
       !
       call mpas_pool_get_package(packagePool, 'splitTimeIntegratorActive', splitTimeIntegratorActive)
       call mpas_pool_get_config(configPool, 'config_time_integrator', config_time_integrator)
+
+      ! config_baroclinic_stepper chooses between the split-explicit
+      ! integrators. Translate it to config_time_integrator here, before
+      ! any other part of the ocean model reads that option.
+      call mpas_pool_get_config(configPool, 'config_baroclinic_stepper', config_baroclinic_stepper)
+      if ( forwardModeActive ) then
+         select case (trim(config_baroclinic_stepper))
+         case ('AB2')
+            if (trim(config_time_integrator) == 'split_explicit') then
+               call mpas_log_write( &
+                  'config_time_integrator = ''split_explicit'' uses the RK2 baroclinic stepper. ' // &
+                  'For AB2, set config_time_integrator = ''split_explicit_ab2''.', MPAS_LOG_WARN)
+            end if
+         case ('AB3')
+            if (trim(config_time_integrator) == 'split_explicit_ab2') then
+               config_time_integrator = 'split_explicit_ab3'
+               call mpas_log_write( &
+                  'config_baroclinic_stepper = ''AB3'': config_time_integrator is set to ''split_explicit_ab3''.')
+            else if (trim(config_time_integrator) == 'split_explicit') then
+               call mpas_log_write( &
+                  'config_time_integrator = ''split_explicit'' uses the RK2 baroclinic stepper. ' // &
+                  'For AB3, set config_time_integrator = ''split_explicit_ab3''.', MPAS_LOG_WARN)
+            end if
+         case ('RK2')
+            if (trim(config_time_integrator) == 'split_explicit_ab2') then
+               config_time_integrator = 'split_explicit'
+               call mpas_log_write( &
+                  'config_baroclinic_stepper = ''RK2'': config_time_integrator is set to ''split_explicit''.')
+            else if (trim(config_time_integrator) == 'split_explicit_ab3') then
+               call mpas_log_write( &
+                  'config_time_integrator = ''split_explicit_ab3'' uses the AB3 baroclinic stepper. ' // &
+                  'For RK2, set config_time_integrator = ''split_explicit''.', MPAS_LOG_WARN)
+            end if
+         case default
+            call mpas_log_write( &
+               'Incorrect choice for config_baroclinic_stepper: ' // &
+                trim(config_baroclinic_stepper) // '   choices are: AB2, AB3, RK2', MPAS_LOG_ERR)
+            ierr = 1
+            return
+         end select
+      end if
+
       if ( forwardModeActive ) then
          if (    config_time_integrator == trim('split_explicit') &
             .or. config_time_integrator == trim('unsplit_explicit') &
             .or. config_time_integrator == trim('split_implicit') &
-            .or. config_time_integrator == trim('split_explicit_ab2') ) then
+            .or. config_time_integrator == trim('split_explicit_ab2') &
+            .or. config_time_integrator == trim('split_explicit_ab3') ) then
             splitTimeIntegratorActive = .true.
          end if
       endif
@@ -249,6 +296,24 @@ module ocn_core_interface
       if ( forwardModeActive ) then
          if (config_time_integrator == trim('split_explicit_ab2') ) then
             splitAB2TimeIntegratorActive = .true.
+         end if
+      endif
+
+      call mpas_pool_get_package(packagePool, 'splitAB3TimeIntegratorActive', splitAB3TimeIntegratorActive)
+      if ( forwardModeActive ) then
+         if (config_time_integrator == trim('split_explicit_ab3') ) then
+            splitAB3TimeIntegratorActive = .true.
+         end if
+      endif
+
+      call mpas_pool_get_package(packagePool, 'btrDissipativeFBActive', btrDissipativeFBActive)
+      call mpas_pool_get_config(configPool, 'config_btr_stepper', config_btr_stepper)
+      if ( forwardModeActive ) then
+         if ( (config_time_integrator == trim('split_explicit') .or. &
+               config_time_integrator == trim('split_explicit_ab2') .or. &
+               config_time_integrator == trim('split_explicit_ab3')) .and. &
+              config_btr_stepper == trim('dissipative-forward-backward') ) then
+            btrDissipativeFBActive = .true.
          end if
       endif
 

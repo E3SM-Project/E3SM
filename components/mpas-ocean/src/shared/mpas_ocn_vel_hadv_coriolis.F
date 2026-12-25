@@ -382,8 +382,8 @@ contains
          ! tendencies.
          usePlanetVorticity = .false.
 
-      case ('split_explicit_ab2')
-         ! For split explicit AB2, Coriolis tendency uses eta/h because
+      case ('split_explicit_ab2', 'split_explicit_ab3')
+         ! For split explicit AB2 and AB3, Coriolis tendency uses eta/h because
          ! the Coriolis term is added separately to the momentum
          ! tendencies.
          usePlanetVorticity = .false.
