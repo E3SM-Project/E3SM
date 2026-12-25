@@ -1051,6 +1051,7 @@ add_default($nl, 'config_btr_gam1_velWt1');
 add_default($nl, 'config_btr_gam2_SSHWt1');
 add_default($nl, 'config_btr_gam3_velWt2');
 add_default($nl, 'config_btr_solve_SSH2');
+add_default($nl, 'config_sync_seaice_pressure_in_time');
 
 #####################################
 # Namelist group: split_implicit_ts #

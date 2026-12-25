@@ -36,6 +36,7 @@ module ocn_time_integration
    use ocn_time_integration_lts
    use ocn_time_integration_fblts
    use ocn_time_integration_split_ab2
+   use ocn_sea_ice_load
 
 
    implicit none
@@ -216,6 +217,9 @@ module ocn_time_integration
 
       ! Set enum for choice of time integrator to avoid character
       ! comparisons later and call relevant init routine
+
+      call ocn_sea_ice_load_init(err)
+      if (err /= 0) return
 
       select case (trim(config_time_integrator))
       case ('split_explicit')

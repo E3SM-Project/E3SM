@@ -2544,6 +2544,14 @@ Valid values: .true. or .false.
 Default: Defined in namelist_defaults.xml
 </entry>
 
+<entry id="config_sync_seaice_pressure_in_time" type="logical"
+	category="split_explicit_ts" group="split_explicit_ts">
+If true, the split-explicit time steppers apply the sea-ice load on the ocean without a time lag: the latest load is used at once, the load is not extrapolated in time, and the load changes with the SSH during the barotropic subcycles as if the ice moved with the depth-mean flow. If false, the load lags the ocean by one or more time steps.
+
+Valid values: .true. or .false.
+Default: Defined in namelist_defaults.xml
+</entry>
+
 
 <!-- split_implicit_ts -->
 

@@ -47,6 +47,7 @@ module ocn_time_integration_split
 
    use ocn_surface_land_ice_fluxes
    use ocn_transport_tests
+   use ocn_sea_ice_load
 
    implicit none
    private
@@ -723,6 +724,11 @@ module ocn_time_integration_split
          endif
 #endif
 
+         ! Use the sea-ice load that was received for this step
+         if (config_sync_seaice_pressure_in_time .and. splitExplicitStep == 1) then
+            call ocn_sea_ice_load_start(statePool, forcingPool)
+         end if
+
          call ocn_tend_vel(domain, tendPool, statePool, forcingPool, &
                            stage1_tend_time, domain % dminfo, dt)
 
@@ -1098,6 +1104,13 @@ module ocn_time_integration_split
                   !$omp end do
                   !$omp end parallel
 
+                  if (config_sync_seaice_pressure_in_time) then
+                     call ocn_sea_ice_load_btr_vel(statePool, &
+                             oldBtrSubcycleTime, newBtrSubcycleTime, 0.0_RKIND, &
+                             dt/nBtrSubcycles, nEdges, &
+                             normalBarotropicVelocitySubcycleNew)
+                  end if
+
                endif ! config_btr_gam1_velWt1>1.0e-12
 
                ! Halo from edges is corrupted here, so reduce the edge halo
@@ -1390,6 +1403,13 @@ module ocn_time_integration_split
                   end do
                   !$omp end do
                   !$omp end parallel
+
+                  if (config_sync_seaice_pressure_in_time) then
+                     call ocn_sea_ice_load_btr_vel(statePool, &
+                             oldBtrSubcycleTime, newBtrSubcycleTime, config_btr_gam2_SSHWt1, &
+                             dt/nBtrSubcycles, nEdges, &
+                             normalBarotropicVelocitySubcycleNew)
+                  end if
 
                   edgeHaloComputeCounter = edgeHaloComputeCounter - 1
                   if (BtrCorIter >= 1 .or. &

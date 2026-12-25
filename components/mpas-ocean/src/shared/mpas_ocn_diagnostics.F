@@ -60,6 +60,8 @@ module ocn_diagnostics
    public :: ocn_diagnostic_solve, &
              ocn_diagnostic_solve_layerThicknessEdge, &
              ocn_diagnostic_solve_wctEdge, &
+             ocn_diagnostic_solve_surface_pressure, &
+             ocn_diagnostic_solve_pressure, &
              ocn_relativeVorticity_circulation, &
              ocn_vert_transport_velocity_top, &
              ocn_fuperp, &
