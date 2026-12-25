@@ -240,6 +240,12 @@ module ocn_time_integration
       select case (trim(config_btr_stepper))
       case ('predictor-corrector')
          ! supported by all time integrators
+         if (config_btr_dfb_variable_theta) then
+            call mpas_log_write( &
+               'config_btr_dfb_variable_theta has no effect without ' // &
+               'config_btr_stepper = ''dissipative-forward-backward''', &
+               MPAS_LOG_WARN)
+         end if
 
       case ('dissipative-forward-backward')
          if (trim(config_time_integrator) /= 'split_explicit' .and. &

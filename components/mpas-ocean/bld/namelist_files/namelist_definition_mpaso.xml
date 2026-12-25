@@ -2504,6 +2504,22 @@ Valid values: any non-negative real, but typically 0.05 to 0.3
 Default: Defined in namelist_defaults.xml
 </entry>
 
+<entry id="config_btr_dfb_variable_theta" type="logical"
+	category="split_explicit_ts" group="split_explicit_ts">
+Raise the dissipation parameter of the 'dissipative-forward-backward' barotropic stepper under sea ice where the water is shallow. There, theta is config_btr_dissipation_theta times 5000 m divided by the bottom depth, up to config_btr_dfb_variable_theta_max and to the stability limit of the barotropic time step, so that fast barotropic waves are damped as strongly as in deep water. The increase of theta is proportional to the sea-ice pressure up to 1000 Pa (about 0.1 m of ice) and full above. theta is config_btr_dissipation_theta where there is no sea ice. Used only if config_btr_stepper = 'dissipative-forward-backward'.
+
+Valid values: .true. or .false.
+Default: Defined in namelist_defaults.xml
+</entry>
+
+<entry id="config_btr_dfb_variable_theta_max" type="real"
+	category="split_explicit_ts" group="split_explicit_ts">
+Upper limit of the dissipation parameter theta if config_btr_dfb_variable_theta is true. Larger values damp fast barotropic waves under sea ice more strongly in shallow water, but also tides. In 20-day tests with moving sea ice on a 30-km mesh, 3.0 was large enough with 'split_explicit' and 'split_explicit_ab3', while 'split_explicit_ab2' needed 4.0.
+
+Valid values: any real that is not smaller than config_btr_dissipation_theta, but typically 3.0 to 5.0
+Default: Defined in namelist_defaults.xml
+</entry>
+
 <entry id="config_btr_dt" type="char*1024"
 	category="split_explicit_ts" group="split_explicit_ts">
 Timestep to use for the barotropic mode in the split explicit time integrator
