@@ -61,7 +61,10 @@ struct LimiterFunctor {
   struct TagDp3dLimiter {};
 
   // Policies
-#if defined(KOKKOS_ENABLE_CUDA) && !defined(NDEBUG)
+#if defined(HOMMEXX_CUDA_MIN_BLOCKS)
+  template<typename Tag>
+  using TeamPolicyType = Kokkos::TeamPolicy<ExecSpace,Kokkos::LaunchBounds<HOMMEXX_CUDA_MAX_THREADS,HOMMEXX_CUDA_MIN_BLOCKS>,Tag>;
+#elif defined(KOKKOS_ENABLE_CUDA) && !defined(NDEBUG)
   template<typename Tag>
   using TeamPolicyType = Kokkos::TeamPolicy<ExecSpace,Kokkos::LaunchBounds<512,1>,Tag>;
 #else
@@ -138,7 +141,7 @@ struct LimiterFunctor {
   void run (const int& tl, const int& tl_old)
   {
     GPTLstart("caar limiter");
-    Kokkos::deep_copy(m_warning_count, 0);
+    Kokkos::deep_copy(m_policy_dp3d_lim.space(), m_warning_count, 0);
     m_np1 = tl;
     m_nold = tl_old;
     Kokkos::parallel_for("caar loop dp3d limiter", m_policy_dp3d_lim, *this);

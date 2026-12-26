@@ -5,6 +5,7 @@ set(EKAT_MPI_EXTRA_ARGS "${EKAT_MPI_EXTRA_ARGS} --gpus-per-task=1" CACHE STRING 
 
 #option(Kokkos_ARCH_AMPERE80 "" ON)
 add_compile_definitions(THRUST_IGNORE_CUB_VERSION_CHECK)
+set(HOMMEXX_CUDA_MIN_BLOCKS 2 CACHE STRING "")
 
 option(SCREAM_SMALL_KERNELS "Use small, non-monolothic kokkos kernels for ALL components that support them" ON)
 
