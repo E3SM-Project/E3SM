@@ -2,6 +2,7 @@
 
 #include "share/physics/physics_constants.hpp"
 #include "share/physics/eamxx_common_physics_functions.hpp"
+#include "share/physics/eamxx_water_loading.hpp"
 #include "share/util/eamxx_column_ops.hpp"
 
 #include <ekat_team_policy_utils.hpp>
@@ -41,6 +42,10 @@ VerticalLayer (const ekat::Comm& comm, const ekat::ParameterList& params,
   m_field_in_names.push_back("pseudo_density");
   m_field_in_names.push_back("p_mid");
   m_field_in_names.push_back("qv");
+  m_q_cond_names = get_water_loading_condensates();
+  for (const auto& n : m_q_cond_names) {
+    m_field_in_names.push_back(n);
+  }
 
   if (m_from_sea_level) {
     m_field_in_names.push_back("phis");
@@ -118,6 +123,8 @@ void VerticalLayer::compute_impl()
   const auto& p    = m_fields_in.at("p_mid").get_view<const Real**>();
   const auto& qv   = m_fields_in.at("qv").get_view<const Real**>();
   const auto& rho  = m_fields_in.at("pseudo_density").get_view<const Real**>();
+  compute_q_dry(m_q_dry,m_q_cond_names,[&](const std::string& n) { return m_fields_in.at(n); });
+  const auto& q_dry_v = m_q_dry.get_view<const Real**>();
   const auto  phis = m_from_sea_level ? m_fields_in.at("phis").get_view<const Real*>() : typename KT::view_1d<const Real>();
 
   constexpr Real g = scream::physics::Constants<Real>::gravit.value;
@@ -131,10 +138,12 @@ void VerticalLayer::compute_impl()
     const int icol = team.league_rank();
 
     // Whatever the output needs, the first thing to compute is dz.
+    // R* uses q_dry = 1 - qv - q_cond and qv (see eamxx_water_loading.hpp)
     const auto& dz = ekat::subview(tmp_mid, icol);
     PF::calculate_dz(team,ekat::subview(rho,icol),
                           ekat::subview(p,icol),
                           ekat::subview(T,icol),
+                          ekat::subview(q_dry_v,icol),
                           ekat::subview(qv,icol),
                           dz);
     team.team_barrier();

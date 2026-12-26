@@ -82,8 +82,9 @@ public:
         const Pack& pseudo_density_pack(pseudo_density(icol,ipack));
         const Pack& pseudo_density_dry_pack(pseudo_density_dry(icol,ipack));
 
-        //compute dz from full pressure
-        dz(icol,ipack) = PF::calculate_dz(pseudo_density_pack, pmid_pack, T_atm_pack, qv(icol,ipack));
+        //compute dz from full pressure (with water loading, R* uses the dry-air mass fraction)
+        dz(icol,ipack) = PF::calculate_dz(pseudo_density_pack, pmid_pack, T_atm_pack,
+                                          q_dry(icol,ipack), qv(icol,ipack), water_loading);
 
         /*----------------------------------------------------------------------------------------------------------------------
          *Wet to dry mixing ratios:
@@ -174,6 +175,10 @@ public:
     view_2d       dz;
     // Add runtime_options as a member variable
     P3F::P3Runtime runtime_opts;
+    // Condensate water loading: dry-air mass fraction q_dry = 1 - qv - q_cond.
+    // If disabled, q_dry is not used (it is set to pseudo_density, so it can be safely read).
+    bool water_loading = false;
+    view_2d_const q_dry;
     // Assigning local variables
     void set_variables(const int ncol, const int nlev,
            const view_2d_const& pmid_, const view_2d_const& pmid_dry_,
@@ -473,6 +478,10 @@ protected:
   ekat::WorkspaceManager<Pack, KT::Device> workspace_mgr;
 
   std::shared_ptr<const AbstractGrid>   m_grid;
+
+  // Dry-air mass fraction q_dry = 1 - qv - q_cond (with water loading only)
+  Field m_q_dry;
+
   // Iteration count is internal to P3 and keeps track of the number of times p3_main has been called.
   // infrastructure.it is passed as an arguement to p3_main and is used for identifying which iteration an error occurs.
 
