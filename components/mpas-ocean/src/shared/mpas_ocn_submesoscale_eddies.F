@@ -181,6 +181,10 @@ module ocn_submesoscale_eddies
          end do
 
         zMLD = 0.5_RKIND*(dThreshMLD(cell1)+dThreshMLD(cell2))
+        ! The mean mixed layer can be deeper than the water column at the edge, which is as deep as
+        ! the shallower cell. Limit it so that the stream function goes to zero at the bottom.
+        ! Otherwise the bottom layer alone would carry the whole return flow.
+        zMLD = min(zMLD, -zEdge(maxLevelEdgeTop(iEdge)+1))
         Lf = max(Lfmin, abs(gradBuoyML)*zMLD / time_scale(iEdge)**2.0, &
                  bvfML*zMLD / time_scale(iEdge))
 
