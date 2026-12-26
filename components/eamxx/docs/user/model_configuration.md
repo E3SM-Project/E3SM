@@ -560,9 +560,12 @@ I/O interface of EAMxx. There are two types of diagnostic outputs:
           interpolates the field `X` at a vertical position specified by the
           given pressure `Y`.
               - Available units are `mb` (millibar), `Pa` (default), and `hPa`.
-          - `X.interp(z_mid=Y,reference='Z')`:
-          interpolates the field `X` at a vertical height of `Y` meters above
-          `Z`, with `Z = surface` or `Z = sealevel` (default).
+          - `X.interp(z_mid=Y)` and `X.interp(height_mid=Y)`:
+          interpolate the field `X` at a vertical height of `Y` meters above
+          the sea level (`z_mid`) or above the surface (`height_mid`).
+          - The coordinate is a field the model provides, and it must be on the layout of
+          `X`: `p_mid`, `z_mid` and `height_mid` for a field on the midpoints, and
+          `p_int`, `z_int` and `height_int` for a field on the interfaces.
 
 ## Remapped output
 

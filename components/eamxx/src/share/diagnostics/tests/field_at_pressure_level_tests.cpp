@@ -36,7 +36,7 @@ std::shared_ptr<FieldVerticalInterp>
 get_test_diag(const std::map<std::string,Field>& fields,
               std::shared_ptr<const AbstractGrid> grid,
               const std::string& type, const Real plevel,
-              const util::TimeStamp& t0);
+              const util::TimeStamp& t0, const std::string& coord_layer = "");
 
 Real get_test_pres(const int col, const int lev, const int num_lev, const int num_cols);
 Real get_test_data(const Real pres);
@@ -125,6 +125,12 @@ TEST_CASE("field_at_pressure_level_p2")
       }
     }
   } 
+  {
+    // Test 4: the coordinate must have the layout of the field
+    Real plevel = pressure_bounds.p_surf/2;
+    REQUIRE_THROWS (get_test_diag(fmap, grid, "int", plevel, t0, "mid")->initialize());
+    REQUIRE_THROWS (get_test_diag(fmap, grid, "mid", plevel, t0, "int")->initialize());
+  }
   
 } // TEST_CASE("field_at_pressure_level")
 /*==========================================================================================================*/
@@ -192,11 +198,13 @@ std::shared_ptr<FieldVerticalInterp>
 get_test_diag(const std::map<std::string,Field>& fields,
               std::shared_ptr<const AbstractGrid> grid,
               const std::string& type, const Real plevel,
-              const util::TimeStamp& t0)
+              const util::TimeStamp& t0, const std::string& coord_layer)
 {
   std::string fname = "V_"+type;
   ekat::ParameterList params;
   params.set("field_name",fname);
+  // The layer of the coordinate is that of the field, unless we want to check we reject a mismatch
+  params.set("vertical_layer",coord_layer.empty() ? type : coord_layer);
   params.set("vertical_coordinate",std::string("p"));
   params.set("value",std::to_string(plevel));
   params.set("units",std::string("Pa"));
