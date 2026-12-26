@@ -22,7 +22,8 @@ struct UnitWrap::UnitTest<D>::TestComputeTMS : public UnitWrap::UnitTest<D>::Bas
       d.landfrac[i] = 1;
       d.ksrf[i] = d.taux[i] = d.tauy[i] = 0;
       for (int k = 0; k < d.nlevs; ++k) {
-        const int idx = i*d.nlevs + k;
+        // compute_tms expects 2d arrays in Fortran layout (column index fastest)
+        const int idx = k*d.ncols + i;
         d.u_wind[idx] = k == 0 ? 11 : 10;
         d.v_wind[idx] = 0;
         d.exner[idx] = k == 0 ? 0.9 : 1;
