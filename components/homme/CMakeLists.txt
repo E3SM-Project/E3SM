@@ -209,6 +209,8 @@ IF (HOMME_USE_KOKKOS)
   # Execution space parameters. 8 is a nice size for V100.
   SET (HOMMEXX_CUDA_MIN_WARP_PER_TEAM 8 CACHE STRING "Minimum number of warps to get 100% occoupancy on GPU")
   SET (HOMMEXX_CUDA_MAX_WARP_PER_TEAM 16 CACHE STRING "Maximum number of warps to get 100% occoupancy on GPU")
+  SET (HOMMEXX_CUDA_MAX_THREADS 512 CACHE STRING "Maximum threads per block for CUDA launch bounds")
+  SET (HOMMEXX_CUDA_MIN_BLOCKS "" CACHE STRING "Minimum number of blocks per SM for CUDA launch bounds (e.g. 1, 2, 3, 4)")
 
   # An option to allow to use GPU pointers for MPI calls. The value of this option is irrelevant for CPU/KNL builds.
   OPTION (HOMMEXX_MPI_ON_DEVICE "Whether we want to use device pointers for MPI calls (relevant only for GPU builds)" ON)

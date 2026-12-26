@@ -54,6 +54,15 @@ void print_homme_config_settings () {
 #endif
     std::cout << "HOMMEXX CUDA_(MIN/MAX)_WARP_PER_TEAM: " << HOMMEXX_CUDA_MIN_WARP_PER_TEAM
               << " / " << HOMMEXX_CUDA_MAX_WARP_PER_TEAM << "\n";
+#ifdef HOMMEXX_CUDA_MIN_BLOCKS
+    std::cout << "HOMMEXX CUDA_LAUNCH_BOUNDS (MAX_THREADS / MIN_BLOCKS): "
+              << HOMMEXX_CUDA_MAX_THREADS << " / " << HOMMEXX_CUDA_MIN_BLOCKS << "\n";
+#endif
+#ifdef HOMMEXX_ENABLE_CAAR_OPT
+    std::cout << "HOMMEXX ENABLE_CAAR_OPT: on\n";
+#else
+    std::cout << "HOMMEXX ENABLE_CAAR_OPT: off\n";
+#endif
 #ifndef HOMMEXX_NO_VECTOR_PRAGMAS
   std::cout << "HOMMEXX has vector pragmas\n";
 #else
