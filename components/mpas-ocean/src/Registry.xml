@@ -2315,6 +2315,7 @@
 			<var_array name="activeTracersTendOld2" packages="splitAB3TimeIntegrator" />
 			<var name="numAB3TendOld" packages="splitAB3TimeIntegrator" />
 			<var name="enabledAB3TendOld" packages="splitAB3TimeIntegrator" />
+			<var name="btrDensityInTendOld" packages="btrDissipativeFB" />
                         <var name="totalParamEddyEnergyTendOld" packages="gmGeometric" />
 			<var_array name="tracersSurfaceValue"/>
 			<var_array name="surfaceVelocity"/>
@@ -4025,7 +4026,7 @@
 			packages="splitAB3TimeIntegrator"
 		/>
 		<var name="enabledAB3TendOld" type="integer" dimensions="Time" units="unitless"
-			description="sum of the numbers of the tendencies that were enabled when the tendencies for the split-explicit AB3 time stepping were saved: 1 for velocity, 2 for the Coriolis term, 4 for thickness and 8 for active tracers"
+			description="sum of the numbers of the tendencies that were enabled when the tendencies for the split-explicit AB3 time stepping were saved: 1 for velocity, 2 for the Coriolis term, 4 for thickness and 8 for active tracers, plus 16 for the dissipative forward-backward barotropic stepper"
 			packages="splitAB3TimeIntegrator"
 		/>
 		<var name="layerThicknessForcingTend" type="real" dimensions="nVertLevels nCells Time" units="m s^-1"
@@ -4040,6 +4041,10 @@
 				description="time tendency of salinity times layerThickness due to surface fluxes and frazil ice formation, which the split-explicit AB3 time stepping adds with forward Euler"
 			/>
 		</var_array>
+		<var name="btrDensityInTendOld" type="integer" dimensions="Time" units="unitless"
+			description="1 if normalVelocityTendOld was saved by a dissipative forward-backward stepper that uses the density of the water in the barotropic pressure gradient, otherwise 0"
+			packages="btrDissipativeFB"
+		/>
 		<var name="normalBarotropicVelocitySubcycleOld" type="real" dimensions="nEdges Time" units="m s^-1"
 			description="barotropic velocity one subcycle back, used in subcycling with the dissipative forward-backward barotropic stepper"
 			packages="btrDissipativeFB"

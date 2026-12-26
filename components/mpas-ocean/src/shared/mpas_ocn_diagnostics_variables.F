@@ -234,6 +234,7 @@ module ocn_diagnostics_variables
    integer, pointer :: numAB3TendOld, enabledAB3TendOld
 
    ! Dissipative forward-backward barotropic stepper Array Pointers
+   integer, pointer :: btrDensityInTendOld
    real (kind=RKIND), dimension(:), pointer :: normalBarotropicVelocitySubcycleOld, &
                                                normalBarotropicVelocitySubcycleOlder, &
                                                sshSubcycleOld, btrDissipationThetaCell
@@ -790,6 +791,7 @@ contains
          call mpas_pool_get_array(diagnosticsPool, 'enabledAB3TendOld', enabledAB3TendOld)
       end if
       if (trim(config_btr_stepper) == 'dissipative-forward-backward') then
+         call mpas_pool_get_array(diagnosticsPool, 'btrDensityInTendOld', btrDensityInTendOld)
          call mpas_pool_get_array(diagnosticsPool, 'normalBarotropicVelocitySubcycleOld', &
                                                     normalBarotropicVelocitySubcycleOld)
          call mpas_pool_get_array(diagnosticsPool, 'normalBarotropicVelocitySubcycleOlder', &

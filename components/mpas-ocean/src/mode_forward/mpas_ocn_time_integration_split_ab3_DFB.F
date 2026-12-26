@@ -22,7 +22,8 @@
 !>  steps of a cold start use the two-iteration (RK2) path of the split
 !>  explicit scheme, which provides the tendencies of the two previous
 !>  time steps that AB3 needs.
-!>  It differs from ocn_time_integration_split_ab3 only in Stage 2: the
+!>  It differs from ocn_time_integration_split_ab3 in Stage 2, and in the
+!>  part of the pressure gradient that Stage 1 leaves to Stage 2: the
 !>  barotropic system is subcycled with the dissipative forward-backward
 !>  (DFB) scheme of Demange et al. (2019, doi:10.1016/j.jcp.2019.108875),
 !>  as used by Banerjee et al. (2024, doi:10.5194/gmd-17-7051-2024),
@@ -61,6 +62,7 @@ module ocn_time_integration_split_ab3_dfb
    use ocn_vertical_remap
    use ocn_time_average_coupled
    use ocn_time_integration_ab3_thick_tracer
+   use ocn_time_integration_btr_density
    use ocn_time_integration_btr_theta
 
    use ocn_surface_land_ice_fluxes
@@ -771,6 +773,9 @@ module ocn_time_integration_split_ab3_dfb
          endif
 #endif
 
+         ! Density in the pressure gradient of the barotropic system
+         if (splitExplicitStep == 1) call ocn_btr_density_update(statePool)
+
          ! Use the sea-ice load that was received for this step
          if (config_sync_seaice_pressure_in_time .and. splitExplicitStep == 1) then
             call ocn_sea_ice_load_start(statePool, forcingPool)
@@ -825,6 +830,7 @@ module ocn_time_integration_split_ab3_dfb
                   ! could put this after with uTemp(maxleveledgetop+1:nvertlevels)=0
                   uTemp(:,iEdge) = 0.0_RKIND
                   sshGrad = splitFact * gravity * &
+                            (1.0_RKIND + btrDensityRatio(iEdge)) * &
                             (sshNew(cell2) - sshNew(cell1)) &
                             /dcEdge(iEdge)
                   do k = minLevelEdgeBot(iEdge), maxLevelEdgeTop(iEdge)
@@ -871,6 +877,7 @@ module ocn_time_integration_split_ab3_dfb
                      ! could put this after with uTemp(maxleveledgetop+1:nvertlevels)=0
                      uTemp(:,iEdge) = 0.0_RKIND
                      sshGrad = splitFact * gravity * &
+                               (1.0_RKIND + btrDensityRatio(iEdge)) * &
                                (sshNew(cell2) - sshNew(cell1)) &
                                /dcEdge(iEdge)
                      do k = minLevelEdgeBot(iEdge), maxLevelEdgeTop(iEdge)
@@ -911,6 +918,7 @@ module ocn_time_integration_split_ab3_dfb
                      ! could put this after with uTemp(maxleveledgetop+1:nvertlevels)=0
                      uTemp(:,iEdge) = 0.0_RKIND
                      sshGrad = splitFact * gravity * &
+                               (1.0_RKIND + btrDensityRatio(iEdge)) * &
                                (sshNew(cell2) - sshNew(cell1)) &
                                /dcEdge(iEdge)
                      do k = minLevelEdgeBot(iEdge), maxLevelEdgeTop(iEdge)
@@ -1040,6 +1048,8 @@ module ocn_time_integration_split_ab3_dfb
          !   u^{m+1} = u^{m} + dt/M*(-f*uPerp^{AB3} - g*grad(ssh^{m}) + G)
          !   F^{m+1} = H^{m}*(u^{m+1} + theta*(u^{m+1} - u^{m}))
          !   ssh^{m+1} = ssh^{m} - dt/M*div(F^{m+1})
+         ! where g is multiplied by the effective density of the column
+         ! over rho_sw, see ocn_time_integration_btr_density.
          ! theta damps fast barotropic gravity waves in place of a time
          ! filter, so normalBarotropicVelocityNew is u^{M} and
          ! barotropicThicknessFlux is the mean of F over the subcycles.
@@ -1203,7 +1213,9 @@ module ocn_time_integration_split_ab3_dfb
                   if (config_disable_vel_coriolis) CoriolisTerm = 0.0_RKIND
 
                   btrVelTend = CoriolisTerm - gravity* &
-                               (sshPressure(cell2) - sshPressure(cell1)) &
+                               (sshPressure(cell2) - sshPressure(cell1) &
+                                + btrDensityRatio(iEdge)* &
+                                 (sshSubcycle(cell2) - sshSubcycle(cell1))) &
                                /dcEdge(iEdge) + barotropicForcing(iEdge)
 
                   btrVelOld(iEdge) = temp_mask* &
@@ -1296,7 +1308,9 @@ module ocn_time_integration_split_ab3_dfb
                btrVelNew(iEdge) = temp_mask* &
                     (btrVelCur(iEdge) &
                      + btrDt*(CoriolisTerm - gravity* &
-                         (sshPressure(cell2) - sshPressure(cell1)) &
+                         (sshPressure(cell2) - sshPressure(cell1) &
+                          + btrDensityRatio(iEdge)* &
+                           (sshSubcycle(cell2) - sshSubcycle(cell1))) &
                          /dcEdge(iEdge) + barotropicForcing(iEdge)))
 
             end do ! edges

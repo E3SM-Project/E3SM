@@ -142,15 +142,20 @@ module ocn_time_integration_ab3_thick_tracer
       if (.not. config_do_restart) numAB3TendOld = 0
 
       !*** The saved tendencies are only valid if the same tendencies are
-      !*** enabled as in the run that saved them.
+      !*** enabled as in the run that saved them, and if the pressure
+      !*** gradient was split in the same way: the DFB stepper moves all of
+      !*** the acceleration by the SSH to the barotropic system.
       enabledTend = 0
       if (.not. config_disable_vel_all_tend) enabledTend = enabledTend + 1
       if (.not. config_disable_vel_coriolis) enabledTend = enabledTend + 2
       if (.not. config_disable_thick_all_tend) enabledTend = enabledTend + 4
       if (useActiveTracersTend()) enabledTend = enabledTend + 8
+      if (trim(config_btr_stepper) == 'dissipative-forward-backward') &
+         enabledTend = enabledTend + 16
       if (numAB3TendOld > 0 .and. enabledAB3TendOld /= enabledTend) then
          call mpas_log_write( 'Split explicit AB3: the restart file ' // &
-            'was written with other tendencies enabled. The saved ' // &
+            'was written with other tendencies enabled or with ' // &
+            'another split of the pressure gradient. The saved ' // &
             'tendencies are not used.', MPAS_LOG_WARN)
          numAB3TendOld = 0
       end if
