@@ -732,7 +732,7 @@ module ocn_forward_mode
 
            call ocn_eddy_compute_mixed_layer_depth(statePool, forcingPool)
            if (config_use_GM .or. config_submesoscale_enable) then
-               call ocn_eddy_compute_buoyancy_gradient()
+               call ocn_eddy_compute_buoyancy_gradient(statePool)
            end if
 
            if (config_submesoscale_enable) then
