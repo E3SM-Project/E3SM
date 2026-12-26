@@ -54,7 +54,9 @@ module ocn_eddy_parameterization_helpers
   !>  the GM eddy parameterization and the submesoscale eddy parameterization
   !***********************************************************************
 
-  subroutine ocn_eddy_compute_buoyancy_gradient()
+  subroutine ocn_eddy_compute_buoyancy_gradient(statePool)
+
+     type (mpas_pool_type), pointer, intent(in) :: statePool
 
      !-----------------------------------------------------------------
      !
@@ -68,8 +70,17 @@ module ocn_eddy_parameterization_helpers
      real(kind=RKIND), dimension(:, :), allocatable :: gradDensityEdge, gradDensityTopOfEdge, &
         dDensityDzTopOfCell, dDensityDzTopOfEdge, &
         gradZMidEdge, gradZMidTopOfEdge
-     real(kind=RKIND) :: rtmp, h1, h2
+     real(kind=RKIND) :: rtmp, h1, h2, drhoDT, drhoDS
      real(kind=RKIND), parameter :: epsGM = 1.0E-12_RKIND
+
+     type (mpas_pool_type), pointer :: tracersPool
+     real(kind=RKIND), dimension(:,:,:), pointer :: activeTracers
+     integer, pointer :: indexTemperature, indexSalinity
+
+     call mpas_pool_get_subpool(statePool, 'tracers', tracersPool)
+     call mpas_pool_get_array(tracersPool, 'activeTracers', activeTracers, 1)
+     call mpas_pool_get_dimension(tracersPool, 'index_temperature', indexTemperature)
+     call mpas_pool_get_dimension(tracersPool, 'index_salinity', indexSalinity)
 
      nCells = nCellsAll
      nEdges = nEdgesAll
@@ -124,14 +135,26 @@ module ocn_eddy_parameterization_helpers
      ! Compute density gradient (gradDensityEdge) and gradient of zMid (gradZMidEdge)
      ! along the constant coordinate surface.
      ! The computed variables lives at edge and mid-layer depth
+     ! The density gradient comes from the temperature and salinity gradients, not from the
+     ! difference in density. In-situ density includes the compression at the depth of each cell,
+     ! which differs between cells where layers slope. dDensityDzTopOfCell excludes compression,
+     ! so it would not be removed below and would appear as a false horizontal density gradient.
      !$omp parallel
-     !$omp do schedule(runtime) private(cell1, cell2, k)
+     !$omp do schedule(runtime) private(cell1, cell2, k, drhoDT, drhoDS)
      do iEdge = 1, nEdges
         cell1 = cellsOnEdge(1,iEdge)
         cell2 = cellsOnEdge(2,iEdge)
 
         do k=minLevelEdgeBot(iEdge),maxLevelEdgeTop(iEdge)
-           gradDensityEdge(k,iEdge) = (density(k,cell2) - density(k,cell1)) / dcEdge(iEdge)
+           ! thermExpCoeff and salineContractCoeff include a factor of 1/density
+           drhoDT = -0.5_RKIND * (density(k,cell1) * thermExpCoeff(k,cell1) &
+                                + density(k,cell2) * thermExpCoeff(k,cell2))
+           drhoDS =  0.5_RKIND * (density(k,cell1) * salineContractCoeff(k,cell1) &
+                                + density(k,cell2) * salineContractCoeff(k,cell2))
+           gradDensityEdge(k,iEdge) = &
+              (drhoDT * (activeTracers(indexTemperature,k,cell2) - activeTracers(indexTemperature,k,cell1)) &
+             + drhoDS * (activeTracers(indexSalinity,k,cell2) - activeTracers(indexSalinity,k,cell1))) &
+              / dcEdge(iEdge)
            gradZMidEdge(k,iEdge) = (zMid(k,cell2) - zMid(k,cell1)) / dcEdge(iEdge)
         end do
      end do
