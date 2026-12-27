@@ -633,7 +633,7 @@ void ComposeTransportImpl
     HostViewUnmanaged<Real[NUM_INTERFACE_LEV]> m(pack2real(m_p));
     m(0) = m(NUM_INTERFACE_LEV-1) = 0; // unused
     const auto hybi = cmvdc(m_hvcoord.hybrid_bi);
-    for (int k = 2; k < NUM_PHYSICAL_LEV-1; ++k)
+    for (int k = 1; k < NUM_PHYSICAL_LEV; ++k)
       m(k) = approx_derivative(etai(k-1), etai(k), etai(k+1),
                                hybi(k-1), hybi(k), hybi(k+1));
     Kokkos::deep_copy(m_data.db_deta_i, m_p);
