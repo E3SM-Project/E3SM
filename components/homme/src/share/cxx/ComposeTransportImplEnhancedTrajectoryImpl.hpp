@@ -290,7 +290,7 @@ struct ManySnapshots {
     for (int t = 0; t < 2; ++t) {
       const int substep_idx = nsubstep - (step+1) + t;
       const Real time = (substep_idx * vrec.t_vel(end))/nsubstep;
-      const int k = vrec.run_step(step);
+      const int k = vrec.run_step(step+1-t);
       const int os = 2*t;
       // Get the two relevant dynamics snapshots.
       idxs[os]   = k == 1   ? idx1 : (k-2);
