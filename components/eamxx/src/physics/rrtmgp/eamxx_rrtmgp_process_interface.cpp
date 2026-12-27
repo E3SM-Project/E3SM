@@ -98,6 +98,18 @@ void RRTMGPRadiation::create_requests() {
   m_ncol = m_grid->get_num_local_dofs();
   m_nlay = m_grid->get_num_vertical_levels();
 
+  // Optional extra radiation layer above the model top, from the model-top
+  // interface to p_extra_top (EAM uses 1.01 Pa, just inside the RRTMGP
+  // pressure table). Off by default.
+  const bool extra_layer = m_params.get<bool>("extra_rad_layer_above_model_top", false);
+  m_p_extra_top = m_params.get<double>("p_extra_rad_layer_top", 1.01);
+#ifndef RRTMGP_LAYOUT_LEFT
+  EKAT_REQUIRE_MSG(not extra_layer,
+      "Error! extra_rad_layer_above_model_top requires RRTMGP_LAYOUT_LEFT.\n");
+#endif
+  m_ktop = extra_layer ? 1 : 0;
+  m_nlay_rad = m_nlay + m_ktop;
+
   if (m_iop_data_manager) {
     // For IOP runs, we need to use the lat/lon from the
     // IOP files instead of the geometry data. Deep copy
@@ -189,6 +201,14 @@ void RRTMGPRadiation::create_requests() {
   // Set computed (output) fields
   add_field<Updated >("T_mid"     , scalar3d_mid, K  , grid_name);
   add_field<Computed>("SW_flux_dn", scalar3d_int, W/m2, grid_name);
+  // Fluxes at the top of the radiation column: the true TOA when the extra
+  // layer above the model top is used, otherwise the same as the model-top
+  // values of the 3d fluxes
+  add_field<Computed>("SW_flux_dn_toa", scalar2d, W/m2, grid_name);
+  add_field<Computed>("SW_flux_up_toa", scalar2d, W/m2, grid_name);
+  add_field<Computed>("LW_flux_up_toa", scalar2d, W/m2, grid_name);
+  add_field<Computed>("SW_clrsky_flux_up_toa", scalar2d, W/m2, grid_name);
+  add_field<Computed>("LW_clrsky_flux_up_toa", scalar2d, W/m2, grid_name);
   add_field<Computed>("SW_flux_up", scalar3d_int, W/m2, grid_name);
   add_field<Computed>("SW_flux_dn_dir", scalar3d_int, W/m2, grid_name);
   add_field<Computed>("LW_flux_up", scalar3d_int, W/m2, grid_name);
@@ -319,15 +339,15 @@ size_t RRTMGPRadiation::requested_buffer_size_in_bytes() const
 {
   const size_t interface_request =
     Buffer::num_1d_ncol*m_col_chunk_size +
-    Buffer::num_2d_nlay*m_col_chunk_size*m_nlay +
-    Buffer::num_2d_nlay_p1*m_col_chunk_size*(m_nlay+1) +
+    Buffer::num_2d_nlay*m_col_chunk_size*m_nlay_rad +
+    Buffer::num_2d_nlay_p1*m_col_chunk_size*(m_nlay_rad+1) +
     Buffer::num_2d_nswbands*m_col_chunk_size*m_nswbands +
-    Buffer::num_3d_nlev_nswbands*m_col_chunk_size*(m_nlay+1)*m_nswbands +
-    Buffer::num_3d_nlev_nlwbands*m_col_chunk_size*(m_nlay+1)*m_nlwbands +
-    Buffer::num_3d_nlay_nswbands*m_col_chunk_size*(m_nlay)*m_nswbands +
-    Buffer::num_3d_nlay_nlwbands*m_col_chunk_size*(m_nlay)*m_nlwbands +
-    Buffer::num_3d_nlay_nswgpts*m_col_chunk_size*(m_nlay)*m_nswgpts +
-    Buffer::num_3d_nlay_nlwgpts*m_col_chunk_size*(m_nlay)*m_nlwgpts;
+    Buffer::num_3d_nlev_nswbands*m_col_chunk_size*(m_nlay_rad+1)*m_nswbands +
+    Buffer::num_3d_nlev_nlwbands*m_col_chunk_size*(m_nlay_rad+1)*m_nlwbands +
+    Buffer::num_3d_nlay_nswbands*m_col_chunk_size*(m_nlay_rad)*m_nswbands +
+    Buffer::num_3d_nlay_nlwbands*m_col_chunk_size*(m_nlay_rad)*m_nlwbands +
+    Buffer::num_3d_nlay_nswgpts*m_col_chunk_size*(m_nlay_rad)*m_nswgpts +
+    Buffer::num_3d_nlay_nlwgpts*m_col_chunk_size*(m_nlay_rad)*m_nlwgpts;
 
   return interface_request * sizeof(Real);
 } // RRTMGPRadiation::requested_buffer_size
@@ -358,98 +378,98 @@ void RRTMGPRadiation::init_buffers(const ATMBufferManager &buffer_manager)
   mem += m_buffer.sfc_flux_dif_nir_k.size();
 
   // 2d arrays
-  m_buffer.p_lay_k = decltype(m_buffer.p_lay_k)(mem, m_col_chunk_size, m_nlay);
+  m_buffer.p_lay_k = decltype(m_buffer.p_lay_k)(mem, m_col_chunk_size, m_nlay_rad);
   mem += m_buffer.p_lay_k.size();
-  m_buffer.t_lay_k = decltype(m_buffer.t_lay_k)(mem, m_col_chunk_size, m_nlay);
+  m_buffer.t_lay_k = decltype(m_buffer.t_lay_k)(mem, m_col_chunk_size, m_nlay_rad);
   mem += m_buffer.t_lay_k.size();
-  m_buffer.z_del_k = decltype(m_buffer.z_del_k)(mem, m_col_chunk_size, m_nlay);
+  m_buffer.z_del_k = decltype(m_buffer.z_del_k)(mem, m_col_chunk_size, m_nlay_rad);
   mem += m_buffer.z_del_k.size();
-  m_buffer.p_del_k = decltype(m_buffer.p_del_k)(mem, m_col_chunk_size, m_nlay);
+  m_buffer.p_del_k = decltype(m_buffer.p_del_k)(mem, m_col_chunk_size, m_nlay_rad);
   mem += m_buffer.p_del_k.size();
-  m_buffer.qc_k = decltype(m_buffer.qc_k)(mem, m_col_chunk_size, m_nlay);
+  m_buffer.qc_k = decltype(m_buffer.qc_k)(mem, m_col_chunk_size, m_nlay_rad);
   mem += m_buffer.qc_k.size();
-  m_buffer.nc_k = decltype(m_buffer.nc_k)(mem, m_col_chunk_size, m_nlay);
+  m_buffer.nc_k = decltype(m_buffer.nc_k)(mem, m_col_chunk_size, m_nlay_rad);
   mem += m_buffer.nc_k.size();
-  m_buffer.qi_k = decltype(m_buffer.qi_k)(mem, m_col_chunk_size, m_nlay);
+  m_buffer.qi_k = decltype(m_buffer.qi_k)(mem, m_col_chunk_size, m_nlay_rad);
   mem += m_buffer.qi_k.size();
-  m_buffer.cldfrac_tot_k = decltype(m_buffer.cldfrac_tot_k)(mem, m_col_chunk_size, m_nlay);
+  m_buffer.cldfrac_tot_k = decltype(m_buffer.cldfrac_tot_k)(mem, m_col_chunk_size, m_nlay_rad);
   mem += m_buffer.cldfrac_tot_k.size();
-  m_buffer.eff_radius_qc_k = decltype(m_buffer.eff_radius_qc_k)(mem, m_col_chunk_size, m_nlay);
+  m_buffer.eff_radius_qc_k = decltype(m_buffer.eff_radius_qc_k)(mem, m_col_chunk_size, m_nlay_rad);
   mem += m_buffer.eff_radius_qc_k.size();
-  m_buffer.eff_radius_qi_k = decltype(m_buffer.eff_radius_qi_k)(mem, m_col_chunk_size, m_nlay);
+  m_buffer.eff_radius_qi_k = decltype(m_buffer.eff_radius_qi_k)(mem, m_col_chunk_size, m_nlay_rad);
   mem += m_buffer.eff_radius_qi_k.size();
-  m_buffer.tmp2d_k = decltype(m_buffer.tmp2d_k)(mem, m_col_chunk_size, m_nlay);
+  m_buffer.tmp2d_k = decltype(m_buffer.tmp2d_k)(mem, m_col_chunk_size, m_nlay_rad);
   mem += m_buffer.tmp2d_k.size();
-  m_buffer.lwp_k = decltype(m_buffer.lwp_k)(mem, m_col_chunk_size, m_nlay);
+  m_buffer.lwp_k = decltype(m_buffer.lwp_k)(mem, m_col_chunk_size, m_nlay_rad);
   mem += m_buffer.lwp_k.size();
-  m_buffer.iwp_k = decltype(m_buffer.iwp_k)(mem, m_col_chunk_size, m_nlay);
+  m_buffer.iwp_k = decltype(m_buffer.iwp_k)(mem, m_col_chunk_size, m_nlay_rad);
   mem += m_buffer.iwp_k.size();
-  m_buffer.sw_heating_k = decltype(m_buffer.sw_heating_k)(mem, m_col_chunk_size, m_nlay);
+  m_buffer.sw_heating_k = decltype(m_buffer.sw_heating_k)(mem, m_col_chunk_size, m_nlay_rad);
   mem += m_buffer.sw_heating_k.size();
-  m_buffer.lw_heating_k = decltype(m_buffer.lw_heating_k)(mem, m_col_chunk_size, m_nlay);
+  m_buffer.lw_heating_k = decltype(m_buffer.lw_heating_k)(mem, m_col_chunk_size, m_nlay_rad);
   mem += m_buffer.lw_heating_k.size();
-  m_buffer.p_lev_k = decltype(m_buffer.p_lev_k)(mem, m_col_chunk_size, m_nlay+1);
+  m_buffer.p_lev_k = decltype(m_buffer.p_lev_k)(mem, m_col_chunk_size, m_nlay_rad+1);
   mem += m_buffer.p_lev_k.size();
-  m_buffer.t_lev_k = decltype(m_buffer.t_lev_k)(mem, m_col_chunk_size, m_nlay+1);
+  m_buffer.t_lev_k = decltype(m_buffer.t_lev_k)(mem, m_col_chunk_size, m_nlay_rad+1);
   mem += m_buffer.t_lev_k.size();
-  m_buffer.d_tint = decltype(m_buffer.d_tint)(mem, m_col_chunk_size, m_nlay+1);
+  m_buffer.d_tint = decltype(m_buffer.d_tint)(mem, m_col_chunk_size, m_nlay_rad+1);
   mem += m_buffer.d_tint.size();
-  m_buffer.d_dz  = decltype(m_buffer.d_dz)(mem, m_col_chunk_size, m_nlay);
+  m_buffer.d_dz  = decltype(m_buffer.d_dz)(mem, m_col_chunk_size, m_nlay_rad);
   mem += m_buffer.d_dz.size();
   // 3d arrays
-  m_buffer.sw_flux_up_k = decltype(m_buffer.sw_flux_up_k)(mem, m_col_chunk_size, m_nlay+1);
+  m_buffer.sw_flux_up_k = decltype(m_buffer.sw_flux_up_k)(mem, m_col_chunk_size, m_nlay_rad+1);
   mem += m_buffer.sw_flux_up_k.size();
-  m_buffer.sw_flux_dn_k = decltype(m_buffer.sw_flux_dn_k)(mem, m_col_chunk_size, m_nlay+1);
+  m_buffer.sw_flux_dn_k = decltype(m_buffer.sw_flux_dn_k)(mem, m_col_chunk_size, m_nlay_rad+1);
   mem += m_buffer.sw_flux_dn_k.size();
-  m_buffer.sw_flux_dn_dir_k = decltype(m_buffer.sw_flux_dn_dir_k)(mem, m_col_chunk_size, m_nlay+1);
+  m_buffer.sw_flux_dn_dir_k = decltype(m_buffer.sw_flux_dn_dir_k)(mem, m_col_chunk_size, m_nlay_rad+1);
   mem += m_buffer.sw_flux_dn_dir_k.size();
-  m_buffer.lw_flux_up_k = decltype(m_buffer.lw_flux_up_k)(mem, m_col_chunk_size, m_nlay+1);
+  m_buffer.lw_flux_up_k = decltype(m_buffer.lw_flux_up_k)(mem, m_col_chunk_size, m_nlay_rad+1);
   mem += m_buffer.lw_flux_up_k.size();
-  m_buffer.lw_flux_dn_k = decltype(m_buffer.lw_flux_dn_k)(mem, m_col_chunk_size, m_nlay+1);
+  m_buffer.lw_flux_dn_k = decltype(m_buffer.lw_flux_dn_k)(mem, m_col_chunk_size, m_nlay_rad+1);
   mem += m_buffer.lw_flux_dn_k.size();
-  m_buffer.sw_clnclrsky_flux_up_k = decltype(m_buffer.sw_clnclrsky_flux_up_k)(mem, m_col_chunk_size, m_nlay+1);
+  m_buffer.sw_clnclrsky_flux_up_k = decltype(m_buffer.sw_clnclrsky_flux_up_k)(mem, m_col_chunk_size, m_nlay_rad+1);
   mem += m_buffer.sw_clnclrsky_flux_up_k.size();
-  m_buffer.sw_clnclrsky_flux_dn_k = decltype(m_buffer.sw_clnclrsky_flux_dn_k)(mem, m_col_chunk_size, m_nlay+1);
+  m_buffer.sw_clnclrsky_flux_dn_k = decltype(m_buffer.sw_clnclrsky_flux_dn_k)(mem, m_col_chunk_size, m_nlay_rad+1);
   mem += m_buffer.sw_clnclrsky_flux_dn_k.size();
-  m_buffer.sw_clnclrsky_flux_dn_dir_k = decltype(m_buffer.sw_clnclrsky_flux_dn_dir_k)(mem, m_col_chunk_size, m_nlay+1);
+  m_buffer.sw_clnclrsky_flux_dn_dir_k = decltype(m_buffer.sw_clnclrsky_flux_dn_dir_k)(mem, m_col_chunk_size, m_nlay_rad+1);
   mem += m_buffer.sw_clnclrsky_flux_dn_dir_k.size();
-  m_buffer.sw_clrsky_flux_up_k = decltype(m_buffer.sw_clrsky_flux_up_k)(mem, m_col_chunk_size, m_nlay+1);
+  m_buffer.sw_clrsky_flux_up_k = decltype(m_buffer.sw_clrsky_flux_up_k)(mem, m_col_chunk_size, m_nlay_rad+1);
   mem += m_buffer.sw_clrsky_flux_up_k.size();
-  m_buffer.sw_clrsky_flux_dn_k = decltype(m_buffer.sw_clrsky_flux_dn_k)(mem, m_col_chunk_size, m_nlay+1);
+  m_buffer.sw_clrsky_flux_dn_k = decltype(m_buffer.sw_clrsky_flux_dn_k)(mem, m_col_chunk_size, m_nlay_rad+1);
   mem += m_buffer.sw_clrsky_flux_dn_k.size();
-  m_buffer.sw_clrsky_flux_dn_dir_k = decltype(m_buffer.sw_clrsky_flux_dn_dir_k)(mem, m_col_chunk_size, m_nlay+1);
+  m_buffer.sw_clrsky_flux_dn_dir_k = decltype(m_buffer.sw_clrsky_flux_dn_dir_k)(mem, m_col_chunk_size, m_nlay_rad+1);
   mem += m_buffer.sw_clrsky_flux_dn_dir_k.size();
-  m_buffer.sw_clnsky_flux_up_k = decltype(m_buffer.sw_clnsky_flux_up_k)(mem, m_col_chunk_size, m_nlay+1);
+  m_buffer.sw_clnsky_flux_up_k = decltype(m_buffer.sw_clnsky_flux_up_k)(mem, m_col_chunk_size, m_nlay_rad+1);
   mem += m_buffer.sw_clnsky_flux_up_k.size();
-  m_buffer.sw_clnsky_flux_dn_k = decltype(m_buffer.sw_clnsky_flux_dn_k)(mem, m_col_chunk_size, m_nlay+1);
+  m_buffer.sw_clnsky_flux_dn_k = decltype(m_buffer.sw_clnsky_flux_dn_k)(mem, m_col_chunk_size, m_nlay_rad+1);
   mem += m_buffer.sw_clnsky_flux_dn_k.size();
-  m_buffer.sw_clnsky_flux_dn_dir_k = decltype(m_buffer.sw_clnsky_flux_dn_dir_k)(mem, m_col_chunk_size, m_nlay+1);
+  m_buffer.sw_clnsky_flux_dn_dir_k = decltype(m_buffer.sw_clnsky_flux_dn_dir_k)(mem, m_col_chunk_size, m_nlay_rad+1);
   mem += m_buffer.sw_clnsky_flux_dn_dir_k.size();
-  m_buffer.lw_clnclrsky_flux_up_k = decltype(m_buffer.lw_clnclrsky_flux_up_k)(mem, m_col_chunk_size, m_nlay+1);
+  m_buffer.lw_clnclrsky_flux_up_k = decltype(m_buffer.lw_clnclrsky_flux_up_k)(mem, m_col_chunk_size, m_nlay_rad+1);
   mem += m_buffer.lw_clnclrsky_flux_up_k.size();
-  m_buffer.lw_clnclrsky_flux_dn_k = decltype(m_buffer.lw_clnclrsky_flux_dn_k)(mem, m_col_chunk_size, m_nlay+1);
+  m_buffer.lw_clnclrsky_flux_dn_k = decltype(m_buffer.lw_clnclrsky_flux_dn_k)(mem, m_col_chunk_size, m_nlay_rad+1);
   mem += m_buffer.lw_clnclrsky_flux_dn_k.size();
-  m_buffer.lw_clrsky_flux_up_k = decltype(m_buffer.lw_clrsky_flux_up_k)(mem, m_col_chunk_size, m_nlay+1);
+  m_buffer.lw_clrsky_flux_up_k = decltype(m_buffer.lw_clrsky_flux_up_k)(mem, m_col_chunk_size, m_nlay_rad+1);
   mem += m_buffer.lw_clrsky_flux_up_k.size();
-  m_buffer.lw_clrsky_flux_dn_k = decltype(m_buffer.lw_clrsky_flux_dn_k)(mem, m_col_chunk_size, m_nlay+1);
+  m_buffer.lw_clrsky_flux_dn_k = decltype(m_buffer.lw_clrsky_flux_dn_k)(mem, m_col_chunk_size, m_nlay_rad+1);
   mem += m_buffer.lw_clrsky_flux_dn_k.size();
-  m_buffer.lw_clnsky_flux_up_k = decltype(m_buffer.lw_clnsky_flux_up_k)(mem, m_col_chunk_size, m_nlay+1);
+  m_buffer.lw_clnsky_flux_up_k = decltype(m_buffer.lw_clnsky_flux_up_k)(mem, m_col_chunk_size, m_nlay_rad+1);
   mem += m_buffer.lw_clnsky_flux_up_k.size();
-  m_buffer.lw_clnsky_flux_dn_k = decltype(m_buffer.lw_clnsky_flux_dn_k)(mem, m_col_chunk_size, m_nlay+1);
+  m_buffer.lw_clnsky_flux_dn_k = decltype(m_buffer.lw_clnsky_flux_dn_k)(mem, m_col_chunk_size, m_nlay_rad+1);
   mem += m_buffer.lw_clnsky_flux_dn_k.size();
   // 3d arrays with nswbands dimension (shortwave fluxes by band)
-  m_buffer.sw_bnd_flux_up_k = decltype(m_buffer.sw_bnd_flux_up_k)(mem, m_col_chunk_size, m_nlay+1, m_nswbands);
+  m_buffer.sw_bnd_flux_up_k = decltype(m_buffer.sw_bnd_flux_up_k)(mem, m_col_chunk_size, m_nlay_rad+1, m_nswbands);
   mem += m_buffer.sw_bnd_flux_up_k.size();
-  m_buffer.sw_bnd_flux_dn_k = decltype(m_buffer.sw_bnd_flux_dn_k)(mem, m_col_chunk_size, m_nlay+1, m_nswbands);
+  m_buffer.sw_bnd_flux_dn_k = decltype(m_buffer.sw_bnd_flux_dn_k)(mem, m_col_chunk_size, m_nlay_rad+1, m_nswbands);
   mem += m_buffer.sw_bnd_flux_dn_k.size();
-  m_buffer.sw_bnd_flux_dir_k = decltype(m_buffer.sw_bnd_flux_dir_k)(mem, m_col_chunk_size, m_nlay+1, m_nswbands);
+  m_buffer.sw_bnd_flux_dir_k = decltype(m_buffer.sw_bnd_flux_dir_k)(mem, m_col_chunk_size, m_nlay_rad+1, m_nswbands);
   mem += m_buffer.sw_bnd_flux_dir_k.size();
-  m_buffer.sw_bnd_flux_dif_k = decltype(m_buffer.sw_bnd_flux_dif_k)(mem, m_col_chunk_size, m_nlay+1, m_nswbands);
+  m_buffer.sw_bnd_flux_dif_k = decltype(m_buffer.sw_bnd_flux_dif_k)(mem, m_col_chunk_size, m_nlay_rad+1, m_nswbands);
   mem += m_buffer.sw_bnd_flux_dif_k.size();
   // 3d arrays with nlwbands dimension (longwave fluxes by band)
-  m_buffer.lw_bnd_flux_up_k = decltype(m_buffer.lw_bnd_flux_up_k)(mem, m_col_chunk_size, m_nlay+1, m_nlwbands);
+  m_buffer.lw_bnd_flux_up_k = decltype(m_buffer.lw_bnd_flux_up_k)(mem, m_col_chunk_size, m_nlay_rad+1, m_nlwbands);
   mem += m_buffer.lw_bnd_flux_up_k.size();
-  m_buffer.lw_bnd_flux_dn_k = decltype(m_buffer.lw_bnd_flux_dn_k)(mem, m_col_chunk_size, m_nlay+1, m_nlwbands);
+  m_buffer.lw_bnd_flux_dn_k = decltype(m_buffer.lw_bnd_flux_dn_k)(mem, m_col_chunk_size, m_nlay_rad+1, m_nlwbands);
   mem += m_buffer.lw_bnd_flux_dn_k.size();
   // 2d arrays with extra nswbands dimension (surface albedos by band)
   m_buffer.sfc_alb_dir_k = decltype(m_buffer.sfc_alb_dir_k)(mem, m_col_chunk_size, m_nswbands);
@@ -457,22 +477,22 @@ void RRTMGPRadiation::init_buffers(const ATMBufferManager &buffer_manager)
   m_buffer.sfc_alb_dif_k = decltype(m_buffer.sfc_alb_dif_k)(mem, m_col_chunk_size, m_nswbands);
   mem += m_buffer.sfc_alb_dif_k.size();
   // 3d arrays with extra band dimension (aerosol optics by band)
-  m_buffer.aero_tau_sw_k = decltype(m_buffer.aero_tau_sw_k)(mem, m_col_chunk_size, m_nlay, m_nswbands);
+  m_buffer.aero_tau_sw_k = decltype(m_buffer.aero_tau_sw_k)(mem, m_col_chunk_size, m_nlay_rad, m_nswbands);
   mem += m_buffer.aero_tau_sw_k.size();
-  m_buffer.aero_ssa_sw_k = decltype(m_buffer.aero_ssa_sw_k)(mem, m_col_chunk_size, m_nlay, m_nswbands);
+  m_buffer.aero_ssa_sw_k = decltype(m_buffer.aero_ssa_sw_k)(mem, m_col_chunk_size, m_nlay_rad, m_nswbands);
   mem += m_buffer.aero_ssa_sw_k.size();
-  m_buffer.aero_g_sw_k   = decltype(m_buffer.aero_g_sw_k  )(mem, m_col_chunk_size, m_nlay, m_nswbands);
+  m_buffer.aero_g_sw_k   = decltype(m_buffer.aero_g_sw_k  )(mem, m_col_chunk_size, m_nlay_rad, m_nswbands);
   mem += m_buffer.aero_g_sw_k.size();
-  m_buffer.aero_tau_lw_k = decltype(m_buffer.aero_tau_lw_k)(mem, m_col_chunk_size, m_nlay, m_nlwbands);
+  m_buffer.aero_tau_lw_k = decltype(m_buffer.aero_tau_lw_k)(mem, m_col_chunk_size, m_nlay_rad, m_nlwbands);
   mem += m_buffer.aero_tau_lw_k.size();
   // 3d arrays with extra ngpt dimension (cloud optics by gpoint; primarily for debugging)
-  m_buffer.cld_tau_sw_gpt_k = decltype(m_buffer.cld_tau_sw_gpt_k)(mem, m_col_chunk_size, m_nlay, m_nswgpts);
+  m_buffer.cld_tau_sw_gpt_k = decltype(m_buffer.cld_tau_sw_gpt_k)(mem, m_col_chunk_size, m_nlay_rad, m_nswgpts);
   mem += m_buffer.cld_tau_sw_gpt_k.size();
-  m_buffer.cld_tau_lw_gpt_k = decltype(m_buffer.cld_tau_lw_gpt_k)(mem, m_col_chunk_size, m_nlay, m_nlwgpts);
+  m_buffer.cld_tau_lw_gpt_k = decltype(m_buffer.cld_tau_lw_gpt_k)(mem, m_col_chunk_size, m_nlay_rad, m_nlwgpts);
   mem += m_buffer.cld_tau_lw_gpt_k.size();
-  m_buffer.cld_tau_sw_bnd_k = decltype(m_buffer.cld_tau_sw_bnd_k)(mem, m_col_chunk_size, m_nlay, m_nswbands);
+  m_buffer.cld_tau_sw_bnd_k = decltype(m_buffer.cld_tau_sw_bnd_k)(mem, m_col_chunk_size, m_nlay_rad, m_nswbands);
   mem += m_buffer.cld_tau_sw_bnd_k.size();
-  m_buffer.cld_tau_lw_bnd_k = decltype(m_buffer.cld_tau_lw_bnd_k)(mem, m_col_chunk_size, m_nlay, m_nlwbands);
+  m_buffer.cld_tau_lw_bnd_k = decltype(m_buffer.cld_tau_lw_bnd_k)(mem, m_col_chunk_size, m_nlay_rad, m_nlwbands);
   mem += m_buffer.cld_tau_lw_bnd_k.size();
 
   size_t used_mem = (reinterpret_cast<Real*>(mem) - buffer_manager.get_memory())*sizeof(Real);
@@ -537,7 +557,7 @@ void RRTMGPRadiation::initialize_impl(const RunType /* run_type */) {
   std::string cloud_optics_file_lw = m_params.get<std::string>("rrtmgp_cloud_optics_file_lw");
   const double multiplier = m_params.get<double>("pool_size_multiplier", 1.0);
 
-  m_gas_concs_k.init(gas_names_offset,m_col_chunk_size,m_nlay);
+  m_gas_concs_k.init(gas_names_offset,m_col_chunk_size,m_nlay_rad);
   interface_t::rrtmgp_initialize(
           m_gas_concs_k,
           coefficients_file_sw, coefficients_file_lw,
@@ -638,6 +658,11 @@ void RRTMGPRadiation::run_impl (const double dt) {
   auto d_dtau067 = get_field_out("dtau067").get_view<Real**>();
   auto d_dtau105 = get_field_out("dtau105").get_view<Real**>();
   auto d_sunlit = get_field_out("sunlit_mask").get_view<int*>();
+  auto d_sw_flux_dn_toa = get_field_out("SW_flux_dn_toa").get_view<Real*>();
+  auto d_sw_flux_up_toa = get_field_out("SW_flux_up_toa").get_view<Real*>();
+  auto d_lw_flux_up_toa = get_field_out("LW_flux_up_toa").get_view<Real*>();
+  auto d_sw_clrsky_flux_up_toa = get_field_out("SW_clrsky_flux_up_toa").get_view<Real*>();
+  auto d_lw_clrsky_flux_up_toa = get_field_out("LW_clrsky_flux_up_toa").get_view<Real*>();
 
   // Outputs for AeroCom cloud-top diagnostics
   auto d_T_mid_at_cldtop = get_field_out("T_mid_at_cldtop").get_view<Real *>();
@@ -656,6 +681,9 @@ void RRTMGPRadiation::run_impl (const double dt) {
 
   constexpr auto stebol = PC::stebol.value;
   const auto nlay = m_nlay;
+  const auto nlay_rad = m_nlay_rad;
+  const int  ktop = m_ktop;
+  const Real p_extra_top = m_p_extra_top;
   const auto nlwbands = m_nlwbands;
   const auto nswbands = m_nswbands;
   const auto nlwgpts = m_nlwgpts;
@@ -767,44 +795,44 @@ void RRTMGPRadiation::run_impl (const double dt) {
       // Note, ncol will not necessary be m_col_chunk_size because the number of cols
       // will not always be evenly divided by m_col_chunk_size. In most cases, the
       // extra space will not cause any problems, but it does sometimes.
-      auto p_lay_k           = conv.subview2d(d_pmid, m_buffer.p_lay_k, m_nlay);
-      auto t_lay_k           = conv.subview2d(d_tmid, m_buffer.t_lay_k, m_nlay);
-      auto p_lev_k           = conv.subview2d(d_pint, m_buffer.p_lev_k, m_nlay+1);
-      auto z_del_k           = conv.subview2d(d_dz, m_buffer.z_del_k, m_nlay);
-      auto p_del_k           = conv.subview2d(d_pdel, m_buffer.p_del_k, m_nlay);
-      auto t_lev_k           = conv.subview2d(d_tint, m_buffer.t_lev_k, m_nlay+1);
+      auto p_lay_k           = conv.subview2d(d_pmid, m_buffer.p_lay_k, m_nlay_rad);
+      auto t_lay_k           = conv.subview2d(d_tmid, m_buffer.t_lay_k, m_nlay_rad);
+      auto p_lev_k           = conv.subview2d(d_pint, m_buffer.p_lev_k, m_nlay_rad+1);
+      auto z_del_k           = conv.subview2d(d_dz, m_buffer.z_del_k, m_nlay_rad);
+      auto p_del_k           = conv.subview2d(d_pdel, m_buffer.p_del_k, m_nlay_rad);
+      auto t_lev_k           = conv.subview2d(d_tint, m_buffer.t_lev_k, m_nlay_rad+1);
       auto sfc_alb_dir_k     = m_buffer.sfc_alb_dir_k;
       auto sfc_alb_dif_k     = m_buffer.sfc_alb_dif_k;
       auto sfc_alb_dir_vis_k = conv.subview1d(d_sfc_alb_dir_vis);
       auto sfc_alb_dir_nir_k = conv.subview1d(d_sfc_alb_dir_nir);
       auto sfc_alb_dif_vis_k = conv.subview1d(d_sfc_alb_dif_vis);
       auto sfc_alb_dif_nir_k = conv.subview1d(d_sfc_alb_dif_nir);
-      auto qc_k              = conv.subview2d(d_qc, m_buffer.qc_k, m_nlay);
-      auto nc_k              = conv.subview2d(d_nc, m_buffer.nc_k, m_nlay);
-      auto qi_k              = conv.subview2d(d_qi, m_buffer.qi_k, m_nlay);
+      auto qc_k              = conv.subview2d(d_qc, m_buffer.qc_k, m_nlay_rad);
+      auto nc_k              = conv.subview2d(d_nc, m_buffer.nc_k, m_nlay_rad);
+      auto qi_k              = conv.subview2d(d_qi, m_buffer.qi_k, m_nlay_rad);
       auto cldfrac_tot_k     = m_buffer.cldfrac_tot_k;
-      auto rel_k             = conv.subview2d(d_rel, m_buffer.eff_radius_qc_k, m_nlay);
-      auto rei_k             = conv.subview2d(d_rei, m_buffer.eff_radius_qi_k, m_nlay);
-      auto sw_flux_up_k      = conv.subview2d(d_sw_flux_up, m_buffer.sw_flux_up_k, m_nlay+1);
-      auto sw_flux_dn_k      = conv.subview2d(d_sw_flux_dn, m_buffer.sw_flux_dn_k, m_nlay+1);
-      auto sw_flux_dn_dir_k  = conv.subview2d(d_sw_flux_dn_dir, m_buffer.sw_flux_dn_dir_k, m_nlay+1);
-      auto lw_flux_up_k      = conv.subview2d(d_lw_flux_up, m_buffer.lw_flux_up_k, m_nlay+1);
-      auto lw_flux_dn_k      = conv.subview2d(d_lw_flux_dn, m_buffer.lw_flux_dn_k, m_nlay+1);
-      auto sw_clnclrsky_flux_up_k      = conv.subview2d(d_sw_clnclrsky_flux_up, m_buffer.sw_clnclrsky_flux_up_k, m_nlay+1);
-      auto sw_clnclrsky_flux_dn_k      = conv.subview2d(d_sw_clnclrsky_flux_dn, m_buffer.sw_clnclrsky_flux_dn_k, m_nlay+1);
-      auto sw_clnclrsky_flux_dn_dir_k  = conv.subview2d(d_sw_clnclrsky_flux_dn_dir, m_buffer.sw_clnclrsky_flux_dn_dir_k, m_nlay+1);
-      auto sw_clrsky_flux_up_k      = conv.subview2d(d_sw_clrsky_flux_up, m_buffer.sw_clrsky_flux_up_k, m_nlay+1);
-      auto sw_clrsky_flux_dn_k      = conv.subview2d(d_sw_clrsky_flux_dn, m_buffer.sw_clrsky_flux_dn_k, m_nlay+1);
-      auto sw_clrsky_flux_dn_dir_k  = conv.subview2d(d_sw_clrsky_flux_dn_dir, m_buffer.sw_clrsky_flux_dn_dir_k, m_nlay+1);
-      auto sw_clnsky_flux_up_k      = conv.subview2d(d_sw_clnsky_flux_up, m_buffer.sw_clnsky_flux_up_k, m_nlay+1);
-      auto sw_clnsky_flux_dn_k      = conv.subview2d(d_sw_clnsky_flux_dn, m_buffer.sw_clnsky_flux_dn_k, m_nlay+1);
-      auto sw_clnsky_flux_dn_dir_k  = conv.subview2d(d_sw_clnsky_flux_dn_dir, m_buffer.sw_clnsky_flux_dn_dir_k, m_nlay+1);
-      auto lw_clnclrsky_flux_up_k   = conv.subview2d(d_lw_clnclrsky_flux_up, m_buffer.lw_clnclrsky_flux_up_k, m_nlay+1);
-      auto lw_clnclrsky_flux_dn_k   = conv.subview2d(d_lw_clnclrsky_flux_dn, m_buffer.lw_clnclrsky_flux_dn_k, m_nlay+1);
-      auto lw_clrsky_flux_up_k      = conv.subview2d(d_lw_clrsky_flux_up, m_buffer.lw_clrsky_flux_up_k, m_nlay+1);
-      auto lw_clrsky_flux_dn_k      = conv.subview2d(d_lw_clrsky_flux_dn, m_buffer.lw_clrsky_flux_dn_k, m_nlay+1);
-      auto lw_clnsky_flux_up_k      = conv.subview2d(d_lw_clnsky_flux_up, m_buffer.lw_clnsky_flux_up_k, m_nlay+1);
-      auto lw_clnsky_flux_dn_k      = conv.subview2d(d_lw_clnsky_flux_dn, m_buffer.lw_clnsky_flux_dn_k, m_nlay+1);
+      auto rel_k             = conv.subview2d(d_rel, m_buffer.eff_radius_qc_k, m_nlay_rad);
+      auto rei_k             = conv.subview2d(d_rei, m_buffer.eff_radius_qi_k, m_nlay_rad);
+      auto sw_flux_up_k      = conv.subview2d(d_sw_flux_up, m_buffer.sw_flux_up_k, m_nlay_rad+1);
+      auto sw_flux_dn_k      = conv.subview2d(d_sw_flux_dn, m_buffer.sw_flux_dn_k, m_nlay_rad+1);
+      auto sw_flux_dn_dir_k  = conv.subview2d(d_sw_flux_dn_dir, m_buffer.sw_flux_dn_dir_k, m_nlay_rad+1);
+      auto lw_flux_up_k      = conv.subview2d(d_lw_flux_up, m_buffer.lw_flux_up_k, m_nlay_rad+1);
+      auto lw_flux_dn_k      = conv.subview2d(d_lw_flux_dn, m_buffer.lw_flux_dn_k, m_nlay_rad+1);
+      auto sw_clnclrsky_flux_up_k      = conv.subview2d(d_sw_clnclrsky_flux_up, m_buffer.sw_clnclrsky_flux_up_k, m_nlay_rad+1);
+      auto sw_clnclrsky_flux_dn_k      = conv.subview2d(d_sw_clnclrsky_flux_dn, m_buffer.sw_clnclrsky_flux_dn_k, m_nlay_rad+1);
+      auto sw_clnclrsky_flux_dn_dir_k  = conv.subview2d(d_sw_clnclrsky_flux_dn_dir, m_buffer.sw_clnclrsky_flux_dn_dir_k, m_nlay_rad+1);
+      auto sw_clrsky_flux_up_k      = conv.subview2d(d_sw_clrsky_flux_up, m_buffer.sw_clrsky_flux_up_k, m_nlay_rad+1);
+      auto sw_clrsky_flux_dn_k      = conv.subview2d(d_sw_clrsky_flux_dn, m_buffer.sw_clrsky_flux_dn_k, m_nlay_rad+1);
+      auto sw_clrsky_flux_dn_dir_k  = conv.subview2d(d_sw_clrsky_flux_dn_dir, m_buffer.sw_clrsky_flux_dn_dir_k, m_nlay_rad+1);
+      auto sw_clnsky_flux_up_k      = conv.subview2d(d_sw_clnsky_flux_up, m_buffer.sw_clnsky_flux_up_k, m_nlay_rad+1);
+      auto sw_clnsky_flux_dn_k      = conv.subview2d(d_sw_clnsky_flux_dn, m_buffer.sw_clnsky_flux_dn_k, m_nlay_rad+1);
+      auto sw_clnsky_flux_dn_dir_k  = conv.subview2d(d_sw_clnsky_flux_dn_dir, m_buffer.sw_clnsky_flux_dn_dir_k, m_nlay_rad+1);
+      auto lw_clnclrsky_flux_up_k   = conv.subview2d(d_lw_clnclrsky_flux_up, m_buffer.lw_clnclrsky_flux_up_k, m_nlay_rad+1);
+      auto lw_clnclrsky_flux_dn_k   = conv.subview2d(d_lw_clnclrsky_flux_dn, m_buffer.lw_clnclrsky_flux_dn_k, m_nlay_rad+1);
+      auto lw_clrsky_flux_up_k      = conv.subview2d(d_lw_clrsky_flux_up, m_buffer.lw_clrsky_flux_up_k, m_nlay_rad+1);
+      auto lw_clrsky_flux_dn_k      = conv.subview2d(d_lw_clrsky_flux_dn, m_buffer.lw_clrsky_flux_dn_k, m_nlay_rad+1);
+      auto lw_clnsky_flux_up_k      = conv.subview2d(d_lw_clnsky_flux_up, m_buffer.lw_clnsky_flux_up_k, m_nlay_rad+1);
+      auto lw_clnsky_flux_dn_k      = conv.subview2d(d_lw_clnsky_flux_dn, m_buffer.lw_clnsky_flux_dn_k, m_nlay_rad+1);
       auto sw_bnd_flux_up_k  = m_buffer.sw_bnd_flux_up_k;
       auto sw_bnd_flux_dn_k  = m_buffer.sw_bnd_flux_dn_k;
       auto sw_bnd_flux_dir_k = m_buffer.sw_bnd_flux_dir_k;
@@ -888,37 +916,69 @@ void RRTMGPRadiation::run_impl (const double dt) {
 #ifdef RRTMGP_LAYOUT_LEFT
           // Copy to layout left buffer views
           Kokkos::parallel_for(Kokkos::TeamVectorRange(team, nlay), [&] (const int& k) {
-            p_lay_k(i,k)       = d_pmid(icol,k);
-            t_lay_k(i,k)       = d_tmid(icol,k);
-            z_del_k(i,k)       = d_dz(i,k);
-            p_del_k(i,k)       = d_pdel(icol,k);
-            qc_k(i,k)          = d_qc(icol,k);
-            nc_k(i,k)          = d_nc(icol,k);
-            qi_k(i,k)          = d_qi(icol,k);
-            rel_k(i,k)         = d_rel(icol,k);
-            rei_k(i,k)         = d_rei(icol,k);
-            p_lev_k(i,k)       = d_pint(icol,k);
-            t_lev_k(i,k)       = d_tint(i,k);
+            p_lay_k(i,k+ktop)       = d_pmid(icol,k);
+            t_lay_k(i,k+ktop)       = d_tmid(icol,k);
+            z_del_k(i,k+ktop)       = d_dz(i,k);
+            p_del_k(i,k+ktop)       = d_pdel(icol,k);
+            qc_k(i,k+ktop)          = d_qc(icol,k);
+            nc_k(i,k+ktop)          = d_nc(icol,k);
+            qi_k(i,k+ktop)          = d_qi(icol,k);
+            rel_k(i,k+ktop)         = d_rel(icol,k);
+            rei_k(i,k+ktop)         = d_rei(icol,k);
+            p_lev_k(i,k+ktop)       = d_pint(icol,k);
+            t_lev_k(i,k+ktop)       = d_tint(i,k);
           });
 
-          p_lev_k(i,nlay) = d_pint(icol,nlay);
-          t_lev_k(i,nlay) = d_tint(i,nlay);
+          p_lev_k(i,nlay+ktop) = d_pint(icol,nlay);
+          t_lev_k(i,nlay+ktop) = d_tint(i,nlay);
 #endif
+
+          // Extra layer above the model top, filled as in EAM (radiation_state.F90):
+          // isothermal at the top model layer's T, no condensate; gases and
+          // aerosol are set below. Its top is p_extra_top, or half the
+          // model-top pressure if the model top is already above p_extra_top.
+          if (ktop == 1) {
+            Kokkos::single(Kokkos::PerTeam(team), [&] () {
+              const Real ptop  = d_pint(icol,0);
+              const Real pupp  = ptop > 2*p_extra_top ? p_extra_top : Real(0.5)*ptop;
+              p_lev_k(i,0) = pupp;
+              t_lev_k(i,0) = d_tmid(icol,0);
+              p_lay_k(i,0) = Real(0.5)*(pupp + ptop);
+              t_lay_k(i,0) = d_tmid(icol,0);
+              p_del_k(i,0) = ptop - pupp;
+              z_del_k(i,0) = PC::Rair.value*d_tmid(icol,0)/PC::gravit.value*Kokkos::log(ptop/pupp);
+              qc_k(i,0)    = 0;
+              nc_k(i,0)    = 0;
+              qi_k(i,0)    = 0;
+              rel_k(i,0)   = d_rel(icol,0);
+              rei_k(i,0)   = d_rei(icol,0);
+            });
+          }
 
           // Note that RRTMGP expects ordering (col,lay,bnd) but the FM keeps things in (col,bnd,lay) order
           if (do_aerosol_rad) {
             Kokkos::parallel_for(Kokkos::TeamVectorRange(team, nswbands*nlay), [&] (const int&idx) {
               auto b = idx / nlay;
               auto k = idx % nlay;
-              aero_tau_sw_k(i,k,b) = d_aero_tau_sw(icol,b,k);
-              aero_ssa_sw_k(i,k,b) = d_aero_ssa_sw(icol,b,k);
-              aero_g_sw_k  (i,k,b) = d_aero_g_sw  (icol,b,k);
+              aero_tau_sw_k(i,k+ktop,b) = d_aero_tau_sw(icol,b,k);
+              aero_ssa_sw_k(i,k+ktop,b) = d_aero_ssa_sw(icol,b,k);
+              aero_g_sw_k  (i,k+ktop,b) = d_aero_g_sw  (icol,b,k);
             });
             Kokkos::parallel_for(Kokkos::TeamVectorRange(team, nlwbands*nlay), [&] (const int&idx) {
               auto b = idx / nlay;
               auto k = idx % nlay;
-              aero_tau_lw_k(i,k,b) = d_aero_tau_lw(icol,b,k);
+              aero_tau_lw_k(i,k+ktop,b) = d_aero_tau_lw(icol,b,k);
             });
+            if (ktop == 1) {
+              Kokkos::parallel_for(Kokkos::TeamVectorRange(team, nswbands), [&] (const int& b) {
+                aero_tau_sw_k(i,0,b) = 0.0;
+                aero_ssa_sw_k(i,0,b) = 0.0;
+                aero_g_sw_k  (i,0,b) = 0.0;
+              });
+              Kokkos::parallel_for(Kokkos::TeamVectorRange(team, nlwbands), [&] (const int& b) {
+                aero_tau_lw_k(i,0,b) = 0.0;
+              });
+            }
           } else {
             // cuda complains (in warning only) about these being not allowed...
             // Kokkos::deep_copy(aero_tau_sw_k, 0);
@@ -926,16 +986,16 @@ void RRTMGPRadiation::run_impl (const double dt) {
             // Kokkos::deep_copy(aero_g_sw_k  , 0);
             // Kokkos::deep_copy(aero_tau_lw_k, 0);
             // So, do the manual labor instead:
-            Kokkos::parallel_for(Kokkos::TeamVectorRange(team, nswbands*nlay), [&] (const int&idx) {
-              auto b = idx / nlay;
-              auto k = idx % nlay;
+            Kokkos::parallel_for(Kokkos::TeamVectorRange(team, nswbands*nlay_rad), [&] (const int&idx) {
+              auto b = idx / nlay_rad;
+              auto k = idx % nlay_rad;
               aero_tau_sw_k(i,k,b) = 0.0;
               aero_ssa_sw_k(i,k,b) = 0.0;
               aero_g_sw_k  (i,k,b) = 0.0;
             });
-            Kokkos::parallel_for(Kokkos::TeamVectorRange(team, nlwbands*nlay), [&] (const int&idx) {
-              auto b = idx / nlay;
-              auto k = idx % nlay;
+            Kokkos::parallel_for(Kokkos::TeamVectorRange(team, nlwbands*nlay_rad), [&] (const int&idx) {
+              auto b = idx / nlay_rad;
+              auto k = idx % nlay_rad;
               aero_tau_lw_k(i,k,b) = 0.0;
             });
           }
@@ -956,10 +1016,24 @@ void RRTMGPRadiation::run_impl (const double dt) {
         // 'o3' is marked as 'Required' rather than 'Computed', so we need to get the proper field
         auto f = name=="o3" ? get_field_in(full_name) : get_field_out(full_name);
         auto d_vmr = f.get_view<const Real**>();
-        auto tmp2d_k = conv.subview2d_impl(d_vmr, m_nlay);
 
         // Populate GasConcs object
-        m_gas_concs_k.set_vmr(name, tmp2d_k);
+        if (ktop == 0) {
+          auto tmp2d_k = conv.subview2d_impl(d_vmr, m_nlay);
+          m_gas_concs_k.set_vmr(name, tmp2d_k);
+        } else {
+          // Copy to a buffer with the extra layer on top, which takes the
+          // top model layer's vmr (as in EAM)
+          auto tmp2d_k = ureal2dk(m_buffer.tmp2d_k, std::make_pair(0, ncol), Kokkos::ALL);
+          Kokkos::parallel_for(Kokkos::RangePolicy<ExeSpace>(0, ncol*nlay_rad),
+                               KOKKOS_LAMBDA (const int idx) {
+            const int i = idx / nlay_rad;
+            const int k = idx % nlay_rad;
+            tmp2d_k(i,k) = d_vmr(i+beg, k > 0 ? k-1 : 0);
+          });
+          Kokkos::fence();
+          m_gas_concs_k.set_vmr(name, tmp2d_k);
+        }
       }
 
       // Set layer cloud fraction.
@@ -982,12 +1056,13 @@ void RRTMGPRadiation::run_impl (const double dt) {
           const int icol = i + beg;
           Kokkos::parallel_for(Kokkos::TeamVectorRange(team, nlay), [&] (const int& k) {
             if (d_cldfrac_tot(icol,k) > 0) {
-              cldfrac_tot_k(i,k) = 1;
+              cldfrac_tot_k(i,k+ktop) = 1;
             } else {
-              cldfrac_tot_k(i,k) = 0;
+              cldfrac_tot_k(i,k+ktop) = 0;
             }
-            d_cldfrac_rad(icol,k) = cldfrac_tot_k(i,k);
+            d_cldfrac_rad(icol,k) = cldfrac_tot_k(i,k+ktop);
           });
+          if (ktop == 1) cldfrac_tot_k(i,0) = 0;
         });
       } else {
         const auto policy = TPF::get_default_team_policy(ncol, m_nlay);
@@ -995,9 +1070,10 @@ void RRTMGPRadiation::run_impl (const double dt) {
           const int i = team.league_rank();
           const int icol = i + beg;
           Kokkos::parallel_for(Kokkos::TeamVectorRange(team, nlay), [&] (const int& k) {
-            cldfrac_tot_k(i,k) = d_cldfrac_tot(icol,k);
+            cldfrac_tot_k(i,k+ktop) = d_cldfrac_tot(icol,k);
             d_cldfrac_rad(icol,k) = d_cldfrac_tot(icol,k);
           });
+          if (ktop == 1) cldfrac_tot_k(i,0) = 0;
         });
       }
       Kokkos::fence();
@@ -1010,7 +1086,7 @@ void RRTMGPRadiation::run_impl (const double dt) {
       const auto policy = TPF::get_default_team_policy(ncol, m_nlay);
       Kokkos::parallel_for(policy, KOKKOS_LAMBDA(const MemberType& team) {
         const int i = team.league_rank();
-        Kokkos::parallel_for(Kokkos::TeamVectorRange(team, nlay), [&] (const int& k) {
+        Kokkos::parallel_for(Kokkos::TeamVectorRange(team, nlay_rad), [&] (const int& k) {
           lwp_k(i,k) *= 1e3;
           iwp_k(i,k) *= 1e3;
         });
@@ -1033,7 +1109,7 @@ void RRTMGPRadiation::run_impl (const double dt) {
       // Run RRTMGP driver
       TIMED_KERNEL(
       interface_t::rrtmgp_main(
-        ncol, m_nlay,
+        ncol, m_nlay_rad,
         p_lay_k, t_lay_k, p_lev_k, t_lev_k,
         m_gas_concs_k,
         sfc_alb_dir_k, sfc_alb_dif_k, mu0_k,
@@ -1050,7 +1126,7 @@ void RRTMGPRadiation::run_impl (const double dt) {
         lw_clnsky_flux_up_k, lw_clnsky_flux_dn_k,
         sw_bnd_flux_up_k, sw_bnd_flux_dn_k, sw_bnd_flux_dir_k, lw_bnd_flux_up_k, lw_bnd_flux_dn_k,
         eccf, m_atm_logger,
-        m_extra_clnclrsky_diag, m_extra_clnsky_diag
+        m_extra_clnclrsky_diag, m_extra_clnsky_diag, m_ktop
       );
                    );
 
@@ -1071,7 +1147,8 @@ void RRTMGPRadiation::run_impl (const double dt) {
           const int icol = idx+beg;
           Kokkos::parallel_for(Kokkos::TeamVectorRange(team, nlay), [&] (const int& ilay) {
             // Combine SW and LW heating into a net heating tendency; use d_rad_heating_pdel temporarily
-            d_rad_heating_pdel(icol,ilay) = sw_heating_k(idx,ilay) + lw_heating_k(idx,ilay);
+            // (the extra layer's heating, if any, is discarded)
+            d_rad_heating_pdel(icol,ilay) = sw_heating_k(idx,ilay+ktop) + lw_heating_k(idx,ilay+ktop);
           });
         });
       }
@@ -1079,14 +1156,14 @@ void RRTMGPRadiation::run_impl (const double dt) {
                    );
 
       // Index to surface (bottom of model); used to get surface fluxes below
-      const int kbot_k = nlay;
+      const int kbot_k = nlay_rad;
 
       TIMED_KERNEL(
       // Compute diffuse flux as difference between total and direct
-      Kokkos::parallel_for(Kokkos::RangePolicy<ExeSpace>(0,nswbands*(nlay+1)*ncol),
+      Kokkos::parallel_for(Kokkos::RangePolicy<ExeSpace>(0,nswbands*(nlay_rad+1)*ncol),
                            KOKKOS_LAMBDA (const int idx) {
-        const int ibnd = (idx / ncol) / (nlay+1);
-        const int ilev = (idx / ncol) % (nlay+1);
+        const int ibnd = (idx / ncol) / (nlay_rad+1);
+        const int ilev = (idx / ncol) % (nlay_rad+1);
         const int icol =  idx % ncol;
         sw_bnd_flux_dif_k(icol,ilev,ibnd) = sw_bnd_flux_dn_k(icol,ilev,ibnd) - sw_bnd_flux_dir_k(icol,ilev,ibnd);
       });
@@ -1112,10 +1189,10 @@ void RRTMGPRadiation::run_impl (const double dt) {
       // does not matter in practice, as clouds probably should not be produced above 50 hPa and we
       // should not be encountering surface pressure above 1200 hPa, but in the event that things go off
       // the rails we might want to look at these still.
-      interface_t::compute_cloud_area(ncol, nlay, nlwgpts, 700e2, std::numeric_limits<Real>::max(), p_lay_k, cld_tau_lw_gpt_k, cldlow_k);
-      interface_t::compute_cloud_area(ncol, nlay, nlwgpts, 400e2,                            700e2, p_lay_k, cld_tau_lw_gpt_k, cldmed_k);
-      interface_t::compute_cloud_area(ncol, nlay, nlwgpts,     0,                            400e2, p_lay_k, cld_tau_lw_gpt_k, cldhgh_k);
-      interface_t::compute_cloud_area(ncol, nlay, nlwgpts,     0, std::numeric_limits<Real>::max(), p_lay_k, cld_tau_lw_gpt_k, cldtot_k);
+      interface_t::compute_cloud_area(ncol, nlay_rad, nlwgpts, 700e2, std::numeric_limits<Real>::max(), p_lay_k, cld_tau_lw_gpt_k, cldlow_k);
+      interface_t::compute_cloud_area(ncol, nlay_rad, nlwgpts, 400e2,                            700e2, p_lay_k, cld_tau_lw_gpt_k, cldmed_k);
+      interface_t::compute_cloud_area(ncol, nlay_rad, nlwgpts,     0,                            400e2, p_lay_k, cld_tau_lw_gpt_k, cldhgh_k);
+      interface_t::compute_cloud_area(ncol, nlay_rad, nlwgpts,     0, std::numeric_limits<Real>::max(), p_lay_k, cld_tau_lw_gpt_k, cldtot_k);
                    );
 
       // Compute cloud-top diagnostics following AeroCOM recommendation
@@ -1135,7 +1212,7 @@ void RRTMGPRadiation::run_impl (const double dt) {
       real1dk eff_radius_qi_at_cldtop_k (d_eff_radius_qi_at_cldtop.data() + m_col_chunk_beg[ic], ncol);
 
       interface_t::compute_aerocom_cloudtop(
-          ncol, nlay, t_lay_k, p_lay_k, p_del_k, z_del_k, qc_k, qi_k, rel_k, rei_k, cldfrac_tot_k,
+          ncol, nlay_rad, t_lay_k, p_lay_k, p_del_k, z_del_k, qc_k, qi_k, rel_k, rei_k, cldfrac_tot_k,
           nc_k, T_mid_at_cldtop_k, p_mid_at_cldtop_k, cldfrac_ice_at_cldtop_k,
           cldfrac_liq_at_cldtop_k, cldfrac_tot_at_cldtop_k, cdnc_at_cldtop_k,
           eff_radius_qc_at_cldtop_k, eff_radius_qi_at_cldtop_k);
@@ -1149,35 +1226,40 @@ void RRTMGPRadiation::run_impl (const double dt) {
         const int icol = i + beg;
         d_sfc_flux_sw_net(icol)  = sw_flux_dn_k(i,kbot_k) - sw_flux_up_k(i,kbot_k);
         d_sfc_flux_lw_dn(icol)   = lw_flux_dn_k(i,kbot_k);
+        d_sw_flux_dn_toa(icol)        = sw_flux_dn_k(i,0);
+        d_sw_flux_up_toa(icol)        = sw_flux_up_k(i,0);
+        d_lw_flux_up_toa(icol)        = lw_flux_up_k(i,0);
+        d_sw_clrsky_flux_up_toa(icol) = sw_clrsky_flux_up_k(i,0);
+        d_lw_clrsky_flux_up_toa(icol) = lw_clrsky_flux_up_k(i,0);
 #ifdef RRTMGP_LAYOUT_LEFT
         // Copy from layout left buffer views back to layout right fields
         Kokkos::parallel_for(Kokkos::TeamVectorRange(team, nlay+1), [&] (const int& k) {
-          d_sw_flux_up(icol,k)            = sw_flux_up_k(i,k);
-          d_sw_flux_dn(icol,k)            = sw_flux_dn_k(i,k);
-          d_sw_flux_dn_dir(icol,k)        = sw_flux_dn_dir_k(i,k);
-          d_lw_flux_up(icol,k)            = lw_flux_up_k(i,k);
-          d_lw_flux_dn(icol,k)            = lw_flux_dn_k(i,k);
-          d_sw_clnclrsky_flux_up(icol,k)     = sw_clnclrsky_flux_up_k(i,k);
-          d_sw_clnclrsky_flux_dn(icol,k)     = sw_clnclrsky_flux_dn_k(i,k);
-          d_sw_clnclrsky_flux_dn_dir(icol,k) = sw_clnclrsky_flux_dn_dir_k(i,k);
-          d_sw_clrsky_flux_up(icol,k)     = sw_clrsky_flux_up_k(i,k);
-          d_sw_clrsky_flux_dn(icol,k)     = sw_clrsky_flux_dn_k(i,k);
-          d_sw_clrsky_flux_dn_dir(icol,k) = sw_clrsky_flux_dn_dir_k(i,k);
-          d_sw_clnsky_flux_up(icol,k)     = sw_clnsky_flux_up_k(i,k);
-          d_sw_clnsky_flux_dn(icol,k)     = sw_clnsky_flux_dn_k(i,k);
-          d_sw_clnsky_flux_dn_dir(icol,k) = sw_clnsky_flux_dn_dir_k(i,k);
-          d_lw_clnclrsky_flux_up(icol,k)     = lw_clnclrsky_flux_up_k(i,k);
-          d_lw_clnclrsky_flux_dn(icol,k)     = lw_clnclrsky_flux_dn_k(i,k);
-          d_lw_clrsky_flux_up(icol,k)     = lw_clrsky_flux_up_k(i,k);
-          d_lw_clrsky_flux_dn(icol,k)     = lw_clrsky_flux_dn_k(i,k);
-          d_lw_clnsky_flux_up(icol,k)     = lw_clnsky_flux_up_k(i,k);
-          d_lw_clnsky_flux_dn(icol,k)     = lw_clnsky_flux_dn_k(i,k);
+          d_sw_flux_up(icol,k)            = sw_flux_up_k(i,k+ktop);
+          d_sw_flux_dn(icol,k)            = sw_flux_dn_k(i,k+ktop);
+          d_sw_flux_dn_dir(icol,k)        = sw_flux_dn_dir_k(i,k+ktop);
+          d_lw_flux_up(icol,k)            = lw_flux_up_k(i,k+ktop);
+          d_lw_flux_dn(icol,k)            = lw_flux_dn_k(i,k+ktop);
+          d_sw_clnclrsky_flux_up(icol,k)     = sw_clnclrsky_flux_up_k(i,k+ktop);
+          d_sw_clnclrsky_flux_dn(icol,k)     = sw_clnclrsky_flux_dn_k(i,k+ktop);
+          d_sw_clnclrsky_flux_dn_dir(icol,k) = sw_clnclrsky_flux_dn_dir_k(i,k+ktop);
+          d_sw_clrsky_flux_up(icol,k)     = sw_clrsky_flux_up_k(i,k+ktop);
+          d_sw_clrsky_flux_dn(icol,k)     = sw_clrsky_flux_dn_k(i,k+ktop);
+          d_sw_clrsky_flux_dn_dir(icol,k) = sw_clrsky_flux_dn_dir_k(i,k+ktop);
+          d_sw_clnsky_flux_up(icol,k)     = sw_clnsky_flux_up_k(i,k+ktop);
+          d_sw_clnsky_flux_dn(icol,k)     = sw_clnsky_flux_dn_k(i,k+ktop);
+          d_sw_clnsky_flux_dn_dir(icol,k) = sw_clnsky_flux_dn_dir_k(i,k+ktop);
+          d_lw_clnclrsky_flux_up(icol,k)     = lw_clnclrsky_flux_up_k(i,k+ktop);
+          d_lw_clnclrsky_flux_dn(icol,k)     = lw_clnclrsky_flux_dn_k(i,k+ktop);
+          d_lw_clrsky_flux_up(icol,k)     = lw_clrsky_flux_up_k(i,k+ktop);
+          d_lw_clrsky_flux_dn(icol,k)     = lw_clrsky_flux_dn_k(i,k+ktop);
+          d_lw_clnsky_flux_up(icol,k)     = lw_clnsky_flux_up_k(i,k+ktop);
+          d_lw_clnsky_flux_dn(icol,k)     = lw_clnsky_flux_dn_k(i,k+ktop);
         });
 #endif
         // Extract optical properties for COSP
         Kokkos::parallel_for(Kokkos::TeamVectorRange(team, nlay), [&] (const int& k) {
-          d_dtau067(icol,k) = cld_tau_sw_bnd_k(i,k,idx_067_k);
-          d_dtau105(icol,k) = cld_tau_lw_bnd_k(i,k,idx_105_k);
+          d_dtau067(icol,k) = cld_tau_sw_bnd_k(i,k+ktop,idx_067_k);
+          d_dtau105(icol,k) = cld_tau_lw_bnd_k(i,k+ktop,idx_105_k);
         });
         d_sunlit(icol) = d_sw_clrsky_flux_dn(icol,0) > 0;
       });

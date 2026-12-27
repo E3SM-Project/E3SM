@@ -75,6 +75,14 @@ public:
   int m_col_chunk_size;
   std::vector<int> m_col_chunk_beg;
   int m_nlay;
+  // Optional extra radiation layer above the model top (as in EAM), from the
+  // model-top interface to m_p_extra_top. m_ktop is 1 if it is used, else 0;
+  // RRTMGP arrays have m_nlay_rad = m_nlay + m_ktop layers, and model layer k
+  // is radiation layer k + m_ktop. Fluxes and heating are reported for the
+  // model levels only.
+  int m_ktop;
+  int m_nlay_rad;
+  Real m_p_extra_top;
   Field m_lat;
   Field m_lon;
 
