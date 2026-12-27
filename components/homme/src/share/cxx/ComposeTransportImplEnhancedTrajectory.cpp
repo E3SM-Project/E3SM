@@ -390,7 +390,7 @@ void calc_nodal_velocities (
           const auto f = [&] (const int i, const int j, const int k) {
             ed(i,j,k) = 0;
           };
-          cti::loop_ijk<cti::num_lev_pack>(kv, f);
+          cti::loop_ijk<cti::max_num_lev_pack>(kv, f);
         }
       }
     }
