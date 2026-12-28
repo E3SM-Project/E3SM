@@ -1395,14 +1395,16 @@ contains
           ! data, though; rather, they're interface data collected at different
           ! horizontal points. Thus, to be clear, this is not
           ! midpoint-to-interface interpolation of eta_dot.
-          do ie = nets, nete
-             do k = 2,nlev
-                a =  (hvcoord%etai(k) - hvcoord%etam(k-1)) / &
-                     (hvcoord%etam(k) - hvcoord%etam(k-1))
-                vdep(4,:,:,k,ie) = (1-a)*vdep(5,:,:,k-1,ie) + &
-                     &                a *vdep(4,:,:,k  ,ie)
+          if (independent_time_steps) then
+             do ie = nets, nete
+                do k = 2,nlev
+                   a =  (hvcoord%etai(k) - hvcoord%etam(k-1)) / &
+                        (hvcoord%etam(k) - hvcoord%etam(k-1))
+                   vdep(4,:,:,k,ie) = (1-a)*vdep(5,:,:,k-1,ie) + &
+                        &                a *vdep(4,:,:,k  ,ie)
+                end do
              end do
-          end do
+          end if
 
           ! Using vdep, update dep_points_all to departure points.
           call update_dep_points_all(independent_time_steps, dtsub, nets, nete, vdep)

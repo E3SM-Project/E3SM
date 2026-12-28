@@ -729,7 +729,8 @@ void ComposeTransportImpl
       Kokkos::fence();
       GPTLstop("compose_vdep");
 
-      interp_etadot_at_interfaces(*this, vdep);
+      if (m_data.independent_time_steps)
+        interp_etadot_at_interfaces(*this, vdep);
 
       update_dep_points(*this, dtsub, vdep, dep_pts);
     }
