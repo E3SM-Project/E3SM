@@ -98,11 +98,10 @@ public:
 
         tke(i,k) = ekat::max(mintke, tke(i,k));
 
-        // Tracers are updated as a group. The tracers tke and qc act as separate inputs to shoc_main()
-        // and are therefore updated differently to the tracers group's monolithic field. Here, we make
-        // a copy if each of these tracers and pass to shoc_main() so that changes to the tracer group
-        // does not alter tke or qc  values. Then during post processing, we copy back correct values of
-        // tke and qc to tracer group in postprocessing.
+        // Tracers are diffused as a group. TKE and PDF-diagnosed qc use separate
+        // copies in shoc_main, whose values replace the transported tracers in
+        // postprocessing. In P3 condensation mode, shoc_main instead uses
+        // transported qc directly and qc_copy is unused.
         // TODO: remove *_copy views once SHOC can request a subset of tracers.
         tke_copy(i,k) = tke(i,k);
         qc_copy(i,k)  = qc(i,k);
@@ -316,13 +315,9 @@ public:
       Kokkos::parallel_for(Kokkos::TeamVectorRange(team, nlev_packs), [&] (const Int& k) {
         // See comment in SHOCPreprocess::operator() about the necessity of *_copy views
         tke(i,k) = tke_copy(i,k);
-        if ( !runtime_opts.use_shoc_condensation ) {
-          // In default SHOC, qc_copy is used to exclude vertical diffusion tendencies
-          //  because qc is diagnosed from the PDF.  With prognostic supersaturation, qc
-          //  is no longer PDF-diagnosed, so vertical diffusion tendencies must be included.
-          //  Also, apply a lower-bound limiter to ensure qc remains nonnegative after transport.
-          qc(i,k) = ekat::max(0, qc(i,k));
-        } else {
+        // P3 condensation mode retains transported qc, limited inside SHOC
+        // before cloud diagnostics and temperature reconstruction.
+        if (runtime_opts.use_shoc_condensation) {
           qc(i,k)  = qc_copy(i,k);
         }
 	qv(i,k) = qw(i,k) - qc(i,k);

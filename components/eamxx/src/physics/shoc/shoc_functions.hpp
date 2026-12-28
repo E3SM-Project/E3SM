@@ -153,7 +153,8 @@ template <typename ScalarT, typename DeviceT> struct Functions {
     view_2d<Pack> tk;
     // Cloud fraction [-]
     view_2d<Pack> shoc_cldfrac;
-    // cloud liquid mixing ratio [kg/kg]
+    // cloud liquid mixing ratio [kg/kg]. When SHOC condensation is disabled,
+    // this must alias the qc tracer in qtracers so diagnostics see diffused liquid.
     view_2d<Pack> shoc_ql;
     // Perturbation in winds due to surface perturbation [m/s]
     view_2d<Pack>  um_pert;

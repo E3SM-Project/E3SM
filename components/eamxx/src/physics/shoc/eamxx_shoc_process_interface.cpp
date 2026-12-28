@@ -415,7 +415,13 @@ void SHOCMacrophysics::initialize_impl (const RunType run_type)
   input_output.qtracers     = shoc_preprocess.qtracers;
   input_output.tk           = tk;
   input_output.shoc_cldfrac = cldfrac_liq;
-  input_output.shoc_ql      = qc_copy;
+  // In P3 condensation mode, diagnostics and temperature must use the liquid
+  // updated by tracer diffusion. Default SHOC diagnoses liquid into qc_copy.
+  if (runtime_options.use_shoc_condensation) {
+    input_output.shoc_ql = qc_copy;
+  } else {
+    input_output.shoc_ql = qc;
+  }
   input_output.um_pert      = shoc_preprocess.um_pert;
   input_output.vm_pert      = shoc_preprocess.vm_pert;
 

@@ -253,6 +253,16 @@ void Functions<S,D>::shoc_main_internal(
                                 thetal,qw,qtracers,tke,u_wind,v_wind,       // Input/Output
                                 uw_sfc_pert, vw_sfc_pert, um_pert, vm_pert);// Input/Output
 
+    if (!use_shoc_condensation) {
+      // shoc_ql aliases transported qc in P3 condensation mode. Limit it before
+      // cloud diagnostics, temperature reconstruction, and the next substep.
+      team.team_barrier();
+      Kokkos::parallel_for(Kokkos::TeamVectorRange(team, nlev), [&] (const Int& k) {
+        s_shoc_ql(k) = ekat::impl::max(Scalar(0), s_shoc_ql(k));
+      });
+      team.team_barrier();
+    }
+
     // Diagnose the second order moments
     diag_second_shoc_moments(team,nlev,nlevi,
                              thl2tune, qw2tune, qwthl2tune, w2tune,     // Runtime options
@@ -529,6 +539,18 @@ void Functions<S,D>::shoc_main_internal(
                                      workspace_mgr,                              // Workspace mgr
                                      thetal,qw,qtracers,tke,u_wind,v_wind,       // Input/Output
                                      uw_sfc_pert, vw_sfc_pert, um_pert, vm_pert);// Input/Output
+
+    if (!use_shoc_condensation) {
+      // Match the large-kernel path: all subsequent calculations use the
+      // transported, nonnegative liquid state.
+      Kokkos::parallel_for("limit_shoc_liquid",
+        Kokkos::RangePolicy<typename KT::ExeSpace>(0, shcol*nlev),
+        KOKKOS_LAMBDA (const Int idx) {
+          const Int i = idx / nlev;
+          const Int k = idx % nlev;
+          s_shoc_ql(i,k) = ekat::impl::max(Scalar(0), s_shoc_ql(i,k));
+        });
+    }
 
     // Diagnose the second order moments
     diag_second_shoc_moments_disp(shcol,nlev,nlevi,
