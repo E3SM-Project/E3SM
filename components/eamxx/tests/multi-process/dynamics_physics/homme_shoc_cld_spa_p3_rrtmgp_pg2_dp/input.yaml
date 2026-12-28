@@ -38,6 +38,13 @@ initial_conditions:
       surf_lw_flux_up: 400.0
       eddy_diff_mom: 0.02
       sgs_buoy_flux: -0.001
+      co2_volume_mix_ratio: 388.717e-6
+      ch4_volume_mix_ratio: 1807.851e-9
+      n2o_volume_mix_ratio: 323.141e-9
+      cfc11_volume_mix_ratio: 768.7644e-12
+      cfc12_volume_mix_ratio: 531.2820e-12
+      o2_volume_mix_ratio: 0.2094
+      n2_volume_mix_ratio: 0.7906
 
 eamxx:
   atm_procs_list: [sc_import,homme,physics]
@@ -74,7 +81,7 @@ eamxx:
         shoc_1p5tke: false
     rrtmgp:
       column_chunk_size: 123
-      active_gases: ["h2o", "co2", "o3", "n2o", "co" , "ch4", "o2", "n2"]
+      active_gases: ["h2o", "co2", "o3", "n2o", "ch4", "cfc11", "cfc12", "o2", "n2"]
       rad_frequency: 3
       rrtmgp_coefficients_file_sw: ${SCREAM_DATA_DIR}/init/rrtmgp-data-sw-g112-210809.nc
       rrtmgp_coefficients_file_lw: ${SCREAM_DATA_DIR}/init/rrtmgp-data-lw-g128-210809.nc
