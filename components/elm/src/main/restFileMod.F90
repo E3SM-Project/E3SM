@@ -991,8 +991,6 @@ contains
     endif
     if ( compact ) then
        call restCompact_dimset(ncid)
-    else
-       call ncd_putatt(ncid, ncd_global, restart_file_type_attname, 'default')
     end if
 
     call ncd_defdim(ncid , 'levgrnd' , nlevgrnd       ,  dimid)
@@ -1046,6 +1044,10 @@ contains
     if (len_trim(get_flanduse_timeseries()) > 0) &
        call ncd_putatt(ncid, NCD_GLOBAL, 'flanduse_timeseries', trim(get_flanduse_timeseries()))
     call ncd_putatt(ncid, NCD_GLOBAL, 'title', 'ELM Restart information')
+    if (.not. compact) then
+       ! restCompact_dimset writes this attribute for compact files
+       call ncd_putatt(ncid, NCD_GLOBAL, restart_file_type_attname, 'default')
+    end if
     if (create_glacier_mec_landunit) then
        call ncd_putatt(ncid, ncd_global, 'created_glacier_mec_landunits', 'true')
     else
