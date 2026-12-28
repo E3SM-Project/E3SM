@@ -172,7 +172,7 @@ void Functions<S,D>
         deltaqc.set(actmask, ekat::max(nc(k) - oldnc, 0.0) * 4./3.*pi*1.e-15);
         qc(k).set(actmask, qc(k) + deltaqc);
         qv(k).set(actmask, qv(k) - deltaqc);
-        th_atm(k).set(actmask, th_atm(k) + exner(k) * latvap * inv_cp * deltaqc);
+        th_atm(k).set(actmask, th_atm(k) + inv_exner(k) * latvap * inv_cp * deltaqc);
         qv2qc_aeroact(k).set(actmask,deltaqc/dt);
       }
     }

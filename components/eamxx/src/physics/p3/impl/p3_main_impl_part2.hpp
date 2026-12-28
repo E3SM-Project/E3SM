@@ -397,7 +397,7 @@ void Functions<S,D>
           qv2qc_condevap(k).set(condmask, ekat::max(-qc_incld(k) / dt, qv2qc_condevap(k)));
           qc(k).set(condmask, qc(k) + qv2qc_condevap(k) * cld_frac_l(k) * dt);
           qv(k).set(condmask, qv(k) - cld_frac_l(k) * qv2qc_condevap(k) * dt);
-          th_atm(k).set(condmask, th_atm(k) + exner(k) * latvap * inv_cp * cld_frac_l(k) * qv2qc_condevap(k) * dt);
+          th_atm(k).set(condmask, th_atm(k) + inv_exner(k) * latvap * inv_cp * cld_frac_l(k) * qv2qc_condevap(k) * dt);
           // Recalculate in-cloud values for microphysics
           calculate_incloud_mixingratios(qc(k), qr(k), qi(k), qm(k), nc(k), nr(k), ni(k), bm(k), inv_cld_frac_l(k), inv_cld_frac_i(k), inv_cld_frac_r(k),
                                          qc_incld(k), qr_incld(k), qi_incld(k), qm_incld(k), nc_incld(k), nr_incld(k), ni_incld(k), bm_incld(k), not_skip_all);
