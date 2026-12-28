@@ -812,6 +812,7 @@ def buildnml(case, caseroot, compname):
             lines.append('    <var name="absoluteMassError"/>')
             lines.append('    <var name="relativeMassError"/>')
             lines.append('    <var name="initialSalt"/>')
+            lines.append('    <var name="saltConservationCheckValid"/>')
             lines.append('    <var name="finalSalt"/>')
             lines.append('    <var name="saltChange"/>')
             lines.append('    <var name="saltChangeFlux"/>')
