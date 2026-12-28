@@ -405,7 +405,7 @@ TESTTYPE[_MODIFIERS].GRID.COMPSET[.MACHINE_COMPILER][.GROUP-TESTMODS]
 - **`COMPSET`:** The compset alias (e.g., `COMEGA-IAF`, `GOMEGA-IAF`, `WCYCL1850NS-OMEGA`).
 - **`MACHINE_COMPILER`:** Optional machine and compiler joined by an underscore
   (e.g., `chrysalis_intel`, `pm-gpu_gnugpu`). Can alternatively be passed via CLI flags
-  (`-m <machine> -c <compiler>`).
+  (`-m <machine> --compiler <compiler>`).
 - **`GROUP-TESTMODS`:** Optional directory with namelist or XML modifications
   (see [CIME Test Mods](https://esmci.github.io/cime/versions/master/html/system_testing.html#test-mods)).
   Omega's test mods are located under
@@ -466,7 +466,7 @@ cd cime/scripts
 
 # Explicitly specifying pm-gpu at NERSC (where login node supports both pm-cpu and pm-gpu):
 ./create_test ERS_D.T62_oQU240.COMEGA-IAF.pm-gpu_gnugpu
-# (or equivalently using CLI flags: ./create_test ERS_D.T62_oQU240.COMEGA-IAF -m pm-gpu -c gnugpu)
+# (or equivalently using CLI flags: ./create_test ERS_D.T62_oQU240.COMEGA-IAF -m pm-gpu --compiler gnugpu)
 
 # PE-count reproducibility test with debug flags (crucial on GPUs):
 ./create_test PEM_D.T62_oQU240.COMEGA-IAF
@@ -506,7 +506,19 @@ coverage is desired on a supported machine:
 cd cime/scripts
 ./create_test e3sm_omega_developer
 # Or explicitly specifying machine and compiler if desired:
-./create_test e3sm_omega_developer -m <machine> -c <compiler>
+./create_test e3sm_omega_developer -m <machine> --compiler <compiler>
+```
+
+`e3sm_omega_developer` is also part of `e3sm_cxx_developer`, which combines it
+with `e3sm_eamxx_developer` to cover E3SM's performance-portable (C++)
+components. `e3sm_developer` inherits `e3sm_cxx_developer`, so these tests run
+in E3SM's nightly CPU testing, and `e3sm_cxx_developer` is the suite to run on
+GPU machines. Any test added to `e3sm_omega_developer` must therefore pass on
+both CPU and GPU machines. To run the Omega and EAMxx developer tests together:
+
+```bash
+cd cime/scripts
+./create_test e3sm_cxx_developer
 ```
 
 #### Monitoring, Diagnosing, and Iterating on Failed Tests
