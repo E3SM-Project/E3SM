@@ -90,7 +90,8 @@ struct UnitWrap::UnitTest<D>::TestShocDiagObklen : public UnitWrap::UnitTest<D>:
       REQUIRE(SDS.ustar[s] > 0);
       // Surface momentum fluxes are kinematic stresses, so their magnitude
       // is ustar^2 and friction velocity is its square root.
-      const auto ustar_expected = std::sqrt(std::sqrt(uw_sfc[s]*uw_sfc[s] + vw_sfc[s]*vw_sfc[s]));
+      const auto ustar_expected = std::max(shoc::Constants<Real>::ustar_min,
+          std::sqrt(std::sqrt(uw_sfc[s]*uw_sfc[s] + vw_sfc[s]*vw_sfc[s])));
       REQUIRE(SDS.ustar[s] == Approx(ustar_expected).margin(1e-12));
       // if surface moisture flux is zero then surface kinematic
       //  flux should be equal to surface flux
