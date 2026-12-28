@@ -150,6 +150,7 @@ IF (BUILD_HOMME_THETA_KOKKOS)
 #     theta-fhs1 Held-Suarez, no topo, moist, ftype0, EUL, tensor HV, NH, ttype10, v_alg1
 #     theta-fhs2              no topo, moist, ftype0, SL,  tensor HV, NH, ttype10, v_agl10
 #     theta-fhs3              no topo, moist, ftype2, SL,  tensor HV, NH,  ttype9
+#     theta-fhs3-etm-*        fhs3 with the enhanced trajectory method
 #     theta-fdc12-test21      ttype10
 #     theta-fdc12-test22      ttype9
 #     theta-fdc12-test3       ttype9
@@ -167,6 +168,10 @@ IF (BUILD_HOMME_THETA_KOKKOS)
        theta-f1-tt10-hvs1-hvst0-r2-qz10-nutopoff-GB-sl
        theta-fhs2
        theta-fhs3
+       theta-fhs3-etm-ns2
+       theta-fhs3-etm-ns3
+       theta-fhs3-etm-ns2-lagrangian
+       theta-fhs3-etm-ns1-lagrangian
     )
   ENDIF()
 
