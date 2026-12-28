@@ -7111,7 +7111,7 @@
     </gridmap>
 
     <gridmap ocn_grid="u01-oi6to18" rof_grid="u01-lr6to10">
-      <map name="ROF2OCN_ICE_RMAPNAME">cpl/cpl6/map_u01-lr6to10_to_u01-oi6to18_r50e100.cstmnn.20260824.nc</map>
+      <map name="ROF2OCN_ICE_RMAPNAME">cpl/cpl6/map_u01-lr6to10_to_u01-oi6to18_snowcap.20261215.nc</map>
       <map name="ROF2OCN_LIQ_RMAPNAME">cpl/cpl6/map_u01-lr6to10_to_u01-oi6to18_r50e100.cstmnn.20260824.nc</map>
     </gridmap>
 
@@ -7121,7 +7121,7 @@
     </gridmap>
 
     <gridmap ocn_grid="u02-oi30" rof_grid="u02-lr10">
-      <map name="ROF2OCN_ICE_RMAPNAME">cpl/cpl6/map_u02-lr10_to_u02-oi30_r150e300.cstmnn.20260818.nc</map>
+      <map name="ROF2OCN_ICE_RMAPNAME">cpl/cpl6/map_u02-lr10_to_u02-oi30_snowcap.20261215.nc</map>
       <map name="ROF2OCN_LIQ_RMAPNAME">cpl/cpl6/map_u02-lr10_to_u02-oi30_r150e300.cstmnn.20260818.nc</map>
     </gridmap>
 
@@ -7131,7 +7131,7 @@
     </gridmap>
 
     <gridmap ocn_grid="u03-oi240" rof_grid="u03-lr240">
-      <map name="ROF2OCN_ICE_RMAPNAME">cpl/cpl6/map_u03-lr240_to_u03-oi240_r150e300.cstmnn.20260819.nc</map>
+      <map name="ROF2OCN_ICE_RMAPNAME">cpl/cpl6/map_u03-lr240_to_u03-oi240_snowcap.20261215.nc</map>
       <map name="ROF2OCN_LIQ_RMAPNAME">cpl/cpl6/map_u03-lr240_to_u03-oi240_r150e300.cstmnn.20260819.nc</map>
     </gridmap>
 
@@ -7141,7 +7141,7 @@
     </gridmap>
 
     <gridmap ocn_grid="u04-oi6to18" rof_grid="u04-lr12p5">
-      <map name="ROF2OCN_ICE_RMAPNAME">cpl/cpl6/map_u04-lr12p5_to_u04-oi6to18_r50e100.cstmnn.20261022.nc</map>
+      <map name="ROF2OCN_ICE_RMAPNAME">cpl/cpl6/map_u04-lr12p5_to_u04-oi6to18_snowcap.20261215.nc</map>
       <map name="ROF2OCN_LIQ_RMAPNAME">cpl/cpl6/map_u04-lr12p5_to_u04-oi6to18_r50e100.cstmnn.20261022.nc</map>
     </gridmap>
 
@@ -7151,7 +7151,7 @@
     </gridmap>
 
     <gridmap ocn_grid="u05-oi6to18" rof_grid="u05-lr25">
-      <map name="ROF2OCN_ICE_RMAPNAME">cpl/cpl6/map_u05-lr25_to_u05-oi6to18_r50e100.cstmnn.20261022.nc</map>
+      <map name="ROF2OCN_ICE_RMAPNAME">cpl/cpl6/map_u05-lr25_to_u05-oi6to18_snowcap.20261215.nc</map>
       <map name="ROF2OCN_LIQ_RMAPNAME">cpl/cpl6/map_u05-lr25_to_u05-oi6to18_r50e100.cstmnn.20261022.nc</map>
     </gridmap>
 
