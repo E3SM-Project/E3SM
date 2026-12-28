@@ -98,7 +98,10 @@ void Functions<S,D>::shoc_assumed_pdf(
   Kokkos::parallel_for(Kokkos::TeamVectorRange(team, nlev_pack), [&] (const Int& k) {
     // Initialize cloud variables to zero
     shoc_cldfrac(k) = 0;
-    if (k==0) { shoc_ql(k)[0] = 0; }
+    // Preserve incoming liquid when condensation is handled outside SHOC.
+    if (k == 0 && use_shoc_condensation) {
+      shoc_ql(k)[0] = 0;
+    }
     shoc_ql2(k) = 0;
 
     const auto pval = pres(k);
