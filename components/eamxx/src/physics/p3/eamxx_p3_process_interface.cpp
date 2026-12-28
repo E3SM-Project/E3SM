@@ -292,6 +292,12 @@ void P3Microphysics::init_buffers(const ATMBufferManager &buffer_manager)
 // =========================================================================================
 void P3Microphysics::initialize_impl (const RunType run_type)
 {
+  EKAT_REQUIRE_MSG(!runtime_options.use_p3_condensation || infrastructure.prescribedCCN,
+                   "Invalid P3 configuration: condensation_scheme='p3' requires "
+                   "do_prescribed_ccn=true. Cloud initiation with P3 condensation "
+                   "is currently implemented only for prescribed CCN. "
+                   "Use condensation_scheme='shoc' when do_prescribed_ccn=false.\n");
+
   using TPF = ekat::TeamPolicyFactory<KT::ExeSpace>;
 
   // Set property checks for fields in this process
