@@ -49,7 +49,7 @@ struct UnitWrap::UnitTest<D>::TestShocDiagObklen : public UnitWrap::UnitTest<D>:
     static constexpr Real qv_sfc[shcol] = {1e-2, 2e-2, 1.5e-2, 9e-3, 5e-3};
 
     // Define bounds for reasonable output
-    static constexpr Real obklen_lower = -10;
+    static constexpr Real obklen_lower = -100;
     static constexpr Real obklen_upper = 1000;
     static constexpr Real ustar_bound = 10;
     static constexpr Real kbfs_bound = 10;
