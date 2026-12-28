@@ -92,7 +92,7 @@ SfcTracerForcingOnCell::SfcTracerForcingOnCell(const HorzMesh *Mesh,
                                                const Eos *EosInst)
     : TempIndex(TempTracerIndex), SaltIndex(SaltTracerIndex),
       MinLayerCell(VCoord->MinLayerCell), MaxLayerCell(VCoord->MaxLayerCell),
-      EosChoice(EosInst->EosChoice) {}
+      PressureMid(VCoord->PressureMid), EosChoice(EosInst->EosChoice) {}
 
 PenetratingShortwaveOnCell::PenetratingShortwaveOnCell(const HorzMesh *Mesh,
                                                        const VertCoord *VCoord,
@@ -251,7 +251,7 @@ void TracerHorzAdvOnCell::init() {
    if (ForceLowOrder) {
       // Return when the 2nd-order tracer horz adv
       deepCopy(NAdvCellsForEdge, 0);
-      deepCopy(AdvMaskHighOrder, 0);
+      deepCopy(AdvMaskHighOrder, 0._Real);
       return;
    }
 
@@ -336,6 +336,11 @@ void TracerHorzAdvOnCell::init() {
          );
          BudgetAdvectionCellTend->attachData<Array3DReal>(
              ActiveTracerHorizontalAdvectionTendency);
+
+         // Both hold thickness-weighted tracer fluxes and tendencies, which
+         // are already per unit area, so their time means are not weighted
+         BudgetAdvectionEdgeFlux->setTimeMeanWeight(Field::NoTimeMeanWeight);
+         BudgetAdvectionCellTend->setTimeMeanWeight(Field::NoTimeMeanWeight);
          FieldGroup::addFieldToGroup(
              ActiveTracerHorizontalAdvectionTendency.label(), GroupName);
       }

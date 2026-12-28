@@ -29,6 +29,7 @@
 #include "IOStream.h"
 #include "Logging.h"
 #include "MachEnv.h"
+#include "MathUtils.h"
 #include "OceanState.h"
 #include "OmegaKokkos.h"
 #include "PGrad.h"
@@ -59,7 +60,7 @@ struct DecayVelocityTendency {
 
    // exact solution assumes that this is the only tendency active
    // the solution is exponential decay
-   Real exactSolution(Real Time) { return std::exp(-Coeff * Time); }
+   Real exactSolution(Real Time) { return Math::exp(-Coeff * Time); }
 
    void operator()(Array2DReal NormalVelTend, const OceanState *State,
                    const AuxiliaryState *AuxState, int ThickTimeLevel,
@@ -78,11 +79,9 @@ struct DecayVelocityTendency {
    }
 };
 
-int initState() {
+int initState(OceanState *State) {
    int Err = 0;
 
-   auto *Mesh              = HorzMesh::getDefault();
-   auto *State             = OceanState::get("TestState");
    auto *VCoord            = VertCoord::getDefault();
    Array3DReal TracerArray = Tracers::getAll(0);
 
@@ -125,10 +124,9 @@ int createExactSolution(Real TimeEnd) {
    return Err;
 }
 
-ErrorMeasures computeErrors() {
+ErrorMeasures computeErrors(const OceanState *State) {
    const auto *DefMesh = HorzMesh::getDefault();
 
-   const auto *State      = OceanState::get("TestState");
    const auto *ExactState = OceanState::get("Exact");
 
    Array2DReal NormalVelEdge      = State->getNormalVelocity(0);
@@ -183,12 +181,7 @@ int initTimeStepperTest(const std::string &mesh) {
 
    IO::init(DefComm);
    Decomp::init(mesh);
-
-   int HaloErr = Halo::init();
-   if (HaloErr != 0) {
-      Err++;
-      LOG_ERROR("TimeStepperTest: error initializing default halo");
-   }
+   Halo::init();
 
    // Initialize IO streams
    Field::init(ModelClock);
@@ -232,16 +225,7 @@ int initTimeStepperTest(const std::string &mesh) {
    auto *DefPGrad = PressureGrad::getDefault();
    auto *DefVMix  = VertMix::getInstance();
 
-   int NTracers            = Tracers::getNumTracers();
-   const int NTimeLevels   = 2;
-   const bool UseModeSplit = true;
-   auto *TestOceanState    = OceanState::create(
-       "TestState", DefMesh, DefHalo, NVertLayers, NTimeLevels, UseModeSplit);
-
-   if (!TestOceanState) {
-      Err++;
-      LOG_ERROR("TimeStepperTest: error creating test state");
-   }
+   int NTracers = Tracers::getNumTracers();
 
    TimeInterval PosTimeStep(
        1, TimeUnits::Seconds); // Arbitrary positive time step (unused)
@@ -302,7 +286,7 @@ int adjustTimeStep(TimeStepper *Stepper, Real TimeEnd) {
    R8 TimeStepSeconds;
    TimeStep.get(TimeStepSeconds, TimeUnits::Seconds);
 
-   const int NSteps = std::ceil(TimeEnd / TimeStepSeconds);
+   const int NSteps = Math::ceil(TimeEnd / TimeStepSeconds);
 
    TimeStepSeconds = TimeEnd / NSteps;
    TimeStep.set(TimeStepSeconds, TimeUnits::Seconds);
@@ -311,16 +295,13 @@ int adjustTimeStep(TimeStepper *Stepper, Real TimeEnd) {
    return NSteps;
 }
 
-void timeLoop(TimeInstant TimeStart, Real TimeEnd) {
-   auto *Stepper = TimeStepper::get("TestTimeStepper");
-   auto *State   = OceanState::get("TestState");
-
+void timeLoop(TimeStepper *Stepper, OceanState *State, TimeInstant TimeStart,
+              Real TimeEnd) {
    const int NSteps            = adjustTimeStep(Stepper, TimeEnd);
    const TimeInterval TimeStep = Stepper->getTimeStep();
    TimeInstant CurTime         = Stepper->getStartTime();
 
-   Stepper->prepareFirstStep(OceanState::get("TestState"), Tracers::getAll(0),
-                             false);
+   Stepper->prepareFirstStep(State, Tracers::getAll(0), false);
 
    // Time loop
    for (int Step = 0; Step < NSteps; ++Step) {
@@ -370,13 +351,26 @@ int testTimeStepper(const std::string &Name, TimeStepperType Type,
    TimeInterval TimeStepTI(BaseTimeStepSeconds, TimeUnits::Seconds);
 
    auto *TestTimeStepper = TimeStepper::create(
-       "TestTimeStepper", Type, TestTendencies, TestAuxState, DefMesh,
-       DefVCoord, DefHalo, TimeStepTI, StartType, TimeStart, StopType,
-       TimeEndTI);
+       Name, Type, TestTendencies, TestAuxState, DefMesh, DefVCoord, DefHalo,
+       TimeStepTI, StartType, TimeStart, StopType, TimeEndTI);
 
    if (!TestTimeStepper) {
       Err++;
       LOG_ERROR("TimeStepperTest: error creating test time stepper {}", Name);
+      return Err;
+   }
+
+   const std::string StateName = "TestState" + Name;
+   auto *TestState             = OceanState::create(
+       StateName, DefMesh, DefHalo, NVertLayers,
+       TestTimeStepper->getNTimeLevels(), TestTimeStepper->isSplit(),
+       TestTimeStepper->getBarotropicDecomp());
+
+   if (!TestState) {
+      Err++;
+      LOG_ERROR("TimeStepperTest: error creating test state {}", StateName);
+      TimeStepper::erase(Name);
+      return Err;
    }
 
    int NRefinements = 2;
@@ -395,11 +389,11 @@ int testTimeStepper(const std::string &Name, TimeStepperType Type,
       TestTimeStepper->changeTimeStep(
           TimeInterval(TimeStepSeconds, TimeUnits::Seconds));
 
-      Err += initState();
+      Err += initState(TestState);
 
-      timeLoop(TimeStart, TimeEnd);
+      timeLoop(TestTimeStepper, TestState, TimeStart, TimeEnd);
 
-      Errors[RefLevel] = computeErrors();
+      Errors[RefLevel] = computeErrors(TestState);
 
       TimeStepSeconds /= 2;
    }
@@ -407,17 +401,18 @@ int testTimeStepper(const std::string &Name, TimeStepperType Type,
    std::vector<Real> ConvRates(NRefinements - 1);
    for (int RefLevel = 0; RefLevel < NRefinements - 1; ++RefLevel) {
       ConvRates[RefLevel] =
-          std::log2(Errors[RefLevel].LInf / Errors[RefLevel + 1].LInf);
+          Math::log2(Errors[RefLevel].LInf / Errors[RefLevel + 1].LInf);
    }
 
-   if (std::abs(ConvRates.back() - ExpectedOrder) > ATol) {
+   if (Math::abs(ConvRates.back() - ExpectedOrder) > ATol) {
       Err++;
       LOG_ERROR(
           "Wrong convergence rate for time stepper {}, got {:.3f}, expected {}",
           Name, ConvRates.back(), ExpectedOrder);
    }
 
-   TimeStepper::erase("TestTimeStepper");
+   TimeStepper::erase(Name);
+   OceanState::erase(StateName);
 
    return Err;
 }
@@ -437,7 +432,7 @@ int testOptionalStopTime(const std::string &Name, TimeStepperType Type) {
    // 2-phase create without StopTime — used by the coupled driver
    TimeStepperStartType StartType = TimeStepperStartType::StartUp;
    TimeStepperStopType StopType   = TimeStepperStopType::Coupled;
-   auto *Stepper = TimeStepper::create("CoupledTestStepper", Type, TimeStep,
+   auto *Stepper = TimeStepper::create("Coupled" + Name, Type, TimeStep,
                                        StartType, TimeStart, StopType);
 
    if (!Stepper) {
@@ -457,8 +452,17 @@ int testOptionalStopTime(const std::string &Name, TimeStepperType Type) {
    // Verify doStep works without an EndAlarm (coupled run loop never uses it)
    Stepper->attachData(TestTendencies, TestAuxState, DefMesh, DefVCoord,
                        DefHalo);
-   auto *State = OceanState::get("TestState");
-   initState();
+   const std::string StateName = "TestStateCoupled" + Name;
+   auto *State                 = OceanState::create(
+       StateName, DefMesh, DefHalo, NVertLayers, Stepper->getNTimeLevels(),
+       Stepper->isSplit(), Stepper->getBarotropicDecomp());
+   if (!State) {
+      Err++;
+      LOG_ERROR("TimeStepperTest: error creating test state {}", StateName);
+      TimeStepper::erase("Coupled" + Name);
+      return Err;
+   }
+   initState(State);
    Stepper->prepareFirstStep(State, Tracers::getAll(0), false);
    TimeInstant CurTime = TimeStart;
    Stepper->doStep(State, CurTime);
@@ -482,7 +486,8 @@ int testOptionalStopTime(const std::string &Name, TimeStepperType Type) {
                 Name);
    }
 
-   TimeStepper::erase("CoupledTestStepper");
+   TimeStepper::erase("Coupled" + Name);
+   OceanState::erase(StateName);
 
    return Err;
 }

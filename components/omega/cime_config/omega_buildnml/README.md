@@ -35,25 +35,24 @@ omega_buildnml
 
 ## Development environment
 
-For now, we use the same `conda` [environment](../../dev-conda.txt) used for
+For now, we use the same pixi [environment](../../pixi.toml) used for
 linting Omega source code. The development environment primarily provides
 `pytest` needed for running the unit tests. The actual code defined in this
 package is limited to the python standard library and PyYAML.
 
 ```bash
-conda create -n omega_dev --file ../../dev-conda.txt
-conda activate omega_dev
+pixi shell --manifest-path ../../pixi.toml
 pre-commit install
 ```
 
-## User input files
+See the Omega developer's guide for how to set up pixi, or for how to use a
+conda environment from [dev-conda.txt](../../dev-conda.txt) instead.
 
-Users may set `IOStreams.InitialState.Filename` and
-`IOStreams.InitialVertCoord.Filename` in `user_nl_omega` to absolute file
-paths. Other settings in these streams remain controlled by CIME.
-`InitialVertCoord` is checked for existence on all runs, while `InitialState`
-is checked on initial (`CONTINUE_RUN=FALSE`) runs. File contents are not
-validated; ensure they match the case mesh and use compatible vertical layers.
+To run the unit tests with one of the other supported Python versions,
+use one of the `py3*` environments in `pixi.toml`, for example:
+```bash
+pixi shell --manifest-path ../../pixi.toml -e py314
+```
 
 ## Testing
 

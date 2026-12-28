@@ -14,6 +14,7 @@
 #include "GlobalConstants.h"
 #include "IO.h"
 #include "IOStream.h"
+#include "MathUtils.h"
 #include "OmegaKokkos.h"
 
 #include <limits>
@@ -246,7 +247,6 @@ void VertCoord::defineFields() {
    GeomZInterfFldName           = "GeomZInterface";
    GeomZMidFldName              = "GeomZMid";
    SshFldName                   = "SshCell";
-   GeopotFldName                = "GeopotentialMid";
    PseudoThicknessTargetFldName = "PseudoThicknessTarget";
    SurfacePressureFldName       = "SurfacePressure";
    TotalPseudoThickFldName      = "TotalPseudoThickness";
@@ -261,7 +261,6 @@ void VertCoord::defineFields() {
       PressMidFldName.append(Name);
       GeomZInterfFldName.append(Name);
       GeomZMidFldName.append(Name);
-      GeopotFldName.append(Name);
       PseudoThicknessTargetFldName.append(Name);
       SshFldName.append(Name);
       SurfacePressureFldName.append(Name);
@@ -429,17 +428,6 @@ void VertCoord::defineFields() {
        DimNames                               // dimension names
    );
 
-   auto GeopotentialMidField = Field::create(
-       GeopotFldName,                       // field name
-       "Geopotential at layer midpoints",   // long name or description
-       "m2 s-2",                            // units
-       "geopotential",                      // CF standard Name
-       std::numeric_limits<Real>::lowest(), // min valid value
-       std::numeric_limits<Real>::max(),    // max valid value
-       NDims,                               // number of dimensions
-       DimNames                             // dimension names
-   );
-
    auto PseudoThicknessTargetField = Field::create(
        PseudoThicknessTargetFldName, // field name
        "desired pseudo-thickness based on total perturbation "
@@ -471,6 +459,10 @@ void VertCoord::defineFields() {
    RefPseudoThickField->attachData<Array2DReal>(RefPseudoThickness);
    VertCoordMvmtWgtsField->attachData<Array1DReal>(VertCoordMovementWeights);
 
+   // A pseudo-thickness is already per unit area, so its time mean is not
+   // weighted
+   RefPseudoThickField->setTimeMeanWeight(Field::NoTimeMeanWeight);
+
    // Create a field group for VertCoord fields
    GroupName = "VertCoord";
    if (Name != "Default") {
@@ -482,7 +474,6 @@ void VertCoord::defineFields() {
    VCoordGroup->addField(PressMidFldName);
    VCoordGroup->addField(GeomZInterfFldName);
    VCoordGroup->addField(GeomZMidFldName);
-   VCoordGroup->addField(GeopotFldName);
    VCoordGroup->addField(PseudoThicknessTargetFldName);
    VCoordGroup->addField(SshFldName);
    VCoordGroup->addField(TotalPseudoThickFldName);
@@ -492,8 +483,8 @@ void VertCoord::defineFields() {
    PressureMidField->attachData<Array2DReal>(PressureMid);
    GeomZInterfaceField->attachData<Array2DReal>(GeomZInterface);
    GeomZMidField->attachData<Array2DReal>(GeomZMid);
-   GeopotentialMidField->attachData<Array2DReal>(GeopotentialMid);
    PseudoThicknessTargetField->attachData<Array2DReal>(PseudoThicknessTarget);
+   PseudoThicknessTargetField->setTimeMeanWeight(Field::NoTimeMeanWeight);
    SshField->attachData<Array1DReal>(SshCell);
    TotalPseudoThicknessField->attachData<Array1DReal>(TotalPseudoThickness);
 
@@ -537,7 +528,6 @@ VertCoord::~VertCoord() {
       Field::destroy(PressMidFldName);
       Field::destroy(GeomZInterfFldName);
       Field::destroy(GeomZMidFldName);
-      Field::destroy(GeopotFldName);
       Field::destroy(PseudoThicknessTargetFldName);
       Field::destroy(SshFldName);
       Field::destroy(TotalPseudoThickFldName);
@@ -745,10 +735,7 @@ void VertCoord::setStreamArrays(const bool ReadStream, Halo *MeshHalo) {
 //------------------------------------------------------------------------------
 // Exchange SurfacePressure halo
 void VertCoord::updateSurfacePressure(Halo *MeshHalo) {
-   int Err = MeshHalo->exchangeFullArrayHalo(SurfacePressure, OnCell);
-   if (Err != 0) {
-      ABORT_ERROR("VertCoord: Error exchanging SurfacePressure halo");
-   }
+   MeshHalo->exchangeFullArrayHalo(SurfacePressure, OnCell);
 }
 
 //------------------------------------------------------------------------------
@@ -809,16 +796,16 @@ void VertCoord::minMaxLayerEdge(Halo *MeshHalo) {
                                                : LocMinLayerCell(ICell1);
           Lyr2 = LocMaxLayerCell(ICell2) == -1 ? LocNVertLayersP1
                                                : LocMinLayerCell(ICell2);
-          LocMinLayerEdgeTop(IEdge) = Kokkos::min(Lyr1, Lyr2);
+          LocMinLayerEdgeTop(IEdge) = Math::min(Lyr1, Lyr2);
 
           Lyr1 = LocMaxLayerCell(ICell1) == -1 ? 0 : LocMinLayerCell(ICell1);
           Lyr2 = LocMaxLayerCell(ICell2) == -1 ? 0 : LocMinLayerCell(ICell2);
-          LocMinLayerEdgeBot(IEdge) = Kokkos::max(Lyr1, Lyr2);
+          LocMinLayerEdgeBot(IEdge) = Math::max(Lyr1, Lyr2);
 
           LocMaxLayerEdgeTop(IEdge) =
-              Kokkos::min(LocMaxLayerCell(ICell1), LocMaxLayerCell(ICell2));
+              Math::min(LocMaxLayerCell(ICell1), LocMaxLayerCell(ICell2));
           LocMaxLayerEdgeBot(IEdge) =
-              Kokkos::max(LocMaxLayerCell(ICell1), LocMaxLayerCell(ICell2));
+              Math::max(LocMaxLayerCell(ICell1), LocMaxLayerCell(ICell2));
        });
 
    MeshHalo->exchangeFullArrayHalo(MinLayerEdgeTop, OnEdge);
@@ -888,7 +875,7 @@ void VertCoord::minMaxLayerVertex(Halo *MeshHalo) {
              ICell = LocCellsOnVertex(IVertex, I);
              Lyr   = LocMaxLayerCell(ICell) == -1 ? 0 : LocMinLayerCell(ICell);
              LocMinLayerVertexBot(IVertex) =
-                 Kokkos::max(LocMinLayerVertexBot(IVertex), Lyr);
+                 Math::max(LocMinLayerVertexBot(IVertex), Lyr);
           }
 
           ICell = LocCellsOnVertex(IVertex, 0);
@@ -900,14 +887,14 @@ void VertCoord::minMaxLayerVertex(Halo *MeshHalo) {
              Lyr   = LocMaxLayerCell(ICell) == -1 ? LocNVertLayersP1
                                                   : LocMinLayerCell(ICell);
              LocMinLayerVertexTop(IVertex) =
-                 Kokkos::min(LocMinLayerVertexTop(IVertex), Lyr);
+                 Math::min(LocMinLayerVertexTop(IVertex), Lyr);
           }
 
           ICell                         = LocCellsOnVertex(IVertex, 0);
           LocMaxLayerVertexBot(IVertex) = LocMaxLayerCell(ICell);
           for (int I = 1; I < LocVertexDegree; ++I) {
              ICell                         = LocCellsOnVertex(IVertex, I);
-             LocMaxLayerVertexBot(IVertex) = Kokkos::max(
+             LocMaxLayerVertexBot(IVertex) = Math::max(
                  LocMaxLayerVertexBot(IVertex), LocMaxLayerCell(ICell));
           }
 
@@ -915,7 +902,7 @@ void VertCoord::minMaxLayerVertex(Halo *MeshHalo) {
           LocMaxLayerVertexTop(IVertex) = LocMaxLayerCell(ICell);
           for (int I = 1; I < LocVertexDegree; ++I) {
              ICell                         = LocCellsOnVertex(IVertex, I);
-             LocMaxLayerVertexTop(IVertex) = Kokkos::min(
+             LocMaxLayerVertexTop(IVertex) = Math::min(
                  LocMaxLayerVertexTop(IVertex), LocMaxLayerCell(ICell));
           }
        });
@@ -1002,7 +989,7 @@ void VertCoord::setMasks() {
    OMEGA_SCOPE(LocBoundaryCell, BoundaryCell);
    OMEGA_SCOPE(LocBoundaryVertex, BoundaryVertex);
    OMEGA_SCOPE(LocCellsOnEdge, CellsOnEdge);
-   OMEGA_SCOPE(LocVerticesOnEdge, CellsOnEdge);
+   OMEGA_SCOPE(LocVerticesOnEdge, VerticesOnEdge);
    OMEGA_SCOPE(LocNVertLayers, NVertLayers);
 
    deepCopy(BoundaryCell, 0.);
@@ -1137,8 +1124,8 @@ void VertCoord::computeTotalPseudoThickness(
               },
               ColumnThickness);
 
-          Kokkos::single(
-              PerTeam(Team), INNER_LAMBDA() {
+          singleInner(
+              Team, INNER_LAMBDA() {
                  LocTotalPseudoThickness(ICell) = ColumnThickness;
               });
        });
@@ -1174,7 +1161,7 @@ void VertCoord::computeGeomZHeight(
               Team, KRange, INNER_LAMBDA(int K, Real &Accum, bool IsFinal) {
                  const I4 KLyr = KMax - K;
                  Real DZ       = RhoSw * SpecVol(ICell, KLyr) *
-                           PseudoThickness(ICell, KLyr);
+                                 PseudoThickness(ICell, KLyr);
                  Accum += DZ;
                  if (IsFinal) {
                     LocZInterf(ICell, KLyr) = -LocBotGeomDepth(ICell) + Accum;
@@ -1207,19 +1194,13 @@ void VertCoord::computeGeopotential(
    parallelForOuter(
        "computeGeopotential", {NCellsAll},
        KOKKOS_LAMBDA(int ICell, const TeamMember &Team) {
-          const I4 KMin    = LocMinLayerCell(ICell);
-          const I4 KMax    = LocMaxLayerCell(ICell);
-          const I4 NChunks = vertRangeChunked(KMin, KMax);
+          const I4 KMin = LocMinLayerCell(ICell);
+          const I4 KMax = LocMaxLayerCell(ICell);
           parallelForInner(
-              Team, NChunks, INNER_LAMBDA(const int KChunk) {
-                 const I4 KStart = chunkStart(KChunk, KMin);
-                 const I4 KLen   = chunkLength(KChunk, KStart, KMax);
-                 for (int KVec = 0; KVec < KLen; ++KVec) {
-                    const I4 K             = KStart + KVec;
-                    LocGeopotMid(ICell, K) = Gravity * LocZMid(ICell, K) +
-                                             TidalPotential(ICell) +
-                                             SelfAttractionLoading(ICell);
-                 }
+              Team, Range{KMin, KMax}, INNER_LAMBDA(const int K) {
+                 LocGeopotMid(ICell, K) = Gravity * LocZMid(ICell, K) +
+                                          TidalPotential(ICell) +
+                                          SelfAttractionLoading(ICell);
               });
        });
 } // end compute Geopotential
@@ -1259,18 +1240,11 @@ void VertCoord::computeTargetThickness() {
               SumWh, SumRefH);
           Coeff -= SumRefH;
 
-          const I4 NChunks = vertRangeChunked(KMin, KMax);
-
           parallelForInner(
-              Team, NChunks, INNER_LAMBDA(const int KChunk) {
-                 const I4 KStart = chunkStart(KChunk, KMin);
-                 const I4 KLen   = chunkLength(KChunk, KStart, KMax);
-                 for (int KVec = 0; KVec < KLen; ++KVec) {
-                    const I4 K = KStart + KVec;
-                    LocPseudoThickTarget(ICell, K) =
-                        LocRefPseudoThick(ICell, K) *
-                        (1._Real + Coeff * LocVertCoordMvmtWgts(K) / SumWh);
-                 }
+              Team, Range{KMin, KMax}, INNER_LAMBDA(const int K) {
+                 LocPseudoThickTarget(ICell, K) =
+                     LocRefPseudoThick(ICell, K) *
+                     (1._Real + Coeff * LocVertCoordMvmtWgts(K) / SumWh);
               });
        });
 }
@@ -1309,7 +1283,7 @@ void VertCoord::copyToDevice() {
    // the device SurfacePressure is the authoritative copy (it is what
    // Field::attachData registered and what computePressure reads) and is only
    // ever written on the device, by the input stream read or by
-   // SfcCoupling::applyImportFields. SurfacePressureH is a read-only mirror of
+   // SfcCoupling::importFromCoupler. SurfacePressureH is a read-only mirror of
    // it, so copying it back here could only overwrite a newer device value.
 }
 
@@ -1346,7 +1320,7 @@ void VertCoord::zeroEdgeField(Array2DReal Arr, I4 NEdgesAll) const {
    parallelForOuter(
        {NEdgesAll}, KOKKOS_LAMBDA(int IEdge, const TeamMember &Team) {
           const int KTop = LocMinLayerEdgeTop(IEdge);
-          const int KBot = Kokkos::max(0, LocMaxLayerEdgeBot(IEdge));
+          const int KBot = Math::max(0, LocMaxLayerEdgeBot(IEdge));
           parallelForInner(
               Team, Range{KTop, KBot},
               INNER_LAMBDA(int K) { Arr(IEdge, K) = 0._Real; });
@@ -1405,7 +1379,7 @@ void VertCoord::applyEdgeLayerMask(Array2DReal Arr, I4 NEdgesAll) const {
    parallelForOuter(
        {NEdgesAll}, KOKKOS_LAMBDA(int IEdge, const TeamMember &Team) {
           const int KTop = LocMinLayerEdgeTop(IEdge);
-          const int KBot = Kokkos::max(0, LocMaxLayerEdgeBot(IEdge));
+          const int KBot = Math::max(0, LocMaxLayerEdgeBot(IEdge));
           const int KMin = LocMinLayerEdgeBot(IEdge);
           const int KMax = LocMaxLayerEdgeTop(IEdge);
           parallelForInner(

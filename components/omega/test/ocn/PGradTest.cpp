@@ -1,12 +1,12 @@
-//===-- Test driver for OMEGA Pressure Gradient (PGrad) --------------*-
-// C++-*-===/
+//===-- Test driver for OMEGA Pressure Gradient (PGrad) --------*- // C++-*-===/
 //
 /// \file
 /// \brief Test driver for PressureGrad module
 //
-//===----------------------------------------------------------------------===/
+//===-----------------------------------------------------------------------===/
 
 #include "PGrad.h"
+#include "MathUtils.h"
 
 #include "DataTypes.h"
 #include "Decomp.h"
@@ -37,9 +37,6 @@
 using namespace OMEGA;
 
 void initPGradTest() {
-
-   Error Err;
-   int Err1;
 
    MachEnv::init(MPI_COMM_WORLD);
    MachEnv *DefEnv  = MachEnv::getDefault();
@@ -80,11 +77,7 @@ void initPGradTest() {
    IOStream::init(ModelClock);
 
    // Initialize the default halo
-   Err1 = Halo::init();
-   if (Err1 != 0) {
-      LOG_ERROR("PGrad: error initializing default halo");
-      Err += Error(ErrorCode::Fail, "PGrad: error initializing default halo");
-   }
+   Halo::init();
 
    // Initialize the default mesh
    HorzMesh::init(ModelClock);
@@ -100,8 +93,6 @@ void initPGradTest() {
 
    // Initialize tracers
    Tracers::init();
-
-   CHECK_ERROR_ABORT(Err, "PGrad: error during initialization");
 }
 
 // Check the mean-preserving linear reconstruction estimator on a single
@@ -503,7 +494,7 @@ int testMatchedPressIntegrand() {
          }
          for (int K = 0; K < NLayers; ++K) {
             PressMid(ICell, K)    = 0.5_Real * (PressInterface(ICell, K) +
-                                             PressInterface(ICell, K + 1));
+                                                PressInterface(ICell, K + 1));
             ConservTemp(ICell, K) = exactLayerAvg(Temp0, Temp1, Temp2, 0.0_Real,
                                                   PressInterface(ICell, K),
                                                   PressInterface(ICell, K + 1));
@@ -552,12 +543,12 @@ int testMatchedPressIntegrand() {
                // under the offset is generally not layer K
                const I4 KFound = findLayerForPress(PressInterface, ICell, KMin,
                                                    KMax, Press, K);
-               TempAt[ICell]   = linearReconEval(ConservTemp(ICell, KFound),
-                                                 SlopeCt(ICell, KFound),
-                                                 PressMid(ICell, KFound), Press);
-               SaltAt[ICell]   = linearReconEval(AbsSalinity(ICell, KFound),
-                                                 SlopeSa(ICell, KFound),
-                                                 PressMid(ICell, KFound), Press);
+               TempAt[ICell] = linearReconEval(ConservTemp(ICell, KFound),
+                                               SlopeCt(ICell, KFound),
+                                               PressMid(ICell, KFound), Press);
+               SaltAt[ICell] = linearReconEval(AbsSalinity(ICell, KFound),
+                                               SlopeSa(ICell, KFound),
+                                               PressMid(ICell, KFound), Press);
             }
 
             const Real SpecVolDiff = matchedPressSpecVolDiff(
@@ -749,7 +740,7 @@ void setupTwoColumnState(HorzMesh *Mesh,    ///< [in] Horizontal mesh
       parallelReduce(
           {NCellsAll, NVertLayers},
           KOKKOS_LAMBDA(int i, int k, Real &max) {
-             Real Diff = Kokkos::abs(SpecVol(i, k) - SpecVolOld(i, k));
+             Real Diff = Math::abs(SpecVol(i, k) - SpecVolOld(i, k));
              if (Diff > max)
                 max = Diff;
           },
@@ -859,12 +850,11 @@ Real setupProfileState(HorzMesh *Mesh,    ///< [in] Horizontal mesh
           BottomGeomDepth(i) = 4000.0_Real;
           for (int k = 0; k < NVertLayers; ++k) {
              const Real Shape = (i == 1) ? 1.0_Real : 0.0_Real;
-             const Real PTop =
-                 k * DeltaP +
-                 Shape * BulgePress * Kokkos::sin(Pi * k / NVertLayers);
+             const Real PTop = k * DeltaP + Shape * BulgePress *
+                                                Math::sin(Pi * k / NVertLayers);
              const Real PBot =
                  (k + 1) * DeltaP +
-                 Shape * BulgePress * Kokkos::sin(Pi * (k + 1) / NVertLayers);
+                 Shape * BulgePress * Math::sin(Pi * (k + 1) / NVertLayers);
              PseudoThick(i, k) = (PBot - PTop) / (Gravity * RhoSw);
           }
        });
@@ -1000,9 +990,9 @@ void setupSlopingFloorState(HorzMesh *Mesh,    ///< [in] Horizontal mesh
 struct PGradGuardRules {
    bool SharedExpansion = true; ///< one EOS expansion per edge layer, shared
                                 ///< by both columns, rather than one per cell
-   bool PressureLookup = true;  ///< each column's state from the layer
+   bool PressureLookup  = true; ///< each column's state from the layer
                                 ///< containing the pressure, not from layer K
-   bool ShiftedAnchor = true;   ///< the anchor shifted to a common pressure,
+   bool ShiftedAnchor   = true; ///< the anchor shifted to a common pressure,
                                 ///< rather than the raw height difference
    bool AnchorWithinOneLayer = true; ///< the shallower floor compared with the
                                      ///< deeper column's own interface just
@@ -1280,7 +1270,7 @@ Real runFiniteVolume(HorzMesh *Mesh, VertCoord *VCoord, OceanState *State,
        KOKKOS_LAMBDA(int IEdge, int K, Real &MaxV, Real &LSum, I4 &LCount) {
           if (EdgeMask(IEdge, K) <= 0.0_Real)
              return;
-          const Real V = Kokkos::abs(Tend(IEdge, K));
+          const Real V = Math::abs(Tend(IEdge, K));
           if (V > MaxV)
              MaxV = V;
           LSum += V * V;
@@ -1298,7 +1288,7 @@ Real runFiniteVolume(HorzMesh *Mesh, VertCoord *VCoord, OceanState *State,
    parallelReduce(
        {Mesh->NEdgesAll, NVertLayers + 1},
        KOKKOS_LAMBDA(int IEdge, int K, Real &MaxA, Real &MaxU, Real &MaxL) {
-          const Real V = Kokkos::abs(DeltaZFixedP(IEdge, K));
+          const Real V = Math::abs(DeltaZFixedP(IEdge, K));
           if (V > MaxA)
              MaxA = V;
           if (K <= NVertLayers / 2 && V > MaxU)
@@ -1338,7 +1328,7 @@ Real runCentered(HorzMesh *Mesh, VertCoord *VCoord, OceanState *State,
        KOKKOS_LAMBDA(int IEdge, int K, Real &MaxV) {
           if (EdgeMask(IEdge, K) <= 0.0_Real)
              return;
-          const Real V = Kokkos::abs(Tend(IEdge, K));
+          const Real V = Math::abs(Tend(IEdge, K));
           if (V > MaxV)
              MaxV = V;
        },
@@ -1393,8 +1383,8 @@ int testExactnessAndGuards(HorzMesh *Mesh,    ///< [in] Horizontal mesh
    parallelReduce(
        {2, NLayers},
        KOKKOS_LAMBDA(int i, int k, Real &MaxV) {
-          const Real V = (Kokkos::abs(SpecVolDCt(i, k) * Temp(i, k)) +
-                          Kokkos::abs(SpecVolDSa(i, k) * Salinity(i, k))) *
+          const Real V = (Math::abs(SpecVolDCt(i, k) * Temp(i, k)) +
+                          Math::abs(SpecVolDSa(i, k) * Salinity(i, k))) *
                          PressBot / Gravity;
           if (V > MaxV)
              MaxV = V;
@@ -1645,7 +1635,7 @@ int testExactnessAndGuards(HorzMesh *Mesh,    ///< [in] Horizontal mesh
             GuardD, OffsetMin, OffsetMax);
    const bool Fires = GuardD > 1.0e4_Real * Eps * TendScale;
    const bool Flat  = OffsetMax > 0.0_Real &&
-                     (OffsetMax - OffsetMin) <= 1.0e-6_Real * OffsetMax;
+                      (OffsetMax - OffsetMin) <= 1.0e-6_Real * OffsetMax;
    if (Fires && Flat) {
       LOG_INFO("PGradTest: guard (d) PASS: the anchor shift is load-bearing "
                "and its omission is flat with depth");
@@ -1935,13 +1925,13 @@ int testCenteredIdentity(HorzMesh *Mesh,    ///< [in] Horizontal mesh
              // the hydrostatic terms the centered functor forms and cancels
              const Real HydroScale =
                  InvDc * 0.25_Real *
-                 (Gravity * (Kokkos::abs(Z0K) + Kokkos::abs(Z1K) +
-                             Kokkos::abs(Z0K1) + Kokkos::abs(Z1K1)) +
-                  AlphaBar * (Kokkos::abs(Q0K) + Kokkos::abs(Q1K) +
-                              Kokkos::abs(Q0K1) + Kokkos::abs(Q1K1)));
+                 (Gravity * (Math::abs(Z0K) + Math::abs(Z1K) + Math::abs(Z0K1) +
+                             Math::abs(Z1K1)) +
+                  AlphaBar * (Math::abs(Q0K) + Math::abs(Q1K) +
+                              Math::abs(Q0K1) + Math::abs(Q1K1)));
 
-             const Real Resid = Kokkos::abs(Tend(IEdge, K) - Expected);
-             const Real Guard = Kokkos::abs(Tend(IEdge, K) - Broken);
+             const Real Resid = Math::abs(Tend(IEdge, K) - Expected);
+             const Real Guard = Math::abs(Tend(IEdge, K) - Broken);
 
              // masked edges carry no tendency, so neither expression has
              // anything to say there
@@ -2103,9 +2093,9 @@ int testPGradConfig(const HorzMesh *Mesh,   ///< [in] Horizontal mesh
    parallelReduce(
        {Mesh->NEdgesAll, VCoord->NVertLayers},
        KOKKOS_LAMBDA(int IEdge, int K, I4 &LSum, Real &MaxF, Real &MaxC) {
-          const Real F = Kokkos::abs(TendFV(IEdge, K));
-          const Real C = Kokkos::abs(TendCtr(IEdge, K));
-          if (!Kokkos::isfinite(TendFV(IEdge, K))) {
+          const Real F = Math::abs(TendFV(IEdge, K));
+          const Real C = Math::abs(TendCtr(IEdge, K));
+          if (!Math::isfinite(TendFV(IEdge, K))) {
              ++LSum;
           } else if (F > MaxF) {
              MaxF = F;
@@ -2226,7 +2216,7 @@ int main(int argc, char *argv[]) {
          parallelReduce(
              {NEdgesAll, NVertLayers - 2},
              KOKKOS_LAMBDA(int i, int k, Real &max) {
-                Real Val = Kokkos::abs(Tend(i, k + 1));
+                Real Val = Math::abs(Tend(i, k + 1));
                 if (Val > max)
                    max = Val;
              },
@@ -2238,7 +2228,7 @@ int main(int argc, char *argv[]) {
                 LSum += Tend(i, k + 1) * Tend(i, k + 1);
              },
              Kokkos::Sum<Real>(SumValue));
-         Real RmseVal = std::sqrt(SumValue / (NEdgesAll * (NVertLayers - 2)));
+         Real RmseVal = Math::sqrt(SumValue / (NEdgesAll * (NVertLayers - 2)));
          Rmse(Refinement) = RmseVal;
 
          LOG_INFO("refinement level {}: max |Tend| = {}, average Tend = {}",
@@ -2298,7 +2288,7 @@ int main(int argc, char *argv[]) {
       RetVal = 0;
       if (DoublePrecision) {
          if (Rmse(0) >=
-             Rmse(NRefinements - 1) / pow(4.0_Real, NRefinements - 1))
+             Rmse(NRefinements - 1) / Math::pow(4.0_Real, NRefinements - 1))
             RetVal = 1;
       } else {
          LOG_INFO("PGradTest: single precision: skipping the centered "

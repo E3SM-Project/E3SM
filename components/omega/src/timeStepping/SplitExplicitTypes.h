@@ -19,7 +19,8 @@ struct SplitExplicitConfig {
    TimeInterval BtrTimeStep;
    SplitExplicitBarotropicStepperType BtrTimeStepper =
        SplitExplicitBarotropicStepperType::PredictorCorrector;
-   I4 NBtrSubcycles = 1;
+   I4 BarotropicHaloWidth = 0;
+   I4 NBtrSubcycles       = 1;
    // Two iterations are required for the RK2 predictor-corrector structure;
    // a single iteration leaves only the predictor and degrades the scheme to
    // forward Euler.
@@ -45,6 +46,20 @@ struct SplitExplicitScratch {
    Array1DReal BaroclinicPseudoThicknessEdge;
    Array2DReal IterVelocityTend;
    Array2DReal TransportVelocityAdd;
+
+   // Barotropic time stepper only needs 1D edge mask at the surface
+   Array1DReal EdgeMask;
+   // Barotropic time stepper needs these HorzMesh/VertCoord/Eos arrays
+   // on barotropic decomposition
+   Array1DReal DepthMeanSpecificVolume;
+   Array1DReal AreaCell;
+   Array2DReal EdgeSignOnCell;
+   Array1DReal DcEdge;
+   Array1DReal DvEdge;
+   Array1DReal FEdge;
+   Array2DReal WeightsOnEdge;
+   Array1DI4 MinLayerEdgeBot;
+   Array1DI4 MaxLayerEdgeTop;
 };
 
 } // namespace OMEGA

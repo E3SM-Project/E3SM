@@ -17,6 +17,7 @@
 #include "Halo.h"
 #include "HorzMesh.h"
 #include "MachEnv.h"
+#include "MathUtils.h"
 #include "OceanState.h"
 #include "SurfaceFlux.h"
 #include "VertCoord.h"
@@ -35,8 +36,8 @@ class PseudoThicknessFluxDivOnCell {
    /// constructor declaration
    PseudoThicknessFluxDivOnCell(const HorzMesh *Mesh, const VertCoord *VCoord);
 
-   /// The functor takes cell index, vertical chunk index, and pseudo-thickness
-   /// flux array as inputs, outputs the tendency array
+   /// The functor takes cell index and pseudo-thickness flux array as inputs,
+   /// and outputs the tendency array
    KOKKOS_FUNCTION void operator()(const TeamMember &Team,
                                    const Array2DReal &Tend, I4 ICell,
                                    const Array2DReal &PseudoThicknessFlux,
@@ -92,7 +93,7 @@ class PotentialVortHAdvOnEdge {
    /// constructor declaration
    PotentialVortHAdvOnEdge(const HorzMesh *Mesh, const VertCoord *VCoord);
 
-   /// The functor takes edge index, vertical chunk index, and arrays for
+   /// The functor takes edge index and arrays for
    /// normalized relative vorticity, normalized planetary vorticity, layer
    /// thickness on edges, and normal velocity on edges as inputs,
    /// outputs the tendency array
@@ -250,7 +251,7 @@ class KEGradOnEdge {
    /// constructor declaration
    KEGradOnEdge(const HorzMesh *Mesh, const VertCoord *VCoord);
 
-   /// The functor takes edge index, vertical chunk index, and kinetic energy
+   /// The functor takes edge index and kinetic energy
    /// array as inputs, outputs the tendency array
    KOKKOS_FUNCTION void operator()(const TeamMember &Team,
                                    const Array2DReal &Tend, I4 IEdge,
@@ -289,7 +290,7 @@ class SSHGradOnEdge {
    /// constructor declaration
    SSHGradOnEdge(const HorzMesh *Mesh, const VertCoord *VCoord);
 
-   /// The functor takes edge index, vertical chunk index, and array of
+   /// The functor takes edge index and array of
    /// pseudo-thickness/SSH, outputs tendency array
    KOKKOS_FUNCTION void operator()(const TeamMember &Team,
                                    const Array2DReal &Tend, I4 IEdge,
@@ -328,7 +329,7 @@ class VelocityDiffusionOnEdge {
    /// constructor declaration
    VelocityDiffusionOnEdge(const HorzMesh *Mesh, const VertCoord *VCoord);
 
-   /// The functor takes edge index, vertical chunk index, and arrays for
+   /// The functor takes edge index and arrays for
    /// divergence of horizontal velocity (defined at cell centers) and relative
    /// vorticity (defined at vertices), outputs tendency array
    KOKKOS_FUNCTION void operator()(const TeamMember &Team,
@@ -382,7 +383,7 @@ class VelocityHyperDiffOnEdge {
    /// Constructor declaration
    VelocityHyperDiffOnEdge(const HorzMesh *Mesh, const VertCoord *VCoord);
 
-   /// The functor takes the edge index, vertical chunk index, and arrays for
+   /// The functor takes the edge index and arrays for
    /// the laplacian of divergence of horizontal velocity and the laplacian of
    /// the relative vorticity, outputs tendency array
    KOKKOS_FUNCTION void operator()(const TeamMember &Team,
@@ -436,7 +437,7 @@ class SfcStressForcingOnEdge {
    /// constructor declaration
    SfcStressForcingOnEdge(const HorzMesh *Mesh, const VertCoord *VCoord);
 
-   /// The functor takes the edge index, vertical chunk index, and arrays for
+   /// The functor takes the edge index and arrays for
    /// normal surface stress and edge pseudo-thickness, outputs tendency array
    KOKKOS_FUNCTION void operator()(const TeamMember &Team,
                                    const Array2DReal &Tend, I4 IEdge,
@@ -481,8 +482,8 @@ class BottomDragOnEdge {
 
       // Land edges and the outermost edges of the halo have no active layer
       // on both sides, and MaxLayerEdgeTop is set to -1 for them. Unlike the
-      // other tendency terms, which are chunked over [MinLayerEdgeBot,
-      // MaxLayerEdgeTop] and so skip such edges automatically, bottom drag
+      // other tendency terms, which iterate over [MinLayerEdgeBot,
+      // MaxLayerEdgeTop] and skip such edges automatically, bottom drag
       // indexes the bottom layer directly and must exclude them explicitly.
       if (KBot < 0)
          return;
@@ -491,7 +492,7 @@ class BottomDragOnEdge {
       const I4 JCell1 = CellsOnEdge(IEdge, 1);
 
       const Real VelNormEdge =
-          Kokkos::sqrt(KECell(JCell0, KBot) + KECell(JCell1, KBot));
+          Math::sqrt(KECell(JCell0, KBot) + KECell(JCell1, KBot));
 
       const Real InvThickEdge = 1._Real / PseudoThickEdge(IEdge, KBot);
       Tend(IEdge, KBot) -= EdgeMask(IEdge, KBot) * Coeff * VelNormEdge *
@@ -509,10 +510,16 @@ class BottomDragOnEdge {
 class SfcThicknessForcingOnCell {
  public:
    bool Enabled = false;
+   /// Vertical profile of river runoff, set from RiverRunoffVerticalSpreading
+   /// config
+   RiverRunoffProfile RiverRunoff;
 
    SfcThicknessForcingOnCell(const HorzMesh *Mesh, const VertCoord *VCoord);
 
+   /// Adds all surface fluxes, with the top layer's share of river runoff,
+   /// to the top active layer
    KOKKOS_FUNCTION void operator()(const Array2DReal &Tend, I4 ICell,
+                                   const Array2DReal &GeomZInterface,
                                    const Array1DReal &SnowFlux,
                                    const Array1DReal &RainFlux,
                                    const Array1DReal &EvaporationFlux,
@@ -522,15 +529,36 @@ class SfcThicknessForcingOnCell {
                                    const Array1DReal &SeaIceSaltFlux) const {
 
       const I4 KTop = MinLayerCell(ICell);
-      if (KTop > MaxLayerCell(ICell)) {
+      const I4 KBot = MaxLayerCell(ICell);
+      if (KTop > KBot) {
          return;
       }
 
+      const Real RiverFracTop =
+          RiverRunoff.fraction(ICell, KTop, KTop, KBot, GeomZInterface);
       const Real FreshWaterFlux = sfcFreshWaterFlux(
           ICell, SnowFlux, RainFlux, EvaporationFlux, SeaIceFreshWaterFlux,
-          IceRunoffFlux, RiverRunoffFlux);
+          IceRunoffFlux, RiverRunoffFlux, RiverFracTop);
 
       Tend(ICell, KTop) += (FreshWaterFlux + SeaIceSaltFlux(ICell)) / RhoSw;
+   }
+
+   /// Adds the share of river runoff that goes below the top active layer
+   /// when river runoff is spread over depth
+   KOKKOS_FUNCTION void
+   spreadRiverRunoff(const TeamMember &Team, const Array2DReal &Tend, I4 ICell,
+                     const Array2DReal &GeomZInterface,
+                     const Array1DReal &RiverRunoffFlux) const {
+
+      const I4 KTop              = MinLayerCell(ICell);
+      const I4 KBot              = MaxLayerCell(ICell);
+      const Real RunoffThickFlux = RiverRunoffFlux(ICell) / RhoSw;
+      parallelForInner(
+          Team, Range{KTop + 1, KBot}, INNER_LAMBDA(int K) {
+             Tend(ICell, K) +=
+                 RiverRunoff.fraction(ICell, K, KTop, KBot, GeomZInterface) *
+                 RunoffThickFlux;
+          });
    }
 
  private:
@@ -543,15 +571,21 @@ class SfcTracerForcingOnCell {
  public:
    bool Enabled                  = false;
    bool IncludeShortWaveHeatFlux = true;
+   /// Vertical profile of river runoff, set from RiverRunoffVerticalSpreading
+   /// config
+   RiverRunoffProfile RiverRunoff;
 
    SfcTracerForcingOnCell(const HorzMesh *Mesh, const VertCoord *VCoord,
                           I4 TempTracerIndex, I4 SaltTracerIndex,
                           const Eos *EosInst);
 
+   /// Adds all surface fluxes, with the top layer's share of river runoff,
+   /// to the top active layer. SurfaceTracerFlux holds only what enters the
+   /// top layer, while ExtraEnergy accounts for all of the river runoff.
    KOKKOS_FUNCTION void operator()(
        const Array3DReal &Tend, const Array2DReal &SurfaceTracerFlux,
        const Array1DReal &ExtraEnergy, I4 ICell, const Array3DReal &TracerCell,
-       const Array1DReal &LatentHeatFluxEvap,
+       const Array2DReal &GeomZInterface, const Array1DReal &LatentHeatFluxEvap,
        const Array1DReal &SensibleHeatFlux,
        const Array1DReal &LongWaveHeatFluxUp,
        const Array1DReal &LongWaveHeatFluxDown,
@@ -559,12 +593,19 @@ class SfcTracerForcingOnCell {
        const Array1DReal &SnowFlux, const Array1DReal &RainFlux,
        const Array1DReal &IceRunoffFlux, const Array1DReal &RiverRunoffFlux,
        const Array1DReal &EvaporationFlux,
+       const Array1DReal &SeaIceFreshWaterFlux,
        const Array1DReal &SeaIceSaltFlux) const {
 
       const I4 KTop = MinLayerCell(ICell);
-      if (KTop > MaxLayerCell(ICell)) {
+      const I4 KBot = MaxLayerCell(ICell);
+      if (KTop > KBot) {
          return;
       }
+
+      // Share of river runoff entering the top layer; the rest is added
+      // below by spreadRiverRunoff
+      const Real RiverFracTop =
+          RiverRunoff.fraction(ICell, KTop, KTop, KBot, GeomZInterface);
 
       if (TempIndex >= 0) {
          const Real CtTop = TracerCell(TempIndex, ICell, KTop);
@@ -585,9 +626,9 @@ class SfcTracerForcingOnCell {
          // i.e. CT(Sa=0, max(0, T)).
          //- We assume evaporation removes the same specific enthalpy as the
          // top ocean layer; not capped, to keep the mass flux CT-neutral.
-         const Real CtLim =
-             (EosChoice == EosType::Teos10Eos) ? Ct0Fw : 0.0_Real;
-         const Real PotEnthalpyFwIn  = Cp0Sw * Kokkos::max(CtLim, CtTop);
+         // - River runoff spread below the top layer carries the same
+         // specific enthalpy as the runoff entering the top layer.
+         const Real PotEnthalpyFwIn  = potEnthalpyFwIn(CtTop);
          const Real PotEnthalpyFwOut = Cp0Sw * CtTop;
          const Real ShortWaveFlux =
              IncludeShortWaveHeatFlux ? ShortWaveHeatFlux(ICell) : 0.0_Real;
@@ -595,14 +636,14 @@ class SfcTracerForcingOnCell {
              LongWaveHeatFluxUp(ICell) + LongWaveHeatFluxDown(ICell) +
              ShortWaveFlux + SensibleHeatFlux(ICell) +
              SeaIceHeatFlux(ICell) + // includes enthalpy of meltwater already
-             (RainFlux(ICell) + RiverRunoffFlux(ICell)) * PotEnthalpyFwIn +
+             (RainFlux(ICell) + RiverRunoffFlux(ICell) * RiverFracTop) *
+                 PotEnthalpyFwIn +
              LatentHeatFluxEvap(ICell) +
              EvaporationFlux(ICell) * PotEnthalpyFwOut +
              (SnowFlux(ICell) + IceRunoffFlux(ICell)) * PotEnthalpyIce;
 
          const Real TempFlux = HeatFlux * HFluxFac;
          Tend(TempIndex, ICell, KTop) += TempFlux;
-         SurfaceTracerFlux(TempIndex, ICell) = TempFlux;
          // Accounting for extra energy/enthalpy (to be taken from atm)
          // - All direct heat fluxes are accounted for (via coupler)
          // - SeaIceHeatFlux comes entirely from the sea ice
@@ -614,13 +655,64 @@ class SfcTracerForcingOnCell {
              EvaporationFlux(ICell) * PotEnthalpyFwOut +
              (SnowFlux(ICell) + IceRunoffFlux(ICell)) *
                  (PotEnthalpyIce + LatIce);
+         // KPP non-local flux uses the direct temperature flux without the
+         // CT-neutral mass-flux enthalpy carried in ExtraEnergy, and without
+         // the sea-ice meltwater enthalpy (at its freezing CT) included in
+         // SeaIceHeatFlux, matching the KPP surface buoyancy flux.
+         // ExtraEnergy includes the enthalpy of all the river runoff, but
+         // HeatFlux only that of the top layer's share, so the enthalpy of
+         // the runoff spread below the top layer is added back.
+         const Real SaTopForIce =
+             SaltIndex >= 0 ? TracerCell(SaltIndex, ICell, KTop) : 0.0_Real;
+         const Real SeaIceLiqEnthalpy = sfcSeaIceLiqEnthalpy(
+             ICell, SaTopForIce, PressureMid(ICell, KTop), EosChoice,
+             SeaIceFreshWaterFlux, SeaIceSaltFlux);
+         const Real SpreadRunoffEnthalpy = RiverRunoffFlux(ICell) *
+                                           (1.0_Real - RiverFracTop) *
+                                           PotEnthalpyFwIn;
+         SurfaceTracerFlux(TempIndex, ICell) =
+             (HeatFlux + SpreadRunoffEnthalpy - ExtraEnergy(ICell) -
+              SeaIceLiqEnthalpy) *
+             HFluxFac;
       }
 
       if (SaltIndex >= 0) {
          const Real SaltFlux = SeaIceSaltFlux(ICell) * SFluxFac;
          Tend(SaltIndex, ICell, KTop) += SaltFlux;
-         SurfaceTracerFlux(SaltIndex, ICell) = SaltFlux;
+         // Only the top layer's share of river runoff dilutes the surface
+         // salinity flux, as in the KPP surface buoyancy flux
+         const Real FreshWaterFlux = sfcFreshWaterFlux(
+             ICell, SnowFlux, RainFlux, EvaporationFlux, SeaIceFreshWaterFlux,
+             IceRunoffFlux, RiverRunoffFlux, RiverFracTop);
+         const Real SaTop = TracerCell(SaltIndex, ICell, KTop);
+         SurfaceTracerFlux(SaltIndex, ICell) =
+             SaltFlux - FreshWaterFlux * SaTop / RhoSw;
       }
+   }
+
+   /// Adds the enthalpy of the share of river runoff that goes below the top
+   /// active layer when river runoff is spread over depth
+   KOKKOS_FUNCTION void
+   spreadRiverRunoff(const TeamMember &Team, const Array3DReal &Tend, I4 ICell,
+                     const Array3DReal &TracerCell,
+                     const Array2DReal &GeomZInterface,
+                     const Array1DReal &RiverRunoffFlux) const {
+
+      const I4 KTop = MinLayerCell(ICell);
+      const I4 KBot = MaxLayerCell(ICell);
+      if (TempIndex < 0) {
+         return;
+      }
+
+      const Real CtTop = TracerCell(TempIndex, ICell, KTop);
+      const Real RunoffTempFlux =
+          RiverRunoffFlux(ICell) * potEnthalpyFwIn(CtTop) * HFluxFac;
+      parallelForInner(
+          Team, Range{KTop + 1, KBot}, INNER_LAMBDA(int K) {
+             Tend(TempIndex, ICell, K) +=
+                 RiverRunoff.fraction(ICell, K, KTop, KBot, GeomZInterface) *
+                 RunoffTempFlux;
+          });
    }
 
  private:
@@ -628,7 +720,16 @@ class SfcTracerForcingOnCell {
    I4 SaltIndex;
    Array1DI4 MinLayerCell;
    Array1DI4 MaxLayerCell;
+   Array2DReal PressureMid;
    EosType EosChoice;
+
+   /// Specific potential enthalpy of incoming liquid freshwater, at the
+   /// top-layer Conservative Temperature, limited below by that of
+   /// freshwater at 0 C
+   KOKKOS_FUNCTION Real potEnthalpyFwIn(Real CtTop) const {
+      const Real CtLim = (EosChoice == EosType::Teos10Eos) ? Ct0Fw : 0.0_Real;
+      return Cp0Sw * Math::max(CtLim, CtTop);
+   }
 };
 
 // Tracer horizontal advection term
@@ -687,7 +788,7 @@ class TracerHorzAdvOnCell {
                 const Real TracerWgt =
                     (AdvCoefs(I, IEdge) +
                      Coef3rdOrder *
-                         std::copysign(1._Real, NormalThicknessFlux) *
+                         Math::copysign(1._Real, NormalThicknessFlux) *
                          AdvCoefs3rd(I, IEdge)) *
                     NormalThicknessFlux;
                 FlxTmp(K) += TracerWgt * LTracerCell(ICell, K) *
@@ -803,14 +904,14 @@ class TracerHorzAdvOnCell {
       const I4 NEdges = NEdgesOnCell(ICell);
       for (I4 I = 0; I < NEdges; ++I) {
          const I4 ICell2 = CellsOnCell(ICell, I);
-         const I4 KMin1  = Kokkos::max(KMin, MinLayerCell(ICell2));
-         const I4 KMax1  = Kokkos::min(KMax, MaxLayerCell(ICell2));
+         const I4 KMin1  = Math::max(KMin, MinLayerCell(ICell2));
+         const I4 KMax1  = Math::min(KMax, MaxLayerCell(ICell2));
          parallelForInner(
              Team, Range(KMin1, KMax1), INNER_LAMBDA(int K) {
                 TracerMax(ICell, K) =
-                    Kokkos::max(TracerMax(ICell, K), TracerCur(ICell2, K));
+                    Math::max(TracerMax(ICell, K), TracerCur(ICell2, K));
                 TracerMin(ICell, K) =
-                    Kokkos::min(TracerMin(ICell, K), TracerCur(ICell2, K));
+                    Math::min(TracerMin(ICell, K), TracerCur(ICell2, K));
              });
       }
    }
@@ -844,7 +945,7 @@ class TracerHorzAdvOnCell {
                 const Real TracerWgt =
                     NormalThicknessFlux *
                     (Coef1 +
-                     Coef3 * std::copysign(1.0_Real, NormalThicknessFlux));
+                     Coef3 * Math::copysign(1.0_Real, NormalThicknessFlux));
                 HighOrderFlx(IEdge, K) += TracerWgt * TracerCur(ICell, K) *
                                           AdvMaskHighOrder(IEdge, K);
              });
@@ -861,9 +962,9 @@ class TracerHorzAdvOnCell {
                                        (DvEdge(IEdge) * 0.5_Real) *
                                        NormalThicknessFlux;
              LowOrderFlx(IEdge, K) =
-                 DvEdge(IEdge) * (Kokkos::max(0.0_Real, NormalThicknessFlux) *
+                 DvEdge(IEdge) * (Math::max(0.0_Real, NormalThicknessFlux) *
                                       TracerCur(ICell1, K) +
-                                  Kokkos::min(0.0_Real, NormalThicknessFlux) *
+                                  Math::min(0.0_Real, NormalThicknessFlux) *
                                       TracerCur(ICell2, K));
              HighOrderFlx(IEdge, K) +=
                  TracerWeight * (TracerCur(ICell1, K) + TracerCur(ICell2, K));
@@ -896,10 +997,10 @@ class TracerHorzAdvOnCell {
                 // upwind (low order) fluxes.
                 WorkTend(ICell, K) += SignedFactor * LowOrderFlx(IEdge, K);
                 // Accumulate remaining high order fluxes
-                FlxOut(ICell, K) += Kokkos::min(
-                    0.0_Real, SignedFactor * HighOrderFlx(IEdge, K));
-                FlxIn(ICell, K) += Kokkos::max(
-                    0.0_Real, SignedFactor * HighOrderFlx(IEdge, K));
+                FlxOut(ICell, K) +=
+                    Math::min(0.0_Real, SignedFactor * HighOrderFlx(IEdge, K));
+                FlxIn(ICell, K) +=
+                    Math::max(0.0_Real, SignedFactor * HighOrderFlx(IEdge, K));
              });
       }
       // Build the factors for the FCT
@@ -921,12 +1022,12 @@ class TracerHorzAdvOnCell {
                  (TracerMax(ICell, K) - TracerUpwindNew) /
                  (TracerMaxNew - TracerUpwindNew + Eps);
              FlxIn(ICell, K) =
-                 Kokkos::min(1.0_Real, Kokkos::max(0.0_Real, ScaleFactorIn));
+                 Math::min(1.0_Real, Math::max(0.0_Real, ScaleFactorIn));
              const Real ScaleFactorOut =
                  (TracerUpwindNew - TracerMin(ICell, K)) /
                  (TracerUpwindNew - TracerMinNew + Eps);
              FlxOut(ICell, K) =
-                 Kokkos::min(1.0_Real, Kokkos::max(0.0_Real, ScaleFactorOut));
+                 Math::min(1.0_Real, Math::max(0.0_Real, ScaleFactorOut));
           });
    }
 
@@ -943,10 +1044,10 @@ class TracerHorzAdvOnCell {
       const I4 ICell1 = CellsOnEdge(IEdge, 0);
       const I4 ICell2 = CellsOnEdge(IEdge, 1);
       HighOrderFlx(IEdge, K) =
-          Kokkos::max(0.0_Real, HighOrderFlx(IEdge, K)) *
-              Kokkos::min(FlxOut(ICell1, K), FlxIn(ICell2, K)) +
-          Kokkos::min(0.0_Real, HighOrderFlx(IEdge, K)) *
-              Kokkos::min(FlxIn(ICell1, K), FlxOut(ICell2, K));
+          Math::max(0.0_Real, HighOrderFlx(IEdge, K)) *
+              Math::min(FlxOut(ICell1, K), FlxIn(ICell2, K)) +
+          Math::min(0.0_Real, HighOrderFlx(IEdge, K)) *
+              Math::min(FlxIn(ICell1, K), FlxOut(ICell2, K));
    }
 
    KOKKOS_FUNCTION void
@@ -1055,11 +1156,11 @@ class TracerHorzAdvOnCell {
 
    Array1DI4 NAdvCellsForEdge;
    Array2DI4 AdvCellsForEdge;
-   Array2DI4 AdvMaskHighOrder;
    Array2DI4 CellsOnCell;
    Array1DI4 NEdgesOnCell;
    Array2DReal AdvCoefs;
    Array2DReal AdvCoefs3rd;
+   Array2DReal AdvMaskHighOrder;
    Array3DReal HighOrderFlxHorz;
    Array2DReal TracerCur;
 
@@ -1273,7 +1374,9 @@ class PenetratingShortwaveOnCell {
               const Array2DReal &GeomZInterface,
               const Array1DReal &ShortWaveHeatFlux,
               const Array1DReal &ExtinctionCoeffRed,
-              const Array1DReal &ExtinctionCoeffBlue) const {
+              const Array1DReal &ExtinctionCoeffBlue,
+              const Array2DReal &SurfaceTracerFlux = Array2DReal(),
+              Real SurfaceBuoyancyDepth            = 1.0_Real) const {
 
       const I4 KTop = MinLayerCell(ICell);
       const I4 KBot = MaxLayerCell(ICell);
@@ -1298,12 +1401,11 @@ class PenetratingShortwaveOnCell {
                 FluxAtInterface(K) = 0.0_Real;
              } else {
                 const Real Depth =
-                    Kokkos::abs(GeomZInterface(ICell, K) - ZSurface);
+                    Math::abs(GeomZInterface(ICell, K) - ZSurface);
                 FluxAtInterface(K) =
                     SurfaceFlux *
-                    (NearIrFraction * Kokkos::exp(-NearIrCoeff * Depth) +
-                     RedFraction * Kokkos::exp(-Kr * Depth) +
-                     BlueFraction * Kokkos::exp(-Kb * Depth));
+                    sfcShortWaveTransmission(Depth, NearIrFraction, NearIrCoeff,
+                                             RedFraction, Kr, BlueFraction, Kb);
              }
           });
 
@@ -1315,6 +1417,22 @@ class PenetratingShortwaveOnCell {
              Tend(TempIndex, ICell, K) +=
                  (FluxAtInterface(K) - FluxAtInterface(K + 1)) * HFluxFac;
           });
+
+      // Add the shortwave absorbed above SurfaceBuoyancyDepth to the KPP
+      // non-local surface temperature flux when supplied. KPP uses the same
+      // depth for the surface buoyancy flux.
+      if (SurfaceTracerFlux.data() != nullptr) {
+         const Real ColumnDepth =
+             Math::abs(GeomZInterface(ICell, KBot + 1) - ZSurface);
+         const Real Transmission = sfcShortWaveTransmissionBelowDepth(
+             SurfaceBuoyancyDepth, ColumnDepth, NearIrFraction, NearIrCoeff,
+             RedFraction, Kr, BlueFraction, Kb);
+         Kokkos::single(
+             PerTeam(Team), INNER_LAMBDA() {
+                SurfaceTracerFlux(TempIndex, ICell) +=
+                    SurfaceFlux * (1.0_Real - Transmission) * HFluxFac;
+             });
+      }
    }
 
  private:

@@ -10,6 +10,7 @@
 #include "IOStream.h"
 #include "Logging.h"
 #include "MachEnv.h"
+#include "MathUtils.h"
 #include "OceanTestCommon.h"
 #include "OmegaKokkos.h"
 #include "Pacer.h"
@@ -66,25 +67,25 @@ struct TestSetupPlane {
                                              0.0029202923731303323};
 
    KOKKOS_FUNCTION Real pseudoThickness(Real X, Real Y) const {
-      return 2 + std::cos(TwoPi * X / Lx) * std::cos(TwoPi * Y / Ly);
+      return 2 + Math::cos(TwoPi * X / Lx) * Math::cos(TwoPi * Y / Ly);
    }
 
    KOKKOS_FUNCTION Real velocityX(Real X, Real Y) const {
-      return std::sin(TwoPi * X / Lx) * std::cos(TwoPi * Y / Ly);
+      return Math::sin(TwoPi * X / Lx) * Math::cos(TwoPi * Y / Ly);
    }
 
    KOKKOS_FUNCTION Real velocityY(Real X, Real Y) const {
-      return std::cos(TwoPi * X / Lx) * std::sin(TwoPi * Y / Ly);
+      return Math::cos(TwoPi * X / Lx) * Math::sin(TwoPi * Y / Ly);
    }
 
    KOKKOS_FUNCTION Real divergence(Real X, Real Y) const {
-      return TwoPi * (1. / Lx + 1. / Ly) * std::cos(TwoPi * X / Lx) *
-             std::cos(TwoPi * Y / Ly);
+      return TwoPi * (1. / Lx + 1. / Ly) * Math::cos(TwoPi * X / Lx) *
+             Math::cos(TwoPi * Y / Ly);
    }
 
    KOKKOS_FUNCTION Real relativeVorticity(Real X, Real Y) const {
-      return TwoPi * (-1. / Lx + 1. / Ly) * std::sin(TwoPi * X / Lx) *
-             std::sin(TwoPi * Y / Ly);
+      return TwoPi * (-1. / Lx + 1. / Ly) * Math::sin(TwoPi * X / Lx) *
+             Math::sin(TwoPi * Y / Ly);
    }
 
    KOKKOS_FUNCTION Real velocityDel2X(Real X, Real Y) const {
@@ -106,7 +107,7 @@ struct TestSetupPlane {
    }
 
    KOKKOS_FUNCTION Real planetaryVorticity(Real X, Real Y) const {
-      return std::sin(TwoPi * X / Lx) * std::sin(TwoPi * Y / Ly);
+      return Math::sin(TwoPi * X / Lx) * Math::sin(TwoPi * Y / Ly);
    }
 
    KOKKOS_FUNCTION Real normalizedRelativeVorticity(Real X, Real Y) const {
@@ -124,23 +125,23 @@ struct TestSetupPlane {
    }
 
    KOKKOS_FUNCTION Real tracer(Real X, Real Y) const {
-      return 2 - std::cos(TwoPi * X / Lx) * std::cos(TwoPi * Y / Ly);
+      return 2 - Math::cos(TwoPi * X / Lx) * Math::cos(TwoPi * Y / Ly);
    }
 
    KOKKOS_FUNCTION Real thickTracer(Real X, Real Y) const {
-      return 4 - std::pow(std::cos(TwoPi * X / Lx), 2) *
-                     std::pow(std::cos(TwoPi * Y / Ly), 2);
+      return 4 - Math::pow(Math::cos(TwoPi * X / Lx), 2) *
+                     Math::pow(Math::cos(TwoPi * Y / Ly), 2);
    }
 
    KOKKOS_FUNCTION Real del2Tracer(Real X, Real Y) const {
       return TwoPi * Pi *
-             (4 * (1 / Lx / Lx + 1 / Ly / Ly) * std::cos(TwoPi * X / Lx) *
-                  std::cos(TwoPi * Y / Ly) +
-              std::pow(std::cos(TwoPi * X / Lx), 2) *
-                  (1 / Lx / Lx +
-                   (2 / Ly / Ly + 1 / Lx / Lx) * std::cos(2 * TwoPi * Y / Ly)) -
-              (2 / Lx / Lx) * std::pow(std::sin(TwoPi * X / Lx), 2) *
-                  std::pow(std::cos(TwoPi * Y / Ly), 2));
+             (4 * (1 / Lx / Lx + 1 / Ly / Ly) * Math::cos(TwoPi * X / Lx) *
+                  Math::cos(TwoPi * Y / Ly) +
+              Math::pow(Math::cos(TwoPi * X / Lx), 2) *
+                  (1 / Lx / Lx + (2 / Ly / Ly + 1 / Lx / Lx) *
+                                     Math::cos(2 * TwoPi * Y / Ly)) -
+              (2 / Lx / Lx) * Math::pow(Math::sin(TwoPi * X / Lx), 2) *
+                  Math::pow(Math::cos(TwoPi * Y / Ly), 2));
    }
 };
 
@@ -184,68 +185,71 @@ struct TestSetupSphere {
                                              0.0049181207204490136};
 
    KOKKOS_FUNCTION Real pseudoThickness(Real Lon, Real Lat) const {
-      return (2 + std::cos(Lon) * std::pow(std::cos(Lat), 4));
+      return (2 + Math::cos(Lon) * Math::pow(Math::cos(Lat), 4));
    }
 
    KOKKOS_FUNCTION Real velocityX(Real Lon, Real Lat) const {
-      return -std::pow(std::sin(Lon), 2) * std::pow(std::cos(Lat), 3);
+      return -Math::pow(Math::sin(Lon), 2) * Math::pow(Math::cos(Lat), 3);
    }
 
    KOKKOS_FUNCTION Real velocityY(Real Lon, Real Lat) const {
-      return -4 * std::sin(Lon) * std::cos(Lon) * std::pow(std::cos(Lat), 3) *
-             std::sin(Lat);
+      return -4 * Math::sin(Lon) * Math::cos(Lon) *
+             Math::pow(Math::cos(Lat), 3) * Math::sin(Lat);
    }
 
    KOKKOS_FUNCTION Real relativeVorticity(Real Lon, Real Lat) const {
-      return -4 * std::pow(std::cos(Lon), 2) * std::pow(std::cos(Lat), 2) *
-             std::sin(Lat) / Radius;
+      return -4 * Math::pow(Math::cos(Lon), 2) * Math::pow(Math::cos(Lat), 2) *
+             Math::sin(Lat) / Radius;
    }
 
    KOKKOS_FUNCTION Real divergence(Real Lon, Real Lat) const {
-      return std::sin(Lon) * std::cos(Lon) * std::pow(std::cos(Lat), 2) *
-             (20 * std::pow(std::sin(Lat), 2) - 6) / Radius;
+      return Math::sin(Lon) * Math::cos(Lon) * Math::pow(Math::cos(Lat), 2) *
+             (20 * Math::pow(Math::sin(Lat), 2) - 6) / Radius;
    }
 
    KOKKOS_FUNCTION Real velocityDel2X(Real Lon, Real Lat) const {
       return 1 / (Radius * Radius) *
-                 (std::pow(std::cos(Lon), 2) - std::pow(std::sin(Lon), 2)) *
-                 std::cos(Lat) * (20 * std::pow(std::sin(Lat), 2) - 6) +
-             4 / (Radius * Radius) * std::pow(cos(Lon), 2) *
-                 (std::pow(cos(Lat), 3) -
-                  2 * std::cos(Lat) * std::pow(sin(Lat), 2));
+                 (Math::pow(Math::cos(Lon), 2) - Math::pow(Math::sin(Lon), 2)) *
+                 Math::cos(Lat) * (20 * Math::pow(Math::sin(Lat), 2) - 6) +
+             4 / (Radius * Radius) * Math::pow(Math::cos(Lon), 2) *
+                 (Math::pow(Math::cos(Lat), 3) -
+                  2 * Math::cos(Lat) * Math::pow(Math::sin(Lat), 2));
    }
 
    KOKKOS_FUNCTION Real velocityDel2Y(Real Lon, Real Lat) const {
-      return 1 / (Radius * Radius) * std::sin(Lon) * std::cos(Lon) *
-                 std::sin(Lat) * std::cos(Lat) *
-                 (80 * std::pow(std::cos(Lat), 2) - 28) +
-             8 / (Radius * Radius) * std::sin(Lon) * std::cos(Lon) *
-                 std::sin(Lat) * std::cos(Lat);
+      return 1 / (Radius * Radius) * Math::sin(Lon) * Math::cos(Lon) *
+                 Math::sin(Lat) * Math::cos(Lat) *
+                 (80 * Math::pow(Math::cos(Lat), 2) - 28) +
+             8 / (Radius * Radius) * Math::sin(Lon) * Math::cos(Lon) *
+                 Math::sin(Lat) * Math::cos(Lat);
    }
 
    KOKKOS_FUNCTION Real velocityDel2Div(Real Lon, Real Lat) const {
       return 1 / (Radius * Radius * Radius) *
-             (-2 * std::sin(Lon) * std::cos(Lon) *
-                  (28 * std::pow(sin(Lat), 2) - 8) +
-              std::sin(Lon) * std::cos(Lon) *
-                  ((std::pow(cos(Lat), 2) - 2 * std::pow(sin(Lat), 2)) *
-                       (80 * std::pow(cos(Lat), 2) - 20) -
-                   160 * std::pow(sin(Lat) * cos(Lat), 2)));
+             (-2 * Math::sin(Lon) * Math::cos(Lon) *
+                  (28 * Math::pow(Math::sin(Lat), 2) - 8) +
+              Math::sin(Lon) * Math::cos(Lon) *
+                  ((Math::pow(Math::cos(Lat), 2) -
+                    2 * Math::pow(Math::sin(Lat), 2)) *
+                       (80 * Math::pow(Math::cos(Lat), 2) - 20) -
+                   160 * Math::pow(Math::sin(Lat) * Math::cos(Lat), 2)));
    }
 
    KOKKOS_FUNCTION Real velocityDel2Curl(Real Lon, Real Lat) const {
       return 1 / (Radius * Radius * Radius) *
-             (-std::sin(Lat) * (std::pow(std::cos(Lat), 2) *
-                                    (56 * std::pow(cos(Lon), 2) - 40) -
-                                2 * (std::pow(cos(Lon), 2) *
-                                         (28 * std::pow(sin(Lat), 2) - 8) -
-                                     20 * std::pow(sin(Lat), 2) + 6)) +
-              std::sin(Lat) * (80 * std::pow(cos(Lat), 2) - 20) *
-                  (std::pow(cos(Lon), 2) - std::pow(sin(Lon), 2)));
+             (-Math::sin(Lat) *
+                  (Math::pow(Math::cos(Lat), 2) *
+                       (56 * Math::pow(Math::cos(Lon), 2) - 40) -
+                   2 * (Math::pow(Math::cos(Lon), 2) *
+                            (28 * Math::pow(Math::sin(Lat), 2) - 8) -
+                        20 * Math::pow(Math::sin(Lat), 2) + 6)) +
+              Math::sin(Lat) * (80 * Math::pow(Math::cos(Lat), 2) - 20) *
+                  (Math::pow(Math::cos(Lon), 2) -
+                   Math::pow(Math::sin(Lon), 2)));
    }
 
    KOKKOS_FUNCTION Real planetaryVorticity(Real Lon, Real Lat) const {
-      return std::sin(Lat);
+      return Math::sin(Lat);
    }
 
    KOKKOS_FUNCTION Real normalizedRelativeVorticity(Real Lon, Real Lat) const {
@@ -263,20 +267,20 @@ struct TestSetupSphere {
    }
 
    KOKKOS_FUNCTION Real tracer(Real Lon, Real Lat) const {
-      return (2 - std::cos(Lon) * std::pow(std::cos(Lat), 4));
+      return (2 - Math::cos(Lon) * Math::pow(Math::cos(Lat), 4));
    }
 
    KOKKOS_FUNCTION Real thickTracer(Real Lon, Real Lat) const {
-      return (4 - std::pow(std::cos(Lon), 2) * std::pow(std::cos(Lat), 8));
+      return (4 - Math::pow(Math::cos(Lon), 2) * Math::pow(Math::cos(Lat), 8));
    }
 
    KOKKOS_FUNCTION Real del2Tracer(Real Lon, Real Lat) const {
       return 1 / (Radius * Radius) *
-             (10 * std::cos(Lon) * std::pow(std::cos(Lat), 2) *
-                  (-1 + 2 * std::cos(2 * Lat)) +
-              std::pow(std::cos(Lon), 2) * std::pow(std::cos(Lat), 6) *
-                  (-13 + 18 * std::cos(2 * Lat)) -
-              std::pow(std::cos(Lat), 6) * std::pow(std::sin(Lon), 2));
+             (10 * Math::cos(Lon) * Math::pow(Math::cos(Lat), 2) *
+                  (-1 + 2 * Math::cos(2 * Lat)) +
+              Math::pow(Math::cos(Lon), 2) * Math::pow(Math::cos(Lat), 6) *
+                  (-13 + 18 * Math::cos(2 * Lat)) -
+              Math::pow(Math::cos(Lat), 6) * Math::pow(Math::sin(Lon), 2));
    }
 };
 
@@ -712,8 +716,7 @@ int testTracerAuxVars(const Array2DReal &PseudoThickCell,
 }
 //------------------------------------------------------------------------------
 // The initialization routine for aux vars testing
-int initAuxVarsTest(const std::string &mesh) {
-   int Err = 0;
+void initAuxVarsTest(const std::string &mesh) {
 
    MachEnv::init(MPI_COMM_WORLD);
    MachEnv *DefEnv  = MachEnv::getDefault();
@@ -728,12 +731,7 @@ int initAuxVarsTest(const std::string &mesh) {
 
    IO::init(DefComm);
    Decomp::init(mesh);
-
-   int HaloErr = Halo::init();
-   if (HaloErr != 0) {
-      Err++;
-      LOG_ERROR("AuxVarsTest: error initializing default halo");
-   }
+   Halo::init();
 
    // Create dummy clock for IO
    Calendar::init("No Leap");
@@ -751,7 +749,7 @@ int initAuxVarsTest(const std::string &mesh) {
    // NVertLayers value
    VertCoord::init(false, NVertLayers);
 
-   return Err;
+   return;
 }
 
 void finalizeAuxVarsTest() {
@@ -765,10 +763,8 @@ void finalizeAuxVarsTest() {
 }
 
 int auxVarsTest(const std::string &mesh = DefaultMeshFile) {
-   int Err = initAuxVarsTest(mesh);
-   if (Err != 0) {
-      LOG_CRITICAL("AuxVarsTest: Error initializing");
-   }
+   int Err = 0;
+   initAuxVarsTest(mesh);
 
    const auto &Mesh = HorzMesh::getDefault();
 

@@ -8,6 +8,7 @@ pathways in Omega, currently this includes:
 - Surface thickness and tracer flux forcing (actively coupled or data-forced)
 - Surface tracer restoring (soon to be ported as a field originating from the coupler)
 - Penetrating shortwave radiation
+- Vertical spreading of river runoff
 
 ## Surface stress forcing design
 
@@ -71,10 +72,15 @@ the surface layer pseudo-thickness.
     fluxes, and 1 salt flux component
   - Fields initialized to zero and registered in `Forcing` field group
   - Stores `SurfaceTracerFlux[NTracers, NCells]`, the unified forcing input
-    for KPP non-local tracer mixing. External forcing supplies every
-    non-temperature/salinity tracer flux explicitly; an explicit zero is a
-    valid flux. KPP derives temperature and salinity from the heat and mass
-    flux components and overwrites those two entries before using the field.
+    for KPP non-local tracer mixing. It is initialized to zero so passive or
+    debug tracers without an explicit surface flux receive zero non-local
+    tendency by default. `SfcTracerForcingOnCell` and
+    `PenetratingShortwaveOnCell` populate the temperature and salinity entries
+    with the concentration fluxes (excluding CT-neutral mass-flux enthalpy and
+    the sea-ice meltwater enthalpy at its freezing CT for temperature, as in
+    the KPP surface buoyancy flux, including the penetrating shortwave
+    absorbed above `VertMix.KPP.SurfaceBuoyancyDepth`, and including the
+    freshwater dilution term for salinity).
 - `SfcThicknessForcingOnCell` tendency term
   - Computes the layer mass contribution (converted to pseudo-thickness): $\sum (\text{SnowFlux} + \text{RainFlux} + \text{EvaporationFlux} + \text{SeaIceFreshWaterFlux} + \text{IceRunoffFlux} + \text{RiverRunoffFlux} + \text{SeaIceSaltFlux}) / \rho_{sw}$
   - Applied only at surface layer (top active layer) using `MinLayerCell`
@@ -142,40 +148,42 @@ The correction is exported as `Faoo_h2otemp`; see
 
 ## Notes
 
-- Currently all forcing is applied to the surface layer only. In the future, vertical spreading of river runoff contributions will be needed.
+- Currently all surface flux forcing is applied to the top active layer only, except
+  [penetrating shortwave](#omega-dev-forcing-pen-sw) radiation and river runoff
+  when it is spread over depth.
 - `SeaIceFreshWaterFlux` is the pure freshwater mass from sea ice. The full mass flux from sea ice is `SeaIceFreshWaterFlux + SeaIceSaltFlux`
-- When `KPPNonLocalTracerFluxTendencyEnable` is true, every active
-  `SurfaceTracerFlux` entry must be supplied for the current forcing step.
-  KPP validates this after inserting its temperature and salinity fluxes and
-  aborts if an active entry retains its fill value. This prevents a missing
-  carbon or passive-tracer flux from becoming a non-local tendency.
-- Coupled callers update the full field with `Forcing::setSurfaceTracerFlux`.
-  They supply every non-temperature/salinity entry; KPP overwrites the two
-  reserved temperature and salinity entries. Partial non-temperature/salinity
-  updates are not supported, so omitted values cannot persist from a previous
-  forcing step.
+- `SurfaceTracerFlux` defaults to zero for all tracers when `Forcing` is
+  initialized or reset, so passive and debug tracers without an explicit
+  surface flux receive zero non-local tendency.
+- Coupled callers may populate `SurfaceTracerFlux` for passive tracers using
+  `Forcing::setSurfaceTracerFlux`. During tendency evaluation,
+  `SfcTracerForcingOnCell` replaces the temperature and salinity entries with
+  the values calculated by Omega. If penetrating shortwave is enabled,
+  `PenetratingShortwaveOnCell` then adds the shortwave absorbed near the
+  surface to the temperature entry. Entries for all other tracers keep the
+  supplied values, or remain zero when no flux was provided.
+
+(omega-dev-forcing-pen-sw)=
 
 ## Penetrating shortwave radiation design
 
 ### Data flow
 
-1. The coupled driver imports `Foxx_swnet` and stores it in
-  `CplToOcnFields::ShortWaveHeatFlux`.
-2. `SfcCoupling::applyImportFields()` copies the field to
-  `TracerForcingVars::ShortWaveHeatFluxCell`.
-3. Surface tracer forcing and penetrating shortwave heating are computed only
-  on owned cells, so the shortwave forcing field needs no halo exchange.
-4. `Forcing` owns the cell-centered annual-average fields
-  `ExtinctionCoeffRedCell` and `ExtinctionCoeffBlueCell` from the
-  `ShortwaveExtinctionIn` stream.
-5. `Tendencies::computeTracerTendenciesOnly()` invokes
-  `PenetratingShortwaveOnCell` when
-  `PenetratingShortwaveTendency.Enable` is enabled and
+1. `SfcCoupling::importFromCoupler()` copies the coupler `x2o` buffer to device
+   and unpacks `Foxx_swnet` directly into
+   `TracerForcingVars::ShortWaveHeatFluxCell`.
+2. Surface tracer forcing and penetrating shortwave heating are computed only
+   on owned cells, so the shortwave forcing field needs no halo exchange.
+3. `Forcing` owns the cell-centered annual-average fields
+   `ExtinctionCoeffRedCell` and `ExtinctionCoeffBlueCell` from the
+   `ShortwaveExtinctionIn` stream.
+4. `Tendencies::computeTracerTendenciesOnly()` invokes
+   `PenetratingShortwaveOnCell` when
+   `PenetratingShortwaveTendency.Enable` is enabled and
    `SfcTracerForcingTendencyEnable` is true.
 
 ### Key classes and fields
 
-- `CplToOcnFields::ShortWaveHeatFlux`: host-side coupled shortwave flux.
 - `TracerForcingVars::ShortWaveHeatFluxCell`: device-side cell forcing field.
 - `ShortwavePenForcingVars`: owns and registers the two extinction coefficient
   fields in the `ShortwaveExtinction` field group.
@@ -214,6 +222,42 @@ When penetration is enabled, `Tendencies` sets
 `SfcTracerForcingOnCell::IncludeShortWaveHeatFlux` to false. This prevents
 the same shortwave energy from being applied once through the penetrating
 kernel and again in the surface tracer forcing kernel.
+
+When KPP is enabled, `PenetratingShortwaveOnCell` adds the shortwave absorbed
+above `VertMix.KPP.SurfaceBuoyancyDepth` (default 1 m) to the temperature entry
+of `SurfaceTracerFlux`, the forcing for the KPP non-local flux.
+`KPPSurfaceForcingOnCell` removes the shortwave transmitted below the same
+depth from the surface buoyancy flux, so the two are consistent. The
+removed shortwave is still deposited as interior heating by the
+penetrating-shortwave tendency; it is not treated as KPP surface forcing.
+Both use
+`sfcShortWaveTransmissionBelowDepth` in `SurfaceFlux.h`, which treats all of
+the shortwave as absorbed when the column is shallower than that depth.
+
+## Vertical spreading of river runoff design
+
+The design is described in {ref}`omega-design-river-runoff-vertical-spreading`.
+
+- `RiverRunoffProfile` in `ocn/SurfaceFlux.h` holds the
+  `Tendencies.RiverRunoffVerticalSpreading` options. Its `fraction()` method
+  gives the share of a cell's river runoff deposited in a layer, from
+  `GeomZInterface`: the exponential decay across the layer divided by its
+  total over the column, so the shares sum to 1 even in shallow columns. When
+  spreading is disabled, the fraction is exactly 1 in the top active layer and
+  0 below, so results are bit-for-bit with no spreading.
+- `Tendencies` copies the profile into `SfcThicknessForcingOnCell` and
+  `SfcTracerForcingOnCell`. Their per-cell operators add the top layer's
+  share of river runoff, through the `RiverRunoffFrac` argument of
+  `sfcFreshWaterFlux` and the river runoff enthalpy term. When spreading is
+  enabled, their `spreadRiverRunoff()` team kernels add the share of each
+  layer below the top.
+- The salinity entry of `SurfaceTracerFluxCell`, used by KPP non-local
+  transport, is diluted by only the top layer's share of river runoff. Its
+  temperature entry leaves out the enthalpy of all of the runoff, as of other
+  mass fluxes, while `ExtraEnergyCell` includes all of it.
+- `TimeStepper::updateKPPFields()` passes the profile to
+  `KPPMix::computeKPPFields()`, so that `KPPSurfaceForcingOnCell` counts only
+  the top layer's share of river runoff in the surface buoyancy flux.
 
 ## Surface tracer restoring design
 

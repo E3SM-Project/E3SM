@@ -363,7 +363,7 @@ void Tendencies::readConfig(Config *OmegaConfig ///< [in] Omega config
    const Real TotalFraction = this->PenetratingShortwave.NearIrFraction +
                               this->PenetratingShortwave.RedFraction +
                               this->PenetratingShortwave.BlueFraction;
-   if (Kokkos::abs(TotalFraction - 1.0_Real) > 1.0e-5_Real) {
+   if (Math::abs(TotalFraction - 1.0_Real) > 1.0e-5_Real) {
       ABORT_ERROR(
           "Tendencies: The sum of NearIrFraction ({}), RedFraction ({}), "
           "and BlueFraction ({}) must equal 1 (got {})",
@@ -381,6 +381,31 @@ void Tendencies::readConfig(Config *OmegaConfig ///< [in] Omega config
 
    this->SfcTracerForcing.IncludeShortWaveHeatFlux =
        !this->PenetratingShortwave.Enabled;
+
+   Config RunoffConfig("RiverRunoffVerticalSpreading");
+   Err += TendConfig.get(RunoffConfig);
+   CHECK_ERROR_ABORT(Err,
+                     "Tendencies: RiverRunoffVerticalSpreading group not found "
+                     "in TendConfig");
+
+   RiverRunoffProfile RiverRunoff;
+   Err += RunoffConfig.get("Enable", RiverRunoff.Enabled);
+   CHECK_ERROR_ABORT(
+       Err, "Tendencies: RiverRunoffVerticalSpreading Enable not found "
+            "in RiverRunoffVerticalSpreading config");
+   Err += RunoffConfig.get("AttenuationDepth", RiverRunoff.AttenuationDepth);
+   CHECK_ERROR_ABORT(Err, "Tendencies: AttenuationDepth not found in "
+                          "RiverRunoffVerticalSpreading config");
+
+   if (RiverRunoff.Enabled && !(RiverRunoff.AttenuationDepth > 0.0_Real)) {
+      ABORT_ERROR(
+          "Tendencies: RiverRunoffVerticalSpreading AttenuationDepth must be "
+          "positive (got {})",
+          RiverRunoff.AttenuationDepth);
+   }
+
+   this->SfcThicknessForcing.RiverRunoff = RiverRunoff;
+   this->SfcTracerForcing.RiverRunoff    = RiverRunoff;
 
    if (this->TracerDiffusion.Enabled) {
       Err += TendConfig.get("EddyDiff2", this->TracerDiffusion.EddyDiff2);
@@ -609,6 +634,13 @@ void Tendencies::defineFields() {
        KPPNonLocalTracerTempTendDiag, false);
    KPPNonLocalTracerTempColSumField->attachData<Array1DReal>(
        KPPNonLocalTracerTempColumnSumDiag, false);
+
+   // These are tendencies of the pseudo-thickness and of thickness-weighted
+   // tracers, which are already per unit area, so their time means are not
+   // weighted
+   PseudoThicknessTendField->setTimeMeanWeight(Field::NoTimeMeanWeight);
+   TracerTendField->setTimeMeanWeight(Field::NoTimeMeanWeight);
+   KPPNonLocalTracerTempDiagField->setTimeMeanWeight(Field::NoTimeMeanWeight);
    // Attaching with FillOnAttach=false keeps the zero initialization but does
    // not record the _FillValue that IOStream needs to write these fields
    KPPNonLocalTracerTempDiagField->addMetadata("_FillValue", FillValueReal);
@@ -864,14 +896,25 @@ void Tendencies::computePseudoThicknessTendenciesOnly(
           ForcingState->TracerForcing.RiverRunoffFluxCell;
       const auto &SeaIceSaltFlux =
           ForcingState->TracerForcing.SeaIceSaltFluxCell;
+      const auto &GeomZInterface = VCoord->GeomZInterface;
 
       parallelFor(
           {Mesh->NCellsAll}, KOKKOS_LAMBDA(int ICell) {
-             LocSfcThicknessForcing(LocPseudoThicknessTend, ICell, SnowFlux,
-                                    RainFlux, EvaporationFlux,
-                                    SeaIceFreshWaterFlux, IceRunoffFlux,
-                                    RiverRunoffFlux, SeaIceSaltFlux);
+             LocSfcThicknessForcing(
+                 LocPseudoThicknessTend, ICell, GeomZInterface, SnowFlux,
+                 RainFlux, EvaporationFlux, SeaIceFreshWaterFlux, IceRunoffFlux,
+                 RiverRunoffFlux, SeaIceSaltFlux);
           });
+
+      if (LocSfcThicknessForcing.RiverRunoff.Enabled) {
+         parallelForOuter(
+             {Mesh->NCellsAll},
+             KOKKOS_LAMBDA(int ICell, const TeamMember &Team) {
+                LocSfcThicknessForcing.spreadRiverRunoff(
+                    Team, LocPseudoThicknessTend, ICell, GeomZInterface,
+                    RiverRunoffFlux);
+             });
+      }
       Pacer::stop("Tend:sfcThicknessForcing", 2);
    }
 
@@ -1142,7 +1185,7 @@ void Tendencies::computeTracerTendenciesOnly(
                  Team, Range{KMin, KMax}, INNER_LAMBDA(int K) {
                     LocKPPNonLocalTracerTempTendDiag(ICell, K) = 0.0_Real;
                  });
-             Kokkos::single(Kokkos::PerTeam(Team), [&]() {
+             singleInner(Team, [&]() {
                 LocKPPNonLocalTracerTempColumnSumDiag(ICell) = 0.0_Real;
              });
           });
@@ -1359,21 +1402,35 @@ void Tendencies::computeTracerTendenciesOnly(
       const auto &IceRunoffFlux = ForcingState->TracerForcing.IceRunoffFluxCell;
       const auto &RiverRunoffFlux =
           ForcingState->TracerForcing.RiverRunoffFluxCell;
+      const auto &SeaIceFreshWaterFlux =
+          ForcingState->TracerForcing.SeaIceFreshWaterFluxCell;
       const auto &SeaIceSaltFlux =
           ForcingState->TracerForcing.SeaIceSaltFluxCell;
       const auto &PressureMid = VCoord->PressureMid;
       const auto &SurfaceTracerFlux =
           ForcingState->TracerForcing.SurfaceTracerFluxCell;
+      const auto &GeomZInterface = VCoord->GeomZInterface;
 
       parallelFor(
           {Mesh->NCellsOwned}, KOKKOS_LAMBDA(int ICell) {
              LocSfcTracerForcing(
                  LocTracerTend, SurfaceTracerFlux, LocExtraEnergy, ICell,
-                 TracerArray, LatentHeatFluxEvap, SensibleHeatFlux,
-                 LongWaveHeatFluxUp, LongWaveHeatFluxDown, SeaIceHeatFlux,
-                 ShortWaveHeatFlux, SnowFlux, RainFlux, IceRunoffFlux,
-                 RiverRunoffFlux, EvaporationFlux, SeaIceSaltFlux);
+                 TracerArray, GeomZInterface, LatentHeatFluxEvap,
+                 SensibleHeatFlux, LongWaveHeatFluxUp, LongWaveHeatFluxDown,
+                 SeaIceHeatFlux, ShortWaveHeatFlux, SnowFlux, RainFlux,
+                 IceRunoffFlux, RiverRunoffFlux, EvaporationFlux,
+                 SeaIceFreshWaterFlux, SeaIceSaltFlux);
           });
+
+      if (LocSfcTracerForcing.RiverRunoff.Enabled) {
+         parallelForOuter(
+             {Mesh->NCellsOwned},
+             KOKKOS_LAMBDA(int ICell, const TeamMember &Team) {
+                LocSfcTracerForcing.spreadRiverRunoff(
+                    Team, LocTracerTend, ICell, TracerArray, GeomZInterface,
+                    RiverRunoffFlux);
+             });
+      }
       Pacer::stop("Tend:sfcTracerForcing", 2);
    }
 
@@ -1385,6 +1442,37 @@ void Tendencies::computeTracerTendenciesOnly(
       FrazilTerm(PseudoThicknessTend, TracerTend, TracerArray, PressureMid,
                  PseudoThickness, TimeStep, FinalUpdateWeight);
       Pacer::stop("Tend:frazil", 2);
+   }
+
+   OMEGA_SCOPE(LocPenetratingShortwave, PenetratingShortwave);
+   if (LocPenetratingShortwave.Enabled) {
+      Pacer::start("Tend:penetratingShortwave", 2);
+      const auto *ForcingState = Forcing::getDefault();
+      const auto &ShortWaveHeatFlux =
+          ForcingState->TracerForcing.ShortWaveHeatFluxCell;
+      const auto &GeomZInterface = VCoord->GeomZInterface;
+      const auto &ExtinctionCoeffRed =
+          ForcingState->ShortwavePenForcing.ExtinctionCoeffRedCell;
+      const auto &ExtinctionCoeffBlue =
+          ForcingState->ShortwavePenForcing.ExtinctionCoeffBlueCell;
+      Array2DReal SurfaceTracerFlux;
+      Real SurfaceBuoyancyDepth = KPP::SurfaceBuoyancyDepth;
+      KPPMix *KPPInstance       = KPPMix::getInstance();
+      if (LocSfcTracerForcing.Enabled && KPPInstance && KPPInstance->Enabled) {
+         SurfaceTracerFlux = ForcingState->TracerForcing.SurfaceTracerFluxCell;
+         SurfaceBuoyancyDepth = KPPInstance->SurfaceBuoyancyDepth;
+      }
+
+      parallelForOuter(
+          LaunchConfig({Mesh->NCellsOwned},
+                       TeamScratch<Real>(VCoord->NVertLayers + 1)),
+          KOKKOS_LAMBDA(int ICell, const TeamMember &Team) {
+             LocPenetratingShortwave(Team, LocTracerTend, ICell, GeomZInterface,
+                                     ShortWaveHeatFlux, ExtinctionCoeffRed,
+                                     ExtinctionCoeffBlue, SurfaceTracerFlux,
+                                     SurfaceBuoyancyDepth);
+          });
+      Pacer::stop("Tend:penetratingShortwave", 2);
    }
 
    // Compute KPP non-local tracer tendency
@@ -1437,7 +1525,7 @@ void Tendencies::computeTracerTendenciesOnly(
                           LocalSum += NonLocalTend;
                        },
                        Sum);
-                   Kokkos::single(Kokkos::PerTeam(Team), [&]() {
+                   singleInner(Team, [&]() {
                       LocKPPNonLocalTracerTempColumnSumDiag(ICell) = Sum;
                    });
                 });
@@ -1445,28 +1533,6 @@ void Tendencies::computeTracerTendenciesOnly(
 
          Pacer::stop("Tend:KPPNonLocalTracerFlux", 2);
       }
-   }
-   OMEGA_SCOPE(LocPenetratingShortwave, PenetratingShortwave);
-   if (LocPenetratingShortwave.Enabled) {
-      Pacer::start("Tend:penetratingShortwave", 2);
-      const auto *ForcingState = Forcing::getDefault();
-      const auto &ShortWaveHeatFlux =
-          ForcingState->TracerForcing.ShortWaveHeatFluxCell;
-      const auto &GeomZInterface = VCoord->GeomZInterface;
-      const auto &ExtinctionCoeffRed =
-          ForcingState->ShortwavePenForcing.ExtinctionCoeffRedCell;
-      const auto &ExtinctionCoeffBlue =
-          ForcingState->ShortwavePenForcing.ExtinctionCoeffBlueCell;
-
-      parallelForOuter(
-          LaunchConfig({Mesh->NCellsOwned},
-                       TeamScratch<Real>(VCoord->NVertLayers + 1)),
-          KOKKOS_LAMBDA(int ICell, const TeamMember &Team) {
-             LocPenetratingShortwave(Team, LocTracerTend, ICell, GeomZInterface,
-                                     ShortWaveHeatFlux, ExtinctionCoeffRed,
-                                     ExtinctionCoeffBlue);
-          });
-      Pacer::stop("Tend:penetratingShortwave", 2);
    }
 
    Pacer::stop("Tend:computeTracerTendenciesOnly", 1);

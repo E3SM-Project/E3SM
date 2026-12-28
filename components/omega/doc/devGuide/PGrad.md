@@ -88,8 +88,8 @@ where:
   finite-volume scheme
 
 The method uses hierarchical Kokkos parallelism: an outer `parallelForOuter` loop
-iterates over edges, and an inner `parallelForInner` loop iterates over vertical
-chunks. The appropriate functor is dispatched based on `PressureGradChoice`. The
+iterates over edges, and an inner `parallelForInner` loop iterates over active
+layers. The appropriate functor is dispatched based on `PressureGradChoice`. The
 finite-volume branch additionally runs two kernels ahead of that dispatch: one
 forming the per-cell reconstruction slopes, and the per-edge column scan.
 
@@ -138,7 +138,8 @@ where `EdgeMask` is applied to enforce land boundary conditions. The functor ope
 signature is:
 
 ```c++
-KOKKOS_FUNCTION void operator()(const Array2DReal &Tend, I4 IEdge, I4 KChunk,
+KOKKOS_FUNCTION void operator()(const TeamMember &Team,
+                                const Array2DReal &Tend, I4 IEdge,
                                 const Array2DReal &PressureMid,
                                 const Array2DReal &PressureInterface,
                                 const Array2DReal &GeomZInterface,
@@ -166,7 +167,8 @@ the integrand over the layer. Its signature therefore takes the column scan's tw
 output arrays rather than the state the scan consumed:
 
 ```c++
-KOKKOS_FUNCTION void operator()(const Array2DReal &Tend, I4 IEdge, I4 KChunk,
+KOKKOS_FUNCTION void operator()(const TeamMember &Team,
+                                const Array2DReal &Tend, I4 IEdge,
                                 const Array2DReal &PressureInterface,
                                 const Array2DReal &DeltaZFixedP,
                                 const Array2DReal &DeltaZMoment,
@@ -181,13 +183,12 @@ difference at each edge-layer interface, and `DeltaZMoment`, the first moment of
 the integrand over each layer.
 
 **This cannot live in the functor.** It is a prefix sum down each column with
-edge-dependent coefficients, so it is not expressible as an independent
-per-vertical-chunk operation. It runs as a `parallelForOuter` over edges: a
-`parallelForInner` over the edge's active layers forms both integrals, and after a
-team barrier a `parallelScanInner` accumulates them up the column, in the same
-shape as `VertCoord::computeGeomZHeight`. It is the one structural addition the
-finite-volume scheme makes beyond the per-edge, per-chunk pattern the centered
-scheme uses.
+edge-dependent coefficients, so it cannot be computed independently for each
+layer. It runs as a `parallelForOuter` over edges: a `parallelForInner` over the
+edge's active layers forms both integrals, and after a team barrier a
+`parallelScanInner` accumulates them up the column, as in
+`VertCoord::computeGeomZHeight`. This is the finite-volume scheme's additional
+step beyond the centered scheme.
 
 The scan is anchored at the **sea floor**. `VertCoord` builds geometric height
 upward from a prescribed bathymetry, so at the bottom interface the cross-edge
@@ -309,7 +310,6 @@ The `PressureGrad` class stores the following key data:
 | Member | Type | Description |
 | ------ | ---- | ----------- |
 | `NEdgesAll` | `I4` | Total number of edges including halo |
-| `NChunks` | `I4` | Number of vertical chunks for vectorization |
 | `NVertLayers` | `I4` | Number of vertical layers |
 | `NVertLayersP1` | `I4` | Number of vertical layers plus one |
 | `MinLayerEdgeBot` | `Array1DI4` | Minimum active layer index for each edge |

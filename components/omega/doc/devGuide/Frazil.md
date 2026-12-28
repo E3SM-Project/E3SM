@@ -72,13 +72,15 @@ The fraction of existing frazil to be melted is set by the amount of pure ice th
 
 ### Teos pathway (`FrazilType: Teos10`)
 
-- Uses teos-10 Gibbs SeaWater routines for frazil formation and melt state
-  transitions.
+- Uses device-callable TEOS-10 EOS routines for frazil formation and melt state
+  transitions. The GSW submodule remains the reference for tests.
 - Formation uses `Phi` and `LayerMassFracMax` to partition and limit newly formed
   frazil contributions.
 - Melt computes fraction melted subject to available thermodynamic energy and
   mass-limit constraints.
-  - Performance note: the GSW TEOS-10 routines rely on the submodule which is not GPU-portable, so this option currently executes on the CPU/host even in GPU builds. Expect host execution (and associated data movement) when `FrazilType: Teos10` is selected. The calculation will be moved to GPU once a function port is possible.
+- Runs the column calculation in the configured Kokkos execution space without
+  copying its input and output fields to the host. The optional conservation
+  diagnostic still copies fields to the host for reporting.
 
 ## Existing ctest coverage
 

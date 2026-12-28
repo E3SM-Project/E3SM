@@ -40,6 +40,7 @@
 #include "DataTypes.h"
 #include "Error.h"
 #include "HorzMesh.h"
+#include "MathUtils.h"
 #include "OmegaKokkos.h"
 #include "Reductions.h"
 #include "VertCoord.h"
@@ -78,6 +79,12 @@ class SpatialWeights {
    /// global weight sum. For a horizontal field the area weights are
    /// constant, so only the sum is computed, and only once.
    void update();
+
+   /// Recomputes the mass weights from the current pseudo-thickness without
+   /// the global weight sum, for a caller that uses the weights entity by
+   /// entity rather than in a global reduction. Does nothing for a
+   /// horizontal field, whose area weights are constant.
+   void updateWeights();
 
    /// Returns the global sum of the weights times the field over the owned
    /// entities, active layers and all leading extra dimensions of the input
@@ -136,7 +143,8 @@ class SpatialWeights {
                 Real Sum = 0;
                 if (LocActive(I, 0) > 0) {
                    Real Dev = static_cast<Real>(Data(I)) - Center;
-                   Sum = LocAreaWeights(I) * (Power == 2 ? Dev * Dev : Dev);
+                   Sum      = LocAreaWeights(I) *
+                              (Power == 2 ? Math::pow<2>(Dev) : Dev);
                 }
                 LocTerms(I) = Sum;
              });
@@ -147,8 +155,8 @@ class SpatialWeights {
                 for (I4 K = 0; K < LocNVert; ++K) {
                    if (LocActive(I, K) > 0) {
                       Real Dev = static_cast<Real>(Data(I, K)) - Center;
-                      Sum +=
-                          LocMassWeights(I, K) * (Power == 2 ? Dev * Dev : Dev);
+                      Sum += LocMassWeights(I, K) *
+                             (Power == 2 ? Math::pow<2>(Dev) : Dev);
                    }
                 }
                 LocTerms(I) = Sum;
@@ -163,7 +171,7 @@ class SpatialWeights {
                       if (LocActive(I, K) > 0) {
                          Real Dev = static_cast<Real>(Data(L, I, K)) - Center;
                          Sum += LocMassWeights(I, K) *
-                                (Power == 2 ? Dev * Dev : Dev);
+                                (Power == 2 ? Math::pow<2>(Dev) : Dev);
                       }
                    }
                 }
@@ -182,7 +190,7 @@ class SpatialWeights {
                             Real Dev =
                                 static_cast<Real>(Data(L0, L1, I, K)) - Center;
                             Sum += LocMassWeights(I, K) *
-                                   (Power == 2 ? Dev * Dev : Dev);
+                                   (Power == 2 ? Math::pow<2>(Dev) : Dev);
                          }
                       }
                    }

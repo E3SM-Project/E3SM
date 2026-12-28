@@ -25,6 +25,11 @@
 #include "VertCoord.h"
 #include "mpi.h"
 
+#include <algorithm>
+#include <cmath>
+#include <gswteos-10.h>
+#include <limits>
+
 using namespace OMEGA;
 
 constexpr int NVertLayers = 60;
@@ -86,7 +91,7 @@ void testFrazilFormationCold() {
 
    const Real AbsSalinityIn     = 35.0_Real;
    const Real ConservTempIn     = -2.0_Real;
-   const Real PressureDbIn      = 100.0_Real;
+   const Real PressureIn        = 1.0e6_Real; // Pa (100 dbar)
    const Real PseudoThicknessIn = 10.0_Real;
    const Real RTol              = 1e-10_Real;
 
@@ -106,7 +111,7 @@ void testFrazilFormationCold() {
    Real TTend = 0.0_Real;
    Real STend = 0.0_Real;
 
-   ComputeFrazilFormation(AbsSalinityIn, ConservTempIn, PressureDbIn,
+   ComputeFrazilFormation(AbsSalinityIn, ConservTempIn, PressureIn,
                           PseudoThicknessIn, AccMIce, AccMLiq, AccMSalt,
                           AccELiq, AccEIce, HTend, TTend, STend);
 
@@ -167,7 +172,7 @@ void testFrazilFormationWarm() {
 
    const Real AbsSalinityIn     = 35.0_Real;
    const Real ConservTempIn     = 10.0_Real;
-   const Real PressureDbIn      = 100.0_Real;
+   const Real PressureIn        = 1.0e6_Real; // Pa (100 dbar)
    const Real PseudoThicknessIn = 10.0_Real;
    const Real RTol              = 1e-10_Real;
 
@@ -187,43 +192,43 @@ void testFrazilFormationWarm() {
    Real TTend = 0.0_Real;
    Real STend = 0.0_Real;
 
-   ComputeFrazilFormation(AbsSalinityIn, ConservTempIn, PressureDbIn,
+   ComputeFrazilFormation(AbsSalinityIn, ConservTempIn, PressureIn,
                           PseudoThicknessIn, AccMIce, AccMLiq, AccMSalt,
                           AccELiq, AccEIce, HTend, TTend, STend);
 
-   if (!isApprox(AccMIce, 0.0_Real, RTol)) {
+   if (!Math::isApprox(AccMIce, 0.0_Real, RTol)) {
       ABORT_ERROR("FrazilFormationTest warm: expected zero AccMIce, got {}",
                   AccMIce);
    }
 
-   if (!isApprox(AccMSalt, 0.0_Real, RTol)) {
+   if (!Math::isApprox(AccMSalt, 0.0_Real, RTol)) {
       ABORT_ERROR("FrazilFormationTest warm: expected zero AccMSalt, got {}",
                   AccMSalt);
    }
-   if (!isApprox(AccMLiq, 0.0_Real, RTol)) {
+   if (!Math::isApprox(AccMLiq, 0.0_Real, RTol)) {
       ABORT_ERROR("FrazilFormationTest warm: expected zero AccMLiq, got {}",
                   AccMLiq);
    }
 
-   if (!isApprox(AccELiq, 0.0_Real, RTol)) {
+   if (!Math::isApprox(AccELiq, 0.0_Real, RTol)) {
       ABORT_ERROR("FrazilFormationTest warm: expected zero AccELiq, got {}",
                   AccELiq);
    }
-   if (!isApprox(AccEIce, 0.0_Real, RTol)) {
+   if (!Math::isApprox(AccEIce, 0.0_Real, RTol)) {
       ABORT_ERROR("FrazilFormationTest warm: expected zero AccEIce, got {}",
                   AccEIce);
    }
-   if (!isApprox(HTend, 0.0_Real, RTol)) {
+   if (!Math::isApprox(HTend, 0.0_Real, RTol)) {
       ABORT_ERROR("FrazilFormationTest warm: expected zero HTend, got {}",
                   HTend);
    }
 
-   if (!isApprox(TTend, 0.0_Real, RTol)) {
+   if (!Math::isApprox(TTend, 0.0_Real, RTol)) {
       ABORT_ERROR("FrazilFormationTest warm: expected zero TTend, got {}",
                   TTend);
    }
 
-   if (!isApprox(STend, 0.0_Real, RTol)) {
+   if (!Math::isApprox(STend, 0.0_Real, RTol)) {
       ABORT_ERROR("FrazilFormationTest warm: expected zero STend, got {}",
                   STend);
    }
@@ -238,7 +243,7 @@ void testFrazilFormationMassLimit() {
 
    const Real AbsSalinityIn     = 20.0_Real;
    const Real ConservTempIn     = -5.0_Real;
-   const Real PressureDbIn      = 100.0_Real;
+   const Real PressureIn        = 1.0e6_Real; // Pa (100 dbar)
    const Real PseudoThicknessIn = 1.0_Real;
    const Real Phi               = 0.75_Real;
    const Real LayerMassFracMax  = 0.10_Real;
@@ -258,7 +263,7 @@ void testFrazilFormationMassLimit() {
    Real TTend = 0.0_Real;
    Real STend = 0.0_Real;
 
-   ComputeFrazilFormation(AbsSalinityIn, ConservTempIn, PressureDbIn,
+   ComputeFrazilFormation(AbsSalinityIn, ConservTempIn, PressureIn,
                           PseudoThicknessIn, AccMIce, AccMLiq, AccMSalt,
                           AccELiq, AccEIce, HTend, TTend, STend);
 
@@ -267,15 +272,15 @@ void testFrazilFormationMassLimit() {
    const Real ExpectedLiquidMass = Phi / (1.0_Real - Phi) * ExpectedIceMass;
    const Real ExpectedTotalMass  = ExpectedIceMass + ExpectedLiquidMass;
 
-   if (!isApprox(AccMIce, ExpectedIceMass, RTol)) {
+   if (!Math::isApprox(AccMIce, ExpectedIceMass, RTol)) {
       ABORT_ERROR("FrazilFormationMassLimit: expected AccMIce={}, got {}",
                   ExpectedIceMass, AccMIce);
    }
-   if (!isApprox(AccMLiq, ExpectedLiquidMass, RTol)) {
+   if (!Math::isApprox(AccMLiq, ExpectedLiquidMass, RTol)) {
       ABORT_ERROR("FrazilFormationMassLimit: expected AccMLiq={}, got {}",
                   ExpectedLiquidMass, AccMLiq);
    }
-   if (!isApprox(HTend, -ExpectedTotalMass, RTol)) {
+   if (!Math::isApprox(HTend, -ExpectedTotalMass, RTol)) {
       ABORT_ERROR("FrazilFormationMassLimit: expected HTend={}, got {}",
                   -ExpectedTotalMass, HTend);
    }
@@ -288,7 +293,7 @@ void testFrazilFormationMassLimit() {
 void testFrazilFormationPhi() {
    const Real AbsSalinityIn     = 35.0_Real;
    const Real ConservTempIn     = -2.0_Real;
-   const Real PressureDbIn      = 100.0_Real;
+   const Real PressureIn        = 1.0e6_Real; // Pa (100 dbar)
    const Real PseudoThicknessIn = 1.0_Real;
    const Real LayerMassFracMax  = 0.10_Real;
    const Real Phi0              = 0.75_Real;
@@ -308,7 +313,7 @@ void testFrazilFormationPhi() {
    Real STend0    = 0.0_Real;
 
    ComputeFrazilFormation.Phi = Phi0;
-   ComputeFrazilFormation(AbsSalinityIn, ConservTempIn, PressureDbIn,
+   ComputeFrazilFormation(AbsSalinityIn, ConservTempIn, PressureIn,
                           PseudoThicknessIn, AccMIce0, AccMLiq0, AccMSalt0,
                           AccELiq0, AccEIce0, HTend0, TTend0, STend0);
 
@@ -322,11 +327,11 @@ void testFrazilFormationPhi() {
    Real STend1    = 0.0_Real;
 
    ComputeFrazilFormation.Phi = Phi1;
-   ComputeFrazilFormation(AbsSalinityIn, ConservTempIn, PressureDbIn,
+   ComputeFrazilFormation(AbsSalinityIn, ConservTempIn, PressureIn,
                           PseudoThicknessIn, AccMIce1, AccMLiq1, AccMSalt1,
                           AccELiq1, AccEIce1, HTend1, TTend1, STend1);
 
-   if (!isApprox(AccMIce0, AccMIce1, RTol)) {
+   if (!Math::isApprox(AccMIce0, AccMIce1, RTol)) {
       ABORT_ERROR("FrazilFormationPhi: AccMIce changed from {} to {}; "
                   "chosen state may be mass-limit capped",
                   AccMIce0, AccMIce1);
@@ -360,7 +365,7 @@ void testFixedPropertyFrazilFormationWarm() {
 
    const Real AbsSalinityIn     = 35.0_Real;
    const Real ConservTempIn     = 10.0_Real;
-   const Real PressureDbIn      = 100.0_Real;
+   const Real PressureIn        = 1.0e6_Real; // Pa (100 dbar)
    const Real PseudoThicknessIn = 10.0_Real;
    const Real RTol              = 1e-10_Real;
    const Real LayerMassFracMax  = 0.10_Real;
@@ -379,42 +384,42 @@ void testFixedPropertyFrazilFormationWarm() {
    Real STend = 0.0_Real;
 
    Real CtFreezing =
-       gsw_ct_freezing_poly(AbsSalinityIn, PressureDbIn, 0.0_Real);
+       gsw_ct_freezing_poly(AbsSalinityIn, PressureIn * Pa2Db, 0.0_Real);
 
-   ComputeFrazilFormation(AbsSalinityIn, ConservTempIn, PressureDbIn,
+   ComputeFrazilFormation(AbsSalinityIn, ConservTempIn, PressureIn,
                           PseudoThicknessIn, AccMIce, AccMSalt, AccEIce, HTend,
                           TTend, STend, CtFreezing);
 
-   if (!isApprox(AccMIce, 0.0_Real, RTol)) {
+   if (!Math::isApprox(AccMIce, 0.0_Real, RTol)) {
       ABORT_ERROR("FrazilFixedPropertyFormationTest warm: expected zero "
                   "AccMIce, got {}",
                   AccMIce);
    }
 
-   if (!isApprox(AccMSalt, 0.0_Real, RTol)) {
+   if (!Math::isApprox(AccMSalt, 0.0_Real, RTol)) {
       ABORT_ERROR("FrazilFixedPropertyFormationTest warm: expected zero "
                   "AccMSalt, got {}",
                   AccMSalt);
    }
 
-   if (!isApprox(AccEIce, 0.0_Real, RTol)) {
+   if (!Math::isApprox(AccEIce, 0.0_Real, RTol)) {
       ABORT_ERROR("FrazilFixedPropertyFormationTest warm: expected zero "
                   "AccEIce, got {}",
                   AccEIce);
    }
-   if (!isApprox(HTend, 0.0_Real, RTol)) {
+   if (!Math::isApprox(HTend, 0.0_Real, RTol)) {
       ABORT_ERROR(
           "FrazilFixedPropertyFormationTest warm: expected zero HTend, got {}",
           HTend);
    }
 
-   if (!isApprox(TTend, 0.0_Real, RTol)) {
+   if (!Math::isApprox(TTend, 0.0_Real, RTol)) {
       ABORT_ERROR(
           "FrazilFixedPropertyFormationTest warm: expected zero TTend, got {}",
           TTend);
    }
 
-   if (!isApprox(STend, 0.0_Real, RTol)) {
+   if (!Math::isApprox(STend, 0.0_Real, RTol)) {
       ABORT_ERROR(
           "FrazilFixedPropertyFormationTest warm: expected zero STend, got {}",
           STend);
@@ -438,7 +443,7 @@ void testFixedPropertyFrazilFormationCold() {
 
    const Real AbsSalinityIn     = 35.0_Real;
    const Real ConservTempIn     = -2.0_Real;
-   const Real PressureDbIn      = 100.0_Real;
+   const Real PressureIn        = 1.0e6_Real; // Pa (100 dbar)
    const Real PseudoThicknessIn = 10.0_Real;
    const Real RTol              = 1e-10_Real;
    const Real LayerMassFracMax  = 0.10_Real;
@@ -458,9 +463,9 @@ void testFixedPropertyFrazilFormationCold() {
    Real STend = 0.0_Real;
 
    Real CtFreezing =
-       gsw_ct_freezing_poly(AbsSalinityIn, PressureDbIn, 0.0_Real);
+       gsw_ct_freezing_poly(AbsSalinityIn, PressureIn * Pa2Db, 0.0_Real);
 
-   ComputeFrazilFormation(AbsSalinityIn, ConservTempIn, PressureDbIn,
+   ComputeFrazilFormation(AbsSalinityIn, ConservTempIn, PressureIn,
                           PseudoThicknessIn, AccMIce, AccMSalt, AccEIce, HTend,
                           TTend, STend, CtFreezing);
 
@@ -510,7 +515,7 @@ void testFixedPropertyFrazilFormationCold() {
 void testFixedPropertyFrazilFormationMassLimit() {
    const Real AbsSalinityIn     = 20.0_Real;
    const Real ConservTempIn     = -12.0_Real;
-   const Real PressureDbIn      = 100.0_Real;
+   const Real PressureIn        = 1.0e6_Real; // Pa (100 dbar)
    const Real PseudoThicknessIn = 1.0_Real;
    const Real LayerMassFracMax  = 0.10_Real;
    const Real RTol              = 1e-10_Real;
@@ -527,20 +532,20 @@ void testFixedPropertyFrazilFormationMassLimit() {
    Real STend = 0.0_Real;
 
    Real CtFreezing =
-       gsw_ct_freezing_poly(AbsSalinityIn, PressureDbIn, 0.0_Real);
+       gsw_ct_freezing_poly(AbsSalinityIn, PressureIn * Pa2Db, 0.0_Real);
 
-   ComputeFrazilFormation(AbsSalinityIn, ConservTempIn, PressureDbIn,
+   ComputeFrazilFormation(AbsSalinityIn, ConservTempIn, PressureIn,
                           PseudoThicknessIn, AccMIce, AccMSalt, AccEIce, HTend,
                           TTend, STend, CtFreezing);
 
    const Real ExpectedIceThickness = PseudoThicknessIn * LayerMassFracMax;
 
-   if (!isApprox(AccMIce, ExpectedIceThickness, RTol)) {
+   if (!Math::isApprox(AccMIce, ExpectedIceThickness, RTol)) {
       ABORT_ERROR("FrazilFixedPropertyFormationMassLimit: expected AccMIce={}, "
                   "got {}",
                   ExpectedIceThickness, AccMIce);
    }
-   if (!isApprox(HTend, -ExpectedIceThickness, RTol)) {
+   if (!Math::isApprox(HTend, -ExpectedIceThickness, RTol)) {
       ABORT_ERROR("FrazilFixedPropertyFormationMassLimit: expected HTend={}, "
                   "got {}",
                   -ExpectedIceThickness, HTend);
@@ -553,7 +558,7 @@ void testFixedPropertyFrazilFormationMassLimit() {
 void testFrazilMeltMassLimit() {
    const Real AbsSalinityIn     = 32.0_Real;
    const Real ConservTempIn     = 35.0_Real;
-   const Real PressureDbIn      = 100.0_Real;
+   const Real PressureIn        = 1.0e6_Real; // Pa (100 dbar)
    const Real PseudoThicknessIn = 1.0_Real;
    const Real LayerMassFracMax  = 0.10_Real;
    const Real RTol              = 1e-10_Real;
@@ -576,9 +581,9 @@ void testFrazilMeltMassLimit() {
    Real TTend    = 0.0_Real;
    Real STend    = 0.0_Real;
    Real CtFreezing =
-       gsw_ct_freezing_poly(AbsSalinityIn, PressureDbIn, 0.0_Real);
+       gsw_ct_freezing_poly(AbsSalinityIn, PressureIn * Pa2Db, 0.0_Real);
 
-   ComputeFrazilMelt(AbsSalinityIn, ConservTempIn, PressureDbIn,
+   ComputeFrazilMelt(AbsSalinityIn, ConservTempIn, PressureIn,
                      PseudoThicknessIn, AccMIce, AccMLiq, AccMSalt, AccELiq,
                      AccEIce, HTend, TTend, STend, CtFreezing);
 
@@ -589,24 +594,29 @@ void testFrazilMeltMassLimit() {
                   "[0, 1]",
                   ExpectedFraction);
    }
-   if (!isApprox(HTend, ExpectedFraction * (AccMIce0 + AccMLiq0), RTol)) {
+   if (!Math::isApprox(HTend, ExpectedFraction * (AccMIce0 + AccMLiq0), RTol)) {
       ABORT_ERROR("FrazilMeltMassLimit: expected HTend={}, got {}",
                   ExpectedFraction * (AccMIce0 + AccMLiq0), HTend);
    }
-   if (!isApprox(STend, ExpectedFraction * AccMSalt0, RTol)) {
+   if (!Math::isApprox(STend, ExpectedFraction * AccMSalt0, RTol)) {
       ABORT_ERROR("FrazilMeltMassLimit: expected STend={}, got {}",
                   ExpectedFraction * AccMSalt0, STend);
    }
-   if (!isApprox(TTend, ExpectedFraction * (AccELiq0 + AccEIce0) / Cp0Sw,
-                 RTol)) {
+   if (!Math::isApprox(TTend, ExpectedFraction * (AccELiq0 + AccEIce0) / Cp0Sw,
+                       RTol)) {
       ABORT_ERROR("FrazilMeltMassLimit: expected TTend={}, got {}",
                   ExpectedFraction * (AccELiq0 + AccEIce0) / Cp0Sw, TTend);
    }
-   if (!isApprox(AccMIce, (1.0_Real - ExpectedFraction) * AccMIce0, RTol) ||
-       !isApprox(AccMLiq, (1.0_Real - ExpectedFraction) * AccMLiq0, RTol) ||
-       !isApprox(AccMSalt, (1.0_Real - ExpectedFraction) * AccMSalt0, RTol) ||
-       !isApprox(AccELiq, (1.0_Real - ExpectedFraction) * AccELiq0, RTol) ||
-       !isApprox(AccEIce, (1.0_Real - ExpectedFraction) * AccEIce0, RTol)) {
+   if (!Math::isApprox(AccMIce, (1.0_Real - ExpectedFraction) * AccMIce0,
+                       RTol) ||
+       !Math::isApprox(AccMLiq, (1.0_Real - ExpectedFraction) * AccMLiq0,
+                       RTol) ||
+       !Math::isApprox(AccMSalt, (1.0_Real - ExpectedFraction) * AccMSalt0,
+                       RTol) ||
+       !Math::isApprox(AccELiq, (1.0_Real - ExpectedFraction) * AccELiq0,
+                       RTol) ||
+       !Math::isApprox(AccEIce, (1.0_Real - ExpectedFraction) * AccEIce0,
+                       RTol)) {
       ABORT_ERROR("FrazilMeltMassLimit: remaining reservoirs areinconsistent "
                   "with expected fraction {}",
                   ExpectedFraction);
@@ -616,11 +626,98 @@ void testFrazilMeltMassLimit() {
             ExpectedFraction, HTend, TTend, STend);
 }
 
+// Compare device melt tendencies and reservoirs with GSW near freezing.
+void testFrazilMeltNearFreezing() {
+   constexpr int N         = 4;
+   const Real Sa           = 35.0_Real;
+   const Real Pressure     = 1.0e6_Real;
+   const Real Thickness    = 1.0_Real;
+   const Real MassLimit    = 0.1_Real;
+   const Real Ice          = 0.01_Real;
+   const Real Liquid       = 0.03_Real;
+   const Real Salt         = 1.0_Real;
+   const Real LiquidEnergy = -200.0_Real;
+   const Real IceEnergy    = Ice * gsw_pot_enthalpy_from_pt_ice_poly(-2.0);
+   const double Pdbar      = static_cast<double>(Pressure * Pa2Db);
+   const Real CtFreeze     = gsw_ct_freezing_poly(Sa, Pdbar, 0.0);
+   const Real CtExact      = gsw_ct_freezing(Sa, Pdbar, 0.0);
+   const Real Offsets[N]   = {1e-8_Real, 1e-4_Real, 1e-3_Real, 0.5_Real};
+   Array1DReal Temperatures("FrazilNearFreezingTemperature", N);
+   HostArray1DReal TemperaturesHost("FrazilNearFreezingTemperature", N);
+   for (int I = 0; I < N; ++I)
+      TemperaturesHost(I) = std::max(CtFreeze, CtExact) + Offsets[I];
+   deepCopy(Temperatures, TemperaturesHost);
+
+   FrazilMelt Melt;
+   Melt.LayerMassFracMax = MassLimit;
+   Array2DReal Results("FrazilNearFreezingResults", N, 8);
+   parallelFor(
+       "FrazilMeltNearFreezing", {N}, KOKKOS_LAMBDA(int I) {
+          Real MIce  = Ice;
+          Real MLiq  = Liquid;
+          Real MSalt = Salt;
+          Real ELiq  = LiquidEnergy;
+          Real EIce  = IceEnergy;
+          Real HTend = 0.0_Real;
+          Real TTend = 0.0_Real;
+          Real STend = 0.0_Real;
+          Melt(Sa, Temperatures(I), Pressure, Thickness, MIce, MLiq, MSalt,
+               ELiq, EIce, HTend, TTend, STend, CtFreeze);
+          Results(I, 0) = MIce;
+          Results(I, 1) = MLiq;
+          Results(I, 2) = MSalt;
+          Results(I, 3) = ELiq;
+          Results(I, 4) = EIce;
+          Results(I, 5) = HTend;
+          Results(I, 6) = TTend;
+          Results(I, 7) = STend;
+       });
+   auto ResultsHost       = createHostMirrorCopy(Results);
+   const Real IceFraction = Ice / (Thickness + Ice);
+   const double PtIce     = gsw_pt_from_pot_enthalpy_ice_poly(IceEnergy / Ice);
+   const double TIce      = gsw_t_from_pt0_ice(PtIce, Pdbar);
+   const double Tol =
+       std::max(1e-9, 32.0 * std::numeric_limits<Real>::epsilon());
+   for (int I = 0; I < N; ++I) {
+      double SaOut, CtOut, IceFractionOut;
+      gsw_melting_ice_into_seawater(Sa, TemperaturesHost(I), Pdbar, IceFraction,
+                                    TIce, &SaOut, &CtOut, &IceFractionOut);
+      if (IceFractionOut > GSW_ERROR_LIMIT)
+         ABORT_ERROR("FrazilMeltNearFreezing: GSW returned invalid state {}",
+                     I);
+      const Real Melted =
+          std::max(0.0_Real,
+                   Ice - static_cast<Real>(IceFractionOut) * (Thickness + Ice));
+      const Real Fraction =
+          std::min(Melted / Ice, Thickness * MassLimit / (Ice + Liquid));
+      const Real Left       = 1.0_Real - Fraction;
+      const Real Expected[] = {Left * Ice,
+                               Left * Liquid,
+                               Left * Salt,
+                               Left * LiquidEnergy,
+                               Left * IceEnergy,
+                               Fraction * (Liquid + Ice),
+                               Fraction * (LiquidEnergy + IceEnergy) / Cp0Sw,
+                               Fraction * Salt};
+      for (int J = 0; J < 8; ++J) {
+         const double Actual    = ResultsHost(I, J);
+         const double Reference = Expected[J];
+         if (!std::isfinite(Actual) ||
+             std::abs(Actual - Reference) >
+                 Tol * std::max(1.0, std::abs(Reference))) {
+            ABORT_ERROR("FrazilMeltNearFreezing: state {}, output {}: "
+                        "{} expected {}",
+                        I, J, Actual, Reference);
+         }
+      }
+   }
+}
+
 // this test exercises the frazil melt mass limiter in the fixed-property path
 void testFixedPropertyFrazilMeltMassLimit() {
    const Real AbsSalinityIn     = 32.0_Real;
    const Real ConservTempIn     = 35.0_Real;
-   const Real PressureDbIn      = 100.0_Real;
+   const Real PressureIn        = 1.0e6_Real; // Pa (100 dbar)
    const Real PseudoThicknessIn = 1.0_Real;
    const Real LayerMassFracMax  = 0.10_Real;
    const Real RTol              = 1e-10_Real;
@@ -639,9 +736,9 @@ void testFixedPropertyFrazilMeltMassLimit() {
    Real TTend     = 0.0_Real;
    Real STend     = 0.0_Real;
    Real CtFreezing =
-       gsw_ct_freezing_poly(AbsSalinityIn, PressureDbIn, 0.0_Real);
+       gsw_ct_freezing_poly(AbsSalinityIn, PressureIn * Pa2Db, 0.0_Real);
 
-   ComputeFrazilMelt(AbsSalinityIn, ConservTempIn, PressureDbIn,
+   ComputeFrazilMelt(AbsSalinityIn, ConservTempIn, PressureIn,
                      PseudoThicknessIn, SumIce, SumSalt, SumEnergy, HTend,
                      TTend, STend, CtFreezing);
 
@@ -651,21 +748,23 @@ void testFixedPropertyFrazilMeltMassLimit() {
                   "outside [0, 1]",
                   ExpectedFraction);
    }
-   if (!isApprox(HTend, ExpectedFraction * SumIce0, RTol)) {
+   if (!Math::isApprox(HTend, ExpectedFraction * SumIce0, RTol)) {
       ABORT_ERROR("FrazilFixedPropertyMeltMassLimit: expected HTend={}, got {}",
                   ExpectedFraction * SumIce0, HTend);
    }
-   if (!isApprox(STend, ExpectedFraction * SumSalt0, RTol)) {
+   if (!Math::isApprox(STend, ExpectedFraction * SumSalt0, RTol)) {
       ABORT_ERROR("FrazilFixedPropertyMeltMassLimit: expected STend={}, got {}",
                   ExpectedFraction * SumSalt0, STend);
    }
-   if (!isApprox(TTend, ExpectedFraction * SumEnergy0 / Cp0Sw, RTol)) {
+   if (!Math::isApprox(TTend, ExpectedFraction * SumEnergy0 / Cp0Sw, RTol)) {
       ABORT_ERROR("FrazilFixedPropertyMeltMassLimit: expected TTend={}, got {}",
                   ExpectedFraction * SumEnergy0 / Cp0Sw, TTend);
    }
-   if (!isApprox(SumIce, (1.0_Real - ExpectedFraction) * SumIce0, RTol) ||
-       !isApprox(SumSalt, (1.0_Real - ExpectedFraction) * SumSalt0, RTol) ||
-       !isApprox(SumEnergy, (1.0_Real - ExpectedFraction) * SumEnergy0, RTol)) {
+   if (!Math::isApprox(SumIce, (1.0_Real - ExpectedFraction) * SumIce0, RTol) ||
+       !Math::isApprox(SumSalt, (1.0_Real - ExpectedFraction) * SumSalt0,
+                       RTol) ||
+       !Math::isApprox(SumEnergy, (1.0_Real - ExpectedFraction) * SumEnergy0,
+                       RTol)) {
       ABORT_ERROR("FrazilFixedPropertyMeltMassLimit: remaining reservoir is "
                   "inconsistent with expected fraction {}",
                   ExpectedFraction);
@@ -912,9 +1011,9 @@ void testComputeFrazilDepthLimit() {
 
       if (AbsDepth > TestDepthLimit) {
          FoundExcludedLayer = true;
-         if (!isApprox(HTendH(ICell, K), 0.0_Real, RTol) ||
-             !isApprox(TTendH(ICell, K), 0.0_Real, RTol) ||
-             !isApprox(STendH(ICell, K), 0.0_Real, RTol)) {
+         if (!Math::isApprox(HTendH(ICell, K), 0.0_Real, RTol) ||
+             !Math::isApprox(TTendH(ICell, K), 0.0_Real, RTol) ||
+             !Math::isApprox(STendH(ICell, K), 0.0_Real, RTol)) {
             ABORT_ERROR("FrazilDepthLimitTest: excluded layer K={} has "
                         "non-zero tendencies (HTend={}, TTend={}, STend={})",
                         K, HTendH(ICell, K), TTendH(ICell, K),
@@ -940,6 +1039,7 @@ void frazilTest(const std::string &MeshFile = "OmegaMesh.nc") {
    testFrazilFormationMassLimit();
    testFrazilFormationPhi();
    testFrazilMeltMassLimit();
+   testFrazilMeltNearFreezing();
    testFixedPropertyFrazilFormationCold();
    testFixedPropertyFrazilFormationWarm();
    testFixedPropertyFrazilFormationMassLimit();

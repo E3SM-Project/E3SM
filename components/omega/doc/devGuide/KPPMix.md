@@ -13,7 +13,8 @@ Notably, by default it does not match diffusivity and viscosity from interior mi
 (below the ocean surface boundary layer) sources at the base of the boundary
 layer. Instead these separate sources are added directly to the KPP diagnosed
 diffusivity and viscosity.  Matching can be enabled via the `MatchTechnique` parameter to
-`MatchBoth` in the Omega yaml file.  Boundary layer depth is computed as the depth
+`MatchBoth` in the Omega yaml file.  Boundary layer depth, where depth is defined as zero
+at the sea surface and increases downward, is computed as the depth
 where the bulk Richardson number exceeds a critical value.  It is then smoothed horizontally.
 KPP diffusivity, viscosity, and non local fluxes are computed based on this boundary layer.  Unlike MPAS-Ocean, the boundary layer depth, vertical vicosity and vertical diffusivity are calculated at the beginning of a time step to ensure consistency of the nonlocal and local parts of the KPP scheme.
 
@@ -96,7 +97,8 @@ The non-dimensional functions live in `src/ocn/KPPConstants.h` in namespace
 
 `src/ocn/KPPConstants.h` is the single authoritative source for KPP default
 values. The runtime-configurable members of `KPPMix` (`SurfaceLayerExtent`, the
-two ice-fraction thresholds and `MinimumOSBLUnderSeaIce`) are initialized from
+two ice-fraction thresholds, `MinimumOSBLUnderSeaIce` and
+`SurfaceBuoyancyDepth`) are initialized from
 those constants rather than from inline literals, so a default is changed in
 exactly one place.
 
@@ -124,8 +126,13 @@ state: EOS fields, surface-referenced potential density, edge tangential
 velocity, surface friction velocity, surface buoyancy flux, and temporary ice
 fraction. Temperature and salinity are zero-copy subviews of the canonical
 tracer array, while surface tracer fluxes remain owned by the forcing state.
-`KPPMix::update(...)` validates required non-local tracer fluxes and performs
-the OSBL-depth and mixing-coefficient calculation.
+When penetrating shortwave is enabled, the surface buoyancy flux removes the
+shortwave transmitted below `SurfaceBuoyancyDepth`, using the band fractions
+from `Tendencies::PenetratingShortwave` and the extinction coefficients from
+`Forcing::ShortwavePenForcing`. `PenetratingShortwaveOnCell` adds the same
+absorbed shortwave to the non-local temperature flux.
+`KPPMix::update(...)` computes the surface friction velocity and buoyancy
+flux and performs the OSBL-depth and mixing-coefficient calculation.
 
 ```c++
 KPPInstance->update(...)
@@ -188,6 +195,7 @@ Important keys and class members:
 - `IceFractionThresholdForLangmuir` -> `IceFractionThresholdForLangmuir`
 - `IceFractionThresholdForMinimumOSBL` -> `IceFractionThresholdForMinimumOSBL`
 - `MinimumOSBLUnderSeaIce` -> `MinimumOSBLUnderSeaIce`
+- `SurfaceBuoyancyDepth` -> `SurfaceBuoyancyDepth`
 - `DebugDiagnostics` -> `DebugDiagnostics`
 
 See [User KPP guide](../userGuide/KPPMix.md) for defaults and runnable examples.

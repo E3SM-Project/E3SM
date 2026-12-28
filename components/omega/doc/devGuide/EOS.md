@@ -20,6 +20,18 @@ calculated as the average between two layer values, rather than being recalculat
 salinity, and pressure. Both of these assumptions incur less than a 1% error.
 For the constant EOS option, `BruntVaisalaFreqSq` is identically zero.
 
+Every `Eos` function that takes a pressure expects the relative pressure (gauge
+pressure, i.e. absolute pressure minus the standard atmosphere) in Pa, the
+units of Omega's pressure fields. The TEOS-10 polynomials are evaluated in
+terms of a dimensionless normalized pressure (sea pressure in dbar scaled by
+1e-4; see `Teos10Eos::calcNormPressure`), and the GSW library takes pressure in
+dbar, but these conversions are done internally. The frazil functors also
+accept pressure in Pa and use the device-callable EOS routines rather than the
+GSW library. They first convert pressure from Pa to dbar in `Real` precision,
+then convert back to Pa before calling those routines. This round trip
+preserves the pressure rounding of the previous GSW call path in
+single-precision builds.
+
 ## Eos type
 
 An enumeration listing all implemented schemes is provided. It needs to be extended every time an
@@ -174,7 +186,9 @@ ComputeSpecVolTeos10.calcCtFreezing(Sa, P, SaturationFract);
 ```
 
 This helper follows the TEOS-10 polynomial approximation used by
-`gsw_ct_freezing_poly` in the GSW toolbox.
+`gsw_ct_freezing_poly` in the GSW toolbox. Unlike the GSW function, which
+takes sea pressure in dbar, `P` is sea pressure in Pa, the units of Omega's
+pressure fields; the conversion is done internally.
 
 To convert Conservative Temperature to potential temperature through the EOS
 interface, use
@@ -193,6 +207,56 @@ Eos.calcCtFromPt(Sa, Pt);
 For `EosType::Teos10Eos`, these wrappers dispatch to TEOS-10 helper formulas.
 For non-TEOS options (`LinearEos` and `ConstantEos`), the wrappers return the
 input temperature unchanged.
+
+## Absolute to Practical Salinity conversion
+
+The `SalinityConversion` class converts between Absolute Salinity (`g/kg`)
+and Practical Salinity in each cell at the sea surface. The default `Eos`
+owns one, built from its `HorzMesh`, as the public member `SalinityConv`. It
+is independent of `EosChoice`. In a device kernel, use
+
+```c++
+OMEGA_SCOPE(LocSalinityConv, Eos::getInstance()->SalinityConv);
+...
+Real Sp = LocSalinityConv.calcSpFromSa(ICell, Sa);
+Real Sa = LocSalinityConv.calcSaFromSp(ICell, Sp);
+```
+
+`SfcCoupling` uses `calcSpFromSa` for the salinity it exports to the coupler.
+
+At a fixed location and pressure, TEOS-10 relates the two salinities by an
+affine map: `Sa = uPS * (1 + SAAR) * Sp` in the open ocean, and a separate
+affine relation in the Baltic Sea. Each cell therefore stores only a slope
+(`SpFromSaSlope`) and an offset (`SpFromSaOffset`, nonzero only in the Baltic
+Sea). The constructor finds them on the host by calling GSW-C's
+`gsw_sp_from_sa` at zero sea pressure for `Sa = 0` and `Sa = SS0`, in every
+cell including halos, so no halo exchange is needed. The conversion on the
+device is then one multiply-add, and the inverse is exact. Because the map is
+affine, converting a time-averaged Absolute Salinity gives the time average of
+Practical Salinity.
+
+Zero sea pressure means the conversion neglects surface pressure (from sea
+ice and the atmosphere), as does the exported temperature, which is potential
+temperature referenced to zero pressure. Surface pressure enters the coupling
+only through the freezing point used for the melt potential.
+
+The Baltic Sea offset is negative (about -0.087), so Absolute Salinity below
+about 0.087 g/kg there converts to negative Practical Salinity.
+`calcSpFromSa` itself is not clamped, so that `calcSaFromSp` stays its exact
+inverse; `SfcCoupling` clamps the exported value at zero.
+
+Latitudes south of 86 S (`SalinityConversion::MinLatDeg`), beyond the TEOS-10
+SAAR atlas, are clamped to 86 S before calling GSW-C; without the clamp, GSW-C
+returns an error value. Latitudes are likewise clamped to 90 N
+(`SalinityConversion::MaxLatDeg`), since in single precision a pole cell's
+latitude can round to just past 90 N, which GSW-C also rejects. On a planar mesh (`OnSphere` false), every cell uses
+the constant `Sp = Sa / Psu2Gpkg`. The static method
+`SalinityConversion::calcCoeffs(LonCell, LatCell, Slope, Offset)` computes
+the coefficients at one location, with longitude and latitude in radians.
+
+GSW-C is called unmodified, through its public API, on the host only. Neither
+its SAAR atlas nor any of its code is copied, because the GSW licence allows
+redistribution only without modification.
 
 ## Removal of Eos
 
