@@ -1312,6 +1312,27 @@ static void limit_to_bounds_k(InT const &arr_in, T const lower, T const upper, O
 }
 
 
+/*
+ * Convert ice effective radius (as provided by P3) to the effective
+ * diameter that indexes the RRTMGP ice optics look-up tables, and limit it
+ * to the table bounds. The table bounds are read into radice_lwr/radice_upr,
+ * but despite those names the ice size axis of these tables is effective
+ * DIAMETER (see earth-system-radiation/rrtmgp-data#8, where upstream relabeled
+ * them diamice_lwr/diamice_upr; the table values are unchanged). EAM makes the
+ * same conversion (dei = 2*rei) before calling its ice optics.
+ */
+template<typename InT, typename T, typename OutT>
+static void rei_to_limited_dei_k(InT const &rei, T const lower, T const upper, OutT &dei_out) {
+  using V = typename OutT::non_const_value_type;
+  const V lo = static_cast<V>(lower);
+  const V hi = static_cast<V>(upper);
+  const int ex0 = (int) dei_out.extent(0);
+  const int ex1 = (int) dei_out.extent(1);
+  TIMED_KERNEL(FLATTEN_MD_KERNEL2(ex0, ex1, i, j,
+    dei_out(i, j) = std::min(std::max(static_cast<V>(2*rei(i, j)), lo), hi);
+  ));
+}
+
 static int get_wavelength_index(optical_props_t &kdist, RealT wavelength)
 {
   auto band_lims_wvn = kdist.get_band_lims_wavenumber();
@@ -1363,17 +1384,17 @@ static optical_props2_t get_cloud_optics_sw(
   // Needed for consistency with all-sky example problem?
   cloud_optics.set_ice_roughness(2);
 
-  // Limit effective radii to be within bounds of lookup table
+  // Limit liquid effective radius and ice effective diameter to be within bounds of lookup table
   auto rel_limited = pool_t::template alloc<RealT>(ncol, nlay);
-  auto rei_limited = pool_t::template alloc<RealT>(ncol, nlay);
+  auto dei_limited = pool_t::template alloc<RealT>(ncol, nlay);
   limit_to_bounds_k(rel, cloud_optics.radliq_lwr, cloud_optics.radliq_upr, rel_limited);
-  limit_to_bounds_k(rei, cloud_optics.radice_lwr, cloud_optics.radice_upr, rei_limited);
+  rei_to_limited_dei_k(rei, cloud_optics.radice_lwr, cloud_optics.radice_upr, dei_limited);
 
   // Calculate cloud optics
-  cloud_optics.cloud_optics(ncol, nlay, lwp, iwp, rel_limited, rei_limited, clouds);
+  cloud_optics.cloud_optics(ncol, nlay, lwp, iwp, rel_limited, dei_limited, clouds);
 
   pool_t::dealloc(rel_limited);
-  pool_t::dealloc(rei_limited);
+  pool_t::dealloc(dei_limited);
 
   // Return optics
   return clouds;
@@ -1393,17 +1414,17 @@ static optical_props1_t get_cloud_optics_lw(
   // Needed for consistency with all-sky example problem?
   cloud_optics.set_ice_roughness(2);
 
-  // Limit effective radii to be within bounds of lookup table
+  // Limit liquid effective radius and ice effective diameter to be within bounds of lookup table
   auto rel_limited = pool_t::template alloc<RealT>(ncol, nlay);
-  auto rei_limited = pool_t::template alloc<RealT>(ncol, nlay);
+  auto dei_limited = pool_t::template alloc<RealT>(ncol, nlay);
   limit_to_bounds_k(rel, cloud_optics.radliq_lwr, cloud_optics.radliq_upr, rel_limited);
-  limit_to_bounds_k(rei, cloud_optics.radice_lwr, cloud_optics.radice_upr, rei_limited);
+  rei_to_limited_dei_k(rei, cloud_optics.radice_lwr, cloud_optics.radice_upr, dei_limited);
 
   // Calculate cloud optics
-  cloud_optics.cloud_optics(ncol, nlay, lwp, iwp, rel_limited, rei_limited, clouds);
+  cloud_optics.cloud_optics(ncol, nlay, lwp, iwp, rel_limited, dei_limited, clouds);
 
   pool_t::dealloc(rel_limited);
-  pool_t::dealloc(rei_limited);
+  pool_t::dealloc(dei_limited);
 
   // Return optics
   return clouds;
