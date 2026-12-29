@@ -416,6 +416,89 @@ Default: Defined in namelist_defaults.xml
 </entry>
 
 
+<!-- hmix_backscatter -->
+
+<entry id="config_use_backscatter" type="logical"
+	category="hmix_backscatter" group="hmix_backscatter">
+If true, part of the energy that horizontal viscosity and GM remove is returned to the resolved flow (kinetic energy backscatter).
+
+Valid values: .true. or .false.
+Default: Defined in namelist_defaults.xml
+</entry>
+
+<entry id="config_backscatter_type" type="char*1024"
+	category="hmix_backscatter" group="hmix_backscatter">
+Backscatter scheme. 'kinematic' returns a fraction of the locally averaged del2 and del4 tendency and has no energy equation (Juricke et al. 2020). 'gm_e' applies a negative viscosity proportional to the GM $\kappa$ to the depth-averaged flow (GM+E, Bachman 2019). 'energy_budget' collects the energy removed by viscosity and GM in the eddy energy of the GEOMETRIC closure and returns it with a surface-intensified negative viscosity (Jansen et al. 2019, Yankovsky et al. 2024).
+
+Valid values: 'kinematic', 'gm_e', 'energy_budget'
+Default: Defined in namelist_defaults.xml
+</entry>
+
+<entry id="config_backscatter_kinematic_alpha" type="real"
+	category="hmix_backscatter" group="hmix_backscatter">
+Fraction of the averaged viscous tendency that is returned. The net viscosity is negative at large scales if it is above 1. Only used when config_backscatter_type = 'kinematic'.
+
+Valid values: Any non-negative real number. A warning is written above 1.5
+Default: Defined in namelist_defaults.xml
+</entry>
+
+<entry id="config_backscatter_gm_e_coeff" type="real"
+	category="hmix_backscatter" group="hmix_backscatter">
+Ratio of the backscatter viscosity to the GM $\kappa$. Only used when config_backscatter_type = 'gm_e'.
+
+Valid values: Any non-negative real number, typically 1
+Default: Defined in namelist_defaults.xml
+</entry>
+
+<entry id="config_backscatter_energy_coeff" type="real"
+	category="hmix_backscatter" group="hmix_backscatter">
+Coefficient c of the backscatter viscosity $c \phi(z)^2 \sqrt{2E/H} \sqrt{A}$, where E is the depth-integrated eddy energy, H the column thickness, A the cell area and $\phi$ the equivalent barotropic mode. Only used when config_backscatter_type = 'energy_budget'.
+
+Valid values: Any non-negative real number, typically 0.1 to 1
+Default: Defined in namelist_defaults.xml
+</entry>
+
+<entry id="config_backscatter_visc_fraction" type="real"
+	category="hmix_backscatter" group="hmix_backscatter">
+Fraction of the energy removed by del2 and del4 that is added to the eddy energy. Only used when config_backscatter_type = 'energy_budget'.
+
+Valid values: 0 to 1
+Default: Defined in namelist_defaults.xml
+</entry>
+
+<entry id="config_backscatter_div_factor" type="real"
+	category="hmix_backscatter" group="hmix_backscatter">
+The divergence portion of the backscatter is scaled by this factor. If 0, backscatter only acts on the rotational flow.
+
+Valid values: 0 to 1
+Default: Defined in namelist_defaults.xml
+</entry>
+
+<entry id="config_backscatter_max_visc_ratio" type="real"
+	category="hmix_backscatter" group="hmix_backscatter">
+Upper limit of the backscatter viscosity, as a fraction of the viscosity that del2 and del4 have at a wavelength of two grid cells. Values near 1 let waves of a few grid cells grow. Used when config_backscatter_type is 'gm_e' or 'energy_budget'.
+
+Valid values: Greater than 0 and less than 1
+Default: Defined in namelist_defaults.xml
+</entry>
+
+<entry id="config_backscatter_min_timescale" type="real"
+	category="hmix_backscatter" group="hmix_backscatter">
+Shortest time scale to return the eddy energy above its background value. At least two time steps are used. Used when backscatter takes energy from the eddy energy of the GEOMETRIC closure.
+
+Valid values: Any positive real number
+Default: Defined in namelist_defaults.xml
+</entry>
+
+<entry id="config_backscatter_taper_depth" type="real"
+	category="hmix_backscatter" group="hmix_backscatter">
+Backscatter is reduced by (H/this depth)^2 where the column thickness H is smaller than this depth. If 0, there is no taper.
+
+Valid values: Any non-negative real number
+Default: Defined in namelist_defaults.xml
+</entry>
+
+
 <!-- Redi_isopycnal_mixing -->
 
 <entry id="config_use_Redi" type="logical"

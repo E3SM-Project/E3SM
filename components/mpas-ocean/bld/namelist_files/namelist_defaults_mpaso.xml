@@ -208,6 +208,18 @@
 <config_Leith_visc2_max>1000.0</config_Leith_visc2_max>
 <config_Leith_visc4_max>1.2e11</config_Leith_visc4_max>
 
+<!-- hmix_backscatter -->
+<config_use_backscatter>.false.</config_use_backscatter>
+<config_backscatter_type>'gm_e'</config_backscatter_type>
+<config_backscatter_kinematic_alpha>1.0</config_backscatter_kinematic_alpha>
+<config_backscatter_gm_e_coeff>1.0</config_backscatter_gm_e_coeff>
+<config_backscatter_energy_coeff>0.1</config_backscatter_energy_coeff>
+<config_backscatter_visc_fraction>1.0</config_backscatter_visc_fraction>
+<config_backscatter_div_factor>0.0</config_backscatter_div_factor>
+<config_backscatter_max_visc_ratio>0.5</config_backscatter_max_visc_ratio>
+<config_backscatter_min_timescale>86400.0</config_backscatter_min_timescale>
+<config_backscatter_taper_depth>1000.0</config_backscatter_taper_depth>
+
 <!-- Redi_isopycnal_mixing -->
 <config_use_Redi>.true.</config_use_Redi>
 <config_use_Redi ocn_grid="oRRS30to10v3">.false.</config_use_Redi>

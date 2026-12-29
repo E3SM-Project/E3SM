@@ -323,6 +323,48 @@
                                         possible_values="any positive real"
                 />
 	</nml_record>
+	<nml_record name="hmix_backscatter" mode="forward">
+		<nml_option name="config_use_backscatter" type="logical" default_value=".false."
+					description="If true, part of the energy that horizontal viscosity and GM remove is returned to the resolved flow (kinetic energy backscatter)."
+					possible_values=".true. or .false."
+		/>
+		<nml_option name="config_backscatter_type" type="character" default_value="gm_e"
+					description="Backscatter scheme. 'kinematic' returns a fraction of the locally averaged del2 and del4 tendency and has no energy equation (Juricke et al. 2020). 'gm_e' applies a negative viscosity proportional to the GM $\kappa$ to the depth-averaged flow (GM+E, Bachman 2019). 'energy_budget' collects the energy removed by viscosity and GM in the eddy energy of the GEOMETRIC closure and returns it with a surface-intensified negative viscosity (Jansen et al. 2019, Yankovsky et al. 2024)."
+					possible_values="'kinematic', 'gm_e', 'energy_budget'"
+		/>
+		<nml_option name="config_backscatter_kinematic_alpha" type="real" default_value="1.0" units="non-dimensional"
+					description="Fraction of the averaged viscous tendency that is returned. The net viscosity is negative at large scales if it is above 1. Only used when config_backscatter_type = 'kinematic'."
+					possible_values="Any non-negative real number. A warning is written above 1.5"
+		/>
+		<nml_option name="config_backscatter_gm_e_coeff" type="real" default_value="1.0" units="non-dimensional"
+					description="Ratio of the backscatter viscosity to the GM $\kappa$. Only used when config_backscatter_type = 'gm_e'."
+					possible_values="Any non-negative real number, typically 1"
+		/>
+		<nml_option name="config_backscatter_energy_coeff" type="real" default_value="0.1" units="non-dimensional"
+					description="Coefficient c of the backscatter viscosity $c \phi(z)^2 \sqrt{2E/H} \sqrt{A}$, where E is the depth-integrated eddy energy, H the column thickness, A the cell area and $\phi$ the equivalent barotropic mode. Only used when config_backscatter_type = 'energy_budget'."
+					possible_values="Any non-negative real number, typically 0.1 to 1"
+		/>
+		<nml_option name="config_backscatter_visc_fraction" type="real" default_value="1.0" units="non-dimensional"
+					description="Fraction of the energy removed by del2 and del4 that is added to the eddy energy. Only used when config_backscatter_type = 'energy_budget'."
+					possible_values="0 to 1"
+		/>
+		<nml_option name="config_backscatter_div_factor" type="real" default_value="0.0" units="non-dimensional"
+					description="The divergence portion of the backscatter is scaled by this factor. If 0, backscatter only acts on the rotational flow."
+					possible_values="0 to 1"
+		/>
+		<nml_option name="config_backscatter_max_visc_ratio" type="real" default_value="0.5" units="non-dimensional"
+					description="Upper limit of the backscatter viscosity, as a fraction of the viscosity that del2 and del4 have at a wavelength of two grid cells. Values near 1 let waves of a few grid cells grow. Used when config_backscatter_type is 'gm_e' or 'energy_budget'."
+					possible_values="Greater than 0 and less than 1"
+		/>
+		<nml_option name="config_backscatter_min_timescale" type="real" default_value="86400.0" units="s"
+					description="Shortest time scale to return the eddy energy above its background value. At least two time steps are used. Used when backscatter takes energy from the eddy energy of the GEOMETRIC closure."
+					possible_values="Any positive real number"
+		/>
+		<nml_option name="config_backscatter_taper_depth" type="real" default_value="1000.0" units="m"
+					description="Backscatter is reduced by (H/this depth)^2 where the column thickness H is smaller than this depth. If 0, there is no taper."
+					possible_values="Any non-negative real number"
+		/>
+	</nml_record>
 	<nml_record name="Redi_isopycnal_mixing" mode="forward">
 		<nml_option name="config_use_Redi" type="logical" default_value=".false."
 					description="If true, Redi isopycnal mixing is turned on"
@@ -1965,6 +2007,7 @@
 		<package name="tracerBudget" description="This package controls variables that record the tracer budget."/>
 		<package name="gm" description="This package is for GM variables, which are only needed at lower resolutions."/>
                 <package name="gmGeometric" description="This package is for GEOMETRIC GM parameterization variables, which are only needed at lower resolutions."/>
+		<package name="backscatter" description="This package is for kinetic energy backscatter variables."/>
 		<package name="submeso" description="This package is for submesoscale eddy (MLE) variables, needed at resolutions greater than O(1km)"/>
 		<package name="tidalPotentialForcingPKG" description="This package controls variables required for tidal potential forcing"/>
 		<package name="topographicWaveDragPKG" description="This package controls variables required for topographic wave drag"/>
@@ -3699,6 +3742,18 @@
                         description="time tendency of the vertically integrated total parameterized eddy energy in GEOMETRIC GM paramterization"
                         packages="gmGeometric"
                 />
+		<var name="backscatterViscosity" type="real" dimensions="nCells Time" units="m^2 s^-1"
+			 description="Magnitude of the negative viscosity of backscatter. For energy_budget this is the value at the surface. Zero for kinematic."
+			 packages="backscatter"
+		/>
+		<var name="backscatterEnergyRate" type="real" dimensions="nCells Time" units="m^3 s^-3"
+			 description="Depth-integrated energy per unit mass that backscatter returns to the resolved flow"
+			 packages="backscatter"
+		/>
+		<var name="backscatterViscousSource" type="real" dimensions="nCells Time" units="m^3 s^-3"
+			 description="Depth-integrated energy per unit mass that del2 and del4 remove from the resolved flow and that is added to the eddy energy. Zero unless config_backscatter_type = 'energy_budget'."
+			 packages="backscatter"
+		/>
 		<var name="surfaceFluxAttenuationCoefficient" type="real" dimensions="nCells Time" units="m"
 			description="The spatially-dependent length scale of exponential decay of surface fluxes. Fluxes are multiplied by $e^{z/\gamma}$, where this coefficient is $\gamma$."
 		/>

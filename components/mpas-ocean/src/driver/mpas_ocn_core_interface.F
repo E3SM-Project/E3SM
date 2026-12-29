@@ -135,6 +135,7 @@ module ocn_core_interface
       logical, pointer :: variableShortwaveActive
       logical, pointer :: gmActive
       logical, pointer :: gmGeometricActive
+      logical, pointer :: backscatterActive
       logical, pointer :: submesoActive
       logical, pointer :: timeVaryingAtmosphericForcingPKGActive
       logical, pointer :: timeVaryingLandIceForcingPKGActive
@@ -171,6 +172,7 @@ module ocn_core_interface
       logical, pointer :: config_use_tidal_potential_forcing
       logical, pointer :: config_use_topographic_wave_drag
       logical, pointer :: config_use_GM
+      logical, pointer :: config_use_backscatter
       logical, pointer :: config_submesoscale_enable
       logical, pointer :: config_use_Redi
       logical, pointer :: config_use_vegetation_drag
@@ -419,6 +421,15 @@ module ocn_core_interface
       call mpas_pool_get_config(configPool, 'config_GM_closure', config_GM_closure)
       if (config_use_GM.and.config_GM_closure==trim("geometric")) then
          gmGeometricActive = .true.
+      end if
+
+      !
+      ! test for use of kinetic energy backscatter
+      !
+      call mpas_pool_get_package(packagePool, 'backscatterActive', backscatterActive)
+      call mpas_pool_get_config(configPool, 'config_use_backscatter', config_use_backscatter)
+      if (config_use_backscatter) then
+         backscatterActive = .true.
       end if
 
       !

@@ -17,6 +17,7 @@ module ocn_gm
    use ocn_config
    use ocn_diagnostics_variables
    use ocn_submesoscale_eddies
+   use ocn_vel_hmix_backscatter, only: backscatterUsesEddyEnergy
 
    use shr_const_mod, only: SHR_CONST_OMEGA
 
@@ -1207,6 +1208,7 @@ contains
        !-----------------------------------------------------------------
 
        real(kind=RKIND), dimension(:), allocatable :: tangentialFlux, advVertex
+       real(kind=RKIND), dimension(:), allocatable :: gmKappaSource
 
        real(kind=RKIND), dimension(:,:), pointer :: layerThickness
        real(kind=RKIND), dimension(:,:), pointer :: weightsOnEdge, kiteAreasOnVertex
@@ -1296,6 +1298,19 @@ contains
 
        allocate(advVertex(nVerticesArray(size(nVerticesArray))))
        allocate(tangentialFlux(nEdgesArray(size(nEdgesArray))))
+       allocate(gmKappaSource(nEdgesArray(size(nEdgesArray))))
+
+       ! The source term below does not include the horizontal taper of the
+       ! GM bolus velocity. If backscatter returns the eddy energy to the
+       ! flow, the source must not be larger than what GM really removes.
+       do iEdge = 1,nEdges
+          gmKappaSource(iEdge) = gmBolusKappa(iEdge)
+       end do
+       if (backscatterUsesEddyEnergy) then
+          do iEdge = 1,nEdges
+             gmKappaSource(iEdge) = gmHorizontalTaper(iEdge)*gmBolusKappa(iEdge)
+          end do
+       end if
 
        !-------------------------------------------------------------------------
        ! Initialization
@@ -1392,7 +1407,7 @@ contains
              ! GM Kappa
              gmKappaCell  = gmKappaCell &
                           + wgt * gmKappaScaling(kEdge,iEdge) &
-                          * gmBolusKappa(iEdge)
+                          * gmKappaSource(iEdge)
           end do ! i
 
           gmKappaCell  = gmKappaCell / wgtNorm
@@ -1430,7 +1445,7 @@ contains
                    ! GM Kappa
                    gmKappaCell = gmKappaCell &
                                + wgt * gmKappaScaling(k,iEdge) &
-                               * gmBolusKappa(iEdge)
+                               * gmKappaSource(iEdge)
                 end do ! i
 
              else ! k
@@ -1452,7 +1467,7 @@ contains
                    ! GM Kappa
                    gmKappaCell = gmKappaCell &
                                + wgt * gmKappaScaling(k,iEdge) &
-                               * gmBolusKappa(iEdge)
+                               * gmKappaSource(iEdge)
                 end do ! i
 
              endif ! k
@@ -1470,6 +1485,15 @@ contains
 
           tendTotalParamEddyEnergy(iCell) = &
              tendTotalParamEddyEnergy(iCell) + sourceTerm
+
+          !-------------------------------------------------------------------------
+          ! Energy exchange with the resolved flow by viscosity and backscatter
+          !-------------------------------------------------------------------------
+          if (backscatterUsesEddyEnergy) then
+             tendTotalParamEddyEnergy(iCell) = &
+                tendTotalParamEddyEnergy(iCell) + &
+                backscatterViscousSource(iCell) - backscatterEnergyRate(iCell)
+          end if
 
           !-------------------------------------------------------------------------
           ! Dissipation term
@@ -1508,6 +1532,7 @@ contains
 
        deallocate(advVertex)
        deallocate(tangentialFlux)
+       deallocate(gmKappaSource)
 
        call mpas_timer_stop('gm compute geometric tendency')
 
