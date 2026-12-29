@@ -50,16 +50,27 @@ To compare a different branch against the baselines:
                        compare against results in $HOMME_BASELINE_DIR/tests/baseline
                        (the comparisons are the tests named <test-name>_baseline_cmp)
 
+How the tests are declared:
+   The tests are declared in homme/test/reg_test/run_tests/<group>-tests.cmake (one file per
+   model, or group of test cases, included by homme/test/reg_test/CMakeLists.txt), with the
+   functions in homme/cmake/HommeTesting.cmake:
+     homme_add_system_test           a test running an executable with some namelists
+     homme_add_f90_cxx_system_tests  a F90 test, its C++ counterpart <name>-kokkos, and (in BFB
+                                     builds) their comparison <name>_cxx_vs_f90
+     homme_set_profile_params        the resolution/length of the tests created for each testing
+                                     profile (dev, short, nightly), and their name suffix
+   The test names in the details below (e.g., swtc1.cmake) refer to the tests with that name
+   (e.g., swtc1) in run_tests/*-tests.cmake.
+
 Instructions to create a new test:
 Determine executable (sweqx, preqx, theta, etc...)
 Create new executable configuration (if needed).
    i.e. homme/test_execs/swtcA
-Create cmake description of test and namelist:
-   homme/test/reg_test/run_tests/swtc2.cmake
+Add the test namelist, and the test declaration in the file of its group:
    homme/test/reg_test/namelists/swtc2.nl
-   homme/test/reg_test/run_tests/test-list.cmake   (update for new test)
-The variables that the test description can set are listed in createTest
-(cmake/HommeTesting.cmake), which forwards them to homme_add_system_test.
+   homme/test/reg_test/run_tests/sweqx-tests.cmake
+   (relative paths in the declarations are relative to homme/test/reg_test)
+See the docs of the functions in cmake/HommeTesting.cmake for the available options.
 
 =======================================================================
 SHALLOW WATER TESTS -- DETAILS
