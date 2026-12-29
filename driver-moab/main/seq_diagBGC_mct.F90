@@ -174,9 +174,11 @@ module seq_diagBGC_mct
   integer :: index_a2x_Faxa_ocphiwet
 
   integer :: index_x2a_Fall_fco2_lnd
+  integer :: index_x2a_Fall_fco2_fire
   integer :: index_x2a_Faoo_fco2_ocn
 
   integer :: index_l2x_Fall_fco2_lnd
+  integer :: index_l2x_Fall_fco2_fire
 
   integer :: index_x2l_Faxa_bcphidry
   integer :: index_x2l_Faxa_bcphodry
@@ -510,10 +512,9 @@ contains
     end if
 
     if (present(do_x2a)) then
-       if (first_time) then
-          index_x2a_Fall_fco2_lnd = mct_aVect_indexRA(x2a_a,'Fall_fco2_lnd',perrWith='quiet')
-          index_x2a_Faoo_fco2_ocn = mct_aVect_indexRA(x2a_a,'Faoo_fco2_ocn',perrWith='quiet')
-       end if
+       index_x2a_Fall_fco2_lnd = mct_aVect_indexRA(x2a_a,'Fall_fco2_lnd',perrWith='quiet')
+       index_x2a_Fall_fco2_fire = mct_aVect_indexRA(x2a_a,'Fall_fco2_fire',perrWith='quiet')
+       index_x2a_Faoo_fco2_ocn = mct_aVect_indexRA(x2a_a,'Faoo_fco2_ocn',perrWith='quiet')
 
        lSize = mct_avect_lSize(x2a_a)
        do n=1,lSize
@@ -540,6 +541,10 @@ contains
              if (index_x2a_Fall_fco2_lnd /= 0) then
                 nf = f_csurf ; budg_dataL(nf,ic,ip) = budg_dataL(nf,ic,ip) &
                                                     + ca_a*x2a_a%rAttr(index_x2a_Fall_fco2_lnd,n)*CO2toC
+             end if
+             if (index_x2a_Fall_fco2_fire /= 0) then
+                nf = f_csurf ; budg_dataL(nf,ic,ip) = budg_dataL(nf,ic,ip) &
+                                                    + ca_a*x2a_a%rAttr(index_x2a_Fall_fco2_fire,n)*CO2toC
              end if
              if (index_x2a_Faoo_fco2_ocn /= 0) then
                 nf = f_csurf ; budg_dataL(nf,ic,ip) = budg_dataL(nf,ic,ip) &
@@ -609,18 +614,21 @@ contains
     kl    = mct_aVect_indexRA(frac_l,lfrinname)
 
     if (present(do_l2x)) then
-       if (first_time) then
-          index_l2x_Fall_fco2_lnd = mct_aVect_indexRA(l2x_l,'Fall_fco2_lnd',perrWith='quiet')
-       end if
+       index_l2x_Fall_fco2_lnd = mct_aVect_indexRA(l2x_l,'Fall_fco2_lnd',perrWith='quiet')
+       index_l2x_Fall_fco2_fire = mct_aVect_indexRA(l2x_l,'Fall_fco2_fire',perrWith='quiet')
 
        lSize = mct_avect_lSize(l2x_l)
        ic = c_lnd_lr
        do n=1,lSize
           ca_l =  dom_l%data%rAttr(kArea,n) * frac_l%rAttr(kl,n)
           nf = f_area  ; budg_dataL(nf,ic,ip) = budg_dataL(nf,ic,ip) + ca_l
-          if (index_x2a_Fall_fco2_lnd /= 0) then
+          if (index_l2x_Fall_fco2_lnd /= 0) then
              nf = f_csurf ; budg_dataL(nf,ic,ip) = budg_dataL(nf,ic,ip) &
                                                  + ca_l*l2x_l%rAttr(index_l2x_Fall_fco2_lnd,n)*CO2toC
+          end if
+          if (index_l2x_Fall_fco2_fire /= 0) then
+             nf = f_csurf ; budg_dataL(nf,ic,ip) = budg_dataL(nf,ic,ip) &
+                                                 + ca_l*l2x_l%rAttr(index_l2x_Fall_fco2_fire,n)*CO2toC
           end if
        end do
     end if

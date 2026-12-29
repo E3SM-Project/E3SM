@@ -66,7 +66,7 @@ module elm_cpl_indices
 ! modified by LXu@01/2020++++++
   integer, public ::index_l2x_Fall_flxfire    ! Fire fluxes
   integer, public ::index_l2x_Sl_ztopfire     ! Top of fire emissions (m)
-  integer, public ::index_l2x_Fall_fco2_fire  ! fire co2 flux from land
+  integer, public ::index_l2x_Fall_fco2_fire = 0 ! fire co2 flux from land
 ! modified by LXu@01/2020------
 
   ! In the following, index 0 is bare land, other indices are glc elevation classes

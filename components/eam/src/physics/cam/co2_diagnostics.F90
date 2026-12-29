@@ -24,8 +24,8 @@ use constituents   , only: pcnst, cnst_name
 use cam_logfile    , only: iulog
 use spmd_utils     , only: masterproc
 use cam_abortutils , only: endrun
-use time_manager   , only: is_first_step, is_last_step, get_prev_date, &
-                           get_curr_date, is_end_curr_month
+use time_manager   , only: is_first_step, is_first_restart_step, is_last_step, &
+                           get_prev_date, get_curr_date, is_end_curr_month
 
 implicit none
 private
@@ -91,6 +91,9 @@ contains
             ! carbon emissions and fluxes at current timestep
             state(lchnk)%c_flux_sfc(i) = 0._r8
             state(lchnk)%c_flux_air(i) = 0._r8
+            state(lchnk)%c_flux_sff(i) = 0._r8
+            state(lchnk)%c_flux_lnd(i) = 0._r8
+            state(lchnk)%c_flux_ocn(i) = 0._r8
             ! monthly accumulated carbon emissions and fluxes
             state(lchnk)%c_mflx_sfc(i) = 0._r8
             state(lchnk)%c_mflx_air(i) = 0._r8
@@ -268,6 +271,9 @@ contains
       ! put in state
       do i = 1, ncol
          state%c_flux_sfc(i) = sfc_flux(i)
+         state%c_flux_sff(i) = sfc_flux_fff(i)
+         state%c_flux_lnd(i) = sfc_flux_lnd(i)
+         state%c_flux_ocn(i) = sfc_flux_ocn(i)
       end do
 
       ! zero out monthly fluxes at start of each month
@@ -280,7 +286,7 @@ contains
          end do
       end if
 
-      if ( .not. is_first_step() ) then
+      if ( .not. is_first_step() .or. is_first_restart_step() ) then
          do i = 1, ncol
             state%c_iflx_sfc(i) = state%c_iflx_sfc(i) + (sfc_flux(i)     * dtime)
             state%c_iflx_ocn(i) = state%c_iflx_ocn(i) + (sfc_flux_ocn(i) * dtime)
@@ -356,7 +362,7 @@ contains
          end do
       end if
 
-      if ( .not. is_first_step() ) then
+      if ( .not. is_first_step() .or. is_first_restart_step() ) then
          do i = 1, ncol
             state%c_iflx_air(i) = state%c_iflx_air(i) + (air_flux(i) * dtime)
             state%c_mflx_air(i) = state%c_mflx_air(i) + (air_flux(i) * dtime)
@@ -384,7 +390,7 @@ contains
       integer :: ierr
       integer :: cdate, year, mon, day, sec
       integer, parameter :: c_num_var     = 4
-      integer, parameter :: f_ts_num_var  = 2
+      integer, parameter :: f_ts_num_var  = 5
       integer, parameter :: f_mon_num_var = 5
       integer, parameter :: f_run_num_var = 5
       character(len=*), parameter :: sub_name='print_global_carbon_diags: '
@@ -427,6 +433,9 @@ contains
             ! carbon emissions and fluxes at current time step
             flux_ts(i,lchnk,1) = state(lchnk)%c_flux_sfc(i)
             flux_ts(i,lchnk,2) = state(lchnk)%c_flux_air(i)
+            flux_ts(i,lchnk,3) = state(lchnk)%c_flux_sff(i)
+            flux_ts(i,lchnk,4) = state(lchnk)%c_flux_lnd(i)
+            flux_ts(i,lchnk,5) = state(lchnk)%c_flux_ocn(i)
             ! monthly accumulated carbon emissions and fluxes
             flux_mon(i,lchnk,1) = state(lchnk)%c_mflx_sfc(i)
             flux_mon(i,lchnk,2) = state(lchnk)%c_mflx_air(i)
@@ -479,12 +488,9 @@ contains
 
       gtc_flux_sfc = flux_ts_glob(1)
       gtc_flux_air = flux_ts_glob(2)
-! modified by LXu@06/2026
-      ! modified by LXu@12/02/2026: flux_ts_glob has only f_ts_num_var = 2 elements (sfc, air); elements 3-5
-      ! do not exist. Per-component timestep fluxes are not kept in state, so they are not printed.
-!     gtc_flux_sff = flux_ts_glob(3)
-!     gtc_flux_lnd = flux_ts_glob(4)
-!     gtc_flux_ocn = flux_ts_glob(5)
+      gtc_flux_sff = flux_ts_glob(3)
+      gtc_flux_lnd = flux_ts_glob(4)
+      gtc_flux_ocn = flux_ts_glob(5)
 
       gtc_mflx_sfc = flux_mon_glob(1)
       gtc_mflx_air = flux_mon_glob(2)
@@ -529,20 +535,14 @@ contains
 
          write(iulog, '(71("-"),"|",20("-"))')
 
-         ! modified by LXu@12/02/2026: fossil/land/ocean timestep values were read beyond flux_ts_glob(2)
-         ! (garbage); the timestep printout is Surface + Aircraft = SUM, as in v3.0.0. The monthly and
-         ! full-run printouts below keep the fossil / land / ocean breakdown.
-!        write(iulog,C_FF) 'Sfc Fssl Fuel Flux', gtc_flux_sff, gtc_flux_sff * dtime
-!        write(iulog,C_FF) 'NEE   Surface Flux', gtc_flux_lnd, gtc_flux_lnd * dtime
-!        write(iulog,C_FF) 'Ocean Surface Flux', gtc_flux_ocn, gtc_flux_ocn * dtime
-
-!        write(iulog, '(71("-"),"|",26("-"))')
-
-!        write(iulog,C_FF) '   *SUM*', &
-!                (gtc_flux_sff + gtc_flux_lnd + gtc_flux_ocn), &
-!                (gtc_flux_sff + gtc_flux_lnd + gtc_flux_ocn) * dtime
-
-!        write(iulog, '(71("-"),"|",26("-"))')
+         write(iulog,C_FF) 'Sfc Fssl Fuel Flux', gtc_flux_sff, gtc_flux_sff * dtime
+         write(iulog,C_FF) 'Land (NEE+fire) Surface Flux', gtc_flux_lnd, gtc_flux_lnd * dtime
+         write(iulog,C_FF) 'Ocean Surface Flux', gtc_flux_ocn, gtc_flux_ocn * dtime
+         write(iulog, '(71("-"),"|",26("-"))')
+         write(iulog,C_FF) '   *SUM*', &
+                 (gtc_flux_sff + gtc_flux_lnd + gtc_flux_ocn), &
+                 (gtc_flux_sff + gtc_flux_lnd + gtc_flux_ocn) * dtime
+         write(iulog, '(71("-"),"|",26("-"))')
 
          write(iulog,C_FF) 'Surface  Emissions', gtc_flux_sfc, gtc_flux_sfc * dtime
          write(iulog,C_FF) 'Aircraft Emissions', gtc_flux_air, gtc_flux_air * dtime
