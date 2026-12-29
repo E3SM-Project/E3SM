@@ -853,8 +853,6 @@ contains
                cnstate_vars, fireemis_vars )
 !LXu@02/20-----
 
-       call t_stopf('CNUpdate2')
-
        call t_stop_lnd(event)
 
    else
