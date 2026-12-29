@@ -8,9 +8,6 @@
 # Input files shared by the tests (vertical coordinates, meshes)
 set (HOMME_TEST_DATA_DIR ${HOMME_SOURCE_DIR}/test)
 
-# The testing profiles to use for the tests created for each profile (see homme_set_profile_params)
-homme_get_profiles_up_to (${HOMME_TESTING_PROFILE} HOMME_TESTING_PROFILES)
-
 # The tests that come in F90/C++ pairs (see homme_add_f90_cxx_system_tests) only compare F90 and C++
 # in BFB builds. Some (expensive) families only create the F90 version in BFB builds: ${f90_if_bfb}
 set (f90_if_bfb)

@@ -57,8 +57,8 @@ How the tests are declared:
      homme_add_system_test           a test running an executable with some namelists
      homme_add_f90_cxx_system_tests  a F90 test, its C++ counterpart <name>-kokkos, and (in BFB
                                      builds) their comparison <name>_cxx_vs_f90
-     homme_set_profile_params        the resolution/length of the tests created for each testing
-                                     profile (dev, short, nightly), and their name suffix
+     homme_set_profile_params        the resolution/length of some tests, for the testing profile
+                                     HOMME_TESTING_PROFILE (dev, short, nightly), and their name suffix
    The test names in the details below (e.g., swtc1.cmake) refer to the tests with that name
    (e.g., swtc1) in run_tests/*-tests.cmake.
 

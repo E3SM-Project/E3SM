@@ -563,27 +563,18 @@ function (homme_add_f90_cxx_system_tests name)
   endif()
 endfunction()
 
-# Testing profiles: some tests are created once for each testing profile no more intensive than
-# HOMME_TESTING_PROFILE (dev < short < nightly), with a different resolution/length.
-# Set out_var to the list of profiles no more intensive than the given profile.
-function (homme_get_profiles_up_to profile out_var)
-  string (TOLOWER "${profile}" profile_ci)
-  if ("${profile_ci}" STREQUAL "dev")
-    set (tmp dev)
-  elseif ("${profile_ci}" STREQUAL "short")
-    set (tmp dev short)
-  elseif ("${profile_ci}" STREQUAL "nightly")
-    set (tmp dev short nightly)
-  else ()
-    message (FATAL_ERROR "Testing profile '${profile}' not implemented.")
-  endif ()
-  set (${out_var} "${tmp}" PARENT_SCOPE)
-endfunction ()
-
+# Testing profile: some tests have a resolution/length that depends on HOMME_TESTING_PROFILE
+# (dev < short < nightly). Only the tests for the selected profile are created. To create the
+# tests of another profile, just reconfigure with a different HOMME_TESTING_PROFILE (no rebuild needed).
+#
 # Set the variables HOMME_TEST_NE, HOMME_TEST_NDAYS (and HOMME_TEST_NU) used by the namelists of a family
-# of tests (theta, preqx, preqx-tensorhv) for a testing profile, as well as HOMME_PROFILE_SUFFIX,
+# of tests (theta, preqx, preqx-tensorhv) for HOMME_TESTING_PROFILE, as well as HOMME_PROFILE_SUFFIX,
 # the suffix to append to the test names.
-macro (homme_set_profile_params family profile)
+macro (homme_set_profile_params family)
+  string (TOLOWER "${HOMME_TESTING_PROFILE}" profile)
+  if (NOT profile MATCHES "^(dev|short|nightly)$")
+    message (FATAL_ERROR "Testing profile '${HOMME_TESTING_PROFILE}' not implemented (valid: dev, short, nightly).")
+  endif ()
   if ("${family}" STREQUAL "theta")
     # HV scaled at 3.0 rate:
     # ne30 1e15, ne2 3.4e18, ne4 4.2e17
