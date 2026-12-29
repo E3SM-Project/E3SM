@@ -376,7 +376,7 @@ contains
 !
 !-----------------------------------------------------------------------
 
-  subroutine seaice_strain_tensor_variational(domain)!{{{
+  subroutine seaice_strain_tensor_variational(domain, nCellsCompute)!{{{
 
     use seaice_mesh_pool, only: &
          nCells, &
@@ -415,6 +415,15 @@ contains
          strain22Tmp, &
          strain12Tmp
 
+    integer, intent(in), optional :: &
+         nCellsCompute
+
+    integer :: &
+         nCellsLoop
+
+    nCellsLoop = nCells
+    if (present(nCellsCompute)) nCellsLoop = nCellsCompute
+
     blockPtr => domain % blocklist
     do while (associated(blockPtr))
 
@@ -433,7 +442,7 @@ contains
 !$omp parallel do default(shared) private(iGradientVertex, iBasisVertex, iVertex, jVertex, &
 !$omp&                                    strain11Tmp, strain22Tmp, strain12Tmp)
 #endif
-       do iCell = 1, nCells
+       do iCell = 1, nCellsLoop
 
           if (solveStress(iCell) == 1) then
 
@@ -601,7 +610,7 @@ contains
 !
 !-----------------------------------------------------------------------
 
-  subroutine seaice_stress_tensor_variational(domain)!{{{
+  subroutine seaice_stress_tensor_variational(domain, nCellsCompute)!{{{
 
     use seaice_velocity_solver_constitutive_relation, only: &
          constitutiveRelationType, &
@@ -661,6 +670,15 @@ contains
          pressureCoefficient, &
          denominator
 
+    integer, intent(in), optional :: &
+         nCellsCompute
+
+    integer :: &
+         nCellsLoop
+
+    nCellsLoop = nCells
+    if (present(nCellsCompute)) nCellsLoop = nCellsCompute
+
     blockPtr => domain % blocklist
     do while (associated(blockPtr))
 
@@ -688,7 +706,7 @@ contains
 #else
 !$omp parallel do default(shared) private(iVertexOnCell)
 #endif
-          do iCell = 1, nCells
+          do iCell = 1, nCellsLoop
 
              replacementPressure(:,iCell) = 0.0_RKIND
 
@@ -901,7 +919,7 @@ contains
 !
 !-----------------------------------------------------------------------
 
-  subroutine seaice_stress_divergence_variational(domain)!{{{
+  subroutine seaice_stress_divergence_variational(domain, nVerticesCompute)!{{{
 
     use seaice_mesh_pool, only: &
          nVerticesSolve, &
@@ -949,6 +967,15 @@ contains
          iStressVertex, &
          iVelocityVertex
 
+    integer, intent(in), optional :: &
+         nVerticesCompute
+
+    integer :: &
+         nVerticesLoop
+
+    nVerticesLoop = nVerticesSolve
+    if (present(nVerticesCompute)) nVerticesLoop = nVerticesCompute
+
     blockPtr => domain % blocklist
     do while (associated(blockPtr))
 
@@ -969,7 +996,7 @@ contains
 !$omp parallel do default(shared) private(stressDivergenceUVertex, stressDivergenceVVertex, &
 !$omp&   iSurroundingCell, iCell, iVelocityVertex, stressDivergenceUCell, stressDivergenceVCell, iStressVertex)
 #endif
-       do iVertex = 1, nVerticesSolve
+       do iVertex = 1, nVerticesLoop
 
           if (solveVelocity(iVertex) == 1) then
 

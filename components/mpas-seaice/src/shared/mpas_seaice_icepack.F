@@ -181,6 +181,70 @@ module seaice_icepack
 
   type(ciceTracerObjectType), private :: ciceTracerObject
 
+  ! cache of pool pointers used by the per-cell tracer array set/get routines
+  type :: tracerPointerCacheType
+     type(block_type), pointer :: block => null()
+     logical, pointer :: config_use_ice_age => null()
+     logical, pointer :: config_use_first_year_ice => null()
+     logical, pointer :: config_use_level_ice => null()
+     logical, pointer :: config_use_level_meltponds => null()
+     logical, pointer :: config_use_sealevel_meltponds => null()
+     logical, pointer :: config_use_topo_meltponds => null()
+     logical, pointer :: config_use_aerosols => null()
+     logical, pointer :: config_use_effective_snow_density => null()
+     logical, pointer :: config_use_snow_grain_radius => null()
+     logical, pointer :: config_use_floe_size_distribution => null()
+     integer, pointer :: nIceLayers => null()
+     integer, pointer :: nSnowLayers => null()
+     integer, pointer :: nAerosols => null()
+     integer, pointer :: nFloeCategories => null()
+     real(kind=RKIND), dimension(:,:,:), pointer :: surfaceTemperature => null()
+     real(kind=RKIND), dimension(:,:,:), pointer :: iceAge => null()
+     real(kind=RKIND), dimension(:,:,:), pointer :: firstYearIceArea => null()
+     real(kind=RKIND), dimension(:,:,:), pointer :: levelIceArea => null()
+     real(kind=RKIND), dimension(:,:,:), pointer :: levelIceVolume => null()
+     real(kind=RKIND), dimension(:,:,:), pointer :: pondArea => null()
+     real(kind=RKIND), dimension(:,:,:), pointer :: pondDepth => null()
+     real(kind=RKIND), dimension(:,:,:), pointer :: pondLidThickness => null()
+     real(kind=RKIND), dimension(:,:,:), pointer :: iceEnthalpy => null()
+     real(kind=RKIND), dimension(:,:,:), pointer :: snowEnthalpy => null()
+     real(kind=RKIND), dimension(:,:,:), pointer :: iceSalinity => null()
+     real(kind=RKIND), dimension(:,:,:), pointer :: snowScatteringAerosol => null()
+     real(kind=RKIND), dimension(:,:,:), pointer :: snowBodyAerosol => null()
+     real(kind=RKIND), dimension(:,:,:), pointer :: iceScatteringAerosol => null()
+     real(kind=RKIND), dimension(:,:,:), pointer :: iceBodyAerosol => null()
+     real(kind=RKIND), dimension(:,:,:), pointer :: snowIceMass => null()
+     real(kind=RKIND), dimension(:,:,:), pointer :: snowLiquidMass => null()
+     real(kind=RKIND), dimension(:,:,:), pointer :: snowGrainRadius => null()
+     real(kind=RKIND), dimension(:,:,:), pointer :: snowDensity => null()
+     real(kind=RKIND), dimension(:,:,:), pointer :: floeSizeDist => null()
+     real(kind=RKIND), dimension(:), pointer :: surfaceTemperatureCell => null()
+     real(kind=RKIND), dimension(:), pointer :: iceAgeCell => null()
+     real(kind=RKIND), dimension(:), pointer :: firstYearIceAreaCell => null()
+     real(kind=RKIND), dimension(:), pointer :: levelIceAreaCell => null()
+     real(kind=RKIND), dimension(:), pointer :: levelIceVolumeCell => null()
+     real(kind=RKIND), dimension(:), pointer :: pondAreaCell => null()
+     real(kind=RKIND), dimension(:), pointer :: pondDepthCell => null()
+     real(kind=RKIND), dimension(:), pointer :: pondLidThicknessCell => null()
+     real(kind=RKIND), dimension(:,:), pointer :: iceEnthalpyCell => null()
+     real(kind=RKIND), dimension(:,:), pointer :: snowEnthalpyCell => null()
+     real(kind=RKIND), dimension(:,:), pointer :: iceSalinityCell => null()
+     real(kind=RKIND), dimension(:,:), pointer :: snowScatteringAerosolCell => null()
+     real(kind=RKIND), dimension(:,:), pointer :: snowBodyAerosolCell => null()
+     real(kind=RKIND), dimension(:,:), pointer :: iceScatteringAerosolCell => null()
+     real(kind=RKIND), dimension(:,:), pointer :: iceBodyAerosolCell => null()
+     real(kind=RKIND), dimension(:,:), pointer :: snowIceMassCell => null()
+     real(kind=RKIND), dimension(:,:), pointer :: snowLiquidMassCell => null()
+     real(kind=RKIND), dimension(:,:), pointer :: snowGrainRadiusCell => null()
+     real(kind=RKIND), dimension(:,:), pointer :: snowDensityCell => null()
+     real(kind=RKIND), dimension(:,:), pointer :: floeSizeDistCell => null()
+  end type tracerPointerCacheType
+
+  type(tracerPointerCacheType), private, save :: tracerPointerCache
+
+  logical, private, save :: tracerPointerCacheActive = .false.
+
+
   real(kind=RKIND), dimension(:,:), allocatable :: &
        tracerArrayCategory
 !$omp threadprivate(tracerArrayCategory)
@@ -2596,6 +2660,8 @@ subroutine init_column_waves(domain)
        abortFlag = .false.
        abortMessage = ""
 
+       call tracer_pointer_cache_begin(block)
+
        !$offomp parallel do default(shared) private(iCategory,iBioTracers,iBioData,&
        !$offomp&   totalCarbonInitial,abortMessage,oceanBioFluxesTemp,totalCarbonFinal,&
        !$offomp&   totalCarbonCatInitial, totalCarbonCatFinal, &
@@ -2695,6 +2761,7 @@ subroutine init_column_waves(domain)
           call seaice_icepack_write_warnings(abortFlag)
 
        enddo ! iCell
+       call tracer_pointer_cache_end()
 
        ! error checking
        call seaice_critical_error_write_block(domain, block, abortFlag)
@@ -3789,6 +3856,8 @@ subroutine init_column_waves(domain)
 
        allocate(oceanBioFluxesTemp(ciceTracerObject % nBioTracers,nCellsSolve))
 
+       call tracer_pointer_cache_begin(block)
+
        do iCell = 1, nCellsSolve
 
           ! newly formed ice
@@ -3856,6 +3925,7 @@ subroutine init_column_waves(domain)
 
           call seaice_icepack_write_warnings(icepack_warnings_aborted())
        enddo ! iCell
+       call tracer_pointer_cache_end()
 
        ! newly formed ice
        deallocate(newlyFormedIceLogical)
@@ -4789,6 +4859,8 @@ subroutine init_column_waves(domain)
        setGetPhysicsTracers = .true.
        setGetBGCTracers     = (config_use_column_biogeochemistry .or. config_use_zaerosols)
 
+       call tracer_pointer_cache_begin(block)
+
        do iCell = 1, nCellsSolve
 
           ! set the category tracer array
@@ -4816,6 +4888,7 @@ subroutine init_column_waves(domain)
                tracerArrayCell, iCell, setGetPhysicsTracers, setGetBGCTracers)
 
        enddo ! iCell
+       call tracer_pointer_cache_end()
 
        block => block % next
     end do
@@ -7078,6 +7151,116 @@ subroutine init_column_waves(domain)
 
   end subroutine get_cice_tracer_array_cell
 
+
+!|||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+!
+!  tracer_pointer_cache_load / begin / end
+!
+!> \details
+!>  Pool lookups for the per-cell tracer array routines are done once per
+!>  block (between begin and end) instead of once per cell.
+!
+!-----------------------------------------------------------------------
+
+  subroutine tracer_pointer_cache_load(block)
+
+    type(block_type), pointer :: block
+
+    type(MPAS_pool_type), pointer :: &
+         tracers, &
+         tracers_aggregate
+
+
+    call MPAS_pool_get_config(block % configs, "config_use_ice_age", tracerPointerCache % config_use_ice_age)
+    call MPAS_pool_get_config(block % configs, "config_use_first_year_ice", tracerPointerCache % config_use_first_year_ice)
+    call MPAS_pool_get_config(block % configs, "config_use_level_ice", tracerPointerCache % config_use_level_ice)
+    call MPAS_pool_get_config(block % configs, "config_use_level_meltponds", tracerPointerCache % config_use_level_meltponds)
+    call MPAS_pool_get_config(block % configs, "config_use_sealevel_meltponds", tracerPointerCache % config_use_sealevel_meltponds)
+    call MPAS_pool_get_config(block % configs, "config_use_topo_meltponds", tracerPointerCache % config_use_topo_meltponds)
+    call MPAS_pool_get_config(block % configs, "config_use_aerosols", tracerPointerCache % config_use_aerosols)
+    call MPAS_pool_get_config(block % configs, "config_use_effective_snow_density", tracerPointerCache % config_use_effective_snow_density)
+    call MPAS_pool_get_config(block % configs, "config_use_snow_grain_radius", tracerPointerCache % config_use_snow_grain_radius)
+    call MPAS_pool_get_config(block % configs, "config_use_floe_size_distribution", tracerPointerCache % config_use_floe_size_distribution)
+    call MPAS_pool_get_dimension(block % dimensions, "nIceLayers", tracerPointerCache % nIceLayers)
+    call MPAS_pool_get_dimension(block % dimensions, "nSnowLayers", tracerPointerCache % nSnowLayers)
+    call MPAS_pool_get_dimension(block % dimensions, "nAerosols", tracerPointerCache % nAerosols)
+    call MPAS_pool_get_dimension(block % dimensions, "nFloeCategories", tracerPointerCache % nFloeCategories)
+    call MPAS_pool_get_subpool(block % structs, "tracers", tracers)
+    call MPAS_pool_get_array(tracers, "surfaceTemperature", tracerPointerCache % surfaceTemperature, 1)
+    call MPAS_pool_get_array(tracers, "iceAge", tracerPointerCache % iceAge, 1)
+    call MPAS_pool_get_array(tracers, "firstYearIceArea", tracerPointerCache % firstYearIceArea, 1)
+    call MPAS_pool_get_array(tracers, "levelIceArea", tracerPointerCache % levelIceArea, 1)
+    call MPAS_pool_get_array(tracers, "levelIceVolume", tracerPointerCache % levelIceVolume, 1)
+    call MPAS_pool_get_array(tracers, "pondArea", tracerPointerCache % pondArea, 1)
+    call MPAS_pool_get_array(tracers, "pondDepth", tracerPointerCache % pondDepth, 1)
+    call MPAS_pool_get_array(tracers, "pondLidThickness", tracerPointerCache % pondLidThickness, 1)
+    call MPAS_pool_get_array(tracers, "iceEnthalpy", tracerPointerCache % iceEnthalpy, 1)
+    call MPAS_pool_get_array(tracers, "snowEnthalpy", tracerPointerCache % snowEnthalpy, 1)
+    call MPAS_pool_get_array(tracers, "iceSalinity", tracerPointerCache % iceSalinity, 1)
+    call MPAS_pool_get_array(tracers, "snowScatteringAerosol", tracerPointerCache % snowScatteringAerosol, 1)
+    call MPAS_pool_get_array(tracers, "snowBodyAerosol", tracerPointerCache % snowBodyAerosol, 1)
+    call MPAS_pool_get_array(tracers, "iceScatteringAerosol", tracerPointerCache % iceScatteringAerosol, 1)
+    call MPAS_pool_get_array(tracers, "iceBodyAerosol", tracerPointerCache % iceBodyAerosol, 1)
+    call MPAS_pool_get_array(tracers, "snowIceMass", tracerPointerCache % snowIceMass, 1)
+    call MPAS_pool_get_array(tracers, "snowLiquidMass", tracerPointerCache % snowLiquidMass, 1)
+    call MPAS_pool_get_array(tracers, "snowGrainRadius", tracerPointerCache % snowGrainRadius, 1)
+    call MPAS_pool_get_array(tracers, "snowDensity", tracerPointerCache % snowDensity, 1)
+    call MPAS_pool_get_array(tracers, "floeSizeDist", tracerPointerCache % floeSizeDist, 1)
+    call MPAS_pool_get_subpool(block % structs, "tracers_aggregate", tracers_aggregate)
+    call MPAS_pool_get_array(tracers_aggregate, "surfaceTemperatureCell", tracerPointerCache % surfaceTemperatureCell)
+    call MPAS_pool_get_array(tracers_aggregate, "iceAgeCell", tracerPointerCache % iceAgeCell)
+    call MPAS_pool_get_array(tracers_aggregate, "firstYearIceAreaCell", tracerPointerCache % firstYearIceAreaCell)
+    call MPAS_pool_get_array(tracers_aggregate, "levelIceAreaCell", tracerPointerCache % levelIceAreaCell)
+    call MPAS_pool_get_array(tracers_aggregate, "levelIceVolumeCell", tracerPointerCache % levelIceVolumeCell)
+    call MPAS_pool_get_array(tracers_aggregate, "pondAreaCell", tracerPointerCache % pondAreaCell)
+    call MPAS_pool_get_array(tracers_aggregate, "pondDepthCell", tracerPointerCache % pondDepthCell)
+    call MPAS_pool_get_array(tracers_aggregate, "pondLidThicknessCell", tracerPointerCache % pondLidThicknessCell)
+    call MPAS_pool_get_array(tracers_aggregate, "iceEnthalpyCell", tracerPointerCache % iceEnthalpyCell)
+    call MPAS_pool_get_array(tracers_aggregate, "snowEnthalpyCell", tracerPointerCache % snowEnthalpyCell)
+    call MPAS_pool_get_array(tracers_aggregate, "iceSalinityCell", tracerPointerCache % iceSalinityCell)
+    call MPAS_pool_get_array(tracers_aggregate, "snowScatteringAerosolCell", tracerPointerCache % snowScatteringAerosolCell)
+    call MPAS_pool_get_array(tracers_aggregate, "snowBodyAerosolCell", tracerPointerCache % snowBodyAerosolCell)
+    call MPAS_pool_get_array(tracers_aggregate, "iceScatteringAerosolCell", tracerPointerCache % iceScatteringAerosolCell)
+    call MPAS_pool_get_array(tracers_aggregate, "iceBodyAerosolCell", tracerPointerCache % iceBodyAerosolCell)
+    call MPAS_pool_get_array(tracers_aggregate, "snowIceMassCell", tracerPointerCache % snowIceMassCell)
+    call MPAS_pool_get_array(tracers_aggregate, "snowLiquidMassCell", tracerPointerCache % snowLiquidMassCell)
+    call MPAS_pool_get_array(tracers_aggregate, "snowGrainRadiusCell", tracerPointerCache % snowGrainRadiusCell)
+    call MPAS_pool_get_array(tracers_aggregate, "snowDensityCell", tracerPointerCache % snowDensityCell)
+    call MPAS_pool_get_array(tracers_aggregate, "floeSizeDistCell", tracerPointerCache % floeSizeDistCell)
+
+    tracerPointerCache % block => block
+
+  end subroutine tracer_pointer_cache_load
+
+  subroutine tracer_pointer_cache_begin(block)
+
+    type(block_type), pointer :: block
+
+    call tracer_pointer_cache_load(block)
+    tracerPointerCacheActive = .true.
+
+  end subroutine tracer_pointer_cache_begin
+
+  subroutine tracer_pointer_cache_end()
+
+    tracerPointerCacheActive = .false.
+    nullify(tracerPointerCache % block)
+
+  end subroutine tracer_pointer_cache_end
+
+  subroutine tracer_pointer_cache_get(block)
+
+    type(block_type), target, intent(in) :: block
+
+    type(block_type), pointer :: blockPtr
+
+    blockPtr => block
+    if (.not. (tracerPointerCacheActive .and. associated(tracerPointerCache % block, blockPtr))) &
+         call tracer_pointer_cache_load(blockPtr)
+
+  end subroutine tracer_pointer_cache_get
+
+
 !|||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
 !
 !  set_cice_physics_tracer_array_category
@@ -7148,44 +7331,44 @@ subroutine init_column_waves(domain)
          nTracers, &
          iAerosol
 
-    call MPAS_pool_get_config(block % configs, "config_use_ice_age", config_use_ice_age)
-    call MPAS_pool_get_config(block % configs, "config_use_first_year_ice", config_use_first_year_ice)
-    call MPAS_pool_get_config(block % configs, "config_use_level_ice", config_use_level_ice)
-    call MPAS_pool_get_config(block % configs, "config_use_level_meltponds", config_use_level_meltponds)
-    call MPAS_pool_get_config(block % configs, "config_use_sealevel_meltponds", config_use_sealevel_meltponds)
-    call MPAS_pool_get_config(block % configs, "config_use_topo_meltponds", config_use_topo_meltponds)
-    call MPAS_pool_get_config(block % configs, "config_use_aerosols", config_use_aerosols)
-    call MPAS_pool_get_config(block % configs, "config_use_effective_snow_density", config_use_effective_snow_density)
-    call MPAS_pool_get_config(block % configs, "config_use_snow_grain_radius", config_use_snow_grain_radius)
-    call MPAS_pool_get_config(block % configs, "config_use_floe_size_distribution", config_use_floe_size_distribution)
+    call tracer_pointer_cache_get(block)
+    config_use_ice_age => tracerPointerCache % config_use_ice_age
+    config_use_first_year_ice => tracerPointerCache % config_use_first_year_ice
+    config_use_level_ice => tracerPointerCache % config_use_level_ice
+    config_use_level_meltponds => tracerPointerCache % config_use_level_meltponds
+    config_use_sealevel_meltponds => tracerPointerCache % config_use_sealevel_meltponds
+    config_use_topo_meltponds => tracerPointerCache % config_use_topo_meltponds
+    config_use_aerosols => tracerPointerCache % config_use_aerosols
+    config_use_effective_snow_density => tracerPointerCache % config_use_effective_snow_density
+    config_use_snow_grain_radius => tracerPointerCache % config_use_snow_grain_radius
+    config_use_floe_size_distribution => tracerPointerCache % config_use_floe_size_distribution
 
-    call MPAS_pool_get_dimension(block % dimensions, "nIceLayers", nIceLayers)
-    call MPAS_pool_get_dimension(block % dimensions, "nSnowLayers", nSnowLayers)
-    call MPAS_pool_get_dimension(block % dimensions, "nAerosols", nAerosols)
-    call MPAS_pool_get_dimension(block % dimensions, "nFloeCategories", nFloeCategories)
+    nIceLayers => tracerPointerCache % nIceLayers
+    nSnowLayers => tracerPointerCache % nSnowLayers
+    nAerosols => tracerPointerCache % nAerosols
+    nFloeCategories => tracerPointerCache % nFloeCategories
 
-    call MPAS_pool_get_subpool(block % structs, "tracers", tracers)
 
-    call MPAS_pool_get_array(tracers, "surfaceTemperature", surfaceTemperature, 1)
-    call MPAS_pool_get_array(tracers, "iceEnthalpy", iceEnthalpy, 1)
-    call MPAS_pool_get_array(tracers, "snowEnthalpy", snowEnthalpy, 1)
-    call MPAS_pool_get_array(tracers, "iceSalinity", iceSalinity, 1)
-    call MPAS_pool_get_array(tracers, "iceAge", iceAge, 1)
-    call MPAS_pool_get_array(tracers, "firstYearIceArea", firstYearIceArea, 1)
-    call MPAS_pool_get_array(tracers, "levelIceArea", levelIceArea, 1)
-    call MPAS_pool_get_array(tracers, "levelIceVolume", levelIceVolume, 1)
-    call MPAS_pool_get_array(tracers, "pondArea", pondArea, 1)
-    call MPAS_pool_get_array(tracers, "pondDepth", pondDepth, 1)
-    call MPAS_pool_get_array(tracers, "pondLidThickness", pondLidThickness, 1)
-    call MPAS_pool_get_array(tracers, "snowScatteringAerosol", snowScatteringAerosol, 1)
-    call MPAS_pool_get_array(tracers, "snowBodyAerosol", snowBodyAerosol, 1)
-    call MPAS_pool_get_array(tracers, "iceScatteringAerosol", iceScatteringAerosol, 1)
-    call MPAS_pool_get_array(tracers, "iceBodyAerosol", iceBodyAerosol, 1)
-    call MPAS_pool_get_array(tracers, "snowIceMass", snowIceMass, 1)
-    call MPAS_pool_get_array(tracers, "snowLiquidMass", snowLiquidMass, 1)
-    call MPAS_pool_get_array(tracers, "snowDensity", snowDensity, 1)
-    call MPAS_pool_get_array(tracers, "snowGrainRadius", snowGrainRadius, 1)
-    call MPAS_pool_get_array(tracers, "floeSizeDist", floeSizeDist, 1)
+    surfaceTemperature => tracerPointerCache % surfaceTemperature
+    iceEnthalpy => tracerPointerCache % iceEnthalpy
+    snowEnthalpy => tracerPointerCache % snowEnthalpy
+    iceSalinity => tracerPointerCache % iceSalinity
+    iceAge => tracerPointerCache % iceAge
+    firstYearIceArea => tracerPointerCache % firstYearIceArea
+    levelIceArea => tracerPointerCache % levelIceArea
+    levelIceVolume => tracerPointerCache % levelIceVolume
+    pondArea => tracerPointerCache % pondArea
+    pondDepth => tracerPointerCache % pondDepth
+    pondLidThickness => tracerPointerCache % pondLidThickness
+    snowScatteringAerosol => tracerPointerCache % snowScatteringAerosol
+    snowBodyAerosol => tracerPointerCache % snowBodyAerosol
+    iceScatteringAerosol => tracerPointerCache % iceScatteringAerosol
+    iceBodyAerosol => tracerPointerCache % iceBodyAerosol
+    snowIceMass => tracerPointerCache % snowIceMass
+    snowLiquidMass => tracerPointerCache % snowLiquidMass
+    snowDensity => tracerPointerCache % snowDensity
+    snowGrainRadius => tracerPointerCache % snowGrainRadius
+    floeSizeDist => tracerPointerCache % floeSizeDist
 
     nTracers = 1
 
@@ -7344,44 +7527,44 @@ subroutine init_column_waves(domain)
          nTracers, &
          iAerosol
 
-    call MPAS_pool_get_config(block % configs, "config_use_ice_age", config_use_ice_age)
-    call MPAS_pool_get_config(block % configs, "config_use_first_year_ice", config_use_first_year_ice)
-    call MPAS_pool_get_config(block % configs, "config_use_level_ice", config_use_level_ice)
-    call MPAS_pool_get_config(block % configs, "config_use_level_meltponds", config_use_level_meltponds)
-    call MPAS_pool_get_config(block % configs, "config_use_sealevel_meltponds", config_use_sealevel_meltponds)
-    call MPAS_pool_get_config(block % configs, "config_use_topo_meltponds", config_use_topo_meltponds)
-    call MPAS_pool_get_config(block % configs, "config_use_aerosols", config_use_aerosols)
-    call MPAS_pool_get_config(block % configs, "config_use_effective_snow_density", config_use_effective_snow_density)
-    call MPAS_pool_get_config(block % configs, "config_use_snow_grain_radius", config_use_snow_grain_radius)
-    call MPAS_pool_get_config(block % configs, "config_use_floe_size_distribution", config_use_floe_size_distribution)
+    call tracer_pointer_cache_get(block)
+    config_use_ice_age => tracerPointerCache % config_use_ice_age
+    config_use_first_year_ice => tracerPointerCache % config_use_first_year_ice
+    config_use_level_ice => tracerPointerCache % config_use_level_ice
+    config_use_level_meltponds => tracerPointerCache % config_use_level_meltponds
+    config_use_sealevel_meltponds => tracerPointerCache % config_use_sealevel_meltponds
+    config_use_topo_meltponds => tracerPointerCache % config_use_topo_meltponds
+    config_use_aerosols => tracerPointerCache % config_use_aerosols
+    config_use_effective_snow_density => tracerPointerCache % config_use_effective_snow_density
+    config_use_snow_grain_radius => tracerPointerCache % config_use_snow_grain_radius
+    config_use_floe_size_distribution => tracerPointerCache % config_use_floe_size_distribution
 
-    call MPAS_pool_get_dimension(block % dimensions, "nIceLayers", nIceLayers)
-    call MPAS_pool_get_dimension(block % dimensions, "nSnowLayers", nSnowLayers)
-    call MPAS_pool_get_dimension(block % dimensions, "nAerosols", nAerosols)
-    call MPAS_pool_get_dimension(block % dimensions, "nFloeCategories", nFloeCategories)
+    nIceLayers => tracerPointerCache % nIceLayers
+    nSnowLayers => tracerPointerCache % nSnowLayers
+    nAerosols => tracerPointerCache % nAerosols
+    nFloeCategories => tracerPointerCache % nFloeCategories
 
-    call MPAS_pool_get_subpool(block % structs, "tracers", tracers)
 
-    call MPAS_pool_get_array(tracers, "surfaceTemperature", surfaceTemperature, 1)
-    call MPAS_pool_get_array(tracers, "iceEnthalpy", iceEnthalpy, 1)
-    call MPAS_pool_get_array(tracers, "snowEnthalpy", snowEnthalpy, 1)
-    call MPAS_pool_get_array(tracers, "iceSalinity", iceSalinity, 1)
-    call MPAS_pool_get_array(tracers, "iceAge", iceAge, 1)
-    call MPAS_pool_get_array(tracers, "firstYearIceArea", firstYearIceArea, 1)
-    call MPAS_pool_get_array(tracers, "levelIceArea", levelIceArea, 1)
-    call MPAS_pool_get_array(tracers, "levelIceVolume", levelIceVolume, 1)
-    call MPAS_pool_get_array(tracers, "pondArea", pondArea, 1)
-    call MPAS_pool_get_array(tracers, "pondDepth", pondDepth, 1)
-    call MPAS_pool_get_array(tracers, "pondLidThickness", pondLidThickness, 1)
-    call MPAS_pool_get_array(tracers, "snowScatteringAerosol", snowScatteringAerosol, 1)
-    call MPAS_pool_get_array(tracers, "snowBodyAerosol", snowBodyAerosol, 1)
-    call MPAS_pool_get_array(tracers, "iceScatteringAerosol", iceScatteringAerosol, 1)
-    call MPAS_pool_get_array(tracers, "iceBodyAerosol", iceBodyAerosol, 1)
-    call MPAS_pool_get_array(tracers, "snowIceMass", snowIceMass, 1)
-    call MPAS_pool_get_array(tracers, "snowLiquidMass", snowLiquidMass, 1)
-    call MPAS_pool_get_array(tracers, "snowDensity", snowDensity, 1)
-    call MPAS_pool_get_array(tracers, "snowGrainRadius", snowGrainRadius, 1)
-    call MPAS_pool_get_array(tracers, "floeSizeDist", floeSizeDist, 1)
+    surfaceTemperature => tracerPointerCache % surfaceTemperature
+    iceEnthalpy => tracerPointerCache % iceEnthalpy
+    snowEnthalpy => tracerPointerCache % snowEnthalpy
+    iceSalinity => tracerPointerCache % iceSalinity
+    iceAge => tracerPointerCache % iceAge
+    firstYearIceArea => tracerPointerCache % firstYearIceArea
+    levelIceArea => tracerPointerCache % levelIceArea
+    levelIceVolume => tracerPointerCache % levelIceVolume
+    pondArea => tracerPointerCache % pondArea
+    pondDepth => tracerPointerCache % pondDepth
+    pondLidThickness => tracerPointerCache % pondLidThickness
+    snowScatteringAerosol => tracerPointerCache % snowScatteringAerosol
+    snowBodyAerosol => tracerPointerCache % snowBodyAerosol
+    iceScatteringAerosol => tracerPointerCache % iceScatteringAerosol
+    iceBodyAerosol => tracerPointerCache % iceBodyAerosol
+    snowIceMass => tracerPointerCache % snowIceMass
+    snowLiquidMass => tracerPointerCache % snowLiquidMass
+    snowDensity => tracerPointerCache % snowDensity
+    snowGrainRadius => tracerPointerCache % snowGrainRadius
+    floeSizeDist => tracerPointerCache % floeSizeDist
 
     nTracers = 1
 
@@ -7541,44 +7724,44 @@ subroutine init_column_waves(domain)
          nTracers, &
          iAerosol
 
-    call MPAS_pool_get_config(block % configs, "config_use_ice_age", config_use_ice_age)
-    call MPAS_pool_get_config(block % configs, "config_use_first_year_ice", config_use_first_year_ice)
-    call MPAS_pool_get_config(block % configs, "config_use_level_ice", config_use_level_ice)
-    call MPAS_pool_get_config(block % configs, "config_use_level_meltponds", config_use_level_meltponds)
-    call MPAS_pool_get_config(block % configs, "config_use_sealevel_meltponds", config_use_sealevel_meltponds)
-    call MPAS_pool_get_config(block % configs, "config_use_topo_meltponds", config_use_topo_meltponds)
-    call MPAS_pool_get_config(block % configs, "config_use_aerosols", config_use_aerosols)
-    call MPAS_pool_get_config(block % configs, "config_use_effective_snow_density", config_use_effective_snow_density)
-    call MPAS_pool_get_config(block % configs, "config_use_snow_grain_radius", config_use_snow_grain_radius)
-    call MPAS_pool_get_config(block % configs, "config_use_floe_size_distribution", config_use_floe_size_distribution)
+    call tracer_pointer_cache_get(block)
+    config_use_ice_age => tracerPointerCache % config_use_ice_age
+    config_use_first_year_ice => tracerPointerCache % config_use_first_year_ice
+    config_use_level_ice => tracerPointerCache % config_use_level_ice
+    config_use_level_meltponds => tracerPointerCache % config_use_level_meltponds
+    config_use_sealevel_meltponds => tracerPointerCache % config_use_sealevel_meltponds
+    config_use_topo_meltponds => tracerPointerCache % config_use_topo_meltponds
+    config_use_aerosols => tracerPointerCache % config_use_aerosols
+    config_use_effective_snow_density => tracerPointerCache % config_use_effective_snow_density
+    config_use_snow_grain_radius => tracerPointerCache % config_use_snow_grain_radius
+    config_use_floe_size_distribution => tracerPointerCache % config_use_floe_size_distribution
 
-    call MPAS_pool_get_dimension(block % dimensions, "nIceLayers", nIceLayers)
-    call MPAS_pool_get_dimension(block % dimensions, "nSnowLayers", nSnowLayers)
-    call MPAS_pool_get_dimension(block % dimensions, "nAerosols", nAerosols)
-    call MPAS_pool_get_dimension(block % dimensions, "nFloeCategories", nFloeCategories)
+    nIceLayers => tracerPointerCache % nIceLayers
+    nSnowLayers => tracerPointerCache % nSnowLayers
+    nAerosols => tracerPointerCache % nAerosols
+    nFloeCategories => tracerPointerCache % nFloeCategories
 
-    call MPAS_pool_get_subpool(block % structs, "tracers_aggregate", tracers_aggregate)
 
-    call MPAS_pool_get_array(tracers_aggregate, "surfaceTemperatureCell", surfaceTemperatureCell)
-    call MPAS_pool_get_array(tracers_aggregate, "iceEnthalpyCell", iceEnthalpyCell)
-    call MPAS_pool_get_array(tracers_aggregate, "snowEnthalpyCell", snowEnthalpyCell)
-    call MPAS_pool_get_array(tracers_aggregate, "iceSalinityCell", iceSalinityCell)
-    call MPAS_pool_get_array(tracers_aggregate, "iceAgeCell", iceAgeCell)
-    call MPAS_pool_get_array(tracers_aggregate, "firstYearIceAreaCell", firstYearIceAreaCell)
-    call MPAS_pool_get_array(tracers_aggregate, "levelIceAreaCell", levelIceAreaCell)
-    call MPAS_pool_get_array(tracers_aggregate, "levelIceVolumeCell", levelIceVolumeCell)
-    call MPAS_pool_get_array(tracers_aggregate, "pondAreaCell", pondAreaCell)
-    call MPAS_pool_get_array(tracers_aggregate, "pondDepthCell", pondDepthCell)
-    call MPAS_pool_get_array(tracers_aggregate, "pondLidThicknessCell", pondLidThicknessCell)
-    call MPAS_pool_get_array(tracers_aggregate, "snowScatteringAerosolCell", snowScatteringAerosolCell)
-    call MPAS_pool_get_array(tracers_aggregate, "snowBodyAerosolCell", snowBodyAerosolCell)
-    call MPAS_pool_get_array(tracers_aggregate, "iceScatteringAerosolCell", iceScatteringAerosolCell)
-    call MPAS_pool_get_array(tracers_aggregate, "iceBodyAerosolCell", iceBodyAerosolCell)
-    call MPAS_pool_get_array(tracers_aggregate, "snowIceMassCell", snowIceMassCell)
-    call MPAS_pool_get_array(tracers_aggregate, "snowLiquidMassCell", snowLiquidMassCell)
-    call MPAS_pool_get_array(tracers_aggregate, "snowDensityCell", snowDensityCell)
-    call MPAS_pool_get_array(tracers_aggregate, "snowGrainRadiusCell", snowGrainRadiusCell)
-    call MPAS_pool_get_array(tracers_aggregate, "floeSizeDistCell", floeSizeDistCell)
+    surfaceTemperatureCell => tracerPointerCache % surfaceTemperatureCell
+    iceEnthalpyCell => tracerPointerCache % iceEnthalpyCell
+    snowEnthalpyCell => tracerPointerCache % snowEnthalpyCell
+    iceSalinityCell => tracerPointerCache % iceSalinityCell
+    iceAgeCell => tracerPointerCache % iceAgeCell
+    firstYearIceAreaCell => tracerPointerCache % firstYearIceAreaCell
+    levelIceAreaCell => tracerPointerCache % levelIceAreaCell
+    levelIceVolumeCell => tracerPointerCache % levelIceVolumeCell
+    pondAreaCell => tracerPointerCache % pondAreaCell
+    pondDepthCell => tracerPointerCache % pondDepthCell
+    pondLidThicknessCell => tracerPointerCache % pondLidThicknessCell
+    snowScatteringAerosolCell => tracerPointerCache % snowScatteringAerosolCell
+    snowBodyAerosolCell => tracerPointerCache % snowBodyAerosolCell
+    iceScatteringAerosolCell => tracerPointerCache % iceScatteringAerosolCell
+    iceBodyAerosolCell => tracerPointerCache % iceBodyAerosolCell
+    snowIceMassCell => tracerPointerCache % snowIceMassCell
+    snowLiquidMassCell => tracerPointerCache % snowLiquidMassCell
+    snowDensityCell => tracerPointerCache % snowDensityCell
+    snowGrainRadiusCell => tracerPointerCache % snowGrainRadiusCell
+    floeSizeDistCell => tracerPointerCache % floeSizeDistCell
 
     nTracers = 1
 
@@ -7738,44 +7921,44 @@ subroutine init_column_waves(domain)
          nTracers, &
          iAerosol
 
-    call MPAS_pool_get_config(block % configs, "config_use_ice_age", config_use_ice_age)
-    call MPAS_pool_get_config(block % configs, "config_use_first_year_ice", config_use_first_year_ice)
-    call MPAS_pool_get_config(block % configs, "config_use_level_ice", config_use_level_ice)
-    call MPAS_pool_get_config(block % configs, "config_use_level_meltponds", config_use_level_meltponds)
-    call MPAS_pool_get_config(block % configs, "config_use_sealevel_meltponds", config_use_sealevel_meltponds)
-    call MPAS_pool_get_config(block % configs, "config_use_topo_meltponds", config_use_topo_meltponds)
-    call MPAS_pool_get_config(block % configs, "config_use_aerosols", config_use_aerosols)
-    call MPAS_pool_get_config(block % configs, "config_use_effective_snow_density", config_use_effective_snow_density)
-    call MPAS_pool_get_config(block % configs, "config_use_snow_grain_radius", config_use_snow_grain_radius)
-    call MPAS_pool_get_config(block % configs, "config_use_floe_size_distribution", config_use_floe_size_distribution)
+    call tracer_pointer_cache_get(block)
+    config_use_ice_age => tracerPointerCache % config_use_ice_age
+    config_use_first_year_ice => tracerPointerCache % config_use_first_year_ice
+    config_use_level_ice => tracerPointerCache % config_use_level_ice
+    config_use_level_meltponds => tracerPointerCache % config_use_level_meltponds
+    config_use_sealevel_meltponds => tracerPointerCache % config_use_sealevel_meltponds
+    config_use_topo_meltponds => tracerPointerCache % config_use_topo_meltponds
+    config_use_aerosols => tracerPointerCache % config_use_aerosols
+    config_use_effective_snow_density => tracerPointerCache % config_use_effective_snow_density
+    config_use_snow_grain_radius => tracerPointerCache % config_use_snow_grain_radius
+    config_use_floe_size_distribution => tracerPointerCache % config_use_floe_size_distribution
 
-    call MPAS_pool_get_dimension(block % dimensions, "nIceLayers", nIceLayers)
-    call MPAS_pool_get_dimension(block % dimensions, "nSnowLayers", nSnowLayers)
-    call MPAS_pool_get_dimension(block % dimensions, "nAerosols", nAerosols)
-    call MPAS_pool_get_dimension(block % dimensions, "nFloeCategories", nFloeCategories)
+    nIceLayers => tracerPointerCache % nIceLayers
+    nSnowLayers => tracerPointerCache % nSnowLayers
+    nAerosols => tracerPointerCache % nAerosols
+    nFloeCategories => tracerPointerCache % nFloeCategories
 
-    call MPAS_pool_get_subpool(block % structs, "tracers_aggregate", tracers_aggregate)
 
-    call MPAS_pool_get_array(tracers_aggregate, "surfaceTemperatureCell", surfaceTemperatureCell)
-    call MPAS_pool_get_array(tracers_aggregate, "iceEnthalpyCell", iceEnthalpyCell)
-    call MPAS_pool_get_array(tracers_aggregate, "snowEnthalpyCell", snowEnthalpyCell)
-    call MPAS_pool_get_array(tracers_aggregate, "iceSalinityCell", iceSalinityCell)
-    call MPAS_pool_get_array(tracers_aggregate, "iceAgeCell", iceAgeCell)
-    call MPAS_pool_get_array(tracers_aggregate, "firstYearIceAreaCell", firstYearIceAreaCell)
-    call MPAS_pool_get_array(tracers_aggregate, "levelIceAreaCell", levelIceAreaCell)
-    call MPAS_pool_get_array(tracers_aggregate, "levelIceVolumeCell", levelIceVolumeCell)
-    call MPAS_pool_get_array(tracers_aggregate, "pondAreaCell", pondAreaCell)
-    call MPAS_pool_get_array(tracers_aggregate, "pondDepthCell", pondDepthCell)
-    call MPAS_pool_get_array(tracers_aggregate, "pondLidThicknessCell", pondLidThicknessCell)
-    call MPAS_pool_get_array(tracers_aggregate, "snowScatteringAerosolCell", snowScatteringAerosolCell)
-    call MPAS_pool_get_array(tracers_aggregate, "snowBodyAerosolCell", snowBodyAerosolCell)
-    call MPAS_pool_get_array(tracers_aggregate, "iceScatteringAerosolCell", iceScatteringAerosolCell)
-    call MPAS_pool_get_array(tracers_aggregate, "iceBodyAerosolCell", iceBodyAerosolCell)
-    call MPAS_pool_get_array(tracers_aggregate, "snowIceMassCell", snowIceMassCell)
-    call MPAS_pool_get_array(tracers_aggregate, "snowLiquidMassCell", snowLiquidMassCell)
-    call MPAS_pool_get_array(tracers_aggregate, "snowDensityCell", snowDensityCell)
-    call MPAS_pool_get_array(tracers_aggregate, "snowGrainRadiusCell", snowGrainRadiusCell)
-    call MPAS_pool_get_array(tracers_aggregate, "floeSizeDistCell", floeSizeDistCell)
+    surfaceTemperatureCell => tracerPointerCache % surfaceTemperatureCell
+    iceEnthalpyCell => tracerPointerCache % iceEnthalpyCell
+    snowEnthalpyCell => tracerPointerCache % snowEnthalpyCell
+    iceSalinityCell => tracerPointerCache % iceSalinityCell
+    iceAgeCell => tracerPointerCache % iceAgeCell
+    firstYearIceAreaCell => tracerPointerCache % firstYearIceAreaCell
+    levelIceAreaCell => tracerPointerCache % levelIceAreaCell
+    levelIceVolumeCell => tracerPointerCache % levelIceVolumeCell
+    pondAreaCell => tracerPointerCache % pondAreaCell
+    pondDepthCell => tracerPointerCache % pondDepthCell
+    pondLidThicknessCell => tracerPointerCache % pondLidThicknessCell
+    snowScatteringAerosolCell => tracerPointerCache % snowScatteringAerosolCell
+    snowBodyAerosolCell => tracerPointerCache % snowBodyAerosolCell
+    iceScatteringAerosolCell => tracerPointerCache % iceScatteringAerosolCell
+    iceBodyAerosolCell => tracerPointerCache % iceBodyAerosolCell
+    snowIceMassCell => tracerPointerCache % snowIceMassCell
+    snowLiquidMassCell => tracerPointerCache % snowLiquidMassCell
+    snowDensityCell => tracerPointerCache % snowDensityCell
+    snowGrainRadiusCell => tracerPointerCache % snowGrainRadiusCell
+    floeSizeDistCell => tracerPointerCache % floeSizeDistCell
 
     nTracers = 1
 
