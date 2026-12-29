@@ -1,5 +1,5 @@
 &ctl_nl
-NThreads      = 1
+NThreads      = ${HOMME_TEST_NTHREADS}
 partmethod    = 4
 topology      = "cube"
 test_case     = "jw_baroclinic"
@@ -44,7 +44,7 @@ vfile_mid     = "vcoord/camm-26.ascii"
 vfile_int     = "vcoord/cami-26.ascii"
 /
 &analysis_nl
-output_prefix    = "baro2c-run2-"
+output_prefix    = "baro2c-run2${HOMME_TEST_OUTPUT_SUFFIX}-"
 output_timeunits = 0
 output_frequency = 3
 output_varnames1 = 'u', 'v', 'ps', 'T'

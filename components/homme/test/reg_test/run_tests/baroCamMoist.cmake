@@ -27,11 +27,8 @@ SET(NC_OUTPUT_FILES
 )
 
 
-SET(OMP_NUM_THREADS 4)
-SET(OMP_NAMELIST_FILES 
-${HOMME_ROOT}/test/reg_test/namelists/baroCamMoist-omp3.nl
-${HOMME_ROOT}/test/reg_test/namelists/baroCamMoist-omp4.nl
-)
+# Rerun the namelist with 3 and 4 threads (outputs: camBaroMoist-omp3-*, camBaroMoist-omp4-*)
+SET(OMP_NUM_THREADS 3 4)
 
 
 # compare openMP output vs single threaded output
