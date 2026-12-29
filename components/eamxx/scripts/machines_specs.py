@@ -326,6 +326,21 @@ class Vista(Machine):
         cls.gpu_arch = "cuda"
 
 ###############################################################################
+class Cech(Machine):
+###############################################################################
+    concrete = True
+    @classmethod
+    def setup(cls):
+        super().setup_base("cech")
+
+        compiler = "gnugpu"
+        cls.env_setup = [f"eval $(SHELL=/bin/bash {CIMEROOT}/CIME/Tools/get_case_env -c SMS.ne4pg2_ne4pg2.F2010-SCREAMv1.{cls.name}_{compiler})"]
+        cls.batch = "salloc --partition normal --nodes 1 --exclusive --time 02:00:00 -A e3sm"
+        cls.num_run_res = 4
+        cls.num_bld_res = 128
+        cls.gpu_arch = "cuda"
+
+###############################################################################
 class Compy(Machine):
 ###############################################################################
     concrete = True
