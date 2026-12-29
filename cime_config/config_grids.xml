@@ -2385,6 +2385,116 @@
 
     <!--- mali grids with GIS -->
 
+    <model_grid alias="ne30pg2_r05_IcoswISC30E3r5_gis1to10kmR3" compset="_MALI">
+      <grid name="atm">ne30np4.pg2</grid>
+      <grid name="lnd">r05</grid>
+      <grid name="ocnice">IcoswISC30E3r5</grid>
+      <grid name="rof">r05</grid>
+      <grid name="glc">mpas.gis1to10kmR3</grid>
+      <grid name="wav">null</grid>
+      <mask>IcoswISC30E3r5</mask>
+    </model_grid>
+
+    <model_grid alias="u01_u01_gis1to10kmR3" compset="_MALI">
+      <grid name="atm">u01-lr6to10</grid>
+      <grid name="lnd">u01-lr6to10</grid>
+      <grid name="ocnice">u01-oi6to18</grid>
+      <grid name="rof">u01-lr6to10</grid>
+      <grid name="glc">mpas.gis1to10kmR3</grid>
+      <grid name="wav">null</grid>
+      <mask>u01-oi6to18</mask>
+    </model_grid>
+
+    <model_grid alias="ne128pg2_u01-oi6to18-lr6to10_gis1to10kmR3" compset="_MALI">
+      <grid name="atm">ne128np4.pg2</grid>
+      <grid name="lnd">u01-lr6to10</grid>
+      <grid name="ocnice">u01-oi6to18</grid>
+      <grid name="rof">u01-lr6to10</grid>
+      <grid name="glc">mpas.gis1to10kmR3</grid>
+      <grid name="wav">null</grid>
+      <mask>u01-oi6to18</mask>
+    </model_grid>
+
+    <model_grid alias="ne256pg2_u01-oi6to18-lr6to10_gis1to10kmR3" compset="_MALI">
+      <grid name="atm">ne256np4.pg2</grid>
+      <grid name="lnd">u01-lr6to10</grid>
+      <grid name="ocnice">u01-oi6to18</grid>
+      <grid name="rof">u01-lr6to10</grid>
+      <grid name="glc">mpas.gis1to10kmR3</grid>
+      <grid name="wav">null</grid>
+      <mask>u01-oi6to18</mask>
+    </model_grid>
+
+    <model_grid alias="u04_u04_gis1to10kmR3" compset="_MALI">
+      <grid name="atm">u04-lr12p5</grid>
+      <grid name="lnd">u04-lr12p5</grid>
+      <grid name="ocnice">u04-oi6to18</grid>
+      <grid name="rof">u04-lr12p5</grid>
+      <grid name="glc">mpas.gis1to10kmR3</grid>
+      <grid name="wav">null</grid>
+      <mask>u04-oi6to18</mask>
+    </model_grid>
+
+    <model_grid alias="ne120pg2_u04-oi6to18-lr12p5_gis1to10kmR3" compset="_MALI">
+      <grid name="atm">ne120np4.pg2</grid>
+      <grid name="lnd">u04-lr12p5</grid>
+      <grid name="ocnice">u04-oi6to18</grid>
+      <grid name="rof">u04-lr12p5</grid>
+      <grid name="glc">mpas.gis1to10kmR3</grid>
+      <grid name="wav">null</grid>
+      <mask>u04-oi6to18</mask>
+    </model_grid>
+
+    <model_grid alias="ne128pg2_u04-oi6to18-lr12p5_gis1to10kmR3" compset="_MALI">
+      <grid name="atm">ne128np4.pg2</grid>
+      <grid name="lnd">u04-lr12p5</grid>
+      <grid name="ocnice">u04-oi6to18</grid>
+      <grid name="rof">u04-lr12p5</grid>
+      <grid name="glc">mpas.gis1to10kmR3</grid>
+      <grid name="wav">null</grid>
+      <mask>u04-oi6to18</mask>
+    </model_grid>
+
+    <model_grid alias="ne256pg2_u04-oi6to18-lr12p5_gis1to10kmR3" compset="_MALI">
+      <grid name="atm">ne256np4.pg2</grid>
+      <grid name="lnd">u04-lr12p5</grid>
+      <grid name="ocnice">u04-oi6to18</grid>
+      <grid name="rof">u04-lr12p5</grid>
+      <grid name="glc">mpas.gis1to10kmR3</grid>
+      <grid name="wav">null</grid>
+      <mask>u04-oi6to18</mask>
+    </model_grid>
+
+    <model_grid alias="u05_u05_gis1to10kmR3" compset="_MALI">
+      <grid name="atm">u05-lr25</grid>
+      <grid name="lnd">u05-lr25</grid>
+      <grid name="ocnice">u05-oi6to18</grid>
+      <grid name="rof">u05-lr25</grid>
+      <grid name="glc">mpas.gis1to10kmR3</grid>
+      <grid name="wav">null</grid>
+      <mask>u05-oi6to18</mask>
+    </model_grid>
+
+    <model_grid alias="ne128pg2_u05-oi6to18-lr25_gis1to10kmR3" compset="_MALI">
+      <grid name="atm">ne128np4.pg2</grid>
+      <grid name="lnd">u05-lr25</grid>
+      <grid name="ocnice">u05-oi6to18</grid>
+      <grid name="rof">u05-lr25</grid>
+      <grid name="glc">mpas.gis1to10kmR3</grid>
+      <grid name="wav">null</grid>
+      <mask>u05-oi6to18</mask>
+    </model_grid>
+
+    <model_grid alias="ne256pg2_u05-oi6to18-lr25_gis1to10kmR3" compset="_MALI">
+      <grid name="atm">ne256np4.pg2</grid>
+      <grid name="lnd">u05-lr25</grid>
+      <grid name="ocnice">u05-oi6to18</grid>
+      <grid name="rof">u05-lr25</grid>
+      <grid name="glc">mpas.gis1to10kmR3</grid>
+      <grid name="wav">null</grid>
+      <mask>u05-oi6to18</mask>
+    </model_grid>
+
     <model_grid alias="TL319_IcoswISC30E3r5_gis1to10kmR2" compset="_MALI">
       <grid name="atm">TL319</grid>
       <grid name="lnd">TL319</grid>
@@ -4255,6 +4365,12 @@
       <nx>427386</nx>
       <ny>1</ny>
       <desc>mpas.gis1to10kmR2 is an updated (fewer grid cells; improved optimization) variable-resolution, from 1- to 10-km, MALI grid of the Greenland Ice Sheet.</desc>
+    </domain>
+
+    <domain name="mpas.gis1to10kmR3">
+      <nx>829112</nx>
+      <ny>1</ny>
+      <desc>mpas.gis1to10kmR3 is an updated, variable-resolution, from 1- to 10-km, MALI grid of the Greenland Ice Sheet; updates include improved optimization and extended ocn overlap at margins.</desc>
     </domain>
 
     <domain name="mpas.ais20km">
@@ -7532,6 +7648,86 @@
       <map name="GLC2OCN_SMAPNAME">cpl/gridmaps/mpas.gis1to10km/map_gis1to10kmR2_to_IcoswISC30E3r5_esmfaave.20240403.nc</map>
       <map name="GLC2OCN_LIQ_RMAPNAME">cpl/gridmaps/mpas.gis1to10km/map_gis1to10kmR2_to_IcoswISC30E3r5_r150e300.cstmnn.20250326.nc</map>
       <map name="GLC2OCN_ICE_RMAPNAME">cpl/gridmaps/mpas.gis1to10km/map_gis1to10kmR2_to_IcoswISC30E3r5-nomask_r150e300.cstmnn.20250403.nc</map>
+    </gridmap>
+
+    <!-- ======================  -->
+    <!-- GLC: mpas.gis1to10kmR3  -->
+    <!-- ======================  -->
+
+    <gridmap glc_grid="mpas.gis1to10kmR3" lnd_grid="r05">
+      <map name="LND2GLC_FMAPNAME">cpl/gridmaps/r05/map_r05_to_gis1to10kmR3_mbaave.20261119.nc</map>
+      <map name="LND2GLC_SMAPNAME">cpl/gridmaps/r05/map_r05_to_gis1to10kmR3_mbbilin.20261119.nc</map>
+      <map name="GLC2LND_FMAPNAME">cpl/gridmaps/mpas.gis1to10kmR3/map_gis1to10kmR3_to_r05_mbaave.20261119.nc</map>
+      <map name="GLC2LND_SMAPNAME">cpl/gridmaps/mpas.gis1to10kmR3/map_gis1to10kmR3_to_r05_mbaave.20261119.nc</map>
+    </gridmap>
+
+    <gridmap glc_grid="mpas.gis1to10kmR3" ocn_grid="IcoswISC30E3r5">
+      <map name="OCN2GLC_SHELF_FMAPNAME">cpl/gridmaps/IcoswISC30E3r5/map_IcoswISC30E3r5_to_gis1to10kmR3_mbaave.20261119.nc</map>
+      <map name="OCN2GLC_SHELF_SMAPNAME">cpl/gridmaps/IcoswISC30E3r5/map_IcoswISC30E3r5_to_gis1to10kmR3_mbbilin.20261119.nc</map>
+      <map name="OCN2GLC_TF_SMAPNAME">cpl/gridmaps/IcoswISC30E3r5/map_IcoswISC30E3r5_to_gis1to10kmR3_mbbilin.20261119.nc</map>
+      <map name="GLC2ICE_FMAPNAME">cpl/gridmaps/mpas.gis1to10kmR3/map_gis1to10kmR3_to_IcoswISC30E3r5_mbaave.20261119.nc</map>
+      <map name="GLC2ICE_SMAPNAME">cpl/gridmaps/mpas.gis1to10kmR3/map_gis1to10kmR3_to_IcoswISC30E3r5_mbaave.20261119.nc</map>
+      <map name="GLC2OCN_FMAPNAME">cpl/gridmaps/mpas.gis1to10kmR3/map_gis1to10kmR3_to_IcoswISC30E3r5_mbaave.20261119.nc</map>
+      <map name="GLC2OCN_SMAPNAME">cpl/gridmaps/mpas.gis1to10kmR3/map_gis1to10kmR3_to_IcoswISC30E3r5_mbaave.20261119.nc</map>
+      <map name="GLC2OCN_LIQ_RMAPNAME">cpl/gridmaps/mpas.gis1to10kmR3/map_gis1to10kmR3_to_IcoswISC30E3r5_r150e300.cstmnn.20261119.nc</map>
+      <map name="GLC2OCN_ICE_RMAPNAME">cpl/gridmaps/mpas.gis1to10kmR3/map_gis1to10kmR3_to_IcoswISC30E3r5-nomask_r150e300.cstmnn.20261119.nc</map>
+    </gridmap>
+
+    <gridmap glc_grid="mpas.gis1to10kmR3" lnd_grid="u01-lr6to10">
+      <map name="LND2GLC_FMAPNAME">cpl/gridmaps/u01/map_u01-lr6to10_to_gis1to10kmR3_mbaave.20261119.nc</map>
+      <map name="LND2GLC_SMAPNAME">cpl/gridmaps/u01/map_u01-lr6to10_to_gis1to10kmR3_mbbilin.20261119.nc</map>
+      <map name="GLC2LND_FMAPNAME">cpl/gridmaps/mpas.gis1to10kmR3/map_gis1to10kmR3_to_u01-lr6to10_mbaave.20261119.nc</map>
+      <map name="GLC2LND_SMAPNAME">cpl/gridmaps/mpas.gis1to10kmR3/map_gis1to10kmR3_to_u01-lr6to10_mbaave.20261119.nc</map>
+    </gridmap>
+
+    <gridmap glc_grid="mpas.gis1to10kmR3" ocn_grid="u01-oi6to18">
+      <map name="OCN2GLC_SHELF_FMAPNAME">cpl/gridmaps/u01/map_u01-oi6to18_to_gis1to10kmR3_mbaave.20261119.nc</map>
+      <map name="OCN2GLC_SHELF_SMAPNAME">cpl/gridmaps/u01/map_u01-oi6to18_to_gis1to10kmR3_mbbilin.20261119.nc</map>
+      <map name="OCN2GLC_TF_SMAPNAME">cpl/gridmaps/u01/map_u01-oi6to18_to_gis1to10kmR3_mbbilin.20261119.nc</map>
+      <map name="GLC2ICE_FMAPNAME">cpl/gridmaps/mpas.gis1to10kmR3/map_gis1to10kmR3_to_u01-oi6to18_mbaave.20261119.nc</map>
+      <map name="GLC2ICE_SMAPNAME">cpl/gridmaps/mpas.gis1to10kmR3/map_gis1to10kmR3_to_u01-oi6to18_mbaave.20261119.nc</map>
+      <map name="GLC2OCN_FMAPNAME">cpl/gridmaps/mpas.gis1to10kmR3/map_gis1to10kmR3_to_u01-oi6to18_mbaave.20261119.nc</map>
+      <map name="GLC2OCN_SMAPNAME">cpl/gridmaps/mpas.gis1to10kmR3/map_gis1to10kmR3_to_u01-oi6to18_mbaave.20261119.nc</map>
+      <map name="GLC2OCN_LIQ_RMAPNAME">cpl/gridmaps/mpas.gis1to10kmR3/map_gis1to10kmR3_to_u01-oi6to18_r150e300.cstmnn.20261119.nc</map>
+      <map name="GLC2OCN_ICE_RMAPNAME">cpl/gridmaps/mpas.gis1to10kmR3/map_gis1to10kmR3_to_u01-oi6to18_r150e300.cstmnn.20261119.nc</map>
+    </gridmap>
+
+    <gridmap glc_grid="mpas.gis1to10kmR3" lnd_grid="u04-lr12p5">
+      <map name="LND2GLC_FMAPNAME">cpl/gridmaps/u04/map_u04-lr12p5_to_gis1to10kmR3_mbaave.20261118.nc</map>
+      <map name="LND2GLC_SMAPNAME">cpl/gridmaps/u04/map_u04-lr12p5_to_gis1to10kmR3_mbbilin.20261118.nc</map>
+      <map name="GLC2LND_FMAPNAME">cpl/gridmaps/mpas.gis1to10kmR3/map_gis1to10kmR3_to_u04-lr12p5_mbaave.20261118.nc</map>
+      <map name="GLC2LND_SMAPNAME">cpl/gridmaps/mpas.gis1to10kmR3/map_gis1to10kmR3_to_u04-lr12p5_mbaave.20261118.nc</map>
+    </gridmap>
+
+    <gridmap glc_grid="mpas.gis1to10kmR3" ocn_grid="u04-oi6to18">
+      <map name="OCN2GLC_SHELF_FMAPNAME">cpl/gridmaps/u04/map_u04-oi6to18_to_gis1to10kmR3_mbaave.20261119.nc</map>
+      <map name="OCN2GLC_SHELF_SMAPNAME">cpl/gridmaps/u04/map_u04-oi6to18_to_gis1to10kmR3_mbbilin.20261119.nc</map>
+      <map name="OCN2GLC_TF_SMAPNAME">cpl/gridmaps/u04/map_u04-oi6to18_to_gis1to10kmR3_mbbilin.20261119.nc</map>
+      <map name="GLC2ICE_FMAPNAME">cpl/gridmaps/mpas.gis1to10kmR3/map_gis1to10kmR3_to_u04-oi6to18_mbaave.20261119.nc</map>
+      <map name="GLC2ICE_SMAPNAME">cpl/gridmaps/mpas.gis1to10kmR3/map_gis1to10kmR3_to_u04-oi6to18_mbaave.20261119.nc</map>
+      <map name="GLC2OCN_FMAPNAME">cpl/gridmaps/mpas.gis1to10kmR3/map_gis1to10kmR3_to_u04-oi6to18_mbaave.20261119.nc</map>
+      <map name="GLC2OCN_SMAPNAME">cpl/gridmaps/mpas.gis1to10kmR3/map_gis1to10kmR3_to_u04-oi6to18_mbaave.20261119.nc</map>
+      <map name="GLC2OCN_LIQ_RMAPNAME">cpl/gridmaps/mpas.gis1to10kmR3/map_gis1to10kmR3_to_u04-oi6to18_r150e300.cstmnn.20261119.nc</map>
+      <map name="GLC2OCN_ICE_RMAPNAME">cpl/gridmaps/mpas.gis1to10kmR3/map_gis1to10kmR3_to_u04-oi6to18_r150e300.cstmnn.20261119.nc</map>
+    </gridmap>
+
+    <gridmap glc_grid="mpas.gis1to10kmR3" lnd_grid="u05-lr25">
+      <map name="LND2GLC_FMAPNAME">cpl/gridmaps/u05/map_u05-lr25_to_gis1to10kmR3_mbaave.20261118.nc</map>
+      <map name="LND2GLC_SMAPNAME">cpl/gridmaps/u05/map_u05-lr25_to_gis1to10kmR3_mbbilin.20261118.nc</map>
+      <map name="GLC2LND_FMAPNAME">cpl/gridmaps/mpas.gis1to10kmR3/map_gis1to10kmR3_to_u05-lr25_mbaave.20261118.nc</map>
+      <map name="GLC2LND_SMAPNAME">cpl/gridmaps/mpas.gis1to10kmR3/map_gis1to10kmR3_to_u05-lr25_mbaave.20261118.nc</map>
+    </gridmap>
+
+    <gridmap glc_grid="mpas.gis1to10kmR3" ocn_grid="u05-oi6to18">
+      <map name="OCN2GLC_SHELF_FMAPNAME">cpl/gridmaps/u05/map_u05-oi6to18_to_gis1to10kmR3_mbaave.20261119.nc</map>
+      <map name="OCN2GLC_SHELF_SMAPNAME">cpl/gridmaps/u05/map_u05-oi6to18_to_gis1to10kmR3_mbbilin.20261119.nc</map>
+      <map name="OCN2GLC_TF_SMAPNAME">cpl/gridmaps/u05/map_u05-oi6to18_to_gis1to10kmR3_mbbilin.20261119.nc</map>
+      <map name="GLC2ICE_FMAPNAME">cpl/gridmaps/mpas.gis1to10kmR3/map_gis1to10kmR3_to_u05-oi6to18_mbaave.20261119.nc</map>
+      <map name="GLC2ICE_SMAPNAME">cpl/gridmaps/mpas.gis1to10kmR3/map_gis1to10kmR3_to_u05-oi6to18_mbaave.20261119.nc</map>
+      <map name="GLC2OCN_FMAPNAME">cpl/gridmaps/mpas.gis1to10kmR3/map_gis1to10kmR3_to_u05-oi6to18_mbaave.20261119.nc</map>
+      <map name="GLC2OCN_SMAPNAME">cpl/gridmaps/mpas.gis1to10kmR3/map_gis1to10kmR3_to_u05-oi6to18_mbaave.20261119.nc</map>
+      <map name="GLC2OCN_LIQ_RMAPNAME">cpl/gridmaps/mpas.gis1to10kmR3/map_gis1to10kmR3_to_u05-oi6to18_r150e300.cstmnn.20261119.nc</map>
+      <map name="GLC2OCN_ICE_RMAPNAME">cpl/gridmaps/mpas.gis1to10kmR3/map_gis1to10kmR3_to_u05-oi6to18_r150e300.cstmnn.20261119.nc</map>
     </gridmap>
 
     <!-- ====================  -->

@@ -998,6 +998,11 @@
   </compset>
 
   <compset>
+    <alias>IGERA5CNPRDCTCBCTOP_MLI</alias>
+    <lname>2000_DATM%ERA5_ELM%CNPRDCTCBCTOP_SICE_SOCN_MOSART_MALI_SWAV</lname>
+  </compset>
+
+  <compset>
     <alias>I1PTELM</alias>
     <lname>2000_DATM%1PT_ELM%SP_SICE_SOCN_MOSART_SGLC_SWAV</lname>
   </compset>	  

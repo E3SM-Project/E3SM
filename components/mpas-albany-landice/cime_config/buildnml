@@ -119,6 +119,12 @@ def buildnml(case, caseroot, compname):
         decomp_date += '020223'
         decomp_prefix += 'mpasli.graph.info.'
         region_mask_date += '20230202'
+    elif glc_grid == 'mpas.gis1to10kmR3':
+        grid_date += '20261203'
+        grid_prefix += 'gis_1to10km_r03'
+        decomp_date += '120326'
+        decomp_prefix += 'mpasli.graph.info.'
+        region_mask_date += '20261203'
     else:
         # MALI_IC_FILE, MALI_DECOMP_FILE_PREFIX and MALI_DATAMODE_FILE name the
         # files for a grid not listed above (build-namelist reads the partitions)
