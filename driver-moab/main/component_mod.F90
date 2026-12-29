@@ -1227,6 +1227,7 @@ subroutine component_init_areacor_moab (comp, mbccid, mbcxid, seq_flds_c2x_fluxe
       use ISO_C_BINDING, only : C_NULL_CHAR
       use shr_kind_mod      , only :  CXX => shr_kind_CXX
       use iMOAB  , only:  iMOAB_GetDoubleTagStorage, iMOAB_SetDoubleTagStorage
+      use seq_comm_mct, only: mpoid
 
       type(component_type)     , intent(inout) :: comp
       character(len=*)        , intent(in)               :: type
@@ -1239,6 +1240,8 @@ subroutine component_init_areacor_moab (comp, mbccid, mbcxid, seq_flds_c2x_fluxe
       real (kind=r8) , allocatable ::  factors(:)  
       character(*), parameter :: subname = '(factor_moab_comp)'
 
+      ! Data ocean components may not register a MOAB application.
+      if (comp%oneletterid == 'o' .and. mpoid < 0) return
 
       call mct_list_init(temp_list, seq_flds_fluxes)
       nfields=mct_list_nitem (temp_list)

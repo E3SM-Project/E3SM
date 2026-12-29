@@ -650,12 +650,14 @@ contains
           mapper_i2o => prep_ocn_get_mapper_SFi2o()
           call seq_map_map(mapper_i2o,fractions_i,fractions_o,fldlist='ofrac',norm=.false.)
 
-          tagname = 'ofrac'//C_NULL_CHAR
-          ent_type = 1! cells
-          allocate(tagValues(local_size_mb_ocn) )
-          ierr = iMOAB_GetDoubleTagStorage ( mboxid, tagname, local_size_mb_ocn , ent_type, tagValues)
-          ierr = iMOAB_SetDoubleTagStorage ( mbofxid, tagname, local_size_mb_ocn , ent_type, tagValues)
-          deallocate(tagValues)
+          if (mboxid >= 0 .and. mbofxid >= 0) then
+             tagname = 'ofrac'//C_NULL_CHAR
+             ent_type = 1! cells
+             allocate(tagValues(local_size_mb_ocn) )
+             ierr = iMOAB_GetDoubleTagStorage ( mboxid, tagname, local_size_mb_ocn , ent_type, tagValues)
+             ierr = iMOAB_SetDoubleTagStorage ( mbofxid, tagname, local_size_mb_ocn , ent_type, tagValues)
+             deallocate(tagValues)
+          endif
 
        else
        ! still need to TODO moab case when no sea ice
@@ -901,7 +903,9 @@ contains
           allocate(GlobalIds(lSize) )
           kgg = mct_aVect_indexIA(dom_o%data ,"GlobGridNum" ,perrWith=subName)
           GlobalIds = dom_i%data%iAttr(kgg,:)
-          allocate (tagValuesOfrac(local_size_mb_ocn))
+          if (mboxid >= 0 .and. mbofxid >= 0) then
+             allocate(tagValuesOfrac(local_size_mb_ocn))
+          endif
           ent_type = 1 ! cells for mpas sea ice
           first_time = .false.
        endif
@@ -943,11 +947,17 @@ contains
           ! set the ofrac artificially on mbofxid instance, because it is needed for prep_aoxflux
           tagname = 'ofrac'//C_NULL_CHAR
           ent_type = 1! cells
-          ierr = iMOAB_GetDoubleTagStorage ( mboxid, tagname, local_size_mb_ocn , ent_type, tagValuesOfrac)
-          ierr = iMOAB_SetDoubleTagStorage ( mbofxid, tagname, local_size_mb_ocn , ent_type, tagValuesOfrac)
-          if (ierr .ne. 0) then
-             write(logunit,*) subname,' error in setting ofrac on mbofxid moab instance  '
-             call shr_sys_abort(subname//' ERROR in setting ofrac on mbofxid moab instance ')
+          if (mboxid >= 0 .and. mbofxid >= 0) then
+             ierr = iMOAB_GetDoubleTagStorage ( mboxid, tagname, local_size_mb_ocn , ent_type, tagValuesOfrac)
+             if (ierr .ne. 0) then
+                write(logunit,*) subname,' error in getting ofrac from mboxid moab instance'
+                call shr_sys_abort(subname//' ERROR in getting ofrac from mboxid moab instance')
+             endif
+             ierr = iMOAB_SetDoubleTagStorage ( mbofxid, tagname, local_size_mb_ocn , ent_type, tagValuesOfrac)
+             if (ierr .ne. 0) then
+                write(logunit,*) subname,' error in setting ofrac on mbofxid moab instance  '
+                call shr_sys_abort(subname//' ERROR in setting ofrac on mbofxid moab instance ')
+             endif
           endif
        endif
 

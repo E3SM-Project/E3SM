@@ -365,20 +365,22 @@ contains
        ! it resulted in unexpected crashes, because we were allocating it only
        ! during "first_time" entering merge routine; this was wrong
        ! allocate accumulation variable , parallel to x2o_om
-       noflds = mct_aVect_nRattr(x2o_ox) ! these are saved after first time
-       ! size of the x2oacc_om depends on the size of the ocean mesh locally 
-            
-       ! find out the number of local elements in moab mesh ocean instance on coupler
-       ierr  = iMOAB_GetMeshInfo ( mboxid, nvert, nvise, nbl, nsurf, nvisBC )
-       if (ierr .ne. 0) then
-          write(logunit,*) subname,' cant get size of ocn mesh'
-          call shr_sys_abort(subname//' ERROR in getting size of ocn mesh')
+       if (mboxid .ge. 0) then
+          noflds = mct_aVect_nRattr(x2o_ox) ! these are saved after first time
+          ! size of the x2oacc_om depends on the size of the ocean mesh locally
+
+          ! find out the number of local elements in moab mesh ocean instance on coupler
+          ierr  = iMOAB_GetMeshInfo ( mboxid, nvert, nvise, nbl, nsurf, nvisBC )
+          if (ierr .ne. 0) then
+             write(logunit,*) subname,' cant get size of ocn mesh'
+             call shr_sys_abort(subname//' ERROR in getting size of ocn mesh')
+          endif
+          ! ocn is cell mesh on coupler side
+          mlsize = nvise(1)
+          allocate(x2oacc_om(mlsize, noflds))
+          x2oacc_om_cnt = 0
+          x2oacc_om(:,:)=0.
        endif
-         ! ocn is cell mesh on coupler side
-       mlsize = nvise(1)
-       allocate(x2oacc_om(mlsize, noflds)) 
-       x2oacc_om_cnt = 0
-       x2oacc_om(:,:)=0.
 
        ! moab accumulation variable 
 
@@ -675,6 +677,7 @@ contains
                'mapper_Rr2o_liq  initialization',esmf_map_flag)
 
 #ifdef HAVE_MOAB
+          if (mboxid .ge. 0) then
           appname = "ROF_OCN_COU"//CHAR(0)
             ! rmapid  is a unique external number of MOAB app that takes care of map between rof and ocn mesh
           rmapid = 100*rof(1)%cplcompid + ocn(1)%cplcompid ! something different, to differentiate it
@@ -804,6 +807,7 @@ contains
             mapper_Rr2o_liq%weight_identifier = wgtIdef
             mapper_Rr2o_liq%mbname = 'mapper_Rr2o_liq'
             mapper_Rr2o_liq%read_map = .true.
+          endif
 #endif
 
           if (iamroot_CPLID) then
@@ -816,6 +820,7 @@ contains
                'mapper_Rr2o_ice  initialization',esmf_map_flag)
 ! us the same one for mapper_Rr2o_ice and mapper_Fr2o
 #ifdef HAVE_MOAB
+          if (mboxid .ge. 0) then
 ! now take care of the mapper for MOAB mapper_Rr2o_ice
             if ( mapper_Rr2o_ice%src_mbid .gt. -1 ) then
                 if (iamroot_CPLID) then
@@ -832,6 +837,7 @@ contains
             mapper_Rr2o_ice%weight_identifier = wgtIdef
             mapper_Rr2o_ice%mbname = 'mapper_Rr2o_ice'
             mapper_Rr2o_ice%read_map = .true.
+          endif
 #endif
           if (flood_present) then
              if (iamroot_CPLID) then
@@ -842,6 +848,7 @@ contains
                   'seq_maps.rc', 'rof2ocn_fmapname:', 'rof2ocn_fmaptype:',samegrid_ro, &
                   string='mapper_Fr2o initialization', esmf_map=esmf_map_flag)
 #ifdef HAVE_MOAB
+          if (mboxid .ge. 0) then
 ! now take care of the mapper for MOAB mapper_Fr2o
             if ( mapper_Fr2o%src_mbid .gt. -1 ) then
                 if (iamroot_CPLID) then
@@ -857,6 +864,7 @@ contains
                wgtIdef = 'map-from-file'//C_NULL_CHAR
                mapper_Fr2o%weight_identifier = wgtIdef
                mapper_Fr2o%mbname = 'mapper_Fr2o'
+          endif
 #endif
           endif
        endif

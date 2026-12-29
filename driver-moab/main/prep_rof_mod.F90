@@ -673,31 +673,32 @@ contains
        end do
        o2racc_ox_cnt = 0
 #ifdef HAVE_MOAB
+       if (mboxid .ge. 0) then
+          ! this o2racc_om will be over ocn size
+          sharedFieldsOcnRof=trim( mct_aVect_exportRList2c(o2racc_ox(1)) )
+          tagname = trim(sharedFieldsOcnRof)//C_NULL_CHAR
+          nfields_sh_or = mct_aVect_nRAttr(o2racc_ox(1))
 
-       ! this o2racc_om will be over ocn size 
-       sharedFieldsOcnRof=trim( mct_aVect_exportRList2c(o2racc_ox(1)) )
-       tagname = trim(sharedFieldsOcnRof)//C_NULL_CHAR
-       nfields_sh_or = mct_aVect_nRAttr(o2racc_ox(1))
-      
-      ! find the size of ocn mesh locally
-      ! find out the number of local elements in moab mesh ocn instance on coupler
-      ierr  = iMOAB_GetMeshInfo ( mboxid, nvert, nvise, nbl, nsurf, nvisBC )
-      if (ierr .ne. 0) then
-         write(logunit,*) subname,' error in getting info '
-         call shr_sys_abort(subname//' error in getting info ')
-      endif
-      ! ocn is fully cell now
-      lsize_om = nvise(1)
-      allocate(o2racc_om(lsize_om, nfields_sh_or))
-      allocate(o2r_om2(lsize_om, nfields_sh_or)) ! this will be obtained from ocn instance
-      if(iamroot_CPLID) then
-         write(logunit,*) subname,' sharedFieldsOcnRof=', trim(sharedFieldsOcnRof)
-         write(logunit,*) subname,' number of field shared ocn rof=',nfields_sh_or
-         write(logunit,*) subname,' seq_flds_o2x_fields_to_rof=', trim(seq_flds_o2x_fields_to_rof)
-         write(logunit,*) subname,' lsize_om=', lsize_om
-      endif
-      o2racc_om(:,:) = 0.
-      o2racc_om_cnt = 0
+          ! find the size of ocn mesh locally
+          ! find out the number of local elements in moab mesh ocn instance on coupler
+          ierr  = iMOAB_GetMeshInfo ( mboxid, nvert, nvise, nbl, nsurf, nvisBC )
+          if (ierr .ne. 0) then
+             write(logunit,*) subname,' error in getting info '
+             call shr_sys_abort(subname//' error in getting info ')
+          endif
+          ! ocn is fully cell now
+          lsize_om = nvise(1)
+          allocate(o2racc_om(lsize_om, nfields_sh_or))
+          allocate(o2r_om2(lsize_om, nfields_sh_or)) ! this will be obtained from ocn instance
+          if(iamroot_CPLID) then
+             write(logunit,*) subname,' sharedFieldsOcnRof=', trim(sharedFieldsOcnRof)
+             write(logunit,*) subname,' number of field shared ocn rof=',nfields_sh_or
+             write(logunit,*) subname,' seq_flds_o2x_fields_to_rof=', trim(seq_flds_o2x_fields_to_rof)
+             write(logunit,*) subname,' lsize_om=', lsize_om
+          endif
+          o2racc_om(:,:) = 0.
+          o2racc_om_cnt = 0
+       endif
 #endif
        allocate(o2r_rx(num_inst_rof))
        do eri = 1,num_inst_rof
@@ -929,6 +930,8 @@ use iMOAB , only :  iMOAB_GetDoubleTagStorage
     character(*), parameter  :: subname = '(prep_rof_accum_ocn_moab)'
    !---------------------------------------------------------------
 
+   if (mboxid .lt. 0) return
+
    tagname = trim(sharedFieldsOcnRof)//C_NULL_CHAR
    arrsize = nfields_sh_or * lsize_om
    ent_type = 1 ! cell type
@@ -1073,17 +1076,19 @@ use iMOAB , only :  iMOAB_GetDoubleTagStorage
      endif
     endif
 #endif
-    if(o2racc_om_cnt > 1) then
-       o2racc_om = 1./o2racc_om_cnt *o2racc_om
-    endif
-    o2racc_om_cnt = 0
-    ! set now the accumulated fields on ocn instance
-    tagname = trim(sharedFieldsOcnRof)//C_NULL_CHAR
-    arrsize = nfields_sh_or * lsize_om
-    ent_type = 1 ! cell type
-    ierr = iMOAB_SetDoubleTagStorage ( mboxid, tagname, arrsize , ent_type, o2racc_om)
-    if (ierr .ne. 0) then
-      call shr_sys_abort(subname//' error in setting accumulated shared fields on rof on ocn instance ')
+    if (mboxid .ge. 0) then
+       if(o2racc_om_cnt > 1) then
+          o2racc_om = 1./o2racc_om_cnt *o2racc_om
+       endif
+       o2racc_om_cnt = 0
+       ! set now the accumulated fields on ocn instance
+       tagname = trim(sharedFieldsOcnRof)//C_NULL_CHAR
+       arrsize = nfields_sh_or * lsize_om
+       ent_type = 1 ! cell type
+       ierr = iMOAB_SetDoubleTagStorage ( mboxid, tagname, arrsize , ent_type, o2racc_om)
+       if (ierr .ne. 0) then
+         call shr_sys_abort(subname//' error in setting accumulated shared fields on rof on ocn instance ')
+       endif
     endif
 #ifdef MOABDEBUG
     if (mboxid .ge. 0 ) then !  we are on coupler pes, for sure

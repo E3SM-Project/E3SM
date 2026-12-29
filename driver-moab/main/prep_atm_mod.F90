@@ -15,10 +15,10 @@ module prep_atm_mod
   use t_drv_timers_mod
   use mct_mod
   use perf_mod
-  use component_type_mod, only: component_get_x2c_cx, component_get_c2x_cx
+  use component_type_mod, only: component_get_x2c_cx, component_get_c2x_cx, component_get_dom_cx
   use component_type_mod, only: atm, lnd, ocn, ice
 
-  use shr_mpi_mod,  only:  shr_mpi_commrank
+  use shr_mpi_mod,  only:  shr_mpi_commrank, shr_mpi_min, shr_mpi_sum
   use seq_comm_mct, only : mbaxid   ! iMOAB id for atm migrated mesh to coupler pes
   use seq_comm_mct, only : mphaid   ! iMOAB id for phys atm on atm pes
   use seq_comm_mct, only : mboxid   ! iMOAB id for mpas ocean migrated mesh to coupler pes
@@ -115,6 +115,8 @@ module prep_atm_mod
   real (kind=r8) , allocatable, private :: o2x_am (:,:)
   !real (kind=r8) , allocatable, private :: z2x_am (:,:)
   real (kind=r8) , allocatable, private :: xao_am (:,:)  ! ?
+  integer, allocatable, private :: docn_atm_gids(:)
+  character(CXX), private :: docn_o2x_tags, docn_xao_tags
 #endif
   !================================================================================================
 
@@ -885,6 +887,7 @@ contains
     character(CL),allocatable :: itemc_xao(:)   ! string converted to char
     character(CL),allocatable :: itemc_ocn(:)   ! string converted to char
     logical :: iamroot
+    logical :: ocn_present, ocn_prognostic, docn_bridge
     character(CL),allocatable :: mrgstr(:)   ! temporary string
     logical, save :: first_time = .true.
     type(mct_aVect_sharedindices),save :: l2x_sharedindices
@@ -915,6 +918,8 @@ contains
     !-----------------------------------------------------------------------
     !
     call seq_comm_getdata(CPLID, iamroot=iamroot)
+    call seq_infodata_getdata(infodata, ocn_present=ocn_present, ocn_prognostic=ocn_prognostic)
+    docn_bridge = ocn_present .and. .not. ocn_prognostic .and. mboxid < 0
 
 
 
@@ -942,6 +947,13 @@ contains
        niflds = mct_aVect_nRattr(i2x_a)
        noflds = mct_aVect_nRattr(o2x_a)
        nxflds = mct_aVect_nRattr(xao_a)
+       if (docn_bridge) then
+          if (mbofxid >= 0 .or. .not. atm_pg_active .or. num_inst_atm /= 1 .or. &
+              num_inst_ocn /= 1 .or. num_inst_xao /= 1) then
+             call shr_sys_abort(subname//' unsupported DOCN/MOAB bridge configuration')
+          endif
+          call prep_atm_docn_bridge_init(o2x_a, xao_a, lsize)
+       endif
        index_x2a_Sf_lfrac = mct_aVect_indexRA(x2a_a,'Sf_lfrac')
        index_x2a_Sf_ifrac = mct_aVect_indexRA(x2a_a,'Sf_ifrac')
        index_x2a_Sf_ofrac = mct_aVect_indexRA(x2a_a,'Sf_ofrac')
@@ -1165,11 +1177,15 @@ contains
          call shr_sys_abort(subname//' error in getting fractions_am from atm instance ')
     endif
 
-    tagname = trim(seq_flds_o2x_fields)//C_NULL_CHAR
-    arrsize = noflds * lsize !        allocate (o2x_am (lsize, noflds))
-    ierr = iMOAB_GetDoubleTagStorage ( mbaxid, tagname, arrsize , ent_type, o2x_am)
-    if (ierr .ne. 0) then
-      call shr_sys_abort(subname//' error in getting o2x_am array ')
+    if (docn_bridge) then
+       call prep_atm_docn_bridge_copy(o2x_ax(1), docn_o2x_tags, o2x_am)
+    else
+       tagname = trim(seq_flds_o2x_fields)//C_NULL_CHAR
+       arrsize = noflds * lsize
+       ierr = iMOAB_GetDoubleTagStorage ( mbaxid, tagname, arrsize , ent_type, o2x_am)
+       if (ierr .ne. 0) then
+          call shr_sys_abort(subname//' error in getting o2x_am array ')
+       endif
     endif
 
     tagname = trim(seq_flds_i2x_fields)//C_NULL_CHAR
@@ -1186,11 +1202,31 @@ contains
       call shr_sys_abort(subname//' error in getting l2x_am array ')
     endif
 
-    tagname = trim(seq_flds_xao_fields)//C_NULL_CHAR
-    arrsize = nxflds * lsize !        allocate (xao_am (lsize, nxflds))
-    ierr = iMOAB_GetDoubleTagStorage ( mbaxid, tagname, arrsize , ent_type, xao_am)
-    if (ierr .ne. 0) then
-      call shr_sys_abort(subname//' error in getting xao_om array ')
+    if (docn_bridge) then
+       call prep_atm_docn_bridge_copy(xao_ax(1), docn_xao_tags, xao_am)
+       do i=1,l2x_SharedIndices%shared_real%num_indices
+          x2a_am(:,l2x_SharedIndices%shared_real%aVindices2(i)) = &
+               l2x_am(:,l2x_SharedIndices%shared_real%aVindices1(i))
+       enddo
+       do i=1,o2x_SharedIndices%shared_real%num_indices
+          x2a_am(:,o2x_SharedIndices%shared_real%aVindices2(i)) = &
+               o2x_am(:,o2x_SharedIndices%shared_real%aVindices1(i))
+       enddo
+       do i=1,i2x_SharedIndices%shared_real%num_indices
+          x2a_am(:,i2x_SharedIndices%shared_real%aVindices2(i)) = &
+               i2x_am(:,i2x_SharedIndices%shared_real%aVindices1(i))
+       enddo
+       do i=1,xao_SharedIndices%shared_real%num_indices
+          x2a_am(:,xao_SharedIndices%shared_real%aVindices2(i)) = &
+               xao_am(:,xao_SharedIndices%shared_real%aVindices1(i))
+       enddo
+    else
+       tagname = trim(seq_flds_xao_fields)//C_NULL_CHAR
+       arrsize = nxflds * lsize
+       ierr = iMOAB_GetDoubleTagStorage ( mbaxid, tagname, arrsize , ent_type, xao_am)
+       if (ierr .ne. 0) then
+          call shr_sys_abort(subname//' error in getting xao_om array ')
+       endif
     endif
 
 
@@ -1391,6 +1427,108 @@ contains
     first_time = .false.
     ! end copy from prep_atm_merge
   end subroutine prep_atm_mrg_moab
+
+  !================================================================================================
+
+  subroutine prep_atm_docn_bridge_init(o2x_a, xao_a, moab_size)
+    use iMOAB, only: iMOAB_DefineTagStorage, iMOAB_GetIntTagStorage, &
+         iMOAB_GetDoubleTagStorage, iMOAB_SetDoubleTagStorage, iMOAB_SetDoubleTagStorageWithGid
+    type(mct_aVect), intent(in) :: o2x_a, xao_a
+    integer, intent(in) :: moab_size
+    type(mct_ggrid), pointer :: dom_a
+    integer :: nloc, kgg, ierr, tagtype, numco, tagindex, ent_type
+    integer :: global_mct, global_moab, min_size, local_size
+    integer, allocatable :: target_gids(:)
+    real(r8), allocatable :: values(:), target_values(:)
+    character(CXX) :: tagname
+    character(*), parameter :: subname = '(prep_atm_docn_bridge_init) '
+
+    dom_a => component_get_dom_cx(atm(1))
+    nloc = mct_aVect_lsize(dom_a%data)
+    if (mct_aVect_lsize(o2x_a) /= nloc .or. mct_aVect_lsize(xao_a) /= nloc) &
+         call shr_sys_abort(subname//' MCT atmosphere vector sizes differ')
+    local_size = min(nloc, moab_size)
+    call shr_mpi_min(local_size, min_size, mpicom_CPLID, subname, all=.true.)
+    if (min_size <= 0) call shr_sys_abort(subname//' empty local grid unsupported by MOAB GID transfer')
+    call shr_mpi_sum(nloc, global_mct, mpicom_CPLID, subname, all=.true.)
+    call shr_mpi_sum(moab_size, global_moab, mpicom_CPLID, subname, all=.true.)
+    if (global_mct /= global_moab) call shr_sys_abort(subname//' MCT and MOAB global grid sizes differ')
+
+    allocate(docn_atm_gids(nloc), target_gids(moab_size), values(nloc), target_values(moab_size))
+    kgg = mct_aVect_indexIA(dom_a%data, 'GlobGridNum', perrWith=subname)
+    docn_atm_gids = dom_a%data%iAttr(kgg,:)
+    if (any(docn_atm_gids < 0)) call shr_sys_abort(subname//' invalid MCT global ID')
+    values = real(docn_atm_gids, r8)
+    tagtype = 1
+    numco = 1
+    ent_type = 1
+    tagname = 'docn_bridge_gid'//C_NULL_CHAR
+    ierr = iMOAB_DefineTagStorage(mbaxid, tagname, tagtype, numco, tagindex)
+    if (ierr /= 0) call shr_sys_abort(subname//' cannot define GID check tag')
+    target_values = -1._r8
+    ierr = iMOAB_SetDoubleTagStorage(mbaxid, tagname, moab_size, ent_type, target_values)
+    if (ierr /= 0) call shr_sys_abort(subname//' cannot initialize GID check tag')
+    ierr = iMOAB_SetDoubleTagStorageWithGid(mbaxid, tagname, nloc, ent_type, values, docn_atm_gids)
+    if (ierr /= 0) call shr_sys_abort(subname//' cannot transfer GID check tag')
+    ierr = iMOAB_GetDoubleTagStorage(mbaxid, tagname, moab_size, ent_type, target_values)
+    if (ierr /= 0) call shr_sys_abort(subname//' cannot read GID check tag')
+    tagname = 'GLOBAL_ID'//C_NULL_CHAR
+    ierr = iMOAB_GetIntTagStorage(mbaxid, tagname, moab_size, ent_type, target_gids)
+    if (ierr /= 0) call shr_sys_abort(subname//' cannot read MOAB global IDs')
+    if (any(target_gids < 0) .or. any(target_values /= real(target_gids, r8))) &
+         call shr_sys_abort(subname//' MCT-to-MOAB global ID coverage mismatch')
+
+    call prep_atm_docn_bridge_define('docn_o2x_', mct_aVect_nRattr(o2x_a), docn_o2x_tags)
+    call prep_atm_docn_bridge_define('docn_xao_', mct_aVect_nRattr(xao_a), docn_xao_tags)
+    deallocate(target_gids, values, target_values)
+    if (iamroot_CPLID) write(logunit,*) subname, 'MCT-to-MOAB atmosphere GID coverage verified'
+  end subroutine prep_atm_docn_bridge_init
+
+  subroutine prep_atm_docn_bridge_define(prefix, nfields, tags)
+    use iMOAB, only: iMOAB_DefineTagStorage
+    character(*), intent(in) :: prefix
+    integer, intent(in) :: nfields
+    character(CXX), intent(out) :: tags
+    character(32) :: number
+    integer :: j, ierr, tagtype, numco, tagindex
+    character(*), parameter :: subname = '(prep_atm_docn_bridge_define) '
+
+    tags = ''
+    do j = 1,nfields
+       write(number,'(I0)') j
+       if (len_trim(tags) + len_trim(prefix) + len_trim(number) + 2 > len(tags)) &
+            call shr_sys_abort(subname//' tag list too long')
+       if (j > 1) tags = trim(tags)//':'
+       tags = trim(tags)//trim(prefix)//trim(number)
+    enddo
+    tagtype = 1
+    numco = 1
+    ierr = iMOAB_DefineTagStorage(mbaxid, trim(tags)//C_NULL_CHAR, tagtype, numco, tagindex)
+    if (ierr /= 0) call shr_sys_abort(subname//' cannot define bridge tags')
+  end subroutine prep_atm_docn_bridge_define
+
+  subroutine prep_atm_docn_bridge_copy(source, tags, target)
+    use iMOAB, only: iMOAB_GetDoubleTagStorage, iMOAB_SetDoubleTagStorageWithGid
+    type(mct_aVect), intent(in) :: source
+    character(*), intent(in) :: tags
+    real(r8), intent(out) :: target(:,:)
+    real(r8), allocatable :: values(:,:)
+    integer :: ierr, ent_type, arrsize
+    character(*), parameter :: subname = '(prep_atm_docn_bridge_copy) '
+
+    if (mct_aVect_lsize(source) /= size(docn_atm_gids) .or. &
+        mct_aVect_nRattr(source) /= size(target, 2)) &
+         call shr_sys_abort(subname//' unexpected source vector shape')
+    values = transpose(source%rAttr)
+    ent_type = 1
+    arrsize = size(values)
+    ierr = iMOAB_SetDoubleTagStorageWithGid(mbaxid, trim(tags)//C_NULL_CHAR, arrsize, ent_type, values, docn_atm_gids)
+    if (ierr /= 0) call shr_sys_abort(subname//' cannot transfer mapped MCT fields')
+    arrsize = size(target)
+    ierr = iMOAB_GetDoubleTagStorage(mbaxid, trim(tags)//C_NULL_CHAR, arrsize, ent_type, target)
+    if (ierr /= 0) call shr_sys_abort(subname//' cannot read mapped MCT fields')
+  end subroutine prep_atm_docn_bridge_copy
+
   !================================================================================================
 
   subroutine prep_atm_merge( l2x_a, o2x_a, xao_a, i2x_a, fractions_a, x2a_a )

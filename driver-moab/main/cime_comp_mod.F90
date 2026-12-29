@@ -2179,7 +2179,8 @@ contains
 
     call mpi_barrier(mpicom_GLOID,ierr)
     if (ocn_present) call component_init_areacor(ocn, areafact_samegrid, seq_flds_o2x_fluxes)
-    if (ocn_present) call component_init_areacor_moab(ocn, mpoid, mboxid, seq_flds_o2x_fluxes, seq_flds_o2x_fields)
+    if (ocn_present .and. (mpoid >= 0 .or. mboxid >= 0)) &
+         call component_init_areacor_moab(ocn, mpoid, mboxid, seq_flds_o2x_fluxes, seq_flds_o2x_fields)
     ! component_exch_moab(ocn(1), mpoid, mboxid, 0, seq_flds_o2x_fields)
 
     call mpi_barrier(mpicom_GLOID,ierr)
@@ -3956,6 +3957,7 @@ contains
   !===============================================================================
 
   subroutine cime_run_atmocn_fluxes(hashint)
+    use seq_comm_mct, only: mbofxid
     integer, intent(inout) :: hashint(:)
 
     !----------------------------------------------------------
@@ -3995,7 +3997,11 @@ contains
           o2x_ox => component_get_c2x_cx(ocn(eoi))
           xao_ox => prep_aoflux_get_xao_ox()
           call seq_flux_atmocn_mct(infodata, tod, dtime, a2x_ox(eai), o2x_ox, xao_ox(exi))
-          call seq_flux_atmocn_moab( ocn(eoi), xao_ox(exi) )
+          if (mbofxid >= 0) then
+             call seq_flux_atmocn_moab( ocn(eoi), xao_ox(exi) )
+          else if (ocn_prognostic) then
+             call shr_sys_abort('cime_run_atmocn_fluxes: missing MOAB ocean flux application')
+          endif
        enddo
        call t_drvstopf  ('CPL:atmocnp_fluxo',hashint=hashint(6))
     endif  ! aoflux_grid

@@ -483,7 +483,7 @@ subroutine seq_rest_mb_read(rest_file, infodata, samegrid_al)
 !           call seq_io_read(rest_file, gsmap, l2racc_lx, 'l2racc_lx')
 !           call seq_io_read(rest_file, l2racc_lx_cnt ,'l2racc_lx_cnt')
        end if
-       if (ocn_present .and. rofocn_prognostic) then
+       if (ocn_present .and. rofocn_prognostic .and. mboxid .ge. 0) then
              tagname = prep_rof_get_sharedFieldsOcnRof()
              o2racc_om_cnt => prep_rof_get_o2racc_om_cnt()
              p_o2racc_om => prep_rof_get_o2racc_om()
@@ -513,7 +513,7 @@ subroutine seq_rest_mb_read(rest_file, infodata, samegrid_al)
 !           call seq_io_read(rest_file, x2gacc_gx_cnt ,'x2gacc_gx_cnt')
 !        end if
 
-       if (ocn_present) then
+       if (ocn_present .and. mboxid .ge. 0) then
            call seq_io_read(moab_rest_file, mboxid,  'fractions_ox', &
               'afrac:ifrac:ofrac:ifrad:ofrad') ! fraclist_o = 'afrac:ifrac:ofrac:ifrad:ofrad'
            call seq_io_read(moab_rest_file, mboxid,  'o2x_ox', &
@@ -1244,7 +1244,7 @@ subroutine seq_rest_mb_read(rest_file, infodata, samegrid_al)
 !                   whead=whead, wdata=wdata)
 !           end if
 
-         if (ocn_present) then
+         if (ocn_present .and. mboxid .ge. 0) then
    !              gsmap         => component_get_gsmap_cx(ocn(1))
    !              x2oacc_ox     => prep_ocn_get_x2oacc_ox()
             

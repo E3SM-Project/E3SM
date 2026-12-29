@@ -21,8 +21,9 @@ module prep_ice_mod
   use t_drv_timers_mod
   use mct_mod
   use perf_mod
-  use component_type_mod, only: component_get_x2c_cx, component_get_c2x_cx
+  use component_type_mod, only: component_get_x2c_cx, component_get_c2x_cx, component_get_dom_cx
   use component_type_mod, only: ice, atm, ocn, glc, rof
+  use shr_mpi_mod, only: shr_mpi_min, shr_mpi_sum
   use iso_c_binding
 #ifdef MOABCOMP
   use component_type_mod, only:  compare_mct_av_moab_tag
@@ -83,6 +84,7 @@ module prep_ice_mod
   real (kind=r8) , allocatable, private :: x2i_im (:,:)
   real (kind=r8) , allocatable, private :: a2x_im (:,:)
   real (kind=r8) , allocatable, private :: r2x_im (:,:)
+  integer, allocatable, private :: docn_ice_gids(:)
   ! seq_comm_getData variables
   integer :: mpicom_CPLID                         ! MPI cpl communicator
   !================================================================================================
@@ -591,6 +593,7 @@ contains
     integer, save :: index_x2i_Faxa_snow_HDO
     logical, save :: first_time = .true.
     logical       :: iamroot
+    logical       :: ocn_present, ocn_prognostic, docn_bridge
 
     integer nvert(3), nvise(3), nbl(3), nsurf(3), nvisBC(3) ! for moab info
     character(CXX) ::tagname, mct_field
@@ -622,9 +625,10 @@ contains
     character(*), parameter   :: subname = '(prep_ice_mrg_moab) '
     !-----------------------------------------------------------------------
     call seq_infodata_GetData(infodata, &
-         flux_epbalfact=flux_epbalfact)
+         flux_epbalfact=flux_epbalfact, ocn_present=ocn_present, ocn_prognostic=ocn_prognostic)
 
     call seq_comm_getdata(CPLID, iamroot=iamroot)
+    docn_bridge = ocn_present .and. .not. ocn_prognostic .and. mboxid < 0
 
  ! find out the number of local elements in moab mesh seaice instance on coupler
     ierr  = iMOAB_GetMeshInfo ( mbixid, nvert, nvise, nbl, nsurf, nvisBC );
@@ -753,6 +757,19 @@ contains
                '(a2x%Faxa_snowc_HDO + a2x%Faxa_snowl_HDO)*flux_epbalfact'
        end if
 
+    endif
+
+    if (docn_bridge) then
+       if (first_time) then
+          if (num_inst_ice /= 1 .or. num_inst_atm /= 1 .or. num_inst_ocn /= 1 .or. &
+              num_inst_rof /= 1 .or. num_inst_glc /= 1) &
+               call shr_sys_abort(subname//' unsupported multi-instance DOCN ice bridge')
+          call prep_ice_docn_bridge_init(x2i_i, lsize, iamroot)
+       endif
+       call prep_ice_docn_bridge_copy(x2i_i)
+       if (first_time) deallocate(mrgstr)
+       first_time = .false.
+       return
     endif
 
     !call mct_aVect_copy(aVin=o2x_i, aVout=x2i_i, vector=mct_usevector, sharedIndices=o2x_SharedIndices)
@@ -885,6 +902,85 @@ contains
 
 
   end subroutine prep_ice_mrg_moab
+
+  subroutine prep_ice_docn_bridge_init(source, moab_size, iamroot)
+    use iMOAB, only: iMOAB_DefineTagStorage, iMOAB_GetIntTagStorage, &
+         iMOAB_GetDoubleTagStorage, iMOAB_SetDoubleTagStorage, iMOAB_SetDoubleTagStorageWithGid
+    type(mct_aVect), intent(in) :: source
+    integer, intent(in) :: moab_size
+    logical, intent(in) :: iamroot
+    type(mct_ggrid), pointer :: dom_i
+    type(mct_list) :: field_list
+    type(mct_string) :: list_field
+    integer :: nloc, kgg, ierr, tagtype, numco, tagindex, ent_type, i, min_size
+    integer :: global_mct, global_moab
+    integer, allocatable :: target_gids(:)
+    real(r8), allocatable :: values(:), target_values(:)
+    character(*), parameter :: subname = '(prep_ice_docn_bridge_init) '
+    character(*), parameter :: gid_tag = 'docn_ice_bridge_gid'//C_NULL_CHAR
+
+    dom_i => component_get_dom_cx(ice(1))
+    nloc = mct_aVect_lsize(dom_i%data)
+    if (mct_aVect_lsize(source) /= nloc) call shr_sys_abort(subname//' MCT ice vector sizes differ')
+    call mct_list_init(field_list, seq_flds_x2i_fields)
+    if (mct_list_nitem(field_list) /= mct_aVect_nRattr(source)) &
+         call shr_sys_abort(subname//' MCT and MOAB ice field counts differ')
+    do i = 1, mct_aVect_nRattr(source)
+       call mct_list_get(list_field, i, field_list)
+       if (trim(mct_string_toChar(list_field)) /= trim(mct_aVect_getRList2c(i, source))) &
+            call shr_sys_abort(subname//' MCT and MOAB ice field order differs')
+    enddo
+    call mct_list_clean(field_list)
+    call shr_mpi_min(min(nloc, moab_size), min_size, mpicom_CPLID, subname, all=.true.)
+    if (min_size <= 0) call shr_sys_abort(subname//' empty local grid unsupported by MOAB GID transfer')
+    call shr_mpi_sum(nloc, global_mct, mpicom_CPLID, subname, all=.true.)
+    call shr_mpi_sum(moab_size, global_moab, mpicom_CPLID, subname, all=.true.)
+    if (global_mct /= global_moab) call shr_sys_abort(subname//' MCT and MOAB global grid sizes differ')
+
+    allocate(docn_ice_gids(nloc), target_gids(moab_size), values(nloc), target_values(moab_size))
+    kgg = mct_aVect_indexIA(dom_i%data, 'GlobGridNum', perrWith=subname)
+    docn_ice_gids = dom_i%data%iAttr(kgg,:)
+    if (any(docn_ice_gids < 0)) call shr_sys_abort(subname//' invalid MCT global ID')
+    values = real(docn_ice_gids, r8)
+    tagtype = 1
+    numco = 1
+    ent_type = 1
+    ierr = iMOAB_DefineTagStorage(mbixid, gid_tag, tagtype, numco, tagindex)
+    if (ierr /= 0) call shr_sys_abort(subname//' cannot define GID check tag')
+    target_values = -1._r8
+    ierr = iMOAB_SetDoubleTagStorage(mbixid, gid_tag, moab_size, ent_type, target_values)
+    if (ierr /= 0) call shr_sys_abort(subname//' cannot initialize GID check tag')
+    ierr = iMOAB_SetDoubleTagStorageWithGid(mbixid, gid_tag, nloc, ent_type, values, docn_ice_gids)
+    if (ierr /= 0) call shr_sys_abort(subname//' cannot transfer GID check tag')
+    ierr = iMOAB_GetDoubleTagStorage(mbixid, gid_tag, moab_size, ent_type, target_values)
+    if (ierr /= 0) call shr_sys_abort(subname//' cannot read GID check tag')
+    ierr = iMOAB_GetIntTagStorage(mbixid, 'GLOBAL_ID'//C_NULL_CHAR, moab_size, ent_type, target_gids)
+    if (ierr /= 0) call shr_sys_abort(subname//' cannot read MOAB global IDs')
+    if (any(target_gids < 0) .or. any(target_values /= real(target_gids, r8))) &
+         call shr_sys_abort(subname//' MCT-to-MOAB global ID coverage mismatch')
+    deallocate(target_gids, values, target_values)
+    if (iamroot) then
+       write(logunit,*) subname, 'MCT-to-MOAB ice GID coverage and field order verified'
+       call shr_sys_flush(logunit)
+    endif
+  end subroutine prep_ice_docn_bridge_init
+
+  subroutine prep_ice_docn_bridge_copy(source)
+    use iMOAB, only: iMOAB_SetDoubleTagStorageWithGid
+    type(mct_aVect), intent(in) :: source
+    real(r8), allocatable :: values(:,:)
+    integer :: ierr, ent_type, arrsize
+    character(*), parameter :: subname = '(prep_ice_docn_bridge_copy) '
+
+    if (mct_aVect_lsize(source) /= size(docn_ice_gids)) &
+         call shr_sys_abort(subname//' unexpected source vector shape')
+    values = transpose(source%rAttr)
+    ent_type = 1
+    arrsize = size(values)
+    ierr = iMOAB_SetDoubleTagStorageWithGid(mbixid, trim(seq_flds_x2i_fields)//C_NULL_CHAR, &
+         arrsize, ent_type, values, docn_ice_gids)
+    if (ierr /= 0) call shr_sys_abort(subname//' cannot transfer ice forcing fields')
+  end subroutine prep_ice_docn_bridge_copy
 
   subroutine prep_ice_calc_a2x_ix(a2x_ox, timer)
     use iMOAB , only : iMOAB_WriteMesh
