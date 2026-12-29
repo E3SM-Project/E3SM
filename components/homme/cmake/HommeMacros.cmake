@@ -1,6 +1,3 @@
-# String representation of pound since it is a cmake comment char.
-STRING(ASCII 35 POUND)
-
 function (prc var)
   message("${var} ${${var}}")
 endfunction ()
@@ -49,20 +46,33 @@ MACRO (HommeConfigFile CONFIG_FILE_IN CONFIG_FILE_C CONFIG_FILE_F90)
 
 ENDMACRO (HommeConfigFile)
 
-# Macro to create the individual tests
-macro(createTestExec execName execType macroNP macroNC
-                     macroPLEV macroUSE_PIO macroWITH_ENERGY macroQSIZE_D)
+# Create the executable execName for the model execType (one of sweqx, preqx, preqx_kokkos, theta-l,
+# theta-l_kokkos, tool), with the given compile-time sizes. The model setup macro (e.g., thetal_setup)
+# is called here, to set EXEC_SOURCES, EXEC_INCLUDE_DIRS, and the other variables needed to build it.
+# NOTE: the include dirs and compile definitions are target-scoped, so they don't leak to other
+#       targets of the same directory. However, config.h is generated in ${CMAKE_CURRENT_BINARY_DIR},
+#       so there can be only one executable per directory.
+macro(homme_add_model_exec execName execType macroNP macroNC
+                           macroPLEV macroUSE_PIO macroWITH_ENERGY macroQSIZE_D)
 
-# before calling this macro, be sure that these are set locally:
-# EXEC_INCLUDE_DIRS
-# EXEC_SOURCES
+  # Set EXEC_SOURCES, EXEC_INCLUDE_DIRS, and the other variables needed to build the model
+  if ("${execType}" STREQUAL "sweqx")
+    sweqx_setup()
+  elseif ("${execType}" STREQUAL "preqx")
+    preqx_setup()
+  elseif ("${execType}" STREQUAL "preqx_kokkos")
+    preqx_kokkos_setup()
+  elseif ("${execType}" STREQUAL "theta-l")
+    thetal_setup()
+  elseif ("${execType}" STREQUAL "theta-l_kokkos")
+    thetal_kokkos_setup()
+  elseif ("${execType}" STREQUAL "tool")
+    tool_setup()
+  else()
+    message (FATAL_ERROR "homme_add_model_exec(${execName}): unknown model '${execType}'")
+  endif()
 
-  # Set the include directories
   SET(EXEC_MODULE_DIR "${CMAKE_CURRENT_BINARY_DIR}/${execName}_modules")
-  INCLUDE_DIRECTORIES(${CMAKE_CURRENT_BINARY_DIR}
-                      ${EXEC_INCLUDE_DIRS}
-                      ${EXEC_MODULE_DIR}
-                      )
 
   MESSAGE(STATUS "Building ${execName} derived from ${execType} with:")
   MESSAGE(STATUS "  NP = ${macroNP}")
@@ -109,9 +119,12 @@ macro(createTestExec execName execType macroNP macroNC
   # First configure the file (which formats the file as C)
   HommeConfigFile (${THIS_CONFIG_IN} ${THIS_CONFIG_HC} ${THIS_CONFIG_H} )
 
-  ADD_DEFINITIONS(-DHAVE_CONFIG_H)
-
   ADD_EXECUTABLE(${execName} ${EXEC_SOURCES})
+  TARGET_COMPILE_DEFINITIONS(${execName} PRIVATE HAVE_CONFIG_H)
+  TARGET_INCLUDE_DIRECTORIES(${execName} PRIVATE
+                             ${CMAKE_CURRENT_BINARY_DIR}
+                             ${EXEC_INCLUDE_DIRS}
+                             ${EXEC_MODULE_DIR})
   # For SYCL builds it is suggested to use CXX linker with `-fortlib`
   # for mixed-language setups
   IF(Kokkos_ENABLE_SYCL)
@@ -195,7 +208,7 @@ macro(createTestExec execName execType macroNP macroNC
 
   INSTALL(TARGETS ${execName} RUNTIME DESTINATION tests)
 
-endmacro(createTestExec)
+endmacro(homme_add_model_exec)
 
 # Create a library instead of an executable, so Homme can be used by
 # another cmake project as a dycore library

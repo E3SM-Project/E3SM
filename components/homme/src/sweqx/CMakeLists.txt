@@ -68,7 +68,10 @@ SET(SWEQX_SRCS
 
 SET(EXEC_SOURCES ${SWEQX_SRCS} )
 
-# Set up defaults
+endmacro(sweqx_setup)
+
+# Set up defaults. They are set here (not in sweqx_setup), since they are
+# the arguments of homme_add_model_exec below, which calls sweqx_setup
 IF (NOT SWEQX_NP)
   SET (SWEQX_NP 8) 
 ENDIF ()
@@ -88,12 +91,9 @@ IF (NOT QSIZE_D)
   SET (QSIZE_D 4)
 ENDIF ()
 
-endmacro(sweqx_setup)
-
 ############################################################################
-# createTestExec(exec_name exec_type NP PLEV USE_PIO USE_ENERGY)
+# homme_add_model_exec(exec_name exec_type NP PLEV USE_PIO USE_ENERGY)
 ############################################################################
 
-sweqx_setup()
-createTestExec(sweqx sweqx ${SWEQX_NP} ${SWEQX_NC} ${SWEQX_PLEV} ${SWEQX_USE_PIO} ${SWEQX_USE_ENERGY} ${QSIZE_D})
+homme_add_model_exec(sweqx sweqx ${SWEQX_NP} ${SWEQX_NC} ${SWEQX_PLEV} ${SWEQX_USE_PIO} ${SWEQX_USE_ENERGY} ${QSIZE_D})
 
