@@ -63,6 +63,7 @@ module ocn_tendency
    use ocn_vel_pressure_grad
    use ocn_vel_vadv
    use ocn_vel_hmix
+   use ocn_vel_hmix_backscatter
    use ocn_vel_forcing
    use ocn_vmix
    use ocn_wetting_drying
@@ -496,6 +497,12 @@ contains
 
       ! Add horizontal mixing
       call ocn_vel_hmix_tend(divergence, relativeVorticity, tendVel,err)
+
+      ! Return part of the energy removed by horizontal mixing and GM
+      call ocn_vel_hmix_backscatter_tend(statePool, timeLevel, dt, &
+                                normalVelocity, layerThickness, &
+                                layerThickEdgeMean, divergence, &
+                                relativeVorticity, tendVel, err)
 
       ! Add forcing and bottom drag
       call ocn_vel_forcing_tend(normalVelocity, sfcFlxAttCoeff, &

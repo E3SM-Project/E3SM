@@ -28,6 +28,7 @@ module ocn_vel_hmix
    use ocn_vel_hmix_del2
    use ocn_vel_hmix_leith
    use ocn_vel_hmix_del4
+   use ocn_vel_hmix_backscatter
    use ocn_constants
    use ocn_config
 
@@ -170,7 +171,7 @@ contains
       ! local variables
       !-----------------------------------------------------------------
 
-      integer :: err1, err2, err3 ! local error flags
+      integer :: err1, err2, err3, err4 ! local error flags
 
       ! End preamble
       !-----------------------------------------------------------------
@@ -194,7 +195,11 @@ contains
       if (err3 /= 0) call mpas_log_write( &
          'Error encountered initializing vel_hmix_del4', MPAS_LOG_ERR)
 
-      err = ior(ior(err1, err2),err3)
+      call ocn_vel_hmix_backscatter_init(err4)
+      if (err4 /= 0) call mpas_log_write( &
+         'Error encountered initializing vel_hmix_backscatter', MPAS_LOG_ERR)
+
+      err = ior(ior(ior(err1, err2),err3),err4)
 
       if (config_disable_vel_hmix) hmixOff = .true.
 

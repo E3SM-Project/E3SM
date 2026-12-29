@@ -97,6 +97,21 @@ add_default($nl, 'config_Leith_del4_div_scaler');
 add_default($nl, 'config_Leith_visc2_max');
 add_default($nl, 'config_Leith_visc4_max');
 
+####################################
+# Namelist group: hmix_backscatter #
+####################################
+
+add_default($nl, 'config_use_backscatter');
+add_default($nl, 'config_backscatter_type');
+add_default($nl, 'config_backscatter_kinematic_alpha');
+add_default($nl, 'config_backscatter_gm_e_coeff');
+add_default($nl, 'config_backscatter_energy_coeff');
+add_default($nl, 'config_backscatter_visc_fraction');
+add_default($nl, 'config_backscatter_div_factor');
+add_default($nl, 'config_backscatter_max_visc_ratio');
+add_default($nl, 'config_backscatter_min_timescale');
+add_default($nl, 'config_backscatter_taper_depth');
+
 #########################################
 # Namelist group: Redi_isopycnal_mixing #
 #########################################

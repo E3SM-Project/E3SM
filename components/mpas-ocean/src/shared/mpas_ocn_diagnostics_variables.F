@@ -214,6 +214,11 @@ module ocn_diagnostics_variables
    real (kind=RKIND), dimension(:), pointer :: betaEdge
    real (kind=RKIND), dimension(:), pointer :: RediHorizontalTaper, gmHorizontalTaper, RossbyRadius
 
+   ! Kinetic energy backscatter
+   real (kind=RKIND), dimension(:), pointer :: backscatterViscosity
+   real (kind=RKIND), dimension(:), pointer :: backscatterEnergyRate
+   real (kind=RKIND), dimension(:), pointer :: backscatterViscousSource
+
    ! Semi-implicit Array Pointers
    real (kind=RKIND), dimension(:), pointer :: SIvec_r0,SIvec_r00,SIvec_r1 ,SIvec_rh0,SIvec_rh1,SIvec_ph0,SIvec_ph1
    real (kind=RKIND), dimension(:), pointer :: SIvec_v0,SIvec_s0 ,SIvec_s1 ,SIvec_sh0,SIvec_sh1
@@ -336,6 +341,15 @@ contains
       if (config_use_GM .and. config_GM_closure == "geometric" ) then
          call mpas_pool_get_array(diagnosticsPool, 'totalParamEddyEnergyTendOld', &
                                                     totalParamEddyEnergyTendOld)
+      end if
+
+      if (config_use_backscatter) then
+         call mpas_pool_get_array(diagnosticsPool, 'backscatterViscosity', &
+                   backscatterViscosity)
+         call mpas_pool_get_array(diagnosticsPool, 'backscatterEnergyRate', &
+                   backscatterEnergyRate)
+         call mpas_pool_get_array(diagnosticsPool, 'backscatterViscousSource', &
+                   backscatterViscousSource)
       end if
 
       if (config_use_GM .or. config_submesoscale_enable) then
@@ -1435,6 +1449,11 @@ contains
          if ( config_GM_closure == "geometric" ) then
             nullify(totalParamEddyEnergyTendOld)
          end if
+      end if
+      if (config_use_backscatter) then
+         nullify(backscatterViscosity,  &
+                 backscatterEnergyRate, &
+                 backscatterViscousSource)
       end if
       if (config_use_GM.or.config_submesoscale_enable) then
          nullify(gradDensityEddy)
