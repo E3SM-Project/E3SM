@@ -404,7 +404,7 @@ contains
       do iRegion=1,nOceanRegionsTmp
         do iDataField=1,nDefinedDataFields
            minValueWithinOceanVolumeRegion(iDataField, iRegion) = minval(minValueWithinOceanLayerRegion(iDataField,:,iRegion))
-           maxValueWithinOceanVolumeRegion(iDataField, iRegion) = maxval(minValueWithinOceanLayerRegion(iDataField,:,iRegion))
+           maxValueWithinOceanVolumeRegion(iDataField, iRegion) = maxval(maxValueWithinOceanLayerRegion(iDataField,:,iRegion))
         enddo
       enddo
 

@@ -1412,8 +1412,8 @@ contains
                tracers(iTracer,k,iCell) = (rTemp(iTracer,k) - C(k)*tracers(iTracer,k+1,iCell)) / bTemp(k)
             enddo
          enddo
-         tracers(:,1:Nsurf-1,iCell) = -1e34
-         tracers(:,N+1:nVertLevels,iCell) = -1e34
+         tracers(:,1:Nsurf-1,iCell) = -1.0e34_RKIND
+         tracers(:,N+1:nVertLevels,iCell) = -1.0e34_RKIND
 
       end do
 #ifndef MPAS_OPENACC
