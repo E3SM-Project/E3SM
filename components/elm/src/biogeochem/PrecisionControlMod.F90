@@ -779,11 +779,13 @@ contains
          ! column C and N balance checks still close exactly. Pools that are not negative are untouched,
          ! so results are bit-for-bit identical wherever no pool goes negative.
          ! ------------------------------------------------------------------------------------------
+         !$omp critical (litfix_init)
          if ( .not. allocated(lf_nstep) ) then
             lb = lbound(col_pp%gridcell, 1); ub = ubound(col_pp%gridcell, 1)
             allocate( lf_nstep(lb:ub), lf_nadd(lb:ub), lf_cadd(lb:ub), lf_minn(lb:ub) )
             lf_nstep(:) = 0; lf_nadd(:) = 0._r8; lf_cadd(:) = 0._r8; lf_minn(:) = 0._r8
          end if
+         !$omp end critical (litfix_init)
          do fc = 1,num_soilc
             c = filter_soilc(fc)
             acted = .false.
@@ -819,6 +821,7 @@ contains
             do fc = 1,num_soilc
                c = filter_soilc(fc)
                if ( lf_nstep(c) > 0 ) then
+                  !$omp critical (litfix_log)
                   if ( n_litfix_lines < max_litfix_lines ) then
                      n_litfix_lines = n_litfix_lines + 1
                      write(iulog,'(a,i5.4,"-",i2.2,"-",i2.2,2f9.3,i9,i5,3es12.4)') ' LITFIX_DAY ', &
@@ -826,6 +829,7 @@ contains
                           c, lf_nstep(c), lf_nadd(c), lf_cadd(c), lf_minn(c)
                      if ( n_litfix_lines == max_litfix_lines ) write(iulog,*) ' LITFIX_DAY: line limit reached on this task'
                   end if
+                  !$omp end critical (litfix_log)
                   lf_nstep(c) = 0; lf_nadd(c) = 0._r8; lf_cadd(c) = 0._r8; lf_minn(c) = 0._r8
                end if
             end do
