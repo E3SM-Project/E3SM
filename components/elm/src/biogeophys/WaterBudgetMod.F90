@@ -282,10 +282,10 @@ contains
     !
     implicit none
 
-    type(bounds_type)        , intent(in) :: bounds
-    type(atm2lnd_type)       , intent(in) :: atm2lnd_vars
-    type(lnd2atm_type)       , intent(in) :: lnd2atm_vars
-    type(soilhydrology_type) , intent(in) :: soilhydrology_vars
+    type(bounds_type)        , intent(in) :: bounds ! processor gridcell bounds [-]
+    type(atm2lnd_type)       , intent(in) :: atm2lnd_vars ! precipitation and irrigation supply inputs [mm/s per gridcell area]
+    type(lnd2atm_type)       , intent(in) :: lnd2atm_vars ! gridcell evaporation and runoff outputs [mm/s per gridcell area]
+    type(soilhydrology_type) , intent(in) :: soilhydrology_vars ! soil water budget state fields [mm]
 
     integer  :: g, nf, ip
     real(r8) :: af, one_over_re2

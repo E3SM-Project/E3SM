@@ -746,10 +746,10 @@ contains
 
   subroutine seq_diag_lnd_moab( lnd, infodata, do_l2x, do_x2l)
 
-    type(component_type)    , intent(in)           :: lnd    ! component type for instance1
-    type(seq_infodata_type) , intent(in)           :: infodata
-    logical                 , intent(in), optional :: do_l2x
-    logical                 , intent(in), optional :: do_x2l
+    type(component_type)    , intent(in)           :: lnd ! lnd component instance [-]
+    type(seq_infodata_type) , intent(in)           :: infodata ! driver configuration metadata [-]
+    logical                 , intent(in), optional :: do_l2x ! diagnose land exports when present [-]
+    logical                 , intent(in), optional :: do_x2l ! diagnose land imports when present [-]
 
     !EOP
 
@@ -1090,8 +1090,8 @@ contains
 
   subroutine seq_diag_rof_moab( rof, infodata)
 
-    type(component_type)    , intent(in) :: rof    ! component type for instance1
-    type(seq_infodata_type) , intent(in) :: infodata
+    type(component_type)    , intent(in) :: rof ! rof component instance [-]
+    type(seq_infodata_type) , intent(in) :: infodata ! driver configuration metadata [-]
 
     !EOP
 

@@ -530,7 +530,7 @@ contains
     call hist_addfld1d (fname='QFLX_ICE_DYNBAL',  units='mm/s',  &
          avgflag='A', long_name='ice dynamic land cover change conversion runoff flux', &                                   
          ptr_lnd=this%qflx_ice_dynbal)
-  
+
   end subroutine grc_wf_init
 
   !------------------------------------------------------------------------

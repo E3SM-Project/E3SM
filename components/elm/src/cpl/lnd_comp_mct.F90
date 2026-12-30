@@ -448,6 +448,8 @@ contains
     use shr_kind_mod    ,  only : r8 => shr_kind_r8
     use elm_instMod     , only : lnd2atm_vars, atm2lnd_vars, lnd2glc_vars, glc2lnd_vars
     use elm_instMod     , only : lnd2iac_vars, iac2lnd_vars, ocn2lnd_vars
+    use CanopyHydrologyMod, only : IrrigationDemandAdvance
+    use seq_timemgr_mod, only : seq_timemgr_irr_interval, seq_timemgr_irr_phase
     use elm_driver      ,  only : elm_drv
     use elm_time_manager,  only : get_curr_date, get_nstep, get_curr_calday, get_step_size
     use elm_time_manager,  only : advance_timestep, set_nextsw_cday,update_rad_dtime
@@ -475,12 +477,14 @@ contains
 #endif
     !
     ! !ARGUMENTS:
-    type(ESMF_Clock) , intent(inout) :: EClock    ! Input synchronization clock from driver
-    type(seq_cdata)  , intent(inout) :: cdata_l   ! Input driver data for land model
-    type(mct_aVect)  , intent(inout) :: x2l_l     ! Import state to land model
-    type(mct_aVect)  , intent(inout) :: l2x_l     ! Export state from land model
+    type(ESMF_Clock) , intent(inout) :: EClock ! land component synchronization clock [-]
+    type(seq_cdata)  , intent(inout) :: cdata_l ! driver metadata for the land component [-]
+    type(mct_aVect)  , intent(inout) :: x2l_l ! driver-to-land import fields [units per field]
+    type(mct_aVect)  , intent(inout) :: l2x_l ! land-to-driver export fields [units per field]
     !
     ! !LOCAL VARIABLES:
+    real(r8) :: irrigation_land_time ! land component clock time since reference date [days]
+    integer :: irrigation_land_dt   ! land coupling interval [s]
     integer      :: ymd_sync             ! Sync date (YYYYMMDD)
     integer      :: yr_sync              ! Sync current year
     integer      :: mon_sync             ! Sync current month
@@ -587,6 +591,10 @@ contains
 
     call seq_infodata_GetData( infodata, orb_eccen=eccen, orb_mvelpp=mvelpp, &
          orb_lambm0=lambm0, orb_obliqr=obliqr )
+
+    call seq_timemgr_EClockGetData(EClock, curr_time=irrigation_land_time, dtime=irrigation_land_dt)
+    call IrrigationDemandAdvance(bounds, irrigation_land_time, irrigation_land_dt, &
+         seq_timemgr_irr_interval, seq_timemgr_irr_phase)
 
     ! Loop over time steps in coupling interval
 
