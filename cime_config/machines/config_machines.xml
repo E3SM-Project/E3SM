@@ -5890,7 +5890,7 @@
     <DESC>cech machine</DESC>
     <NODENAME_REGEX>cech</NODENAME_REGEX>
     <OS>LINUX</OS>
-    <COMPILERS>nvidiagpu,nvidia</COMPILERS>
+    <COMPILERS>nvidiagpu,nvidia,gnugpu,gnu</COMPILERS>
     <MPILIBS>openmpi</MPILIBS>
     <PROJECT>e3sm</PROJECT>
     <CIME_OUTPUT_ROOT>$ENV{HOME}/e3sm_scratch</CIME_OUTPUT_ROOT>
@@ -5925,7 +5925,7 @@
     <EXEROOT>$CIME_OUTPUT_ROOT/$CASE/bld</EXEROOT>
     <TEST_TPUT_TOLERANCE>0.1</TEST_TPUT_TOLERANCE>
     <TEST_MEMLEAK_TOLERANCE>0.20</TEST_MEMLEAK_TOLERANCE>
-    <environment_variables>
+    <environment_variables compiler="nvidia.*">
       <env name="PATH">$SHELL{if [ "$(uname -m)" = "aarch64" ]; then echo /global/homes/n/ndk/e3sm/3rdparty/compute/moab/bin:/global/homes/n/ndk/e3sm/3rdparty/compute/moab/tpls/tempestremap/bin:/global/homes/n/ndk/e3sm/3rdparty/compute/netcdf/bin:/global/homes/n/ndk/e3sm/3rdparty/compute/pnetcdf/bin:/global/homes/n/ndk/e3sm/3rdparty/compute/bin:/software/hpc_sdk/Linux_aarch64/25.11/comm_libs/13.0/hpcx/hpcx-2.25.1/ompi/bin:/software/hpc_sdk/Linux_aarch64/25.11/compilers/bin; else echo /global/homes/n/ndk/e3sm/3rdparty/login/bin; fi}:$ENV{PATH}</env>
       <env name="NETCDF_PATH">/global/homes/n/ndk/e3sm/3rdparty/compute/netcdf</env>
       <env name="PNETCDF_PATH">/global/homes/n/ndk/e3sm/3rdparty/compute/pnetcdf</env>
@@ -5935,15 +5935,42 @@
       <env name="HDF5_ROOT">/global/homes/n/ndk/e3sm/3rdparty/compute/hdf5</env>
       <env name="MOAB_ROOT">$SHELL{if [ -z "$MOAB_ROOT" ]; then echo /global/homes/n/ndk/e3sm/3rdparty/compute/moab; else echo "$MOAB_ROOT"; fi}</env>
       <env name="MOAB_PATH">$SHELL{if [ -z "$MOAB_PATH" ]; then echo /global/homes/n/ndk/e3sm/3rdparty/compute/moab; else echo "$MOAB_PATH"; fi}</env>
+      <env name="METIS_ROOT">$SHELL{if [ -z "$METIS_ROOT" ]; then echo /global/homes/n/ndk/e3sm/3rdparty/compute/parmetis; else echo "$METIS_ROOT"; fi}</env>
+      <env name="PARMETIS_ROOT">$SHELL{if [ -z "$PARMETIS_ROOT" ]; then echo /global/homes/n/ndk/e3sm/3rdparty/compute/parmetis; else echo "$PARMETIS_ROOT"; fi}</env>
       <env name="HDF5_USE_FILE_LOCKING">FALSE</env>
       <env name="OMPI_MCA_sharedfp">^lockedfile</env>
       <env name="OPAL_PREFIX">/software/hpc_sdk/Linux_aarch64/25.11/comm_libs/13.0/hpcx/hpcx-2.25.1/ompi</env>
-      <env name="LD_LIBRARY_PATH">$SHELL{lp=/global/homes/n/ndk/e3sm/3rdparty/compute/moab/lib:/global/homes/n/ndk/e3sm/3rdparty/compute/moab/tpls/tempestremap/lib:/global/homes/n/ndk/e3sm/3rdparty/compute/moab/tpls/zoltan/lib:/global/homes/n/ndk/e3sm/3rdparty/compute/hdf5/lib:/global/homes/n/ndk/e3sm/3rdparty/compute/netcdf/lib:/global/homes/n/ndk/e3sm/3rdparty/compute/pnetcdf/lib:/software/hpc_sdk/Linux_aarch64/25.11/comm_libs/13.0/hpcx/hpcx-2.25.1/nccl_rdma_sharp_plugin/lib:/software/hpc_sdk/Linux_aarch64/25.11/comm_libs/13.0/hpcx/hpcx-2.25.1/sharp/lib:/software/hpc_sdk/Linux_aarch64/25.11/comm_libs/13.0/hpcx/hpcx-2.25.1/ucc/lib/ucc:/software/hpc_sdk/Linux_aarch64/25.11/comm_libs/13.0/hpcx/hpcx-2.25.1/ucc/lib:/software/hpc_sdk/Linux_aarch64/25.11/comm_libs/13.0/hpcx/hpcx-2.25.1/ucx/lib/ucx:/software/hpc_sdk/Linux_aarch64/25.11/comm_libs/13.0/hpcx/hpcx-2.25.1/ucx/lib:/software/hpc_sdk/Linux_aarch64/25.11/comm_libs/13.0/hpcx/hpcx-2.25.1/hcoll/lib:/software/hpc_sdk/Linux_aarch64/25.11/comm_libs/13.0/hpcx/hpcx-2.25.1/ompi/lib:/software/hpc_sdk/Linux_aarch64/25.11/compilers/lib; if [ -z "$LD_LIBRARY_PATH" ]; then echo $lp; else echo "$lp:$LD_LIBRARY_PATH"; fi}</env>
+      <env name="LD_LIBRARY_PATH">$SHELL{lp=/global/homes/n/ndk/e3sm/3rdparty/compute/parmetis/lib:/global/homes/n/ndk/e3sm/3rdparty/compute/moab/lib:/global/homes/n/ndk/e3sm/3rdparty/compute/moab/tpls/tempestremap/lib:/global/homes/n/ndk/e3sm/3rdparty/compute/moab/tpls/zoltan/lib:/global/homes/n/ndk/e3sm/3rdparty/compute/hdf5/lib:/global/homes/n/ndk/e3sm/3rdparty/compute/netcdf/lib:/global/homes/n/ndk/e3sm/3rdparty/compute/pnetcdf/lib:/software/hpc_sdk/Linux_aarch64/25.11/comm_libs/13.0/hpcx/hpcx-2.25.1/nccl_rdma_sharp_plugin/lib:/software/hpc_sdk/Linux_aarch64/25.11/comm_libs/13.0/hpcx/hpcx-2.25.1/sharp/lib:/software/hpc_sdk/Linux_aarch64/25.11/comm_libs/13.0/hpcx/hpcx-2.25.1/ucc/lib/ucc:/software/hpc_sdk/Linux_aarch64/25.11/comm_libs/13.0/hpcx/hpcx-2.25.1/ucc/lib:/software/hpc_sdk/Linux_aarch64/25.11/comm_libs/13.0/hpcx/hpcx-2.25.1/ucx/lib/ucx:/software/hpc_sdk/Linux_aarch64/25.11/comm_libs/13.0/hpcx/hpcx-2.25.1/ucx/lib:/software/hpc_sdk/Linux_aarch64/25.11/comm_libs/13.0/hpcx/hpcx-2.25.1/hcoll/lib:/software/hpc_sdk/Linux_aarch64/25.11/comm_libs/13.0/hpcx/hpcx-2.25.1/ompi/lib:/software/hpc_sdk/Linux_aarch64/25.11/compilers/lib; if [ -z "$LD_LIBRARY_PATH" ]; then echo $lp; else echo "$lp:$LD_LIBRARY_PATH"; fi}</env>
       <env name="UCX_TLS">rc,cuda_copy,cuda_ipc,sm,self</env>
       <env name="UCX_MEMTYPE_CACHE">y</env>
       <env name="CUDA_DEVICE_MAX_CONNECTIONS">1</env>
       <!-- <env name="UCX_MAX_RNDV_RAILS">1</env> -->
       <!-- <env name="OMPI_MCA_coll_ucc_enable">0</env> -->
+    </environment_variables>
+    <environment_variables compiler="gnu.*">
+      <env name="PATH">$SHELL{if [ "$(uname -m)" = "aarch64" ]; then echo /global/homes/n/ndk/e3sm/3rdparty/compute-gnu/moab/bin:/global/homes/n/ndk/e3sm/3rdparty/compute-gnu/moab/tpls/tempestremap/bin:/global/homes/n/ndk/e3sm/3rdparty/compute-gnu/netcdf/bin:/global/homes/n/ndk/e3sm/3rdparty/compute-gnu/pnetcdf/bin:/global/homes/n/ndk/e3sm/3rdparty/compute-gnu/hdf5/bin:/software/nersc-pe/gb200-ib-rocky10.2-nersc-gnu/0.6.0/install/linux-neoverse_v2/openmpi-5.0.10-fknm45lad5rhdatgjyvublbbpw2tjkab/bin:/software/nersc-pe/gb200-ib-rocky10.2-nersc-gnu/0.6.0/install/linux-neoverse_v2/cuda-13.4.2-lmw3scfknuwjnlxbhhb6ilulywwt7ahq/bin:/software/nersc-pe/gb200-ib-rocky10.2-nersc-gnu/0.6.0/install/linux-neoverse_v2/gcc-15.3.0-ezz2ovnkiqcwjosqpazmdadwlu42wnf5/bin:/global/homes/n/ndk/e3sm/3rdparty/compute/bin; else echo /global/homes/n/ndk/e3sm/3rdparty/login/bin; fi}:$ENV{PATH}</env>
+      <env name="NETCDF_PATH">/global/homes/n/ndk/e3sm/3rdparty/compute-gnu/netcdf</env>
+      <env name="PNETCDF_PATH">/global/homes/n/ndk/e3sm/3rdparty/compute-gnu/pnetcdf</env>
+      <env name="NETCDF_C_PATH">/global/homes/n/ndk/e3sm/3rdparty/compute-gnu/netcdf</env>
+      <env name="NETCDF_FORTRAN_PATH">/global/homes/n/ndk/e3sm/3rdparty/compute-gnu/netcdf</env>
+      <env name="HDF5_PATH">/global/homes/n/ndk/e3sm/3rdparty/compute-gnu/hdf5</env>
+      <env name="HDF5_ROOT">/global/homes/n/ndk/e3sm/3rdparty/compute-gnu/hdf5</env>
+      <env name="MOAB_ROOT">$SHELL{if [ -z "$MOAB_ROOT" ]; then echo /global/homes/n/ndk/e3sm/3rdparty/compute-gnu/moab; else echo "$MOAB_ROOT"; fi}</env>
+      <env name="MOAB_PATH">$SHELL{if [ -z "$MOAB_PATH" ]; then echo /global/homes/n/ndk/e3sm/3rdparty/compute-gnu/moab; else echo "$MOAB_PATH"; fi}</env>
+      <env name="METIS_ROOT">$SHELL{if [ -z "$METIS_ROOT" ]; then echo /global/homes/n/ndk/e3sm/3rdparty/compute-gnu/parmetis; else echo "$METIS_ROOT"; fi}</env>
+      <env name="PARMETIS_ROOT">$SHELL{if [ -z "$PARMETIS_ROOT" ]; then echo /global/homes/n/ndk/e3sm/3rdparty/compute-gnu/parmetis; else echo "$PARMETIS_ROOT"; fi}</env>
+      <env name="CUDA_HOME">/software/nersc-pe/gb200-ib-rocky10.2-nersc-gnu/0.6.0/install/linux-neoverse_v2/cuda-13.4.2-lmw3scfknuwjnlxbhhb6ilulywwt7ahq</env>
+      <env name="NVHPC_CUDA_HOME">/software/nersc-pe/gb200-ib-rocky10.2-nersc-gnu/0.6.0/install/linux-neoverse_v2/cuda-13.4.2-lmw3scfknuwjnlxbhhb6ilulywwt7ahq</env>
+      <env name="HDF5_USE_FILE_LOCKING">FALSE</env>
+      <env name="OMPI_MCA_sharedfp">^lockedfile</env>
+      <env name="OPAL_PREFIX">/software/nersc-pe/gb200-ib-rocky10.2-nersc-gnu/0.6.0/install/linux-neoverse_v2/openmpi-5.0.10-fknm45lad5rhdatgjyvublbbpw2tjkab</env>
+      <env name="SLURM_MPI_TYPE">pmix</env>
+      <env name="IBVERBS_PROVIDERS_DIR">/usr/lib64/libibverbs</env>
+      <env name="CMAKE_PREFIX_PATH">/global/homes/n/ndk/e3sm/3rdparty/compute-gnu/parmetis:/global/homes/n/ndk/e3sm/3rdparty/compute-gnu/moab:/global/homes/n/ndk/e3sm/3rdparty/compute-gnu/netcdf:/global/homes/n/ndk/e3sm/3rdparty/compute-gnu/pnetcdf:/global/homes/n/ndk/e3sm/3rdparty/compute-gnu/hdf5:/software/nersc-pe/gb200-ib-rocky10.2-nersc-gnu/0.6.0/install/linux-neoverse_v2/nvpl-lapack-0.4.0.1-4kkgrwhjbns7q4xocqrb255zyxk5iyko:/software/nersc-pe/gb200-ib-rocky10.2-nersc-gnu/0.6.0/install/linux-neoverse_v2/nvpl-blas-0.6.0-ptozsqyd7cyvbozk4j7tg7jkokkgbphk:/software/nersc-pe/gb200-ib-rocky10.2-nersc-gnu/0.6.0/install/linux-neoverse_v2/openmpi-5.0.10-fknm45lad5rhdatgjyvublbbpw2tjkab:/software/nersc-pe/gb200-ib-rocky10.2-nersc-gnu/0.6.0/install/linux-neoverse_v2/cuda-13.4.2-lmw3scfknuwjnlxbhhb6ilulywwt7ahq:/software/nersc-pe/gb200-ib-rocky10.2-nersc-gnu/0.6.0/install/linux-neoverse_v2/gcc-15.3.0-ezz2ovnkiqcwjosqpazmdadwlu42wnf5</env>
+      <env name="LD_LIBRARY_PATH">$SHELL{lp=/global/homes/n/ndk/e3sm/3rdparty/compute-gnu/parmetis/lib:/global/homes/n/ndk/e3sm/3rdparty/compute-gnu/moab/lib:/global/homes/n/ndk/e3sm/3rdparty/compute-gnu/moab/tpls/tempestremap/lib:/global/homes/n/ndk/e3sm/3rdparty/compute-gnu/moab/tpls/zoltan/lib:/global/homes/n/ndk/e3sm/3rdparty/compute-gnu/hdf5/lib:/global/homes/n/ndk/e3sm/3rdparty/compute-gnu/netcdf/lib:/global/homes/n/ndk/e3sm/3rdparty/compute-gnu/pnetcdf/lib:/software/nersc-pe/gb200-ib-rocky10.2-nersc-gnu/0.6.0/install/linux-neoverse_v2/nvpl-lapack-0.4.0.1-4kkgrwhjbns7q4xocqrb255zyxk5iyko/lib:/software/nersc-pe/gb200-ib-rocky10.2-nersc-gnu/0.6.0/install/linux-neoverse_v2/nvpl-blas-0.6.0-ptozsqyd7cyvbozk4j7tg7jkokkgbphk/lib:/software/nersc-pe/gb200-ib-rocky10.2-nersc-gnu/0.6.0/install/linux-neoverse_v2/openmpi-5.0.10-fknm45lad5rhdatgjyvublbbpw2tjkab/lib:/software/nersc-pe/gb200-ib-rocky10.2-nersc-gnu/0.6.0/install/linux-neoverse_v2/cuda-13.4.2-lmw3scfknuwjnlxbhhb6ilulywwt7ahq/lib64:/software/nersc-pe/gb200-ib-rocky10.2-nersc-gnu/0.6.0/install/linux-neoverse_v2/gcc-15.3.0-ezz2ovnkiqcwjosqpazmdadwlu42wnf5/lib64:/software/nersc-pe/gb200-ib-rocky10.2-nersc-gnu/0.6.0/install/linux-neoverse_v2/gcc-15.3.0-ezz2ovnkiqcwjosqpazmdadwlu42wnf5/lib; if [ -z "$LD_LIBRARY_PATH" ]; then echo $lp; else echo "$lp:$LD_LIBRARY_PATH"; fi}</env>
+      <env name="UCX_TLS">rc,cuda_copy,cuda_ipc,sm,self</env>
+      <env name="UCX_MEMTYPE_CACHE">y</env>
+      <env name="CUDA_DEVICE_MAX_CONNECTIONS">1</env>
     </environment_variables>
     <environment_variables BUILD_THREADED="TRUE">
       <env name="OMP_STACKSIZE">128M</env>
