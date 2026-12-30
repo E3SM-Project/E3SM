@@ -315,8 +315,7 @@ be lost if SCREAM_HACK_XML is not enabled.
       <dmpdz              type="real"    doc="ZM fractional mass entrainment rate [1/m]" >-0.7e-3</dmpdz>
       <frac_turb_entr     type="real"    doc="ZM updraft turb. frac. entrainment [1/m]"  >0.0</frac_turb_entr>
       <frac_turb_detr     type="real"    doc="ZM updraft turb. frac. detrainment [1/m]"  >0.0</frac_turb_detr>
-      <tpert_fix          type="logical" doc="ZM flag to enable tpert"                   >true</tpert_fix>
-      <tpert_fac          type="real"    doc="ZM tunable temperature perturbation factor">2.0</tpert_fac>
+      <tpert_fac          type="real"    doc="ZM tunable factor on the PBL temperature perturbation, applied to PBL-rooted plumes (0 disables)">2.0</tpert_fac>
       <tiedke_add         type="real"    doc="ZM tunable temperature perturbation"       >0.8</tiedke_add>
       <c0_lnd             type="real"    doc="ZM autoconversion coefficient over land"   >0.002</c0_lnd>
       <c0_ocn             type="real"    doc="ZM autoconversion coefficient over ocean"  >0.002</c0_ocn>

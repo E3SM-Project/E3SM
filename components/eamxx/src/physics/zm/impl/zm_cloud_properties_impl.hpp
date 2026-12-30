@@ -205,14 +205,9 @@ void Functions<S,D>::zm_cloud_properties(
   // =========================================================================
   Kokkos::parallel_for(Kokkos::TeamVectorRange(team, msg, pver), [&] (const Int& k) {
     if (k >= cldtop_klev && k <= jb) {
-      if (runtime_opt.tpert_fix) {
-        // No PBL perturbation applied (tpert_fix disables it)
-        h_upd(k) = h_env(jb) + cpair * runtime_opt.tiedke_add;
-        s_upd(k) = s_mid(jb) + runtime_opt.tiedke_add;
-      } else {
-        h_upd(k) = h_env(jb) + cpair * (runtime_opt.tiedke_add + runtime_opt.tpert_fac * tpert_g);
-        s_upd(k) = s_mid(jb) + runtime_opt.tiedke_add + runtime_opt.tpert_fac * tpert_g;
-      }
+      // tpert_g is zero for plumes launched above the PBL (see zm_conv_main)
+      h_upd(k) = h_env(jb) + cpair * (runtime_opt.tiedke_add + runtime_opt.tpert_fac * tpert_g);
+      s_upd(k) = s_mid(jb) + runtime_opt.tiedke_add + runtime_opt.tpert_fac * tpert_g;
     }
   });
   team.team_barrier();

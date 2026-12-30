@@ -251,6 +251,8 @@ struct FindMseMaxData : public PhysicsTestData {
 struct ComputeDiluteParcelData : public PhysicsTestData {
   // Inputs
   Int pcols, ncol, pver, num_msg;
+  // Test-control knob, not serialized: tpert_fac >= 0 overrides the default
+  Real tpert_fac = -1;
   Int *klaunch, *pblt;
   Real *pmid, *temperature, *sp_humidity, *tpert;
 
@@ -670,6 +672,7 @@ struct ZmCloudPropertiesData : public PhysicsTestData {
   // baseline case bit-for-bit, and is set explicitly by property tests.
   Real frac_turb_entr = 0;
   Real frac_turb_detr = 0;
+  Real tpert_fac = -1; // >= 0 overrides the default
   Int *jb, *lel;
   Real *p_mid, *z_mid, *z_int, *t_mid, *s_mid, *s_int, *q_mid, *landfrac, *tpert_g;
 
