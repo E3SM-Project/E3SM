@@ -137,6 +137,7 @@ void Functions<S,D>::gw_drag_prof(
         const int p = k_pcnst % pcnst;
         qtgw(k, p) = 0;
       });
+    team.team_barrier();
   }
 }
 
