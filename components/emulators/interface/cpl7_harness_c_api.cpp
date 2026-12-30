@@ -53,10 +53,9 @@ std::vector<std::string> split_colons(const char* list) {
   return names;
 }
 
-// An MCT attribute vector seen from C.
-// Fields are stored in point-major order (opposite of Fortran), nflds x lsize.
+/// An MCT attribute vector seen from C: point-major, nflds x lsize.
 struct AttrVect {
-  double* r_attr = nullptr;
+  double* data = nullptr;
   int nflds = 0;
   int lsize = 0;
   std::vector<std::string> names;
@@ -340,14 +339,15 @@ extern "C" {
  * @param c2x_fields, c2x, c2x_nflds  the same for exports
  * @param handle      the harness, on success
  */
-int emulator_cpl7_init(void *handle, int f_comm, const char* config_path,
-                       const char* plan_path, int lsize, const int* gids,
-                       int gsize, int coupling_dt, const char* x2c_fields,
-                       double* x2c_rattr, int x2c_nflds, const char* c2x_fields,
-                       double* c2x_rattr, int c2x_nflds, char* errmsg, int errlen) {
+int emulator_cpl7_create(int f_comm, const char* config_path,
+                         const char* plan_path, int lsize, const int* gids,
+                         int gsize, int coupling_dt, const char* x2c_fields,
+                         double* x2c, int x2c_nflds, const char* c2x_fields,
+                         double* c2x, int c2x_nflds, void** handle,
+                         char* errmsg, int errlen) {
   try {
-    AttrVect in{x2c_rattr, x2c_nflds, lsize, split_colons(x2c_fields)};
-    AttrVect out{c2x_rattr, c2x_nflds, lsize, split_colons(c2x_fields)};
+    AttrVect in{x2c, x2c_nflds, lsize, split_colons(x2c_fields)};
+    AttrVect out{c2x, c2x_nflds, lsize, split_colons(c2x_fields)};
     if (static_cast<int>(in.names.size()) != x2c_nflds ||
         static_cast<int>(out.names.size()) != c2x_nflds) {
       throw std::runtime_error("the field lists and the attribute vectors "
