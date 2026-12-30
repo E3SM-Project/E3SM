@@ -232,13 +232,14 @@ void Functions<S,D>::zm_conv_mcsp_tend(
       }
 
       // update output tendencies
-      if (do_mcsp_t)   ptend_s(k) = ptend_s(k) + mcsp_ds_out(k);
+      // (ptend_s must also get the KE correction when only momentum is active)
+      if (do_mcsp_t || do_mcsp_mom) ptend_s(k) = ptend_s(k) + mcsp_ds_out(k);
       if (do_mcsp_q)   ptend_q(k) = ptend_q(k) + mcsp_dq_out(k);
       if (do_mcsp_mom) ptend_u(k) = ptend_u(k) + mcsp_du_out(k);
       if (do_mcsp_mom) ptend_v(k) = ptend_v(k) + mcsp_dv_out(k);
 
       // adjust units for diagnostic outputs
-      if (do_mcsp_t) mcsp_ds_out(k) = mcsp_ds_out(k) / PC::Cpair.value;
+      if (do_mcsp_t || do_mcsp_mom) mcsp_ds_out(k) = mcsp_ds_out(k) / PC::Cpair.value;
 
       // update frequency if MCSP contributes any tendency in the column
       if (std::abs(mcsp_tend_s(k)) > 0 || std::abs(mcsp_tend_q(k)) > 0 ||
