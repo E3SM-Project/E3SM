@@ -122,6 +122,7 @@ struct Functions {
     static inline constexpr Real MCSP_q_coeff_default      = 0.0;      // default MCSP sp. humidity coefficient
     static inline constexpr Real MCSP_mom_coeff_default    = 0.0;      // default MCSP momentum coefficient (fraction of shear)
     static inline constexpr Real MCSP_mom_tau              = 3600.0;   // MCSP momentum tendency timescale [s]
+    static inline constexpr Real MCSP_q_floor              = 1e-12;    // MCSP drying cannot take qv below this value [kg/kg]
     static inline constexpr Real MCSP_shear_undefined      = -999;     // shear component sentinel when the surface is above MCSP_storm_speed_pref
     // shear scaling parameters (trapezoid function of low-level shear magnitude [m/s])
     static inline constexpr Real MCSP_shear_min_default         = 3.0;   // below this MCSP is inactive / the MCSP shear scaling is zero

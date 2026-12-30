@@ -26,7 +26,7 @@ void Functions<S,D>::zm_conv_mcsp_tend(
   const uview_1d<const Real>& state_pint, // physics state interface pressure
   const uview_1d<const Real>& state_pdel, // physics state pressure thickness
   const uview_1d<const Real>& state_s, // physics state dry energy
-  const uview_1d<const Real>& state_q, // physics state specific humidity
+  const uview_1d<const Real>& state_q, // physics state specific humidity (before the ZM tendency)
   const uview_1d<const Real>& state_u, // physics state u momentum
   const uview_1d<const Real>& state_v, // physics state v momentum
   const Real& shear_u, // zonal component of storm-relative shear
@@ -209,19 +209,64 @@ void Functions<S,D>::zm_conv_mcsp_tend(
   } // zm_depth >= MCSP_conv_depth_min
 
   //----------------------------------------------------------------------------
+  // subtract the mass weighted average qv tendency for mass conservation
+
+  const Int k_start = Kokkos::max(cldtop_klev, 0);
+  Kokkos::parallel_for(Kokkos::TeamVectorRange(team, k_start, pver), [&] (const Int& k) {
+    mcsp_dq_out(k) = mcsp_tend_q(k) - mcsp_avg_tend_q;
+  });
+  team.team_barrier();
+
+  //----------------------------------------------------------------------------
+  // limit MCSP drying to the vapor available after the ZM tendency
+
+  // The MCSP qv tendency scales with the column-mean ZM drying rather than the
+  // local vapor, so near cloud top it can remove more vapor than the layer
+  // holds. Cap the drying in each layer at the vapor above MCSP_q_floor, and
+  // take the removed drying out of the moistening, layer by layer in
+  // proportion, so the column integral stays zero. Scaling down the
+  // moistening cannot create a new violation, and the deficit cannot exceed
+  // the moistening because the unlimited profile integrates to zero. Columns
+  // where no layer hits the cap are unchanged (BFB).
+  if (do_mcsp_q) {
+    Real deficit = 0; // mass weighted drying removed by the cap
+    Real moist   = 0; // mass weighted MCSP moistening
+    Kokkos::parallel_reduce(Kokkos::TeamVectorRange(team, k_start, pver),
+      [&] (const Int& k, Real& def_sum, Real& moist_sum) {
+        const Real avail = Kokkos::max(state_q(k) + ztodt*ptend_zm_q(k) - ZMC::MCSP_q_floor, Real(0)) / ztodt;
+        if (mcsp_dq_out(k) < -avail) {
+          def_sum += (-avail - mcsp_dq_out(k)) * state_pdel(k);
+          mcsp_dq_out(k) = -avail;
+        } else if (mcsp_dq_out(k) > 0) {
+          moist_sum += mcsp_dq_out(k) * state_pdel(k);
+        }
+      },
+      deficit, moist);
+    team.team_barrier();
+
+    if (deficit > 0 && moist > 0) {
+      const Real moist_fac = Kokkos::max(Kokkos::min((moist - deficit) / moist, Real(1)), Real(0));
+      Kokkos::parallel_for(Kokkos::TeamVectorRange(team, k_start, pver), [&] (const Int& k) {
+        if (mcsp_dq_out(k) > 0) mcsp_dq_out(k) *= moist_fac;
+      });
+      team.team_barrier();
+    }
+  }
+
+  //----------------------------------------------------------------------------
   // calculate final output tendencies
 
   mcsp_freq = 0;
   bool any_tend = false;
 
   // Calculate final tendencies and check frequency in a single parallel_reduce.
-  // Clamp the loop start so inactive columns (cldtop_klev == -1 sentinel) do not form a
-  // negative range; all MCSP tendencies are zero there, so this is a no-op.
-  Kokkos::parallel_reduce(Kokkos::TeamVectorRange(team, Kokkos::max(cldtop_klev, 0), pver),
+  // The loop start is clamped (k_start) so inactive columns (cldtop_klev == -1
+  // sentinel) do not form a negative range; all MCSP tendencies are zero there.
+  Kokkos::parallel_reduce(Kokkos::TeamVectorRange(team, k_start, pver),
     [&] (const Int& k, bool& local_freq) {
-      // subtract mass weighted average tendencies for energy/mass conservation
+      // subtract mass weighted average tendencies for energy conservation
+      // (mcsp_dq_out was set and limited above)
       mcsp_ds_out(k) = mcsp_tend_s(k) - mcsp_avg_tend_s;
-      mcsp_dq_out(k) = mcsp_tend_q(k) - mcsp_avg_tend_q;
       mcsp_du_out(k) = mcsp_tend_u(k);
       mcsp_dv_out(k) = mcsp_tend_v(k);
 

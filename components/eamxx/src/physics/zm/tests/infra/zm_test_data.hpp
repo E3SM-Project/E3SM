@@ -876,7 +876,8 @@ void find_mse_max(FindMseMaxData& d);
 void compute_dilute_parcel(ComputeDiluteParcelData& d);
 void compute_cape_from_parcel(ComputeCapeFromParcelData& d);
 void zm_conv_mcsp_calculate_shear(ZmConvMcspCalculateShearData& d);
-void zm_conv_mcsp_tend(ZmConvMcspTendData& d);
+// mcsp_q_coeff >= 0 overrides the zm_opts_init() value (which is 0)
+void zm_conv_mcsp_tend(ZmConvMcspTendData& d, const Real mcsp_q_coeff = -1);
 std::vector<bool> zm_conv_main(ZmConvMainData& d);
 void zm_conv_evap(ZmConvEvapData& d);
 void zm_calc_fractional_entrainment(ZmCalcFractionalEntrainmentData& d);
