@@ -31,7 +31,7 @@ ExternalBindings make_bindings_from_hook(Hook& hook) {
 }
 
 } // namespace
-//
+
 void Harness::register_field(std::string name, FieldView view) {
   external_registry_[name] = view;
 }
@@ -42,21 +42,21 @@ void Harness::add_bindings(ExternalBindings bindings) {
         "Harness::add_bindings: cannot attach fields after initialize()");
   }
   // Create an external process if none exists
-  if (external_component_ == nullptr) {
+  if (external_process_ == nullptr) {
     auto external = std::make_unique<ExternalProcess>();
     ExternalProcess* view = external.get();
-    external_component_ = view;
-    driver_.add_component(std::move(external));
+    external_process_ = view;
+    driver_.add_process(std::move(external));
   }
-  external_component_->attach_fields(std::move(bindings));
+  external_process_->attach_fields(std::move(bindings));
 }
 
 void Harness::print_bindings(std::ostream& os) const {
-  if (external_component_ == nullptr) {
+  if (external_process_ == nullptr) {
     throw std::runtime_error(
         "Harness::print_bindings: call add_bindings() first");
   }
-  external_component_->print_bindings(os);
+  external_process_->print_bindings(os);
 }
 
 void Harness::add_hook(Hook hook) {
@@ -84,7 +84,7 @@ void Harness::add_hook(Hook hook) {
 
 RouteBufferMap Harness::create_route_buffers() const {
   RouteBufferMap map;
-  ExternalBindings& b = external_component_->get_bindings();
+  ExternalBindings& b = external_process_->get_bindings();
 
   for (auto& f : b.from_external) {
     map[f.name] = f.data;
@@ -100,9 +100,8 @@ void Harness::initialize(const std::vector<CoupledFieldEntry>& coupled_fields) {
     throw std::runtime_error("Harness::initialize: already initialized");
   }
 
-  // Every process's time step interval must be a whole number of the same base
-  // step
-  coupler::ComponentIntervals intervals;
+  // Every process's time step interval must be a whole number of the same base step
+  coupler::ProcessIntervals intervals;
   const std::string* base_process = nullptr;
 
   double base_step = 0.0;
@@ -136,8 +135,7 @@ void Harness::add_process(ProcessDescriptor desc) {
   if (initialized_) {
     throw std::runtime_error("Harness::add_process: can't add a process after initialization");
   }
-  driver_.add_component(
-      std::make_unique<Emulator>(desc.grid, desc.emulator_config));
+  driver_.add_process(std::make_unique<Emulator>(desc.grid, desc.emulator_config));
 
   processes_[desc.emulator_config.name] =
       ProcessState{.run_opts = desc.run_opts};
@@ -170,15 +168,16 @@ bool Harness::run_process(std::string_view name, int ymd, int tod) {
   ProcessRunOpts opts = state.run_opts;
   opts.ymd = ymd;
   opts.tod = tod;
-  driver_.run_component(name, opts);
+  driver_.run_process(name, opts);
   return true;
 }
 
-void Harness::import_to_external() {
-  driver_.import_component(external_component_->name());
+void Harness::export_fields_to_external_process() {
+  driver_.export_process_fields(external_process_->name());
 }
-void Harness::export_from_external() {
-  driver_.export_component(external_component_->name());
+
+void Harness::import_fields_from_external_process() {
+  driver_.import_process_fields(external_process_->name());
 }
 
 } // namespace e3sm::emulator

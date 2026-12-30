@@ -60,8 +60,9 @@ class Harness {
   using ProcessMap = std::map<std::string, ProcessState>;
 
 public:
-  // neither copyable nor movable
   Harness() = default;
+
+  // neither copyable nor movable
   Harness(Harness&) = delete;
   Harness(const Harness&) = delete;
   Harness& operator=(const Harness&) = delete;
@@ -73,7 +74,7 @@ public:
 
   void initialize(const std::vector<CoupledFieldEntry>& coupled_fields);
 
-  /// Call once per base step.
+  /// Runs the process with the given name. Call once per base step.
   /// A process with a coupling_interval of N imports, runs, and exports on
   /// every Nth call.
   /// @param the name of the process to call
@@ -81,24 +82,31 @@ public:
   /// @param tod the time of day [s] at the start of the base step (0: no clock)
   /// @return whether the process ran
   bool run_process(std::string_view name, int ymd = 0, int tod = 0);
-  void add_process(ProcessDescriptor desc);
-  void import_to_external();
-  void export_from_external();
 
+  // Registers a process with the harness, using the given descriptor to configure it.
+  void add_process(ProcessDescriptor desc);
+
+  // Imports all relevant process fields from the external process.
+  void import_fields_from_external_process();
+
+  // Exports all relevant fields to the external process.
+  void export_fields_to_external_process();
+
+  // FIXME: what is `name` here?
   void register_field(std::string name, FieldView view);
 
   /// Diagnostic: writes every value of every external binding to os.
   void print_bindings(std::ostream& os) const;
   RouteBufferMap create_route_buffers() const;
 
-  template <CoupledProcess C> C& get_process(std::string_view name) {
-    return driver_.get_component_as<C>(name);
+  template <CoupledProcess P> P& get_process(std::string_view name) {
+    return driver_.get_process_as<P>(name);
   };
 
 private:
   ProcessMap processes_;
   CouplerDriver driver_;
-  ExternalProcess* external_component_ = nullptr;
+  ExternalProcess* external_process_ = nullptr;
   bool initialized_ = false;
   ExternalRegistry external_registry_;
 };

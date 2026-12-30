@@ -9,62 +9,61 @@
 namespace e3sm::emulator::coupler {
 void CouplerDriver::initialize(const std::vector<CoupledFieldEntry>& coupled_fields,
                                RouteBufferMap external_buffers,
-                               const ComponentIntervals& intervals) {
+                               const ProcessIntervals& intervals) {
   if (initialized_) {
     throw std::runtime_error("CouplerDriver::initialize: already initialized");
   }
-  for (auto& component : components_) {
-    component.populate_registry(coupler_.registry());
+  for (auto& process : processes_) {
+    process.populate_registry(coupler_.registry());
   }
 
   coupler_.build_routes(coupled_fields);
   coupler_.build_buffers(external_buffers, intervals);
 
-  for (auto& component : components_) {
-    const auto name = component.name();
+  for (auto& process : processes_) {
+    const auto name = process.name();
     const auto& plan = coupler_.coupling_plan(std::string(name));
-    component.configure_coupling(plan);
+    process.configure_coupling(plan);
   }
 
   initialized_ = true;
 }
 
-AnyComponent& CouplerDriver::get_component(std::string_view name) {
+AnyProcess& CouplerDriver::get_process(std::string_view name) {
   if (auto result = std::ranges::find_if(
-          components_,
-          [name](AnyComponent& comp) { return name == comp.name(); });
-      result != components_.end())
+          processes_,
+          [name](AnyProcess& process) { return name == process.name(); });
+      result != processes_.end())
     return *result;
   else {
     std::string known;
-    for (const auto& component : components_) {
-      known += (known.empty() ? "" : ", ") + std::string(component.name());
+    for (const auto& process : processes_) {
+      known += (known.empty() ? "" : ", ") + std::string(process.name());
     }
-    throw std::runtime_error("CouplerDriver: no component named '" +
-                             std::string(name) + "'. Components added: " +
+    throw std::runtime_error("CouplerDriver: no process named '" +
+                             std::string(name) + "'. Processes added: " +
                              (known.empty() ? "none" : known));
   }
 }
 
-void CouplerDriver::run_component(std::string_view name,
-                                  const ProcessRunOpts opts) {
-  auto& comp = get_component(name);
-  import_component(name);
-  comp.run(opts);
-  export_component(name);
+void CouplerDriver::run_process(std::string_view name, const ProcessRunOpts opts) {
+  auto& process = get_process(name);
+  import_process_fields(name);
+  process.run(opts);
+  export_process_fields(name);
 }
 
-void CouplerDriver::export_component(std::string_view name) {
+void CouplerDriver::export_process_fields(std::string_view name) {
   require_initialized("export", name);
-  auto& comp = get_component(name);
+  auto& comp = get_process(name);
   comp.export_fields(coupler_.export_buffers(name));
-  coupler_.accumulate_exports(name);
+  coupler_.accumulate_process_exports(name);
 }
 
-void CouplerDriver::import_component(std::string_view name) {
+void CouplerDriver::import_process_fields(std::string_view name) {
   require_initialized("import", name);
-  auto& comp = get_component(name);
-  coupler_.prepare_imports(name);
+  auto& comp = get_process(name);
+  coupler_.compute_import_statistics(name);
   comp.import_fields(coupler_.import_buffers(name));
 }
 

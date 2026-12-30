@@ -30,6 +30,7 @@
 !> which stay the emulator's staging buffers, around every step.
 module @COMP@_comp_mct
 
+   use api_functions_mod,  only: external_field_c, external_bindings_c
    use harness_handle_mod, only: dimension_desc, grid_desc, process_run_opts, harness_handle
    use esmf,               only: esmf_clock
    use mct_mod,            only: mct_avect, mct_gsmap, mct_ggrid
@@ -67,6 +68,72 @@ module @COMP@_comp_mct
 
 contains
 
+   ! Splits a string into an array of 0-terminated substrings between colons (':').
+   function split_on_colons(string) result(substrings)
+      character(len=*) :: string
+      character(len=128), dimension(:), allocatable :: substrings
+
+      integer :: c, s, num_substrings, prev_colon
+
+      do c = 1, len(string)
+         if string(c) == ':' and c < len(string) then
+            num_substrings = num_substrings + 1
+         end if
+      end do
+
+      allocate(substrings, num_substrings)
+      s = 1
+      prev_colon = 0
+      do c = 1, len(string)
+         if string(c) == ':' then
+            if c > 1 then
+               substrings(s) = string(last_colon+1:c-1) // 0
+               s = s + 1
+               prev_colon = c
+            end if
+         else if c == len(string) then
+            substrings(s) = trim(string(last_colon+1:)) // 0
+         end if
+      end do
+   end function
+
+   function external_fields_from_mct_avect_and_names(avect, field_names_str) result(fields)
+      type(mct_avect),  intent(in) :: avect
+      character(len=*), intent(in) :: field_names_str
+
+      character(len=*), dimension(:) :: field_names
+      type(external_field_c), dimension(:), pointer, allocatable :: fields
+      integer :: f
+   
+      field_names = split_on_colons(trim(field_names_str)) ! FIXME: memory leak!
+      allocate(fields, size(field_names))
+      do f = 1, size(field_names)
+        fields(f)%label       = c_loc(field_names(f))
+        fields(f)%extent      = avect%lsize
+        fields(f)%scalar_type = 0 ! Float64 (FIXME: we need Int32 support here)
+        fields(f)%data        = avect%rAttr ! FIXME: or c_loc?
+      end do
+   end function
+
+   function external_bindings_from_mct_avects(x2c, x2c_fields, c2x, c2x_fields) result(bindings)
+      type(mct_avect),  intent(in) :: x2c
+      character(len=*), intent(in) :: x2c_fields
+      type(mct_avect),  intent(in) :: c2x
+      character(len=*), intent(in) :: c2x_fields
+      
+      type(external_bindings_c) :: bindings
+      type(external_field_c), dimension(:), pointer :: to_fields
+      type(external_field_c), dimension(:), pointer :: from_fields
+
+      to_fields   = external_fields_from_mct_avect(x2c)
+      from_fields = external_fields_from_mct_avect(c2x)
+
+      bindings%to_size       = size(to_fields)
+      bindings%to_external   = c_loc(to_fields)
+      bindings%from_size     = size(from_fields)
+      bindings%from_external = c_loc(from_fields)
+   end function
+
    subroutine @COMP@_init_mct(eclock, cdata, x2c, c2x, nlfilename)
       type(esmf_clock),           intent(inout) :: eclock
       type(seq_cdata),            intent(inout) :: cdata
@@ -76,6 +143,8 @@ contains
       type(seq_infodata_type), pointer :: infodata
       type(mct_gsmap),         pointer :: gsmap
       type(mct_ggrid),         pointer :: domain
+
+      type(external_bindings_c) :: bindings
 
       integer            :: phase, ierr, lsize, gsize, nx, ny, nz, dt, &
                             ymd, tod, shrlogunit, unit, rc
@@ -168,18 +237,22 @@ contains
             grid%col_gids(i) = i
          end do
 
-         ! FIXME: set lat, lon, area
+         ! TODO: set lat, lon, area
 
          run_opts%dt = dt
-         run_opts%coupling_interval = 1 ! FIXME: Where's this?
+         run_opts%coupling_interval = 1 ! TODO: Where's this set?
 
+         bindings = external_bindings_from_mct_avects(x2c, seq_flds_x2@C@_fields, &
+                                                      c2x, seq_flds_@C@2x_fields)
+
+         ! Create and configure the harness.
          cpl7_harness = harness_create()
-         call harness_add_bindings(cpl7_harness, bindings) ! FIXME:!
+         call harness_add_bindings(cpl7_harness, bindings)
          call harness_add_process(cpl7_harness, run_opts, grid_desc, trim(emulator_config))
          call harness_initialize(cpl7_harness, trim(coupling_plan))
-         call emulator_cpl7_init(emu, mpicom, trim(emulator_config), trim(coupling_plan), gids, &
-                                 nx * ny, dt, seq_flds_x2@C@_fields, x2c%rAttr,                &
-                                 seq_flds_@C@2x_fields, c2x%rAttr, summary, msg, rc)
+         !call cpl7_harness_init(cpl7_harness, mpicom, trim(emulator_config), trim(coupling_plan), gids, &
+         !                       nx * ny, dt, seq_flds_x2@C@_fields, x2c%rAttr,                &
+         !                       seq_flds_@C@2x_fields, c2x%rAttr, summary, msg, rc)
 #ifdef HAVE_MOAB
          call moab_init(domain, gids, lsize, infodata, trim(domain_file))
          call moab_put_exports(c2x)  ! the coupler reads every export tag right after phase 1
@@ -196,15 +269,16 @@ contains
          ! The land requires aerosol deposition from an atmosphere. The cap exports
          ! every a2x field; whatever the emulator does not produce (listed above)
          ! is zero. emulatoratm prescribes deposition (EMULATORATM_AEROSOL_FILES).
-@IF_ATM@         call seq_infodata_putdata(infodata, atm_aero=.true.)
-@IF_ATM@         call put_nextsw_cday(EClock, infodata)
+@IF_ATM@ call seq_infodata_putdata(infodata, atm_aero=.true.)
+@IF_ATM@ call put_nextsw_cday(EClock, infodata)
          ! Only a prognostic atmosphere gets a second init phase: every other
          ! component makes its first exports now.
-@IF_NOT_ATM@         call first_exports(EClock, x2c, c2x)
+@IF_NOT_ATM@ &
+         call first_exports(EClock, x2c, c2x)
       else
          ! x2@C@ now holds the surface components' initial fields
          call first_exports(EClock, x2c, c2x)
-@IF_ATM@         call put_nextsw_cday(EClock, infodata)
+@IF_ATM@ call put_nextsw_cday(EClock, infodata)
          if (my_task == master_task) write(logunit,'(a,i9,i6)') tag//' first exports at', ymd, tod
       end if
 
@@ -231,15 +305,16 @@ contains
 #ifdef HAVE_MOAB
       call moab_get_imports(x2c)
 #endif
-      call emulator_cpl7_step(emu, ymd, tod, msg, rc)
-      if (rc /= 0) call shr_sys_abort(tag//' '//trim(msg))
+      call cpl7_harness%run_process(name, ymd, tod) ! FIXME: what is name?
 #ifdef HAVE_MOAB
       ! every step: the driver rescales the export tags in place
       call moab_put_exports(c2x)
 #endif
       if (seq_timemgr_RestartAlarmIsOn(EClock)) call write_restart(ymd, tod)
-@IF_ATM@      call seq_timemgr_EClockGetData(EClock, next_cday=nextsw_cday)
-@IF_ATM@      call seq_infodata_putdata(infodata, nextsw_cday=nextsw_cday)
+@IF_ATM@ &
+      call seq_timemgr_EClockGetData(EClock, next_cday=nextsw_cday)
+@IF_ATM@ &
+      call seq_infodata_putdata(infodata, nextsw_cday=nextsw_cday)
 
       call shr_file_setLogUnit(shrlogunit)
    end subroutine @COMP@_run_mct
@@ -249,7 +324,7 @@ contains
       type(seq_cdata),  intent(inout) :: cdata
       type(mct_aVect),  intent(inout) :: x2c, c2x
 
-      call emulator_cpl7_final(emu)
+      call cpl7_harness%finalize()
       if (my_task == master_task) then
          write(logunit,'(a)') tag//' finalized'
          call shr_sys_flush(logunit)

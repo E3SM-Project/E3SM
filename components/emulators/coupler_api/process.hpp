@@ -51,11 +51,11 @@ concept CoupledProcess =
  * @brief Class to hold any object that satifies `CoupledProcess` to be used by
  * the CouplerDriver
  */
-class AnyComponent {
+class AnyProcess {
 public:
   template <CoupledProcess C>
-  AnyComponent(std::unique_ptr<C> component)
-      : object_(component.release(),
+  AnyProcess(std::unique_ptr<C> process)
+      : object_(process.release(),
                 [](void* obj) { delete static_cast<C*>(obj); }),
         type_(typeid(C)),
         name_([](void* obj) { return static_cast<C*>(obj)->name(); }),

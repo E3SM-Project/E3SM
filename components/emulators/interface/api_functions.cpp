@@ -23,6 +23,7 @@ std::vector<std::string> split_string(const std::string& original,
 }
 
 ScalarType dtype_from_fortran(int code) {
+  // FIXME: need a precondition here that code is 0 or 1
   switch (code) {
   case 0:
     return ScalarType::Real64;
@@ -31,9 +32,22 @@ ScalarType dtype_from_fortran(int code) {
   }
 }
 
+void extract_external_fields(ExternalField_Ctype* c_external_fields, int num_fields,
+                             std::vector<ExternalField> &external_fields) {
+  for (int f = 0; f < num_fields; ++f) {
+    ScalarType dtype = dtype_from_fortran(c_external_fields[f].scalar_type);
+    external_fields.push_back(ExternalField{
+      .name = c_external_fields[f].label,
+      .data = FieldView(make_field_view(dtype, c_external_fields[f].extent,
+                        c_external_fields[f].data)),
+    });
+  }
+}
+
 } // namespace
 
 extern "C" {
+
 void* harness_create() {
   try {
     return new Harness{};
@@ -48,6 +62,16 @@ void harness_initialize(void *handle, const char *coupling_plan_path) {
   Harness* harness = static_cast<Harness*>(handle);
   auto coupled_field_entries = read_coupling_fields_from_yaml(coupling_plan_path);
   harness->initialize(coupled_field_entries);
+}
+
+void harness_add_bindings(void *handle, ExternalBindings_Ctype bindings) {
+  Harness* harness = static_cast<Harness*>(handle);
+  ExternalField_Ctype *to_external = static_cast<ExternalField_Ctype*>(bindings.to_external);
+  ExternalField_Ctype *from_external = static_cast<ExternalField_Ctype*>(bindings.from_external);
+  ExternalBindings ext_bindings = {};
+  extract_external_fields(to_external, bindings.to_size, ext_bindings.to_external);
+  extract_external_fields(from_external, bindings.from_size, ext_bindings.from_external);
+  harness->add_bindings(ext_bindings);
 }
 
 bool harness_run_process(void* handle, const char *name, int ymd, int tod) {
@@ -95,14 +119,14 @@ void harness_add_process(void* handle, ProcessDescriptor_Ctype desc) {
   harness->add_process(descxx);
 }
 
-void harness_import_to_external(void *handle) {
+void harness_import_fields_to_external_process(void *handle) {
   Harness* harness = static_cast<Harness*>(handle);
-  harness->import_to_external();
+  harness->import_fields_from_external_process();
 }
 
-void harness_export_from_external(void *handle) {
+void harness_export_fields_to_external_process(void *handle) {
   Harness* harness = static_cast<Harness*>(handle);
-  harness->export_from_external();
+  harness->export_fields_to_external_process();
 }
 
 void harness_register_field(void* handle, const char* name, int extent,

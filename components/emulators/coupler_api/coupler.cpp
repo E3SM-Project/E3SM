@@ -209,7 +209,7 @@ Coupler::coupling_plan(const std::string& component_name) const {
   return plan->second;
 }
 
-ComponentBuffers& Coupler::component_buffers(std::string_view component_name) {
+  ProcessBuffers& Coupler::process_buffers(std::string_view component_name) {
   const auto buffers = buffers_.find(std::string(component_name));
   if (buffers == buffers_.end()) {
     throw std::runtime_error("Component '" + std::string(component_name) +
@@ -225,7 +225,7 @@ ComponentBuffers& Coupler::component_buffers(std::string_view component_name) {
  *  If a route has no external_buffer, internal storage is allocated and used.
  */
 void Coupler::build_buffers(RouteBufferMap external_buffers,
-                            const ComponentIntervals& intervals) {
+                            const ProcessIntervals& intervals) {
   buffers_.clear();
 
   for (auto& route : routes_) {
@@ -256,7 +256,7 @@ void Coupler::build_buffers(RouteBufferMap external_buffers,
         throw std::runtime_error(
             "Route '" + route.name + "': the external buffer has " +
             std::to_string(route.buffer.size()) + " value(s), but source '" +
-            source_field.component + "' has " +
+            source_field.process_name + "' has " +
             std::to_string(source_field.size));
       }
     }
@@ -264,17 +264,17 @@ void Coupler::build_buffers(RouteBufferMap external_buffers,
     // Go through the coupling intervals of the source and destinations.
     // If the source has any slower destination, it is given an accumulator pool
     // so the destination will import the mean rather than the instaneous value
-    route.source_component = source_field.component;
-    route.destination_components.clear();
+    route.source_process = source_field.process_name;
+    route.destination_processes.clear();
     route.averages = false;
-    const auto source_interval = intervals.find(route.source_component);
+    const auto source_interval = intervals.find(route.source_process);
     std::size_t n_slower_destinations = 0;
     for (const auto dest_id : route.destinations) {
 
-      const auto& component = registry_.get(dest_id).component;
-      route.destination_components.push_back(component);
+      const auto& process_name = registry_.get(dest_id).process_name;
+      route.destination_processes.push_back(process_name);
 
-      const auto dest_interval = intervals.find(component);
+      const auto dest_interval = intervals.find(process_name);
       if (source_interval != intervals.end() &&
           dest_interval != intervals.end() &&
           dest_interval->second > source_interval->second) {
@@ -287,7 +287,7 @@ void Coupler::build_buffers(RouteBufferMap external_buffers,
         throw std::runtime_error(
             "Route '" + route.name +
             "': some destinations run less often than source '" +
-            route.source_component +
+            route.source_process +
             "' and others don't, so they'd need different values. Use separate "
             "routes.");
       }
@@ -300,7 +300,7 @@ void Coupler::build_buffers(RouteBufferMap external_buffers,
       }
     }
 
-    auto& source_buffers = buffers_[source_field.component];
+    auto& source_buffers = buffers_[source_field.process_name];
     source_buffers.exports.push_back({
         .id = source_id,
         .data = route.buffer,
@@ -310,12 +310,12 @@ void Coupler::build_buffers(RouteBufferMap external_buffers,
       const auto& dest_field = registry_.get(dest_id);
       if (dest_field.size != route.buffer.size()) {
         throw std::runtime_error(
-            "Route '" + route.name + "': destination '" + dest_field.component +
+            "Route '" + route.name + "': destination '" + dest_field.process_name +
             "' has " + std::to_string(dest_field.size) +
-            " value(s), but source '" + source_field.component + "' has " +
+            " value(s), but source '" + source_field.process_name + "' has " +
             std::to_string(route.buffer.size()));
       }
-      auto& dest_buffer = buffers_[dest_field.component];
+      auto& dest_buffer = buffers_[dest_field.process_name];
 
       dest_buffer.imports.push_back({
           .id = dest_id,
@@ -325,9 +325,9 @@ void Coupler::build_buffers(RouteBufferMap external_buffers,
   } // routes loop
 }
 
-void Coupler::accumulate_exports(std::string_view component_name) {
+void Coupler::accumulate_process_exports(std::string_view process_name) {
   for (auto& route : routes_) {
-    if (!route.averages || route.source_component != component_name) {
+    if (!route.averages || route.source_process != process_name) {
       continue;
     }
 
@@ -340,17 +340,17 @@ void Coupler::accumulate_exports(std::string_view component_name) {
   }
 }
 
-void Coupler::prepare_imports(std::string_view component_name) {
+void Coupler::compute_import_statistics(std::string_view process_name) {
   for (auto& route : routes_) {
     if (!route.averages ||
-        std::ranges::find(route.destination_components, component_name) ==
-            route.destination_components.end()) {
+        std::ranges::find(route.destination_processes, process_name) ==
+            route.destination_processes.end()) {
       continue;
     }
     if (route.n_samples == 0) {
       throw std::runtime_error(
-          "Route '" + route.name + "': '" + std::string(component_name) +
-          "' is importing a time mean, but source '" + route.source_component +
+          "Route '" + route.name + "': '" + std::string(process_name) +
+          "' is importing a time mean, but source '" + route.source_process +
           "' has exported nothing since the last import");
     }
     const auto n_samples = static_cast<double>(route.n_samples);
@@ -379,7 +379,7 @@ void Coupler::print_field_buffer(std::ostream& os, FieldID id,
                                  std::size_t count) const {
   const auto& field = registry_.get(id);
 
-  os << "      " << field.component << "::" << field.name << " [id=" << id
+  os << "      " << field.process_name << "::" << field.name << " [id=" << id
      << ", size=" << field.size << ", buffer_size=" << buffer.size()
      << ", buffer=" << buffer.addr() << "]\n";
 

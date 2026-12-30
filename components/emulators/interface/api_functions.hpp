@@ -29,7 +29,15 @@ struct GridDesc_Ctype {
 
 struct ExternalField_Ctype {
   const char* label;
-  int extent;
+  void       *data;
+  int         scalar_type; // 0 = Real64, 1 = Int32 (see field_types.hpp)
+  int         extent;
+};
+
+struct ExternalBindings_Ctype {
+  int to_size, from_size;
+  void *to_external;
+  void *from_external;
 };
 
 struct ProcessRunOpts_Ctype {
@@ -48,6 +56,7 @@ struct ProcessDescriptor_Ctype {
 void* harness_create();
 void  harness_destroy(void* handle);
 void  harness_initialize(void *handle, const char *coupling_plan_path);
+void  harness_add_bindings(void *handle, ExternalBindings_Ctype bindings);
 bool  harness_run_process(void* handle, const char *name, int ymd, int tod);
 void  harness_add_process(void* handle, ProcessDescriptor_Ctype desc);
 void  harness_import_to_external(void *handle);

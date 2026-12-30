@@ -1,26 +1,19 @@
-!> Fortran side of cpl7_harness_c_api.cpp: lets a CPL7 cap drive one emulator
-!> through the Harness. Errors come back as text; the wrappers return it so the
-!> cap can abort with shr_sys_abort and the C++ message.
-module emulator_cpl7_mod
-
+! Functions to configures and run a CPL7 emulator harness.
+module cpl7_harness_mod
+   use harness_handle_mod, only: harness_handle
    use iso_c_binding
    implicit none
    private
 
-   public :: emulator_cpl7_type
-   public :: emulator_cpl7_init, emulator_cpl7_step, emulator_cpl7_final
-   public :: emulator_cpl7_write_restart, emulator_cpl7_read_restart
+   public :: cpl7_harness_init, cpl7_harness_step, cpl7_harness_final
+   public :: cpl7_harness_write_restart, cpl7_harness_read_restart
 
    integer, parameter :: errlen = 4096
 
-   type :: emulator_cpl7_type
-      type(c_ptr) :: handle = c_null_ptr
-   end type emulator_cpl7_type
-
    interface
-      integer(c_int) function c_create(f_comm, config_path, plan_path, lsize, gids, gsize, &
+      integer(c_int) function cpl7_harness_init_c(f_comm, config_path, plan_path, lsize, gids, gsize, &
             coupling_dt, x2c_fields, x2c, x2c_nflds, c2x_fields, c2x, c2x_nflds, handle,   &
-            errmsg, elen) bind(C, name="emulator_cpl7_create")
+            errmsg, elen) bind(C, name="cpl7_harness_init")
          import :: c_int, c_char, c_double, c_ptr
          integer(c_int), value :: f_comm, lsize, gsize, coupling_dt, x2c_nflds, c2x_nflds, elen
          character(kind=c_char), intent(in) :: config_path(*), plan_path(*)
@@ -31,7 +24,7 @@ module emulator_cpl7_mod
          character(kind=c_char), intent(out) :: errmsg(*)
       end function c_create
 
-      integer(c_int) function c_run(handle, ymd, tod, errmsg, elen) bind(C, name="emulator_cpl7_run")
+      integer(c_int) function cpl7_harness_step_c(handle, ymd, tod, errmsg, elen) bind(C, name="cpl7_harness_run")
          import :: c_int, c_char, c_ptr
          type(c_ptr), value :: handle
          integer(c_int), value :: ymd, tod, elen

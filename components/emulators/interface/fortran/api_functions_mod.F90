@@ -42,10 +42,17 @@ module api_functions_mod
       type(c_ptr)              :: emulator_config_path
    end type
 
+   type, bind(C) :: external_field_c
+      type(c_ptr)    :: label
+      type(c_ptr)    :: data
+      integer(c_int) :: scalar_type ! 0 = Real64, 1 = Int32 (see field_types.hpp)
+      integer(c_int) :: extent
+   end type
+
    type, bind(C) :: external_bindings_c
-      integer                  :: to_size, from_size
-      type(c_ptr)              :: to_external
-      type(c_ptr)              :: from_external
+      integer(c_int) :: to_size, from_size
+      type(c_ptr)    :: to_external
+      type(c_ptr)    :: from_external
    end type
 
    interface

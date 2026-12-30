@@ -19,8 +19,8 @@ namespace e3sm::emulator::coupler {
  * - string id: unique label for the route
  * - string field_name: name of the field the route carries
  * - MergeType merge_type
- * - vector<string> sources: list of component sources
- * - vector<string> destinations: list of component destinations
+ * - vector<string> sources: list of process sources
+ * - vector<string> destinations: list of process destinations
  */
 struct CoupledFieldEntry {
   std::string id;
@@ -41,16 +41,16 @@ inline std::ostream& operator<<(std::ostream& os,
 }
 
 /**
- * @brief Description of how a variable is coupled between components
+ * @brief Description of how a variable is coupled between processes
  * Fields:
  *  - merge_type:  Enum for how multiple sources are merged
  *  - std::string name: unique label for the route
  *  - std::string field_name: name of the field the route carries
  *  - sources: fields that contribute to the same coupled state/flux
  *  - destinations: fields that consume the coupled state/flux
- *  - owned_buffer: Optional Owned data buffer that components copy to/from
+ *  - owned_buffer: Optional Owned data buffer that processes copy to/from
  *  - buffer: span pointing to the buffer to be used by the route
- *  - source_component, destination_components: names of the components involved
+ *  - source_process, destination_processes: names of the processes involved
  *  - averages: destinations run less often than the source, so they import the
  *    mean of the source's exports since they last ran, rather than the latest
  *  - accumulator, n_samples, mean: storage for that mean
@@ -62,12 +62,11 @@ struct CouplingRoute {
   std::vector<FieldID> sources; 
   std::vector<FieldID> destinations;
 
-
   FieldStorage owned_buffer;
   FieldView buffer;
 
-  std::string source_component;
-  std::vector<std::string> destination_components;
+  std::string source_process;
+  std::vector<std::string> destination_processes;
 
   // Accmulator details
   bool averages = false;
@@ -87,12 +86,10 @@ struct ActiveCouplingFields {
 };
 
 /**
- * @brief Non-owning mapping to export and import buffers per component
+ * @brief Non-owning mapping to export and import buffers per process
  * fields:
-  std::vector<ExportBuffer> exports;
-  std::vector<ImportBuffer> imports;
  */
-struct ComponentBuffers {
+struct ProcessBuffers {
   std::vector<ExportBuffer> exports;
   std::vector<ImportBuffer> imports;
 };
@@ -100,18 +97,16 @@ struct ComponentBuffers {
 /**
  * @brief Coupler handles the exchange of variables between CoupledProcesses
  * Fields:
- * - registry_: main registry of fields that each component exposes for import
- * or export
+ * - registry_: main registry of fields that each process exposes for import or export
  * - routes_: The active routes of source fields to destination fields
  * Functions:
- * - build_routes: create routes from CoupledFieldEntry list
- * config file
+ * - build_routes: create routes from CoupledFieldEntry list config file
  */
 using RouteBufferMap = std::unordered_map<std::string, FieldView>;
 
-/// How many base steps pass between runs of each component. A component that
+/// How many base steps pass between runs of each process. A process that
 /// isn't listed, such as an external one, doesn't take part in averaging.
-using ComponentIntervals = std::unordered_map<std::string, int>;
+using ProcessIntervals = std::unordered_map<std::string, int>;
 
 class Coupler {
 public:
@@ -129,28 +124,30 @@ public:
   // methods to construct routes and attach buffers used for import/export
   void build_routes(const std::vector<CoupledFieldEntry> &coupling_fields);
   void build_buffers(RouteBufferMap external_buffers,
-                     const ComponentIntervals& intervals = {});
+                     const ProcessIntervals& intervals = {});
 
-  /// Adds the component's latest exports to the means of its averaging routes.
-  void accumulate_exports(std::string_view component_name);
+  /// Adds the given process's latest exports to the means of its averaging routes.
+  void accumulate_process_exports(std::string_view process_name);
 
-  /// Computes the means that the component is about to import, and resets them.
+  /// Computes statistics for fields the process is about to import, and resets them.
   /// @throws std::runtime_error if nothing was exported since the last import
-  void prepare_imports(std::string_view component_name);
+  void compute_import_statistics(std::string_view process_name);
 
-  const ActiveCouplingFields&
-  coupling_plan(const std::string& component_name) const;
+  // Retrieves the list of coupling fields for the process with the given name.
+  const ActiveCouplingFields& coupling_plan(const std::string& process_name) const;
 
-  const std::span<ExportBuffer>
-  export_buffers(std::string_view component_name) {
-    return component_buffers(component_name).exports;
+  // Returns the set of buffers that store exported fields for the given process.
+  const std::span<ExportBuffer> export_buffers(std::string_view process_name) {
+    return process_buffers(process_name).exports;
   }
 
+  // Returns the set of buffers that store imported fields for the given process.
   const std::span<ImportBuffer>
-  import_buffers(std::string_view component_name) {
-    return component_buffers(component_name).imports;
+  import_buffers(std::string_view process_name) {
+    return process_buffers(process_name).imports;
   }
 
+  // Outputs useful information about how coupling fields are routed for the coupler. 
   void print_coupling_plan(std::ostream& os) const;
 
   void print_field_buffer(std::ostream& os, FieldID id,
@@ -161,9 +158,9 @@ private:
   FieldRegistry registry_;
   std::vector<CouplingRoute> routes_;
   std::unordered_map<std::string, ActiveCouplingFields> coupling_plans_;
-  std::unordered_map<std::string, ComponentBuffers> buffers_;
+  std::unordered_map<std::string, ProcessBuffers> buffers_;
 
-  ComponentBuffers& component_buffers(std::string_view component_name);
+  ProcessBuffers& process_buffers(std::string_view process_name);
 };
 
 
