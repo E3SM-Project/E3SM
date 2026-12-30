@@ -1,0 +1,4 @@
+use_cropman = .true.
+hist_nhtfrq = -24, -24
+hist_mfilt = 30, 30
+hist_fincl2 = 'RESIDUEC', 'FSCOV', 'SOILWATER_10CM', 'QOVER', 'QDRAI'
