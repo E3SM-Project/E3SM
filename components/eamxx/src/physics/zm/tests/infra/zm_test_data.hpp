@@ -477,6 +477,11 @@ struct ZmConvMainData : public PhysicsTestData {
       std::sort(p_int_in + (c*pverp), p_int_in + ((c+1)*pverp));
       std::sort(z_mid_in + (c*pver), z_mid_in + ((c+1)*pver), std::greater<Real>());
       std::sort(z_int_in + (c*pverp), z_int_in + ((c+1)*pverp), std::greater<Real>());
+      // Keep layers at least 1 m thick: in single precision two random heights can be equal
+      for (Int k = pverp-2; k >= 0; --k) {
+        Real* z = z_int_in + c*pverp;
+        z[k] = std::max(z[k], z[k+1] + 1);
+      }
     }
   }
 };
@@ -567,7 +572,7 @@ struct ZmCalcFractionalEntrainmentData : public PhysicsTestData {
     PhysicsTestData::randomize(engine, {
       {z_mid,     {0.0,    10000.0}},   // altitude [m]
       {z_int,     {0.0,    11000.0}},   // interface altitude [m]
-      {dz,        {100.0,  1000.0}},    // layer thickness [m]
+      {dz,        {50.0,   300.0}},     // layer thickness [m], for updrafts up to about 11 km deep
       {h_env,     {3.0e5,  3.5e5}},     // env moist static energy [J/kg]
       {h_env_sat, {3.0e5,  3.5e5}},     // env saturated MSE [J/kg]
       {h_env_min, {3.0e5,  3.4e5}},     // min env MSE [J/kg]
