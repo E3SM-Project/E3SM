@@ -128,6 +128,7 @@ module micro_p3_interface
    logical            :: micro_subgrid_cloud     = .false.   ! Use subgrid cloudiness
    logical            :: micro_tend_output       = .false.   ! Default microphysics tendencies to output file
    logical            :: do_prescribed_CCN        = .false.   ! Use prescribed CCN
+   logical            :: micro_p3_cldliq_sed      = .true.    ! Cloud-droplet sedimentation (sandbox)
    contains
 !===============================================================================
 subroutine micro_p3_readnl(nlfile)
@@ -135,6 +136,7 @@ subroutine micro_p3_readnl(nlfile)
   use namelist_utils,  only: find_group_name
   use units,           only: getunit, freeunit
   use mpishorthand
+  use micro_p3,        only: do_cldliq_sed
 
   character(len=*), intent(in) :: nlfile  ! filepath for file containing namelist input
 
@@ -144,7 +146,8 @@ subroutine micro_p3_readnl(nlfile)
 
   namelist /micro_nl/ &
        micro_p3_tableversion, micro_p3_lookup_dir, micro_aerosolactivation, micro_subgrid_cloud, &
-       micro_tend_output, p3_qc_autocon_expon, p3_qc_accret_expon, do_prescribed_CCN
+       micro_tend_output, p3_qc_autocon_expon, p3_qc_accret_expon, do_prescribed_CCN, &
+       micro_p3_cldliq_sed
 
   !-----------------------------------------------------------------------------
 
@@ -170,6 +173,7 @@ subroutine micro_p3_readnl(nlfile)
      write(iulog,'(A30,1x,8e12.4)') 'p3_qc_autocon_expon',        p3_qc_autocon_expon
      write(iulog,'(A30,1x,8e12.4)') 'p3_qc_accret_expon',         p3_qc_accret_expon
      write(iulog,'(A30,1x,L1)')    'do_prescribed_CCN: ',       do_prescribed_CCN
+     write(iulog,'(A30,1x,L1)')    'micro_p3_cldliq_sed: ',     micro_p3_cldliq_sed
 
   end if
 
@@ -183,8 +187,12 @@ subroutine micro_p3_readnl(nlfile)
   call mpibcast(p3_qc_autocon_expon,      1,                          mpir8,   0, mpicom)
   call mpibcast(p3_qc_accret_expon,       1,                          mpir8,   0, mpicom)
   call mpibcast(do_prescribed_CCN,     1,                          mpilog,  0,    mpicom)
+  call mpibcast(micro_p3_cldliq_sed,   1,                          mpilog,  0,    mpicom)
 
 #endif
+
+  ! Hand the switch to the P3 core on every rank (after the broadcast)
+  do_cldliq_sed = micro_p3_cldliq_sed
 
   ! Check to make sure p3 table version is valid
   select case (trim(micro_p3_tableversion))

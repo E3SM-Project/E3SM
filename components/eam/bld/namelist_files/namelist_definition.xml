@@ -2503,6 +2503,15 @@ Specify if aerosol activation is used in microphysics scheme.
 Default: TRUE
 </entry>
 
+<entry id="micro_p3_cldliq_sed" type="logical" category="microphys"
+       group="micro_nl" valid_values="" >
+P3 (both Fortran copies: p3/scream, selected when P3 is paired with SHOC under
+-microphys p3, and p3/eam, selected otherwise, e.g. with CLUBB, or with -microphys eam_p3):
+sediment cloud droplets. FALSE switches cloud-droplet sedimentation off (rain and ice still
+sediment), as in the GCSS DYCOMS-RF01 LES.
+Default: TRUE
+</entry>
+
 <entry id="micro_subgrid_cloud" type="logical" category="microphys"
        group="micro_nl" valid_values="" >
 Specify if cloud fraction is applied to microphysics tendencies.
