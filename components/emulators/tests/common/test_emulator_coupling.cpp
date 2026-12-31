@@ -160,11 +160,11 @@ TEST_CASE("Emulator coupling across inference backends", "[coupling][mpi]") {
       TEST_DATA_DIR "/test_coupling_plan.yaml");
 
   CouplerDriver driver;
-  driver.add_component(std::make_unique<Emulator>(grid, forcing_config));
-  driver.add_component(std::make_unique<Emulator>(grid, land_config));
+  driver.add_process(std::make_unique<Emulator>(grid, forcing_config));
+  driver.add_process(std::make_unique<Emulator>(grid, land_config));
   driver.initialize(coupled_fields);
-  Emulator& forcing_emulator = driver.get_component_as<Emulator>(forcing_name);
-  Emulator& land_emulator = driver.get_component_as<Emulator>(lnd_name);
+  Emulator& forcing_emulator = driver.get_process_as<Emulator>(forcing_name);
+  Emulator& land_emulator = driver.get_process_as<Emulator>(lnd_name);
 
   ConstFieldView temp_forcing =
       forcing_emulator.get_field("temperature", ModelFieldRole::Output);
@@ -205,8 +205,8 @@ TEST_CASE("Emulator coupling across inference backends", "[coupling][mpi]") {
       return (c % (GLOBAL_COLS - step) == 0) ? c : -1;
     });
 
-    driver.run_component(forcing_emulator.name(), opts);
-    driver.run_component(land_emulator.name(), opts);
+    driver.run_process(forcing_emulator.name(), opts);
+    driver.run_process(land_emulator.name(), opts);
 
     REQUIRE(std::ranges::equal(temp_forcing.as<double>(),
                                temperature_lnd.as<double>()));

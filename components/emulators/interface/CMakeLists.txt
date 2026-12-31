@@ -3,12 +3,6 @@ set(COMP          atm)
 set(C             a)    # single-character component identifier
 set(EMULATOR_NAME ace2)
 
-configure_file(
-  ${CMAKE_CURRENT_SOURCE_DIR}/fortran/emu_comp_mct.F90.in
-  ${CMAKE_CURRENT_BINARY_DIR}/fortran/emu_${COMP}_mct.F90
-  @ONLY
-)
-
 set(EXTERNAL_INTERFACE_CXX_SOURCES
   external_process.cpp
   harness.cpp
@@ -18,8 +12,19 @@ set(EXTERNAL_INTERFACE_CXX_SOURCES
 set(EXTERNAL_INTERFACE_F90_SOURCES
   fortran/api_functions_mod.F90
   fortran/harness_handle.F90
-  ${CMAKE_CURRENT_BINARY_DIR}/fortran/emu_${COMP}_mct.F90
 )
+
+if(NOT STANDALONE_MODE)
+  configure_file(
+    ${CMAKE_CURRENT_SOURCE_DIR}/fortran/emu_comp_mct.F90.in
+    ${CMAKE_CURRENT_BINARY_DIR}/fortran/emu_${COMP}_mct.F90
+    @ONLY
+  )
+  set(EXTERNAL_INTERFACE_F90_SOURCES
+    ${EXTERNAL_INTERFACE_F90_SOURCES}
+    ${CMAKE_CURRENT_BINARY_DIR}/fortran/emu_${COMP}_mct.F90
+  )
+endif()
 
 add_library(emulator_interface
   ${EXTERNAL_INTERFACE_CXX_SOURCES}

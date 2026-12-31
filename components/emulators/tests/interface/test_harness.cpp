@@ -185,9 +185,9 @@ TEST_CASE("Harness carries a prognostic field through shared storage",
   auto& emulator = harness.get_process<Emulator>(std::string_view(config.name));
 
   const auto step = [&] {
-    harness.export_from_external();
+    harness.import_fields_from_external_process();
     harness.run_process(config.name);
-    harness.import_to_external();
+    harness.export_fields_to_external_process();
   };
   const auto values = [](ConstFieldView view) {
     std::span<const double> vals = view.as<double>();
@@ -254,7 +254,7 @@ TEST_CASE("Harness runs a process every coupling_interval calls", "[harness]") {
       return Doubles(span.begin(), span.end());
     };
 
-    harness.export_from_external();
+    harness.import_fields_from_external_process();
     REQUIRE_FALSE(harness.run_process(config.name));
     REQUIRE_FALSE(harness.run_process(config.name));
     REQUIRE(input() == Doubles{0.0, 0.0}); // hasn't imported yet
@@ -353,9 +353,9 @@ TEST_CASE("Harness preserves results across external buffer layouts",
     CAPTURE(step);
 
     direct.set_forcing(temperature, moisture);
-    direct.harness.export_from_external();
+    direct.harness.import_fields_from_external_process();
     direct.run(p_name);
-    direct.harness.import_to_external();
+    direct.harness.export_fields_to_external_process();
 
     const auto direct_flux = direct.surface_flux();
 

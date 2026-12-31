@@ -53,18 +53,18 @@ void CouplerDriver::run_process(std::string_view name, const ProcessRunOpts opts
   export_process_fields(name);
 }
 
-void CouplerDriver::export_process_fields(std::string_view name) {
-  require_initialized("export", name);
-  auto& comp = get_process(name);
-  comp.export_fields(coupler_.export_buffers(name));
-  coupler_.accumulate_process_exports(name);
-}
-
 void CouplerDriver::import_process_fields(std::string_view name) {
   require_initialized("import", name);
   auto& comp = get_process(name);
   coupler_.compute_import_statistics(name);
   comp.import_fields(coupler_.import_buffers(name));
+}
+
+void CouplerDriver::export_process_fields(std::string_view name) {
+  require_initialized("export", name);
+  auto& comp = get_process(name);
+  comp.export_fields(coupler_.export_buffers(name));
+  coupler_.accumulate_process_exports(name);
 }
 
 void CouplerDriver::require_initialized(std::string_view action,

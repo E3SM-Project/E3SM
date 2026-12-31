@@ -89,7 +89,7 @@ public:
   // Imports all relevant process fields from the external process.
   void import_fields_from_external_process();
 
-  // Exports all relevant fields to the external process.
+  // Exports all relevant process fields to the external process.
   void export_fields_to_external_process();
 
   // FIXME: what is `name` here?

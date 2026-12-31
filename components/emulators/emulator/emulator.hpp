@@ -135,7 +135,7 @@ public:
                              Container& storage) {
 
     field.role = FieldRole::Import;
-    field.component = name_;
+    field.process_name = name_;
     field.size = storage.size();
     FieldView data{std::span{storage}};
 
@@ -145,7 +145,7 @@ public:
   void register_export_field(FieldRegistry& registry, RegisteredField field,
                              Container& storage) {
     field.role = FieldRole::Export;
-    field.component = name_;
+    field.process_name = name_;
     field.size = storage.size();
 
     FieldView data{std::span{storage}};

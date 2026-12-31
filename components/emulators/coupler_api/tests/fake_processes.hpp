@@ -1,5 +1,5 @@
-#ifndef E3SM_COUPLER_TESTS_FAKE_COMPONENTS_HPP
-#define E3SM_COUPLER_TESTS_FAKE_COMPONENTS_HPP
+#ifndef E3SM_COUPLER_TESTS_FAKE_PROCESS_HPP
+#define E3SM_COUPLER_TESTS_FAKE_PROCESS_HPP
 
 #include "coupler.hpp"
 #include "field_types.hpp"
@@ -23,7 +23,7 @@ public:
     coupling_.register_coupled_field(registry,
                                      RegisteredField{
                                          .role = FieldRole::Export,
-                                         .component = "atm",
+                                         .process_name = "atm",
                                          .name = "temperature",
                                          .size = temperature_.size(),
                                      },
@@ -32,7 +32,7 @@ public:
     coupling_.register_coupled_field(registry,
                                      {
                                          .role = FieldRole::Export,
-                                         .component = "atm",
+                                         .process_name = "atm",
                                          .name = "precipitation",
                                          .size = precipitation_.size(),
                                      },
@@ -41,7 +41,7 @@ public:
     coupling_.register_coupled_field(registry,
                                      {
                                          .role = FieldRole::Import,
-                                         .component = "atm",
+                                         .process_name = "atm",
                                          .name = "surface_flux",
                                          .size = surface_flux_.size(),
                                      },
@@ -99,7 +99,7 @@ public:
     coupling_.register_coupled_field(registry,
                                      {
                                          .role = FieldRole::Import,
-                                         .component = "lnd",
+                                         .process_name = "lnd",
                                          .name = "temperature",
                                          .size = temperature_.size(),
                                      },
@@ -108,7 +108,7 @@ public:
     coupling_.register_coupled_field(registry,
                                      {
                                          .role = FieldRole::Import,
-                                         .component = "lnd",
+                                         .process_name = "lnd",
                                          .name = "precipitation",
                                          .size = precipitation_.size(),
                                      },
@@ -117,7 +117,7 @@ public:
     coupling_.register_coupled_field(registry,
                                      {
                                          .role = FieldRole::Export,
-                                         .component = "lnd",
+                                         .process_name = "lnd",
                                          .name = "surface_flux",
                                          .size = surface_flux_.size(),
                                      },
@@ -164,11 +164,11 @@ private:
 };
 
 // One input and one output, each a single value. `model` computes the output
-// from the input and how many times the component has run, from 1.
-class RateComponent {
+// from the input and how many times the process has run, from 1.
+class RateProcess {
 public:
-  RateComponent(std::string name, std::string input, std::string output,
-                std::function<double(double, int)> model)
+  RateProcess(std::string name, std::string input, std::string output,
+              std::function<double(double, int)> model)
       : name_(std::move(name)), input_name_(std::move(input)),
         output_name_(std::move(output)), model_(std::move(model)) {}
 
@@ -176,13 +176,13 @@ public:
   void populate_registry(FieldRegistry& registry) {
     coupling_.register_coupled_field(registry,
                                      {.role = FieldRole::Import,
-                                      .component = name_,
+                                      .process_name = name_,
                                       .name = input_name_,
                                       .size = 1},
                                      input_);
     coupling_.register_coupled_field(registry,
                                      {.role = FieldRole::Export,
-                                      .component = name_,
+                                      .process_name = name_,
                                       .name = output_name_,
                                       .size = 1},
                                      output_);
@@ -215,21 +215,21 @@ private:
 
 
 // Binds one caller-owned span as `state` in both directions
-class ExternalComponent {
+class FakeExternalProcess {
 public:
-  explicit ExternalComponent(std::span<double> state) : state_(state) {}
+  explicit FakeExternalProcess(std::span<double> state) : state_(state) {}
 
   static constexpr std::string_view name() { return "external"; }
   void populate_registry(FieldRegistry& registry) {
     coupling_.register_coupled_field(registry,
                                      {.role = FieldRole::Import,
-                                      .component = "external",
+                                      .process_name = "external",
                                       .name = "state",
                                       .size = state_.size()},
                                      FieldView{state_});
     coupling_.register_coupled_field(registry,
                                      {.role = FieldRole::Export,
-                                      .component = "external",
+                                      .process_name = "external",
                                       .name = "state",
                                       .size = state_.size()},
                                      FieldView{state_});
@@ -254,22 +254,22 @@ private:
 };
 
 // Has `state` as both an input and an output, and advances it by one each run
-class StatefulComponent {
+class StatefulProcess {
 public:
-  explicit StatefulComponent(std::size_t ncols)
+  explicit StatefulProcess(std::size_t ncols)
       : input_(ncols, 0.0), output_(ncols, 0.0) {}
 
   static constexpr std::string_view name() { return "stateful"; }
   void populate_registry(FieldRegistry& registry) {
     coupling_.register_coupled_field(registry,
                                      {.role = FieldRole::Import,
-                                      .component = "stateful",
+                                      .process_name = "stateful",
                                       .name = "state",
                                       .size = input_.size()},
                                      input_);
     coupling_.register_coupled_field(registry,
                                      {.role = FieldRole::Export,
-                                      .component = "stateful",
+                                      .process_name = "stateful",
                                       .name = "state",
                                       .size = output_.size()},
                                      output_);
@@ -300,7 +300,7 @@ private:
 
 
 // Registers nothing, so it can be added to a driver without being in the plan
-class UnplannedComponent {
+class UnplannedProcess {
 public:
   static constexpr std::string_view name() { return "unplanned"; }
   void populate_registry(FieldRegistry&) {}

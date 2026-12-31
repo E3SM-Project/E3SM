@@ -11,20 +11,20 @@ namespace e3sm::emulator::coupler {
  */
 FieldID FieldRegistry::register_field(RegisteredField field) {
 
-  if (field.component.empty()) {
+  if (field.process_name.empty()) {
     throw std::invalid_argument("Cannot register field '" + field.name +
                                 "' without a component name");
   }
 
   if (field.name.empty()) {
-    throw std::invalid_argument("Component '" + field.component +
+    throw std::invalid_argument("Component '" + field.process_name +
                                 "' tried to register a field without a name");
   }
 
   const auto id = static_cast<FieldID>(fields_.size());
-  RegistryKey key{field.component, field.name, field.role};
+  RegistryKey key{field.process_name, field.name, field.role};
   if (lookup_.contains(key)) {
-    throw std::runtime_error("Component '" + field.component +
+    throw std::runtime_error("Component '" + field.process_name +
                              "' registered field '" + field.name + "' as " +
                              role_to_string(field.role) + " twice");
   }
@@ -62,7 +62,7 @@ FieldID FieldRegistry::get_id(const std::string& component,
   if (pair == lookup_.end()) {
     std::string registered;
     for (const auto& field : fields_) {
-      if (field.component == component) {
+      if (field.process_name == component) {
         registered += (registered.empty() ? "" : ", ") + field.name + " (" +
                       role_to_string(field.role) + ")";
       }
@@ -135,7 +135,7 @@ std::string FieldRegistry::to_string() const {
     const auto& field = fields_[id];
 
     out << "  Field ID: " << id << '\n'
-        << "    component: " << field.component << '\n'
+        << "    component: " << field.process_name << '\n'
         << "    role: " << role_to_string(field.role) << '\n'
         << "    size: " << field.size << '\n'
         << "    name: " << field.name << '\n';

@@ -55,11 +55,13 @@ public:
   // importing fields beforehand and exporting fields afterward.
   void run_process(std::string_view name, const ProcessRunOpts opts);
 
-  // Imports the named process's fields from the coupler so it can be run.
-  void import_process_fields(std::string_view name);
-
-  // Exports the named process's fields to the coupler, usually after it has been run.
+  // Exports input fields for the named process so it can be run.
+  // NOTE: from the process's perspective, these input fields are imported.
   void export_process_fields(std::string_view name);
+
+  // Imports the output fields for the named process after it has been run.
+  // NOTE: from the process's perspective, these output fields are exported.
+  void import_process_fields(std::string_view name);
 
   // Retrieves the process with the given name.
   AnyProcess& get_process(std::string_view name);

@@ -186,7 +186,7 @@ void run(const fs::path& run_dir) {
     }
     std::ranges::fill(buffers.at(CO2_FIELD_NAME),co2(step));
 
-    harness.export_from_external();
+    harness.import_fields_from_external_process();
     if (harness.run_process(atmosphere.name)) {
       write_outputs(run_dir / "outputs" / "atmosphere" / step_name,
                     atmosphere_emulator, atmosphere);
@@ -198,7 +198,7 @@ void run(const fs::path& run_dir) {
       std::cout << "Finished coupled step " << ocean_step << std::endl;
       ++ocean_step;
     }
-    harness.import_to_external();
+    harness.export_fields_to_external_process();
   }
 }
 

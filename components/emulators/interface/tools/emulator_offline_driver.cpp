@@ -142,9 +142,9 @@ int main(int argc, char** argv) {
     harness.initialize(coupled_fields);
 
     for (int step = 0; step < nsteps; ++step) {
-      harness.export_from_external();
+      harness.import_fields_from_external_process();
       harness.run_process(name, ymd, tod);
-      harness.import_to_external();
+      harness.export_fields_to_external_process();
       advance_noleap(ymd, tod, dt);
     }
 

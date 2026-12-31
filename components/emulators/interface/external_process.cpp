@@ -27,7 +27,7 @@ void ExternalProcess::populate_registry(FieldRegistry& registry) {
     coupling_.register_coupled_field(
         registry,
         RegisteredField{.role = FieldRole::Import,
-                        .component = std::string(name()),
+                        .process_name = std::string(name()),
                         .name = field.name,
                         .size = field.data.size()},
         field.data);
@@ -37,7 +37,7 @@ void ExternalProcess::populate_registry(FieldRegistry& registry) {
     coupling_.register_coupled_field(
         registry,
         RegisteredField{.role = FieldRole::Export,
-                        .component = std::string(name()),
+                        .process_name = std::string(name()),
                         .name = field.name,
                         .size = field.data.size()},
         field.data);

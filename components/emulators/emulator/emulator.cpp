@@ -35,11 +35,11 @@ Emulator::make_registered_field(const EmulatorFieldDesc& field) {
   const auto role = field.role == ModelFieldRole::Input ? FieldRole::Import
                                                         : FieldRole::Export;
   return RegisteredField{
-      .role = role,
-      .component = name_,
-      .name = field.config.name,
-      .type = field.dtype,
-      .size = field.size,
+      .role         = role,
+      .process_name = name_,
+      .name         = field.config.name,
+      .type         = field.dtype,
+      .size         = field.size,
   };
 }
 
