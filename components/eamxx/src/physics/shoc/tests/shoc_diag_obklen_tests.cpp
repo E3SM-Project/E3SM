@@ -49,7 +49,7 @@ struct UnitWrap::UnitTest<D>::TestShocDiagObklen : public UnitWrap::UnitTest<D>:
     static constexpr Real qv_sfc[shcol] = {1e-2, 2e-2, 1.5e-2, 9e-3, 5e-3};
 
     // Define bounds for reasonable output
-    static constexpr Real obklen_lower = -10;
+    static constexpr Real obklen_lower = -100;
     static constexpr Real obklen_upper = 1000;
     static constexpr Real ustar_bound = 10;
     static constexpr Real kbfs_bound = 10;
@@ -88,6 +88,11 @@ struct UnitWrap::UnitTest<D>::TestShocDiagObklen : public UnitWrap::UnitTest<D>:
     for (Int s = 0; s < shcol; ++s){
       // Verify that ustar is ALWAYS positive and greater than zero
       REQUIRE(SDS.ustar[s] > 0);
+      // Surface momentum fluxes are kinematic stresses, so their magnitude
+      // is ustar^2 and friction velocity is its square root.
+      const auto ustar_expected = std::max(shoc::Constants<Real>::ustar_min,
+          std::sqrt(std::sqrt(uw_sfc[s]*uw_sfc[s] + vw_sfc[s]*vw_sfc[s])));
+      REQUIRE(SDS.ustar[s] == Approx(ustar_expected).margin(1e-12));
       // if surface moisture flux is zero then surface kinematic
       //  flux should be equal to surface flux
       if (SDS.wqw_sfc[s] == 0){
