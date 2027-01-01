@@ -1395,14 +1395,16 @@ contains
           ! data, though; rather, they're interface data collected at different
           ! horizontal points. Thus, to be clear, this is not
           ! midpoint-to-interface interpolation of eta_dot.
-          do ie = nets, nete
-             do k = 2,nlev
-                a =  (hvcoord%etai(k) - hvcoord%etam(k-1)) / &
-                     (hvcoord%etam(k) - hvcoord%etam(k-1))
-                vdep(4,:,:,k,ie) = (1-a)*vdep(5,:,:,k-1,ie) + &
-                     &                a *vdep(4,:,:,k  ,ie)
+          if (independent_time_steps) then
+             do ie = nets, nete
+                do k = 2,nlev
+                   a =  (hvcoord%etai(k) - hvcoord%etam(k-1)) / &
+                        (hvcoord%etam(k) - hvcoord%etam(k-1))
+                   vdep(4,:,:,k,ie) = (1-a)*vdep(5,:,:,k-1,ie) + &
+                        &                a *vdep(4,:,:,k  ,ie)
+                end do
              end do
-          end do
+          end if
 
           ! Using vdep, update dep_points_all to departure points.
           call update_dep_points_all(independent_time_steps, dtsub, nets, nete, vdep)
@@ -1473,8 +1475,9 @@ contains
     real(real_kind), intent(in) :: dtsub
     integer, intent(in) :: nsubstep, step, nets, nete
     
-    integer :: ie, i, k, os
-    real(real_kind) :: time, alpha(2), vs(np,np,2,nlev,3), dps(np,np,nlev,3)
+    integer :: ie, i, k, os, d
+    real(real_kind) :: time, alpha(2), vs(np,np,2,nlev,3), dps(np,np,nlev,3), &
+         vdps(np,np,2,nlev,2)
 
     do ie = nets, nete
        do i = 1, 2
@@ -1496,8 +1499,14 @@ contains
              vs(:,:,:,:,os+2) = vrec%vel(:,:,:,:,k,ie)
              dps(:,:,:,os+2) = vrec%dp(:,:,:,k,ie)
           end if
-          alpha(1) = (vrec%t_vel(k) - time)/(vrec%t_vel(k) - vrec%t_vel(k-1))
-          alpha(2) = 1 - alpha(1)
+          alpha(2) = (time - vrec%t_vel(k-1))/(vrec%t_vel(k) - vrec%t_vel(k-1))
+          alpha(1) = 1 - alpha(2)
+          ! Interpolate the product v*dp in time, as is done when there are only
+          ! two snapshots.
+          do d = 1, 2
+             vdps(:,:,d,:,i) = alpha(1)*vs(:,:,d,:,os+1)*dps(:,:,:,os+1) + &
+                  &            alpha(2)*vs(:,:,d,:,os+2)*dps(:,:,:,os+2)
+          end do
           vs(:,:,:,:,os+1) = alpha(1)*vs(:,:,:,:,os+1) + alpha(2)*vs(:,:,:,:,os+2)
           dps(:,:,:, os+1) = alpha(1)*dps(:,:,:, os+1) + alpha(2)*dps(:,:,:, os+2)
        end do
@@ -1506,12 +1515,12 @@ contains
        call calc_nodal_velocities(elem(ie), deriv, hvcoord, tl, &
             independent_time_steps, dtsub, alpha, &
             vs(:,:,:,:,1), dps(:,:,:,1), vs(:,:,:,:,2), dps(:,:,:,2), &
-            vnode(:,:,:,:,ie))
+            vnode(:,:,:,:,ie), vdps)
     end do    
   end subroutine calc_nodal_velocities_using_vrec
 
   subroutine calc_nodal_velocities(elem, deriv, hvcoord, tl, &
-       independent_time_steps, dtsub, alpha, v1, dp1, v2, dp2, vnode)
+       independent_time_steps, dtsub, alpha, v1, dp1, v2, dp2, vnode, vdps)
     ! Evaluate a formula to provide an estimate of nodal velocities that
     ! are use to create a 2nd-order update to the trajectory. The
     ! fundamental formula for the update in position p from arrival point
@@ -1529,13 +1538,16 @@ contains
     real(real_kind), dimension(np,np,2,nlev), intent(in) :: v1, v2
     real(real_kind), dimension(np,np,nlev), intent(in) :: dp1, dp2
     real(real_kind), intent(out) :: vnode(:,:,:,:)
+    ! v*dp at the start and end of the substep. If not present, it is computed
+    ! from v1, dp1, v2, dp2, and alpha.
+    real(real_kind), intent(in), optional :: vdps(np,np,2,nlev,2)
 
     real(real_kind) :: vsph(np,np,2,nlev,2), eta_dot(np,np,nlevp,2)
     integer :: t
 
     if (independent_time_steps) then
        call calc_eta_dot_ref(elem, deriv, hvcoord, alpha, &
-            &                v1, dp1, v2, dp2, eta_dot)
+            &                v1, dp1, v2, dp2, eta_dot, vdps)
     else
        eta_dot = zero
     end if
@@ -1557,7 +1569,7 @@ contains
     end if
   end subroutine calc_nodal_velocities
 
-  subroutine calc_eta_dot_ref(elem, deriv, hvcoord, alpha, v1, dp1, v2, dp2, eta_dot)
+  subroutine calc_eta_dot_ref(elem, deriv, hvcoord, alpha, v1, dp1, v2, dp2, eta_dot, vdps)
     type (element_t), intent(in) :: elem
     type (derivative_t), intent(in) :: deriv
     type (hvcoord_t), intent(in) :: hvcoord
@@ -1565,6 +1577,7 @@ contains
     real(real_kind), dimension(np,np,2,nlev), intent(in) :: v1, v2
     real(real_kind), dimension(np,np,nlev), intent(in) :: dp1, dp2
     real(real_kind), intent(out) :: eta_dot(np,np,nlevp,2)
+    real(real_kind), intent(in), optional :: vdps(np,np,2,nlev,2)
 
     real(real_kind) :: vdp(np,np,2), w1(np,np)
     integer :: t, k, d
@@ -1573,10 +1586,14 @@ contains
        ! eta_dot_dpdn at interface nodes.
        eta_dot(:,:,1,t) = zero
        do k = 1,nlev
-          do d = 1,2
-             vdp(:,:,d) = (1 - alpha(t))*v1(:,:,d,k)*dp1(:,:,k) + &
-                  &            alpha(t) *v2(:,:,d,k)*dp2(:,:,k)
-          end do
+          if (present(vdps)) then
+             vdp = vdps(:,:,:,k,t)
+          else
+             do d = 1,2
+                vdp(:,:,d) = (1 - alpha(t))*v1(:,:,d,k)*dp1(:,:,k) + &
+                     &            alpha(t) *v2(:,:,d,k)*dp2(:,:,k)
+             end do
+          end if
           w1 = divergence_sphere(vdp, deriv, elem)
           eta_dot(:,:,k+1,t) = eta_dot(:,:,k,t) + w1
        end do

@@ -709,8 +709,8 @@ void size_mpi_buffers (IslMpi<MT>& cm, const Rank2Gids& rank2rmtgids,
   static_assert(sizeof(Real) >= sizeof(Int),
                 "For buffer packing, we require sizeof(Real) >= sizeof(Int)");
   const bool calc_trajectory = cm.traj_nsubstep > 0;
-  const Int ndim = calc_trajectory ? cm.dep_points_ndim : 3;
-  const Int qsize = calc_trajectory ? std::max(cm.dep_points_ndim, cm.qsize) : cm.qsize;
+  const Int ndim = calc_trajectory ? cm.traj_msg_sz : 3;
+  const Int qsize = calc_trajectory ? std::max(cm.traj_msg_sz, cm.qsize) : cm.qsize;
   const auto xbufcnt = [&] (const std::set<Int>& rmtgids,
                             const std::set<Int>& owngids,
                             const bool include_bulk = true) -> Int {

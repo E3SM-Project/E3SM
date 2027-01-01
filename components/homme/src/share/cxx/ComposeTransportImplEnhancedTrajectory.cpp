@@ -390,7 +390,7 @@ void calc_nodal_velocities (
           const auto f = [&] (const int i, const int j, const int k) {
             ed(i,j,k) = 0;
           };
-          cti::loop_ijk<cti::num_lev_pack>(kv, f);
+          cti::loop_ijk<cti::max_num_lev_pack>(kv, f);
         }
       }
     }
@@ -633,7 +633,7 @@ void ComposeTransportImpl
     HostViewUnmanaged<Real[NUM_INTERFACE_LEV]> m(pack2real(m_p));
     m(0) = m(NUM_INTERFACE_LEV-1) = 0; // unused
     const auto hybi = cmvdc(m_hvcoord.hybrid_bi);
-    for (int k = 2; k < NUM_PHYSICAL_LEV-1; ++k)
+    for (int k = 1; k < NUM_PHYSICAL_LEV; ++k)
       m(k) = approx_derivative(etai(k-1), etai(k), etai(k+1),
                                hybi(k-1), hybi(k), hybi(k+1));
     Kokkos::deep_copy(m_data.db_deta_i, m_p);
@@ -729,7 +729,8 @@ void ComposeTransportImpl
       Kokkos::fence();
       GPTLstop("compose_vdep");
 
-      interp_etadot_at_interfaces(*this, vdep);
+      if (m_data.independent_time_steps)
+        interp_etadot_at_interfaces(*this, vdep);
 
       update_dep_points(*this, dtsub, vdep, dep_pts);
     }
