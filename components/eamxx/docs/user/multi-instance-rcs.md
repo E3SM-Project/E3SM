@@ -34,10 +34,93 @@ for each `NINST`.
 
 ## RCS testing
 
-The Reproducible Climate Statistics (RCS) test performs a rigorous
-statistical comparison between two ensembles of one-year runs to
-verify climate reproducibility in not-bit-for-bit (NBFB) cases
-using advanced statistical methods.
+The Reproducible Climate Statistics (RCS) test compares a baseline ensemble
+with a test ensemble to check that a not-bit-for-bit (NBFB) change leaves the
+climate statistically unchanged. Each ensemble is a set of perturbed instances
+run with CIME's multi-instance capability.
+
+### Test designs
+
+The design is set by the `design` entry of `RCS_DEFAULTS` in
+`components/eamxx/cime_config/SystemTests/rcs.py`. The test always runs with
+the settings in that dictionary; to change the design or any other setting,
+edit it there. The run length is part of the design, so RCS refuses a run
+length option (`_L`) in the test name. A baseline made with one design cannot
+be compared against the other; RCS stops with a design mismatch message, and
+the baseline has to be regenerated.
+
+#### Seasonal design (default)
+
+Each member is run twice, once from January 1 and once from July 1, for
+40 days each, with output written as 10-day means. The first 10-day chunk is
+discarded as spin-up and the remaining three are averaged, which gives one
+value per member, season, variable and region. Across members these values
+are independent draws from one distribution, which is what the statistical
+tests assume. (Pooling member-months from a year-long run mixes twelve
+seasonal distributions into one sample.)
+
+Every combination of season, variable, region and test is one sub-test, and
+one multiple-testing correction is applied across the whole family. The test
+passes only if no sub-test is rejected.
+
+The `RCS_DEFAULTS` entries for this design are:
+
+- `start_months` (default `[1, 7]`), `start_day` (default `1`)
+- `run_days` (default `40`), `discard_days` (default `10`),
+  `avg_chunk_days` (default `10`); `run_days` and `discard_days` must be
+  multiples of `avg_chunk_days`
+- `tests` (default `["ks", "ttest"]`): the two-sample tests run on every
+  sample, here K-S and Welch's t-test
+- `alpha` (default `0.01`): the family-wide significance level
+- `correction` (default `fdr`): `bonferroni`, `fdr` (Benjamini-Hochberg),
+  `by` (Benjamini-Yekutieli) or `none`. When every null hypothesis is true,
+  as for an NBFB change that leaves the climate alone, BH controls the
+  chance of any false rejection at `alpha` (under independence or positive
+  dependence between sub-tests), the same as Bonferroni, while
+  keeping more power when some differences are real.
+- `max_failed` (default `0`): rejected sub-tests tolerated before failing
+
+The July runs start from July 1 atmosphere initial conditions where
+`namelist_defaults_eamxx.xml` has a July 1 entry (currently ne4np4 and
+ne30np4 at L128v4); elsewhere they use the January file. Land initial
+conditions are not yet month-specific.
+
+#### Monthly design
+
+This is the original design: one 12-month run per member, written as monthly
+means, compared with `run_stats_comparison` using the `allmean` analysis
+described below (one time-mean per member). Its `RCS_DEFAULTS` entries are
+`monthly_months` (default `12`), `monthly_test` (default `ks`) and
+`monthly_correction` (default `bonferroni`; `bonferroni`, `fdr` or `none`,
+since this path has no BY correction).
+
+To switch back to it, set `"design": "monthly"` in `RCS_DEFAULTS`, and
+optionally `"regions": [["global", -90, 90]]` and `"seed_scheme": "index"`
+for the original global means and seeds.
+
+#### Regions
+
+Both designs average each variable over the regions in the `regions` entry
+and test each region separately, so a change that cancels in the global mean
+(for example a warming in one hemisphere's midlatitudes and a cooling in the
+other's) is still detected. The default regions are the globe plus five
+latitude bands: 90S-60S, 60S-30S, 30S-30N, 30N-60N and 60N-90N. A band includes
+its southern edge and excludes its northern edge, except that the band ending
+at 90N includes the pole. Regional means are area-weighted, and columns where a
+field is missing (for example below ground) drop out of both the numerator and
+the denominator. Fields ending in `_at_1000hPa` are left out when any band
+narrower than the globe is requested, because they can be entirely missing in
+a band. Set `regions` to `[["global", -90, 90]]` for global means only.
+
+#### Seeds
+
+With the default `seed_scheme` of `hashed`, each member's perturbation seed
+is derived from the source commit, the role of the run (baseline or test), the
+season and the member number, so the baseline and test ensembles never share a
+seed, even when built from the same commit. Seeds are kept below 2^30 to leave
+room for the column and level offsets EAMxx adds to them. The seeds used are
+written to `rcs_seeds.json` in the run directory and copied with the baseline.
+The legacy `index` scheme gives member `i` the seed `i` in every run.
 
 ### Available Statistical Tests
 
@@ -128,15 +211,16 @@ These tests focus on differences in variability:
 - Best for: Non-parametric dispersion comparison
 - Assumption: None (distribution-free)
 
-### Statistical Test Methodology
+### Analysis modes of the monthly design
 
-RCS supports three complementary analysis modes for comprehensive climate validation:
+`run_stats_comparison`, used by the monthly design and by `rcs_stats.py` on
+the command line, supports three analysis modes:
 
 #### All-mean analysis (Default, Recommended)
 
-This mode computes area-weighted global spatial means at each timestep, then
+This mode computes area-weighted spatial means at each timestep, then
 performs a mean over the dataset's time dimension. A single statistical test
-per variable comparing the distributions of these global means across all instances.
+per variable and region compares the distributions of these means across all instances.
 
 **Procedure:**
 
@@ -202,10 +286,11 @@ per-column statistical tests comparing the distributions across instances.
 
 ### Configuration Parameters
 
-All configuration parameters can be adjusted via command-line arguments when
-running `rcs_stats.py` standalone, or programmatically when calling
-`run_stats_comparison()`. Parameters control test sensitivity, multiple testing
-corrections, and failure thresholds.
+The parameters below apply to `run_stats_comparison()`, used by the monthly
+design, and can be adjusted via command-line arguments when running
+`rcs_stats.py` standalone with `--design monthly`. Within the system test, the monthly design takes
+its test, correction and failure threshold from `RCS_DEFAULTS`. Parameters
+control test sensitivity, multiple testing corrections, and failure thresholds.
 
 #### Core Statistical Parameters
 
@@ -298,23 +383,65 @@ The test automatically identifies suitable variables based on:
 - Must have `time` dimension
 - Must have spatial dimensions (`ncol`)
 - Must not be coordinate variables (time, lat, lon, lev, etc.)
-- Must not be entirely NaN or constant-valued
+- Monthly design: must not be entirely NaN or constant-valued in the first
+  run member. Fields found only in other members, or only in the baseline,
+  are still tested, so a field missing from a member is caught.
 
 This ensures all physically meaningful prognostic and diagnostic variables
 are tested without manual specification.
 
-### NaN Handling
+### Missing Data and Validity Checks
 
-The implementation robustly handles missing values (NaN) throughout:
+All means use `nanmean`/`nansum`, and spatial means account for partial
+land/ocean masks. Beyond that, RCS fails rather than passes when it cannot
+compare like with like:
 
-- All mean calculations use `nanmean`/`nansum`
-- NaN values are filtered before K-S tests
-- Columns/variables with insufficient valid data are skipped with warnings
-- Spatial means properly account for partial land/ocean masks
+- A sub-test is invalid, and the test fails, if either side has fewer than
+  two finite values, the test returns a non-finite p-value, or the field is
+  missing or unreadable on one side. Invalid sub-tests are left out of the
+  multiple-testing correction and listed in the report.
+- A field written by some members but not others fails the test.
+- Seasonal design: a sample present in only the run or only the baseline,
+  or an expected member with no output (the run checked against
+  `NINST_ATM`, the baseline against its `rcs_seeds.json`), fails the test.
+  The two ensembles may have different sizes.
+- Seasonal design: every member on both sides must have
+  `run_days / avg_chunk_days` evenly spaced averaging snapshots with the
+  same times, time units (which hold the start date) and calendar. A missing
+  chunk, or a baseline made with another run length, cadence or start date,
+  fails the test.
+- A sub-test with no finite values on either side (for example a field that
+  is entirely missing in one band for every member) is left out and reported,
+  not failed.
+- An empty family, where no sub-tests ran at all, fails the test.
+
+### Identical and Roundoff-Identical Samples
+
+Two cases skip the statistical test and pass the sub-test with p = 1:
+
+- The two samples are exactly equal ("Samples identical").
+- The samples differ only by roundoff ("Samples identical to within
+  roundoff"): the spread of all values from both ensembles together is at
+  most `ROUNDOFF_RTOL` (1e-6) times their largest magnitude. Without this, a
+  field with no member spread, such as a constant global mean, could fail
+  K-S on roundoff alone. 1e-6 is about 8 times single-precision epsilon, and
+  the tolerance is relative, so small fields such as tracers near 1e-10 are
+  still tested. These sub-tests are listed in a NOTE in the test log.
+
+Before each run, RCS deletes history files matching its own output pattern
+that an earlier run left in the run directory, and baseline generation
+replaces the matching files in the baseline directory, so stale output is
+never mixed into a sample.
 
 ### Output
 
-The test produces comprehensive diagnostic information:
+Both designs append a report to the CIME test log. The seasonal design lists
+its configuration, the ensembles, any data-check errors, the rejected
+sub-tests with their raw and adjusted p-values, and the overall decision, and
+writes `rcs_seasonal_results.json` to the run directory with every sub-test.
+The rest of this section describes the monthly design's output.
+
+The monthly design produces comprehensive diagnostic information:
 
 #### Console output: Summary with configuration details and test results
 
@@ -348,6 +475,8 @@ It also offers detailed statistics for failed variables including:
 - `passed`: Number of variables that passed
 - `failed`: Number of variables that failed
 - `total`: Total number of variables tested
+- `invalid`: Number of sub-tests that could not be compared
+- `empty`: Number of sub-tests with no finite values on either side
 - `test_status`: Overall PASS/FAIL status
 
 ##### details: Per-variable comprehensive statistics
@@ -374,14 +503,13 @@ of the test with `_N#` (same driver) or `_C#` (multiple drivers).
 The user must also enable a perturbation across instances.
 A simple addition to `scream` configuration to perturb the initial
 condition file (e.g., initial_conditions::perturbed_fields="T_mid")
-should suffice. The RCS test will then ensure each instance has a
-different seed, and thus follow a different trajectory.
-RCS is designed such that it returns identical seeds and thus identical results,
-unless code or configuration changes introduce numerical or climate differences.
+should suffice. The RCS test then gives each instance its own seed (see
+"Seeds" above), so each follows a different trajectory.
 
 For convenience, there exists a "testmod" that can enable the perturbation for
-the user and can set a monthly average output stream that the RCS test will
-copy across instances. With CIME's create_test, the following is recommended:
+the user and can set an averaged output stream that the RCS test will
+copy across instances. RCS sets the averaging frequency for the seasonal
+design itself. With CIME's create_test, the following is recommended:
 
 ```shell
 ./cime/scripts/create_test RCS_P4_C4.$RES.$COMPSET.$MACH.eamxx-perturb
@@ -401,34 +529,55 @@ for custom analysis or debugging. This is useful for:
 - Analyzing archived test results
 - Developing and validating new test configurations
 
+On the command line `--design` defaults to `seasonal`, the same as the
+system test. The options for `run_stats_comparison()` (`--test_type`,
+`--analysis_type`, `--critical_fraction`, `--magnitude_threshold` and the
+file patterns) apply with `--design monthly`.
+
 **Basic Usage:**
 
 ```text
-# Default: Kolmogorov-Smirnov test with "allmean" analysis
+# Default: seasonal design, K-S and Welch's t-test with FDR correction
 rcs_stats.py /run/dir /base/dir
+```
+
+```text
+# Seasonal design with the system test's chunk-count check
+rcs_stats.py /run/dir /base/dir \
+    --n_chunks 4
+```
+
+```text
+# Monthly design, Kolmogorov-Smirnov test with "allmean" analysis
+rcs_stats.py /run/dir /base/dir \
+    --design monthly
 ```
 
 ```text
 # Specify different statistical test
 rcs_stats.py /run/dir /base/dir \
+    --design monthly \
     --test_type ad
 ```
 
 ```text
 # Use temporal analysis instead of allmean
 rcs_stats.py /run/dir /base/dir \
+    --design monthly \
     --analysis_type temporal
 ```
 
 ```text
 # Custom significance level
 rcs_stats.py /run/dir /base/dir \
+    --design monthly \
     --test_type ks --alpha 0.001
 ```
 
 ```text
 # Combine options
 rcs_stats.py /run/dir /base/dir \
+    --design monthly \
     --test_type mw --analysis_type temporal --alpha 0.005
 ```
 
@@ -437,7 +586,27 @@ rcs_stats.py /run/dir /base/dir \
 - `run_dir`: Directory containing current run ensemble output files
 - `base_dir`: Directory containing baseline ensemble output files
 
-**Statistical Test Selection:**
+**Design and Regions:**
+
+`--design`: `seasonal` (default) or `monthly`
+
+`--regions`: `bands` (default; global plus five latitude bands) or `global`
+
+**Seasonal Design Options:**
+
+`--season_tags`: Comma-separated season tags (default: `m01,m07`)
+
+`--n_discard`: Averaging snapshots discarded as spin-up per run (default: 1)
+
+`--n_chunks`: Averaging snapshots each member must have, spin-up included
+(default: not checked; the system test passes `run_days / avg_chunk_days`)
+
+`--tests`: Comma-separated tests (default: `ks,ttest`)
+
+`--seasonal_file_pattern`: File pattern with `{tag}` and `????` placeholders
+(default: `*.scream_{tag}_????.h.AVERAGE.*.nc`)
+
+**Statistical Test Selection (monthly design):**
 
 `--test_type`: Statistical test identifier (default: `ks`)
 
@@ -455,10 +624,12 @@ rcs_stats.py /run/dir /base/dir \
 
 **Multiple Testing Correction:**
 
-`--correction_method`: Correction method (default: `bonferroni`)
+`--correction_method`: Correction method (default: `bonferroni` for the
+monthly design, `fdr` for the seasonal design)
 
 - `bonferroni`: Conservative, controls family-wise error rate
 - `fdr`: False Discovery Rate (Benjamini-Hochberg), less conservative
+- `by`: Benjamini-Yekutieli, seasonal design only
 - `none`: No correction applied
 
 `--critical_fraction`: Fraction of sub-tests allowed to fail (default: 0.001)
@@ -485,19 +656,21 @@ rcs_stats.py /run/dir /base/dir \
 **Complete Examples:**
 
 ```text
-# Basic usage with defaults
+# Basic usage with defaults (seasonal design)
 rcs_stats.py /run/dir /base/dir
 ```
 
 ```text
 # High-sensitivity Anderson-Darling test
 rcs_stats.py /run/dir /base/dir \
+    --design monthly \
     --test_type ad
 ```
 
 ```text
 # Use FDR correction for better power
 rcs_stats.py /run/dir /base/dir \
+    --design monthly \
     --test_type ks \
     --correction_method fdr \
     --alpha 0.05
@@ -506,6 +679,7 @@ rcs_stats.py /run/dir /base/dir \
 ```text
 # Combine multiple options for custom analysis
 rcs_stats.py /run/dir /base/dir \
+    --design monthly \
     --test_type mw \
     --analysis_type temporal \
     --correction_method fdr \
@@ -516,6 +690,7 @@ rcs_stats.py /run/dir /base/dir \
 ```text
 # Require practical significance (>1% difference)
 rcs_stats.py /run/dir /base/dir \
+    --design monthly \
     --test_type ks \
     --magnitude_threshold 0.01 \
     --correction_method none
@@ -524,6 +699,7 @@ rcs_stats.py /run/dir /base/dir \
 ```text
 # Exploratory analysis with relaxed thresholds
 rcs_stats.py /run/dir /base/dir \
+    --design monthly \
     --test_type energy \
     --alpha 0.05 \
     --correction_method fdr \
@@ -533,6 +709,7 @@ rcs_stats.py /run/dir /base/dir \
 ```text
 # Compare ensembles with different output formats
 rcs_stats.py /run/dir /base/dir \
+    --design monthly \
     --run_file_pattern "*.eam_????.h0.*.nc" \
     --base_file_pattern "*.scream_????.h.AVERAGE.*.nc"
 ```
@@ -540,6 +717,7 @@ rcs_stats.py /run/dir /base/dir \
 ```text
 # Custom instance number patterns
 rcs_stats.py /run/dir /base/dir \
+    --design monthly \
     --run_file_pattern "output.????.nc" \
     --base_file_pattern "baseline.????.nc"
 ```
