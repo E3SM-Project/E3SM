@@ -31,15 +31,21 @@ FieldVerticalInterp (const ekat::Comm& comm, const ekat::ParameterList& params,
   m_field_name = m_params.get<std::string>("field_name");
   m_diag_name = m_field_name + m_target.field_suffix();
 
-  m_field_in_names.push_back(m_field_name);
+  // The coordinate is the field that holds it (p_mid, z_int, height_mid, ...): the one the
+  // request names. Its layout must be the one of the interpolated field (see initialize_impl).
+  m_layer = m_params.get<std::string>("vertical_layer");
+  EKAT_REQUIRE_MSG (m_layer=="mid" or m_layer=="int",
+      "Error! Invalid vertical layer for FieldVerticalInterp.\n"
+      " - input value : " + m_layer + "\n"
+      " - valid values: 'mid', 'int'\n");
+  m_coord_name = m_target.coord_field(m_layer);
+  m_index_name = m_target.index_name(m_layer);
 
-  // We don't know yet which one (mid/int) we need, so we depend on both
-  // NOTE: the index diagnostics are shared, so the search for the level index of this target
+  // NOTE: the index diagnostic is shared, so the search for the level index of this target
   //       is only done once, even if multiple fields are requested at this same target.
-  for (const std::string layer : {"mid","int"}) {
-    m_field_in_names.push_back(m_target.coord_field(layer));
-    m_field_in_names.push_back(m_target.index_name(layer));
-  }
+  m_field_in_names.push_back(m_field_name);
+  m_field_in_names.push_back(m_coord_name);
+  m_field_in_names.push_back(m_index_name);
 }
 
 void FieldVerticalInterp::
@@ -71,10 +77,15 @@ initialize_impl ()
       " - field name  : " + fid.name() + "\n"
       " - field layout: " + layout.to_string() + "\n");
 
-  // Figure out which coordinate and level-index fields we need
-  const std::string layer = tag==LEV ? "mid" : "int";
-  m_coord_name = m_target.coord_field(layer);
-  m_index_name = m_target.index_name(layer);
+  // The coordinate must live where the field does: a midpoint field is interpolated in a midpoint
+  // coordinate, and an interface field in an interface one
+  const std::string field_layer = tag==LEV ? "mid" : "int";
+  EKAT_REQUIRE_MSG (m_layer==field_layer,
+      "Error! The vertical coordinate of the interpolation must have the layout of the field.\n"
+      " - field name  : " + fid.name() + "\n"
+      " - field layout: " + layout.to_string() + "\n"
+      " - requested coordinate: " + m_coord_name + "\n"
+      " - coordinate for this field: " + m_target.coord_field(field_layer) + "\n");
 
   // All good, create the diag output
   auto d_fid = fid.clone(m_diag_name).reset_layout(layout.clone().strip_dim(tag));

@@ -216,7 +216,7 @@ void run_and_check (const std::string& avg_type,
       // NOTE: the alias sorts before its target, and is processed first
       "AM := m2d",
       "X_at_850hPa := X.interp(p_mid=850,units='hPa')",
-      "Xi_at_850hPa := Xi.interp(p_mid=850,units='hPa')",
+      "Xi_at_850hPa := Xi.interp(p_int=850,units='hPa')",
       "F_at_500hPa := F.interp(p_mid=500,units='hPa')",
       "X_at_500p5 := X.interp(p_mid=500.5,units='hPa')",
       "X_at_tiny := X.interp(p_mid=0.00001,units='hPa')",

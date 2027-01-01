@@ -251,9 +251,11 @@ TEST_CASE("create_diag")
   }
 
   SECTION ("dexpr_interp") {
+    // The coordinate is the field that holds it: its name tells the coordinate and the layer
     auto d1 = create_diagnostic("T_mid.interp(p_mid=500,units='hPa')",grid);
     REQUIRE (std::dynamic_pointer_cast<FieldVerticalInterp>(d1)!=nullptr);
     REQUIRE (d1->get_params().get<std::string>("vertical_coordinate")=="p");
+    REQUIRE (d1->get_params().get<std::string>("vertical_layer")=="mid");
     REQUIRE (d1->get_params().get<std::string>("value")=="500");
     REQUIRE (d1->get_params().get<std::string>("units")=="hPa");
 
@@ -261,20 +263,30 @@ TEST_CASE("create_diag")
     auto d2 = create_diagnostic("T_mid.interp(p_mid=50000)",grid);
     REQUIRE (d2->get_params().get<std::string>("units")=="Pa");
 
-    auto d3 = create_diagnostic("T_mid.interp(z_mid=10,reference='surface')",grid);
-    REQUIRE (std::dynamic_pointer_cast<FieldVerticalInterp>(d3)!=nullptr);
-    REQUIRE (d3->get_params().get<std::string>("vertical_coordinate")=="height");
-    REQUIRE (d3->get_params().get<std::string>("value")=="10");
-    REQUIRE (d3->get_params().get<std::string>("units")=="m");
+    // Interface fields are interpolated in an interface coordinate
+    auto d3 = create_diagnostic("T_int.interp(p_int=500,units='hPa')",grid);
+    REQUIRE (d3->get_params().get<std::string>("vertical_coordinate")=="p");
+    REQUIRE (d3->get_params().get<std::string>("vertical_layer")=="int");
 
-    // The default reference is the sea level
-    auto d4 = create_diagnostic("T_mid.interp(z_mid=10)",grid);
-    REQUIRE (d4->get_params().get<std::string>("vertical_coordinate")=="z");
+    // The heights above the surface and above the sea level are different coordinates
+    auto d4 = create_diagnostic("T_mid.interp(height_mid=10)",grid);
+    REQUIRE (d4->get_params().get<std::string>("vertical_coordinate")=="height");
+    REQUIRE (d4->get_params().get<std::string>("vertical_layer")=="mid");
+    REQUIRE (d4->get_params().get<std::string>("value")=="10");
+    REQUIRE (d4->get_params().get<std::string>("units")=="m");
+    auto d5 = create_diagnostic("T_int.interp(z_int=10)",grid);
+    REQUIRE (d5->get_params().get<std::string>("vertical_coordinate")=="z");
+    REQUIRE (d5->get_params().get<std::string>("vertical_layer")=="int");
 
+    // Exactly one coordinate
     REQUIRE_THROWS (create_diagnostic("T_mid.interp(p_mid=500,z_mid=10)",grid));
+    REQUIRE_THROWS (create_diagnostic("T_mid.interp(p_mid=500,p_int=500)",grid));
     REQUIRE_THROWS (create_diagnostic("T_mid.interp()",grid));
-    REQUIRE_THROWS (create_diagnostic("T_mid.interp(p_mid=500,reference='surface')",grid));
-    REQUIRE_THROWS (create_diagnostic("T_mid.interp(z_mid=10,reference='ground')",grid));
+    // The keywords that named the coordinate by what it is, or its reference, are gone
+    REQUIRE_THROWS (create_diagnostic("T_mid.interp(p=500)",grid));
+    REQUIRE_THROWS (create_diagnostic("T_mid.interp(z_mid=10,reference='surface')",grid));
+    // Heights are in meters
+    REQUIRE_THROWS (create_diagnostic("T_mid.interp(height_mid=10,units='km')",grid));
   }
 
   SECTION ("dexpr_reductions") {
@@ -416,9 +428,15 @@ TEST_CASE("create_diag")
     auto fp = create_diagnostic("T_mid.interp(p_mid=500,units='hPa')",grid);
     const auto& fp_in = fp->get_input_fields_names();
     REQUIRE (std::find(fp_in.begin(),fp_in.end(),"p_mid.searchsorted(500,units='hPa')")!=fp_in.end());
-    auto fz = create_diagnostic("T_mid.interp(z_mid=10,reference='surface')",grid);
+    auto fz = create_diagnostic("T_mid.interp(height_mid=10)",grid);
     const auto& fz_in = fz->get_input_fields_names();
-    REQUIRE (std::find(fz_in.begin(),fz_in.end(),"height_int.searchsorted(10,units='m')")!=fz_in.end());
+    REQUIRE (std::find(fz_in.begin(),fz_in.end(),"height_mid.searchsorted(10,units='m')")!=fz_in.end());
+    // ...and only for the layer of the coordinate it names
+    REQUIRE (std::find(fz_in.begin(),fz_in.end(),"height_int.searchsorted(10,units='m')")==fz_in.end());
+    auto fi = create_diagnostic("T_int.interp(height_int=10)",grid);
+    const auto& fi_in = fi->get_input_fields_names();
+    REQUIRE (std::find(fi_in.begin(),fi_in.end(),"height_int.searchsorted(10,units='m')")!=fi_in.end());
+    REQUIRE (std::find(fi_in.begin(),fi_in.end(),"height_mid.searchsorted(10,units='m')")==fi_in.end());
 
     REQUIRE_THROWS (create_diagnostic("T_mid.searchsorted(500)",grid));
     REQUIRE_THROWS (create_diagnostic("p_mid.searchsorted()",grid));
