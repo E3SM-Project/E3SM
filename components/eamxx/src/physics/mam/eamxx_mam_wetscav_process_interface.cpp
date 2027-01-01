@@ -1,5 +1,8 @@
 #include "physics/mam/eamxx_mam_wetscav_process_interface.hpp"
 
+// ZM convective tracer transport helpers
+#include "physics/mam/eamxx_mam_wetscav_functions.hpp"
+
 #include <ekat_team_policy_utils.hpp>
 
 /*
@@ -27,14 +30,16 @@ MAMWetscav::MAMWetscav(const ekat::Comm &comm, const ekat::ParameterList &params
   activation_fraction_in_cloud_conv_ =
       m_params.get<Real>("activation_fraction_in_cloud_conv", 0.40);
   convproc_do_aer_ = m_params.get<bool>("convproc_do_aer", false);
-  convproc_do_gas_ = m_params.get<bool>("convproc_do_gas", false);
   convective_flags_.disable_convective_transport =
       m_params.get<bool>("disable_convective_transport", false);
   convective_flags_.disable_convective_incloud_wetdep =
       m_params.get<bool>("disable_convective_incloud_wetdep", false);
   convective_flags_.disable_convective_belowcloud_scav =
       m_params.get<bool>("disable_convective_belowcloud_scav", false);
-  do_convproc_ = convproc_do_aer_ || convproc_do_gas_;
+  // Gases are not processed by convproc (convproc_do_gas is always false);
+  // they are transported by ZM when zm_tracer_transport is true.
+  do_convproc_ = convproc_do_aer_;
+  zm_tracer_transport_ = m_params.get<bool>("zm_tracer_transport", false);
 }
 
 // ================================================================
@@ -111,23 +116,25 @@ MAMWetscav::create_requests()
   // Total cloud fraction [fraction]
   add_field<Required>("cldfrac_liq", scalar3d_mid, none, grid_name);
 
+  // Common ZM fields needed for both convection processing and tracer transport
+  if(do_convproc_ || zm_tracer_transport_) {
+    // Cloud top and base indices from ZM deep convection
+    add_field<Required>("zm_cldtop_klev", scalar2d, none, grid_name);   // Cloud top level index
+    add_field<Required>("zm_msemax_klev", scalar2d, none, grid_name);   // Cloud base level index
+    add_field<Required>("zm_activity", scalar2d, none, grid_name);      // Deep convection activity flag (1/0)
+    
+    // Convective mass fluxes and entrainment/detrainment rates
+    add_field<Required>("zm_entr_up", scalar3d_mid, 1 / s, grid_name);  // Updraft entrainment rate
+    add_field<Required>("zm_detr_up", scalar3d_mid, 1 / s, grid_name);  // Updraft detrainment rate
+    add_field<Required>("zm_entr_dn", scalar3d_mid, 1 / s, grid_name);  // Downdraft entrainment rate
+  }
+
   // Convection processing fields - only add if enabled
   if(do_convproc_) {
     //----------- Variables from ZM deep convection scheme -------------
     // Deep convection cloud water detrainment [kg/kg/s]
     add_field<Required>("zm_detr_qc", scalar3d_mid, kg / kg / s, grid_name);
     add_field<Required>("zm_detr_qi", scalar3d_mid, kg / kg / s, grid_name);
-
-    // Cloud top and base indices from ZM deep convection
-    add_field<Required>("zm_cldtop_klev", scalar2d, none, grid_name);   // Cloud top level index
-    add_field<Required>("zm_msemax_klev", scalar2d, none, grid_name);   // Cloud base level index
-    add_field<Required>("zm_activity", scalar2d, none, grid_name);      // Deep convection activity flag (1/0)
-
-    //----------- Variables from ZM convection scheme -------------
-    // Convective mass fluxes and entrainment/detrainment rates
-    add_field<Required>("zm_entr_up", scalar3d_mid, 1 / s, grid_name);         // Updraft entrainment rate
-    add_field<Required>("zm_detr_up", scalar3d_mid, 1 / s, grid_name);         // Updraft detrainment rate
-    add_field<Required>("zm_entr_dn", scalar3d_mid, 1 / s, grid_name);         // Downdraft entrainment rate
 
     // Fields for deep convective precipitation coupling with MAM wetscav
     // Rain production rate from deep convection [kg/kg/s]
@@ -138,6 +145,13 @@ MAMWetscav::create_requests()
     add_field<Required>("zm_mass_flux_int", scalar3d_int, kg / m2 / s, grid_name);
     // Evaporation tendency from deep convective precipitation [kg/kg/s]
     add_field<Required>("evap_dq_out", scalar3d_mid, kg / kg / s, grid_name);
+  }
+
+  // ZM convective tracer transport fields - only add if enabled
+  if(zm_tracer_transport_) {
+    // Updraft and downdraft mass fluxes [kg/m2/s]
+    add_field<Required>("zm_mflx_up", scalar3d_mid, kg / m2 / s, grid_name);
+    add_field<Required>("zm_mflx_dn", scalar3d_mid, kg / m2 / s, grid_name);
   }
 
   // ---------------------------------------------------------------------
@@ -247,7 +261,9 @@ int MAMWetscav::get_len_temporary_views() {
   // Calculate work length for convection processing scratch arrays
   // Only allocate if convection processing is enabled
   const int work_convproc_len = do_convproc_ ? mam4::convproc::get_scratch1d_work_len(nlev_) * ncol_ : 0;
-  return work_len + work_convproc_len;
+  // Work length for ZM convective tracer transport (only if enabled)
+  const int work_zm_transport_len = zm_tracer_transport_ ? zm_tracer_transport_work_len(nlev_) * ncol_ : 0;
+  return work_len + work_convproc_len + work_zm_transport_len;
 }
 
 void MAMWetscav::init_temporary_views() {
@@ -263,6 +279,13 @@ void MAMWetscav::init_temporary_views() {
     const int work_convproc_len = mam4::convproc::get_scratch1d_work_len(nlev_);
     work_convproc_ = view_2d(work_ptr, ncol_, work_convproc_len);
     work_ptr += ncol_ * work_convproc_len;
+  }
+
+  // Allocate work array for ZM convective tracer transport
+  if(zm_tracer_transport_) {
+    const int work_zm_transport_len = zm_tracer_transport_work_len(nlev_);
+    zm_transport_work_ = view_2d(work_ptr, ncol_, work_zm_transport_len);
+    work_ptr += ncol_ * work_zm_transport_len;
   }
 
   /// error check
@@ -427,6 +450,38 @@ void MAMWetscav::initialize_impl(const RunType run_type) {
   
   Kokkos::deep_copy(species_class_device_, species_class_host);
   Kokkos::deep_copy(mmtoo_prevap_resusp_device_, mmtoo_prevap_resusp_host);
+
+  if(zm_tracer_transport_) {
+    constexpr int pcnst = mam4::aero_model::pcnst;
+    // Build the doconvtran mask, mirroring EAM zm_conv_tend_2:
+    //   lq = .not. cnst_is_convtran1, then species handled by convective
+    //   processing (ma_convproc_intr inside aero_model_wetdep) are removed.
+    // Gases are never handled by convproc here (convproc_do_gas = false), so
+    // they are always transported.
+    // Only gases and interstitial aerosols live in the MAM state here;
+    // undefined-class slots (qv, qc, qi, nc, ni, ...) are never transported.
+    zm_doconvtran_ = Kokkos::View<bool *>("zm_doconvtran", pcnst);
+    auto doconvtran_host = Kokkos::create_mirror_view(zm_doconvtran_);
+    for(int m = 0; m < pcnst; ++m) {
+      const int sc = convproc_config_.species_class[m];
+      doconvtran_host(m) =
+          (sc == mam4::ConvProc::species_class::gas) ||
+          (sc == mam4::ConvProc::species_class::aerosol && !convproc_do_aer_);
+    }
+    Kokkos::deep_copy(zm_doconvtran_, doconvtran_host);
+
+    // Insoluble fraction of each tracer. EAM resets FRACIS to 1 every step and
+    // only wetdepa_v2 overwrites it for aerosols; mam4xx does not return a
+    // per-species fracis, so all transported tracers use 1 (no convective
+    // scavenging during transport).
+    zm_fracis_ = view_2d("zm_fracis", nlev_, pcnst);
+    Kokkos::deep_copy(zm_fracis_, 1.0);
+
+    // Workspace for the 10 internal (pcnst x nlev) arrays of zm_transport_tracer
+    using TPF = ekat::TeamPolicyFactory<KT::ExeSpace>;
+    const auto policy = TPF::get_default_team_policy(ncol_, nlev_);
+    zm_wsm_ = std::make_shared<ZMF::WorkspaceManager>(pcnst * nlev_, 10, policy);
+  }
 }
 
 // ================================================================
@@ -611,7 +666,9 @@ void MAMWetscav::run_impl(const double dt) {
  
   // Check if convection processing is enabled
   const bool convproc_do_aer = convproc_do_aer_;
-  const bool convproc_do_gas = convproc_do_gas_;
+  // Convective processing of gases is not used in EAMxx: gases are
+  // transported by ZM (zm_tracer_transport). mam4xx still takes the flag.
+  const bool convproc_do_gas = false;
   const mam4::ConvectiveFlags convective_flags = convective_flags_;
   const bool do_convproc = do_convproc_;
   
@@ -641,7 +698,10 @@ void MAMWetscav::run_impl(const double dt) {
     species_class = species_class_device_;
     mmtoo_prevap_resusp = mmtoo_prevap_resusp_device_;
   }
-  
+
+  // ZM convective tracer transport inputs (enabled=false if turned off)
+  const ZmTransportInputs zm_tr = get_zm_transport_inputs();
+
   // Loop over atmosphere columns
   Kokkos::parallel_for("MAMWetscav::run_impl::aero_model_wetdep",
       policy, KOKKOS_LAMBDA(const ThreadTeam &team) {
@@ -784,6 +844,29 @@ void MAMWetscav::run_impl(const double dt) {
   Kokkos::fence();
   post_process(wet_aero_, dry_aero_, dry_atm_);
   Kokkos::fence();  // wait before returning to calling function
+
+  // -------------------------------------------------------------------------
+  // ZM convective tracer transport (EAM: convect_deep_tend_2 ->
+  // zm_conv_tend_2 -> zm_transport_tracer), applied after wet deposition so
+  // the transport sees the scavenged state. EAMxx tracers are wet mixing
+  // ratios, so transport wet_aero_ (already updated by post_process) with
+  // the moist formulation and the moist pseudo density.
+  // -------------------------------------------------------------------------
+  if(zm_tr.enabled) {
+    const mam_coupling::AerosolState &wet_aero = wet_aero_;
+    Kokkos::parallel_for("MAMWetscav::run_impl::zm_tracer_transport_wet",
+        policy, KOKKOS_LAMBDA(const ThreadTeam &team) {
+          const int icol = team.league_rank();
+          if(Kokkos::round(zm_tr.activity(icol)) <= 0) return;
+          const auto atm =
+              mam_coupling::atmosphere_for_column(wet_atm, dry_atm, icol);
+          const mam4::Prognostics wet_progs =
+              mam_coupling::interstitial_aerosols_for_column(wet_aero, icol);
+          MAMWetscav::zm_tracer_transport_column(team, zm_tr, icol, nlev, dt,
+                                                 atm, wet_progs, wet_atm.p_del);
+        });
+    Kokkos::fence();
+  }
 }
 
 // =========================================================================================

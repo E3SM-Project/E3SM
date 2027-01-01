@@ -10,5 +10,4 @@ ATMCHANGE physics::atm_procs_list="zm,mam4_constituent_fluxes,mac_aero_mic,mam4_
 # This enables wetscav to use ZM outputs for aerosol processing
 # in deep convective clouds
 ATMCHANGE mam4_wetscav::convproc_do_aer=true -b
-ATMCHANGE mam4_wetscav::convproc_do_gas=false -b
 
