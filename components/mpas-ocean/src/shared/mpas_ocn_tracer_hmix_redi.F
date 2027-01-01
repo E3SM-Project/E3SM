@@ -363,8 +363,10 @@ contains
                   redi_term2_edge(iTr, k, iEdge) = -flux_term2
 
                   ! term 3 : d/dz div( S grad psi )
-                  ! includes weights for edge-to-cell remap
-                  fluxRediZTop(iTr, k) = fluxRediZTop(iTr, k) + 0.125_RKIND*dvEdge(iEdge)*( &
+                  ! edge-to-cell remap: S dot grad(psi) at the cell center is the sum over edges of
+                  ! 1/2*dvEdge*dcEdge*(S_n * dpsi/dn)/areaCell; the other 1/2 averages the two triads.
+                  ! Must stay consistent with k33 in ocn_GM_compute_Bolus_velocity.
+                  fluxRediZTop(iTr, k) = fluxRediZTop(iTr, k) + 0.25_RKIND*dvEdge(iEdge)*( &
                      slopeTriadDown(k - 1, iCellSelf, iEdge)*(tracers(iTr, k - 1, cell2) - tracers(iTr, k - 1, cell1)) + &
                      slopeTriadUp(k, iCellSelf, iEdge)*(tracers(iTr, k, cell2) - tracers(iTr, k, cell1)))
                end do
@@ -407,8 +409,10 @@ contains
                redi_term2_edge(iTr, k, iEdge) = -flux_term2
 
                ! term 3: d/dz div( S grad psi )
-               ! includes weights for edge-to-cell remap
-               fluxRediZTop(iTr, k) = fluxRediZTop(iTr, k) + 0.125_RKIND*dvEdge(iEdge)*( &
+               ! edge-to-cell remap: S dot grad(psi) at the cell center is the sum over edges of
+               ! 1/2*dvEdge*dcEdge*(S_n * dpsi/dn)/areaCell; the other 1/2 averages the two triads.
+               ! Must stay consistent with k33 in ocn_GM_compute_Bolus_velocity.
+               fluxRediZTop(iTr, k) = fluxRediZTop(iTr, k) + 0.25_RKIND*dvEdge(iEdge)*( &
                   slopeTriadDown(k - 1, iCellSelf, iEdge)*(tracers(iTr, k - 1, cell2) - tracers(iTr, k - 1, cell1)) + &
                   slopeTriadUp(k, iCellSelf, iEdge)*(tracers(iTr, k, cell2) - tracers(iTr, k, cell1)))
             end do

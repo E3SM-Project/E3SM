@@ -24,7 +24,7 @@ module prep_lnd_mod
 
   use seq_comm_mct,     only: mbaxid   ! iMOAB id for atm migrated mesh to coupler pes
   use seq_comm_mct,     only: atm_pg_active  ! whether the atm uses FV mesh or not ; made true if fv_nphys > 0
-  use seq_comm_mct,     only: mb_scm_land
+  use seq_comm_mct,     only: mb_scm_land, mb_scm_atm
   ! use dimensions_mod,   only: np     ! for atmosphere
   use seq_comm_mct,     only: seq_comm_getinfo => seq_comm_setptrs
   use seq_map_type_mod
@@ -620,7 +620,7 @@ contains
               ! This is the case where ATM and LND use the same mesh and describe same DoFs. However, LND is a subset of ATM;
               ! So, we do not need to compute an intersection, as we will just send the data from ATM to LND and vice-versa,
               ! using GLOBAL_ID matching with point-to-point communication enabled through a communication graph.
-              if (atm_pg_active .or. dead_comps) then
+              if ((atm_pg_active .and. .not. mb_scm_atm) .or. dead_comps) then
                   type1 = 3; !  fv for atm; cgll does not work anyway
               else
                   type1 = 2 ! in this case, atm is just PC

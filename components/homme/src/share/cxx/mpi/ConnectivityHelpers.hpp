@@ -131,40 +131,40 @@ struct ConnectionHelpers {
   };
 
   // We only need 12 out of these 16, but for clarity, we define them all, plus an invalid one
-  const GaussPoint GP_0       {  0,  0 };
-  const GaussPoint GP_1       {  0,  1 };
-  const GaussPoint GP_2       {  0,  2 };
-  const GaussPoint GP_3       {  0,  3 };
-  const GaussPoint GP_4       {  1,  0 };
-  const GaussPoint GP_5       {  1,  1 };
-  const GaussPoint GP_6       {  1,  2 };
-  const GaussPoint GP_7       {  1,  3 };
-  const GaussPoint GP_8       {  2,  0 };
-  const GaussPoint GP_9       {  2,  1 };
-  const GaussPoint GP_10      {  2,  2 };
-  const GaussPoint GP_11      {  2,  3 };
-  const GaussPoint GP_12      {  3,  0 };
-  const GaussPoint GP_13      {  3,  1 };
-  const GaussPoint GP_14      {  3,  2 };
-  const GaussPoint GP_15      {  3,  3 };
-  const GaussPoint GP_INVALID { -1, -1 };
+  static constexpr GaussPoint GP_0       {  0,  0 };
+  static constexpr GaussPoint GP_1       {  0,  1 };
+  static constexpr GaussPoint GP_2       {  0,  2 };
+  static constexpr GaussPoint GP_3       {  0,  3 };
+  static constexpr GaussPoint GP_4       {  1,  0 };
+  static constexpr GaussPoint GP_5       {  1,  1 };
+  static constexpr GaussPoint GP_6       {  1,  2 };
+  static constexpr GaussPoint GP_7       {  1,  3 };
+  static constexpr GaussPoint GP_8       {  2,  0 };
+  static constexpr GaussPoint GP_9       {  2,  1 };
+  static constexpr GaussPoint GP_10      {  2,  2 };
+  static constexpr GaussPoint GP_11      {  2,  3 };
+  static constexpr GaussPoint GP_12      {  3,  0 };
+  static constexpr GaussPoint GP_13      {  3,  1 };
+  static constexpr GaussPoint GP_14      {  3,  2 };
+  static constexpr GaussPoint GP_15      {  3,  3 };
+  static constexpr GaussPoint GP_INVALID { -1, -1 };
 
-  const ArrayGP SOUTH_PTS_FWD = {{ GP_0 , GP_1 , GP_2 , GP_3  }};
-  const ArrayGP NORTH_PTS_FWD = {{ GP_12, GP_13, GP_14, GP_15 }};
-  const ArrayGP WEST_PTS_FWD  = {{ GP_0 , GP_4 , GP_8 , GP_12 }};
-  const ArrayGP EAST_PTS_FWD  = {{ GP_3 , GP_7 , GP_11, GP_15 }};
+  static constexpr ArrayGP SOUTH_PTS_FWD = {{ GP_0 , GP_1 , GP_2 , GP_3  }};
+  static constexpr ArrayGP NORTH_PTS_FWD = {{ GP_12, GP_13, GP_14, GP_15 }};
+  static constexpr ArrayGP WEST_PTS_FWD  = {{ GP_0 , GP_4 , GP_8 , GP_12 }};
+  static constexpr ArrayGP EAST_PTS_FWD  = {{ GP_3 , GP_7 , GP_11, GP_15 }};
 
-  const ArrayGP SOUTH_PTS_BWD = {{ GP_3 , GP_2 , GP_1 , GP_0  }};
-  const ArrayGP NORTH_PTS_BWD = {{ GP_15, GP_14, GP_13, GP_12 }};
-  const ArrayGP WEST_PTS_BWD  = {{ GP_12, GP_8 , GP_4 , GP_0  }};
-  const ArrayGP EAST_PTS_BWD  = {{ GP_15, GP_11, GP_7 , GP_3  }};
+  static constexpr ArrayGP SOUTH_PTS_BWD = {{ GP_3 , GP_2 , GP_1 , GP_0  }};
+  static constexpr ArrayGP NORTH_PTS_BWD = {{ GP_15, GP_14, GP_13, GP_12 }};
+  static constexpr ArrayGP WEST_PTS_BWD  = {{ GP_12, GP_8 , GP_4 , GP_0  }};
+  static constexpr ArrayGP EAST_PTS_BWD  = {{ GP_15, GP_11, GP_7 , GP_3  }};
 
-  const ArrayGP SWEST_PTS = {{ GP_0 , GP_INVALID, GP_INVALID, GP_INVALID }};
-  const ArrayGP SEAST_PTS = {{ GP_3 , GP_INVALID, GP_INVALID, GP_INVALID }};
-  const ArrayGP NWEST_PTS = {{ GP_12, GP_INVALID, GP_INVALID, GP_INVALID }};
-  const ArrayGP NEAST_PTS = {{ GP_15, GP_INVALID, GP_INVALID, GP_INVALID }};
+  static constexpr ArrayGP SWEST_PTS = {{ GP_0 , GP_INVALID, GP_INVALID, GP_INVALID }};
+  static constexpr ArrayGP SEAST_PTS = {{ GP_3 , GP_INVALID, GP_INVALID, GP_INVALID }};
+  static constexpr ArrayGP NWEST_PTS = {{ GP_12, GP_INVALID, GP_INVALID, GP_INVALID }};
+  static constexpr ArrayGP NEAST_PTS = {{ GP_15, GP_INVALID, GP_INVALID, GP_INVALID }};
 
-  const ArrayGP NO_PTS = {{ }}; // Used as a placeholder later on
+  static constexpr ArrayGP NO_PTS = {{ }}; // Used as a placeholder later on
 
   // Now we pack all the connection points
 

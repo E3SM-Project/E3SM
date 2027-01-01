@@ -20,6 +20,7 @@ include (${EKAT_MACH_FILES_PATH}/mpi/srun.cmake)
 
 #option(Kokkos_ARCH_AMPERE80 "" ON)
 set(CMAKE_CXX_FLAGS "-DTHRUST_IGNORE_CUB_VERSION_CHECK" CACHE STRING "" FORCE)
+set(HOMMEXX_CUDA_MIN_BLOCKS 2 CACHE STRING "")
 
 option(SCREAM_SMALL_KERNELS "Use small, non-monolothic kokkos kernels for ALL components that support them" ON)
 
