@@ -1287,6 +1287,7 @@ if (single_column .and. .not. scm_multcols) then
       character(CL) :: lnd_gnam
       logical :: samegrid_clone, cloned_from_atm
       logical, allocatable :: is_land(:)
+      integer :: ilocal, iglobal
 
       call seq_comm_getinfo(cplid ,mpigrp=mpigrp_cplid)  ! receiver group
       call seq_comm_getinfo(id_old,mpigrp=mpigrp_old)   !  component group pes
@@ -1323,6 +1324,12 @@ if (single_column .and. .not. scm_multcols) then
          ! coupler mesh held by the land component, with the atm distribution
          call seq_infodata_GetData(infodata, lnd_gnam=lnd_gnam)
          samegrid_clone = cplcomp_moab_samegrid_clone(infodata, lnd_gnam, dead_comps)
+         ! atm_pg_active and mb_scm_atm are set only on atm and coupler tasks.  Land tasks
+         ! that are neither take the decision of the coupler, since marking is collective.
+         ilocal = 0
+         if (MPI_COMM_NULL /= mpicom_new .and. samegrid_clone) ilocal = 1
+         call shr_mpi_max(ilocal, iglobal, mpicom_join, subname, all=.true.)
+         samegrid_clone = (iglobal == 1)
          cloned_from_atm = .false.
          if (samegrid_clone) then
             call cplcomp_moab_mark_land_cells(mlnid, mbaxid, mpicom_join, mpigrp_old, mpigrp_cplid, &

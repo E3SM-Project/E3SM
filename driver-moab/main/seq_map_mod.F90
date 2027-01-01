@@ -600,21 +600,22 @@ contains
           lsize_tgt = mbGetnCells(mapper%tgt_mbid)
           src_ent_type = mbGetEntityType(mapper%src_mbid)
           tgt_ent_type = mbGetEntityType(mapper%tgt_mbid)
-          if (nfields > 0 .and. lsize_src > 0 .and. lsize_tgt > 0) then
+          if (nfields > 0 .and. lsize_tgt > 0) then
              call seq_map_grow_buffer(mb_cpbuf1, lsize_src*nfields)
              call seq_map_grow_buffer(mb_cpbuf2, lsize_tgt*nfields)
-             ierr = iMOAB_GetDoubleTagStorage(mapper%src_mbid, &
-                  trim(fldlist_data)//C_NULL_CHAR, lsize_src*nfields, src_ent_type, mb_cpbuf1)
-             if (ierr /= 0) call shr_sys_abort(subname//' local copy: cannot read source tags')
+             if (lsize_src > 0) then
+                ierr = iMOAB_GetDoubleTagStorage(mapper%src_mbid, &
+                     trim(fldlist_data)//C_NULL_CHAR, lsize_src*nfields, src_ent_type, mb_cpbuf1)
+                if (ierr /= 0) call shr_sys_abort(subname//' local copy: cannot read source tags')
+             endif
              if (mapper%mb_copy_mode == 2) then
                 do j = 0, nfields-1  ! one field (contiguous block) at a time
                    mb_cpbuf2(j*lsize_tgt+1:j*lsize_tgt+lsize_tgt) = mb_cpbuf1(j*lsize_src + mapper%mb_copy_idx(:))
                 enddo
              else
-                ! target entities without a source keep their values, as with send/receive
-                ierr = iMOAB_GetDoubleTagStorage(mapper%tgt_mbid, &
-                     trim(fldlist_data)//C_NULL_CHAR, lsize_tgt*nfields, tgt_ent_type, mb_cpbuf2)
-                if (ierr /= 0) call shr_sys_abort(subname//' local copy: cannot read target tags')
+                ! target entities without a source are set to zero, also on tasks with no
+                ! source at all: iMOAB_ReceiveElementTag does the same on an ID based graph
+                mb_cpbuf2(1:lsize_tgt*nfields) = 0.0_R8
                 do j = 0, nfields-1
                    mb_cpbuf2(j*lsize_tgt + mapper%mb_copy_idx(:)) = mb_cpbuf1(j*lsize_src+1:j*lsize_src+lsize_src)
                 enddo
