@@ -68,6 +68,9 @@ class ZMDeepConvection : public AtmosphereProcess
     ZMF::ZmInputState zm_input;
     ZMF::ZmOutputTend zm_output;
 
+    // Dry-air mass fraction q_dry = 1 - qv - q_cond (with water loading only)
+    Field m_q_dry;
+
 }; // class ZMDeepConvection
 
 } // namespace scream

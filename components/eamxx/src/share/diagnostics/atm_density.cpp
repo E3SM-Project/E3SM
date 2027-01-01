@@ -1,5 +1,6 @@
 #include "atm_density.hpp"
 #include "share/physics/eamxx_common_physics_functions.hpp"
+#include "share/physics/eamxx_water_loading.hpp"
 
 namespace scream
 {
@@ -16,6 +17,10 @@ AtmDensity(const ekat::Comm& comm, const ekat::ParameterList& params,
   m_field_in_names.push_back("pseudo_density");
   m_field_in_names.push_back("p_mid");
   m_field_in_names.push_back("qv");
+  m_q_cond_names = get_water_loading_condensates();
+  for (const auto& n : m_q_cond_names) {
+    m_field_in_names.push_back(n);
+  }
 }
 
 void AtmDensity::initialize_impl()
@@ -37,6 +42,8 @@ void AtmDensity::compute_impl()
   const auto p    = m_fields_in.at("p_mid").get_view<const Real**>();
   const auto qv   = m_fields_in.at("qv").get_view<const Real**>();
   const auto pseudo_density = m_fields_in.at("pseudo_density").get_view<const Real**>();
+  compute_q_dry(m_q_dry,m_q_cond_names,[&](const std::string& n) { return m_fields_in.at(n); });
+  const auto q_dry = m_q_dry.get_view<const Real**>();
 
   int nlevs = m_grid->get_num_vertical_levels();
   int ncols = m_grid->get_num_local_dofs();
@@ -45,7 +52,9 @@ void AtmDensity::compute_impl()
                        KOKKOS_LAMBDA(const int& idx) {
       const int icol  = idx / nlevs;
       const int ilev = idx % nlevs;
-      auto dz = PF::calculate_dz(pseudo_density(icol,ilev),p(icol,ilev),T(icol,ilev),qv(icol,ilev));
+      // R* uses q_dry = 1 - qv - q_cond and qv (see eamxx_water_loading.hpp)
+      auto dz = PF::calculate_dz(pseudo_density(icol,ilev),p(icol,ilev),T(icol,ilev),
+                                 q_dry(icol,ilev),qv(icol,ilev));
       atm_dens(icol,ilev) = PF::calculate_density(pseudo_density(icol,ilev),dz);
   });
 }

@@ -4,6 +4,7 @@
 #include "share/algorithm/eamxx_data_interpolation.hpp"
 #include "share/scorpio_interface/eamxx_scorpio_interface.hpp"
 #include "share/property_checks/field_within_interval_check.hpp"
+#include "share/physics/eamxx_water_loading.hpp"
 
 #include <ekat_team_policy_utils.hpp>
 #include <ekat_assert.hpp>
@@ -61,6 +62,16 @@ void SPA::create_requests()
   add_field<Computed>("aero_ssa_sw", scalar3d_swband, none, grid_name, ps);
   add_field<Computed>("aero_tau_sw", scalar3d_swband, none, grid_name, ps);
   add_field<Computed>("aero_tau_lw", scalar3d_lwband, none, grid_name, ps);
+
+  // Condensate water loading: the condensates for the dry-air mass fraction
+  // q_dry = 1 - qv - q_cond (see share/physics/eamxx_water_loading.hpp)
+  if (m_params.get<bool>("water_loading", false)) {
+    for (const auto& n : m_params.get<std::vector<std::string>>("water_loading_condensates")) {
+      if (not is_field_requested(get_field_requests(),n)) {
+        add_field<Required>(n, scalar3d_mid, kg/kg, grid_name, ps);
+      }
+    }
+  }
 }
 
 // =========================================================================================
@@ -129,6 +140,13 @@ void SPA::run_impl (const double /* dt */)
   const auto pseudo_density = get_field_in ("pseudo_density").get_view<const Real**>();
   const auto T_mid          = get_field_in ("T_mid").get_view<const Real**>();
   const auto qv             = get_field_in ("qv").get_view<const Real**>();
+  // Condensate water loading: R* uses the dry-air mass fraction q_dry (not used if disabled)
+  const bool water_loading  = m_params.get<bool>("water_loading", false);
+  if (water_loading) {
+    compute_q_dry(m_q_dry, m_params.get<std::vector<std::string>>("water_loading_condensates"),
+                  [&](const std::string& n) { return get_field_in(n); });
+  }
+  const auto q_dry = water_loading ? m_q_dry.get_view<const Real**>() : pseudo_density;
   auto aero_tau_sw    = get_field_out("aero_tau_sw").get_view<Real***>();
   auto aero_tau_lw    = get_field_out("aero_tau_lw").get_view<Real***>();
   auto dz = m_dz;
@@ -138,13 +156,13 @@ void SPA::run_impl (const double /* dt */)
     const int icol = team.league_rank();
 
     const auto pseudo_density_icol = ekat::subview(pseudo_density, icol);
+    const auto q_dry_icol = ekat::subview(q_dry, icol);
     const auto p_mid_icol = ekat::subview(p_mid, icol);
     const auto T_mid_icol = ekat::subview(T_mid, icol);
     const auto qv_icol = ekat::subview(qv, icol);
     auto dz_icol = ekat::subview(dz, icol);
 
-    PF::calculate_dz(team, pseudo_density_icol, p_mid_icol,
-                      T_mid_icol, qv_icol, dz_icol);
+    PF::calculate_dz(team, pseudo_density_icol, p_mid_icol, T_mid_icol, q_dry_icol, qv_icol, water_loading, dz_icol);
     team.team_barrier();
 
     Kokkos::parallel_for(Kokkos::TeamVectorRange(team, nswbands*nlev), [&] (const int&idx) {

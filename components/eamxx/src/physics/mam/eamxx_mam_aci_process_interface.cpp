@@ -527,6 +527,9 @@ void MAMAci::run_impl(const double dt) {
 
   const auto scan_policy = TPF::get_thread_range_parallel_scan_team_policy(ncol_, nlev_);
 
+  // Condensate water loading: update the dry-air mass fraction
+  update_q_dry();
+
   // preprocess input -- needs a scan for the calculation of local derivied
   // quantities
   Kokkos::parallel_for("preprocess", scan_policy, preprocess_);

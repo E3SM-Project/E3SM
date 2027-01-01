@@ -76,6 +76,14 @@ class MAMGenericInterface : public scream::AtmosphereProcess {
       const std::map<std::string, std::pair<Real, Real>> &max_min_process);
   void set_buffer_scratch_to_zero(mam_coupling::Buffer &buffer);
 
+  // Condensate water loading: the dry-air mass fraction q_dry = 1 - qv - q_cond.
+  // Without water loading, q_cond = 0 and q_dry = 1 - qv. get_q_dry_view returns
+  // a view of q_dry, allocating it if needed. update_q_dry recomputes q_dry, and
+  // must be called each step before the wet<->dry conversions (pre_process calls it).
+  mam_coupling::const_view_2d get_q_dry_view();
+  void update_q_dry();
+  Field m_q_dry;
+
   //namelist variables (declared protected so that derived classes can access them)
   bool use_prescribed_ozone_{false};  // use prescribed ozone from MAM4
 

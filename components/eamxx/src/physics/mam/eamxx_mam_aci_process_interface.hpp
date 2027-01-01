@@ -198,7 +198,7 @@ class MAMAci final : public MAMGenericInterface {
       const int i = team.league_rank();  // column index
 
       compute_dry_mixing_ratios(team, wet_atm_pre_, dry_atm_pre_, i);
-      compute_dry_mixing_ratios(team, wet_atm_pre_, wet_aero_pre_,
+      compute_dry_mixing_ratios(team, dry_atm_pre_, wet_aero_pre_,
                                 dry_aero_pre_, i);
       team.team_barrier();
       compute_vertical_layer_heights(team, wet_atm_pre_, dry_atm_pre_, i);

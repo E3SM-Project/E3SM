@@ -15,7 +15,8 @@ module prim_state_mod
   use time_mod,         only: tstep, secpday, timelevel_t, TimeLevel_Qdp, time_at
   use control_mod,      only: integration, test_case,  use_moisture, &
                               qsplit, ftype, rsplit,&
-                              theta_hydrostatic_mode
+                              theta_hydrostatic_mode, &
+                              water_loading, num_condensates, condensate_idx
   use hybvcoord_mod,    only: hvcoord_t
   use global_norms_mod, only: global_integral, linf_snorm, l1_snorm, l2_snorm
   use element_mod,      only: element_t
@@ -90,7 +91,8 @@ contains
     integer :: i,j,k,ie
     integer,parameter  :: type=ORDERED
 
-    real (kind=real_kind)  :: Mass2,Mass
+    real (kind=real_kind)  :: Mass2,Mass,dryMass
+    integer                :: ic
     real (kind=real_kind)  :: TOTE(diagtimes),KEner(diagtimes),PEner(diagtimes),IEner(diagtimes)
     real (kind=real_kind)  :: Qvar(qsize_d,diagtimes),Qmass(qsize_d,diagtimes),Q1mass(qsize_d)
     real (kind=real_kind),save  :: time0
@@ -687,7 +689,15 @@ contains
     if(hybrid%masterthread) then 
        if(use_moisture)then
           if (qsize>=1) then
-             write(iulog,'(a,E23.15,a,E23.15,a)') "    dry M = ",Mass-Q1mass(1),' kg/m^2'
+             ! dry mass = total mass minus vapor; with condensate water loading,
+             ! dp3d also holds the condensates, so subtract them too
+             dryMass = Mass-Q1mass(1)
+             if (water_loading) then
+                do ic=1,num_condensates
+                   dryMass = dryMass-Q1mass(condensate_idx(ic))
+                enddo
+             endif
+             write(iulog,'(a,E23.15,a,E23.15,a)') "    dry M = ",dryMass,' kg/m^2'
           endif
        endif
        

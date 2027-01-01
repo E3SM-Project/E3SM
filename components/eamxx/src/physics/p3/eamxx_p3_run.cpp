@@ -1,5 +1,6 @@
 #include "physics/p3/eamxx_p3_process_interface.hpp"
 #include "share/util/eamxx_timing.hpp"
+#include "share/physics/eamxx_water_loading.hpp"
 
 #include <ekat_team_policy_utils.hpp>
 
@@ -18,6 +19,10 @@ void P3Microphysics::run_impl (const double dt)
 
   // Assign values to local arrays used by P3, these are now stored in p3_loc.
   start_timer("EAMxx::P3::pre_process");
+  if (p3_preproc.water_loading) {
+    compute_q_dry(m_q_dry, m_params.get<std::vector<std::string>>("water_loading_condensates"),
+                  [&](const std::string& n) { return get_field_in(n); });
+  }
   Kokkos::parallel_for(
     "p3_pre_process",
     policy,

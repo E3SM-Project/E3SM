@@ -1,0 +1,131 @@
+#!/usr/bin/env python3
+
+"""
+Check HOMME's global mass printouts in an EAMxx run with condensate water
+loading. Used as the POSTRUN_SCRIPT of testmod eamxx-dpxx-rcewl, which sets a
+small HOMME statefreq so that homme_atm.log has a printout every physics step.
+
+Each printout has the total mass M, the dry mass "dry M" and the tracer masses
+"Q n". HOMME computes dry M = M - Q1 - (listed condensates) with water loading
+on, and dry M = M - Q1 with it off. Q1 is always qv. The script checks:
+
+  dry mass      dry M stays constant over the run (relative to its first value)
+  water loading max |(M - M0) - (Q1 - Q10)| / M0 is well above the dry mass
+                tolerance, so dp3d carries a changing condensate mass (with
+                --water-loading-off: is within the dry mass tolerance)
+
+The surface budget (the change of column water equals E - P) is checked in the
+same test by the EAMxx column conservation checker on SHOC and P3, which the
+testmod sets to fatal.
+
+Uses only the Python standard library.
+"""
+
+import argparse, glob, gzip, os, re, subprocess, sys
+
+NUM = r"([-+]?\d*\.\d+(?:[EeDd][-+]?\d+)?)"
+
+###############################################################################
+def parse_command_line(args, description):
+###############################################################################
+    parser = argparse.ArgumentParser(description=description,
+                                     formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("caseroot", help="Case directory")
+    parser.add_argument("--dry-tol", type=float, default=1e-11,
+                        help="Max relative change of dry M over the run")
+    parser.add_argument("--wl-factor", type=float, default=100.0,
+                        help="With water loading on, max |dM - dQ1|/M0 must exceed "
+                        "wl-factor * dry-tol")
+    parser.add_argument("--water-loading-off", action="store_true",
+                        help="Expect water loading off: dM = dQ1 to within dry-tol")
+    return parser.parse_args(args[1:])
+
+###############################################################################
+def newest_homme_log(caseroot):
+###############################################################################
+    rundir = subprocess.check_output(["./xmlquery", "--value", "RUNDIR"], cwd=caseroot,
+                                     universal_newlines=True).strip()
+    files = glob.glob(os.path.join(rundir, "homme_atm.log.*"))
+    return max(files, key=os.path.getmtime) if files else None
+
+###############################################################################
+def to_float(s):
+###############################################################################
+    return float(s.replace("D", "E").replace("d", "E"))
+
+###############################################################################
+def read_printouts(fname):
+###############################################################################
+    """Return [(nstep, M, dry M, Q1)] for each complete HOMME state printout."""
+    opener = gzip.open if fname.endswith(".gz") else open
+    out = []
+    nstep = mass = drym = None
+    with opener(fname, "rt") as fd:
+        for line in fd:
+            m = re.match(r"\s*nstep=\s*(\d+)", line)
+            if m:
+                nstep, mass, drym = int(m.group(1)), None, None
+                continue
+            m = re.match(r"\s*M =\s*" + NUM, line)
+            if m:
+                mass = to_float(m.group(1))
+                continue
+            m = re.match(r"\s*dry M =\s*" + NUM, line)
+            if m:
+                drym = to_float(m.group(1))
+                continue
+            m = re.match(r"\s*Q\s+1,Q diss, dQ\^2/dt:\s*" + NUM, line)
+            if m and mass is not None and drym is not None:
+                out.append((nstep, mass, drym, to_float(m.group(1))))
+                mass = drym = None
+    return out
+
+###############################################################################
+def check(label, ok, msg):
+###############################################################################
+    print("{:5s} {:14s} {}".format("PASS" if ok else "FAIL", label, msg))
+    return ok
+
+###############################################################################
+def check_homme_dry_mass(caseroot, dry_tol, wl_factor, water_loading_off):
+###############################################################################
+    caseroot = os.path.abspath(caseroot)
+    hlog = newest_homme_log(caseroot)
+    if hlog is None:
+        return check("homme log", False, "no homme_atm.log.* in the run directory")
+
+    p = read_printouts(hlog)
+    print("{}: {} printouts".format(os.path.basename(hlog), len(p)))
+    if len(p) < 3:
+        return check("homme log", False,
+                     "need at least 3 printouts with M, dry M and Q 1 (is statefreq small enough?)")
+    print("nstep {}..{}".format(p[0][0], p[-1][0]))
+
+    m0, d0, q0 = p[0][1], p[0][2], p[0][3]
+    dry_rel = max(abs(d - d0) for _, _, d, _ in p) / d0
+    good = check("dry mass", dry_rel <= dry_tol,
+                 "max |dry M - dry M0| / dry M0 = {:.3e} (tol {:.1e})".format(dry_rel, dry_tol))
+
+    cond_rel = max(abs((m - m0) - (q - q0)) for _, m, _, q in p) / m0
+    if water_loading_off:
+        good &= check("water loading", cond_rel <= dry_tol,
+                      "off: max |dM - dQ1| / M0 = {:.3e} (tol {:.1e})".format(cond_rel, dry_tol))
+    else:
+        thr = wl_factor * dry_tol
+        good &= check("water loading", cond_rel > thr,
+                      "on: max |dM - dQ1| / M0 = {:.3e} (must exceed {:.1e})".format(cond_rel, thr))
+
+    print("PASS" if good else "FAIL")
+    return good
+
+###############################################################################
+def _main_func(description):
+###############################################################################
+    args = parse_command_line(sys.argv, description)
+    ok = check_homme_dry_mass(args.caseroot, args.dry_tol, args.wl_factor, args.water_loading_off)
+    sys.exit(0 if ok else 1)
+
+###############################################################################
+
+if __name__ == "__main__":
+    _main_func(__doc__)

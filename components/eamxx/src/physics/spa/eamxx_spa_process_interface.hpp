@@ -52,6 +52,9 @@ public:
   // layer thickness
   view_2d m_dz;
 
+  // Dry-air mass fraction q_dry = 1 - qv - q_cond (with water loading only)
+  Field m_q_dry;
+
 }; // class SPA
 
 } // namespace scream
