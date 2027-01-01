@@ -11,6 +11,9 @@
 #include "share/algorithm/eamxx_data_interpolation.hpp"
 
 #include <ekat_team_policy_utils.hpp>
+#include <iomanip>
+#include <sstream>
+
 namespace scream
 {
 
@@ -755,14 +758,46 @@ void MAMMicrophysics::initialize_impl(const RunType run_type) {
   */
 
   if (config_.linoz.compute) {
-    // climatology data for linear stratospheric chemistry
-    auto ts = start_of_step_ts();
-    std::string linoz_chlorine_file =
+    // Chlorine loading for linear stratospheric chemistry.
+    //  - FIXED (default): as in EAM's chlorine_loading_type = 'FIXED', the
+    //    value is interpolated once, at mam4_chlorine_loading_ymd, and held
+    //    constant for the whole run.
+    //  - LINEAR: the model time is mapped so that the model start lines up
+    //    with mam4_chlorine_loading_ymd, and the value is interpolated
+    //    linearly in time at every step, using the model calendar.
+    const std::string linoz_chlorine_file =
         m_params.get<std::string>("mam4_linoz_chlorine_file");
-    int chlorine_loading_ymd = m_params.get<int>("mam4_chlorine_loading_ymd");
-    scream::mam_coupling::create_linoz_chlorine_reader(
-        linoz_chlorine_file, ts, chlorine_loading_ymd, chlorine_values_,
-        chlorine_time_secs_);
+    const int chlorine_loading_ymd =
+        m_params.get<int>("mam4_chlorine_loading_ymd");
+    const std::string chlorine_loading_type =
+        m_params.get<std::string>("mam4_chlorine_loading_type", "FIXED");
+    EKAT_REQUIRE_MSG(
+        chlorine_loading_type == "FIXED" || chlorine_loading_type == "LINEAR",
+        "Error! mam4_chlorine_loading_type must be FIXED or LINEAR, but it is '"
+            << chlorine_loading_type << "'.\n");
+    chlorine_loading_fixed_ = chlorine_loading_type == "FIXED";
+    std::ostringstream ss;
+    ss << std::setprecision(17) << "MAM4 microphysics: LINOZ chlorine loading "
+       << chlorine_loading_type << " at " << chlorine_loading_ymd;
+    if(chlorine_loading_fixed_) {
+      chlorine_loading_ =
+          scream::mam_coupling::read_linoz_chlorine_loading_fixed(
+              linoz_chlorine_file, chlorine_loading_ymd);
+      ss << ": " << chlorine_loading_;
+    } else {
+      std::vector<int> dates, datesecs;
+      scream::mam_coupling::read_linoz_chlorine_records(
+          linoz_chlorine_file, dates, datesecs, chlorine_values_);
+      chlorine_times_.clear();
+      for(size_t i = 0; i < dates.size(); ++i) {
+        chlorine_times_.push_back(
+            scream::mam_coupling::convert_date(dates[i], datesecs[i]));
+      }
+      chlorine_model_start_ = start_of_step_ts();
+      chlorine_ymd_ts_ =
+          scream::mam_coupling::convert_date(chlorine_loading_ymd);
+    }
+    m_atm_logger->info(ss.str());
   }
   init_temporary_views();
   cmfdqr_ = view_1d("cmfdqr_", nlev_);
@@ -811,13 +846,15 @@ void MAMMicrophysics::run_impl(const double dt) {
   data_interp_oxid_->run(end_of_step_ts());
   data_interp_exo_coldens_->run(end_of_step_ts());  
 
-  /* Gather time and state information for interpolation */
-  const auto ts = end_of_step_ts();
-
   if (config_.linoz.compute) {
-  const Real chlorine_loading = scream::mam_coupling::chlorine_loading_advance(
-      ts, chlorine_values_, chlorine_time_secs_);
-    config_.linoz.chlorine_loading=chlorine_loading;
+    config_.linoz.chlorine_loading =
+        chlorine_loading_fixed_
+            ? chlorine_loading_
+            : scream::mam_coupling::chlorine_loading_linear_value(
+                  chlorine_times_, chlorine_values_,
+                  scream::mam_coupling::chlorine_loading_linear_time(
+                      chlorine_model_start_, chlorine_ymd_ts_,
+                      end_of_step_ts()));
     data_interp_linoz_->run(end_of_step_ts());
   }
 
