@@ -98,11 +98,10 @@ public:
 
         tke(i,k) = ekat::max(mintke, tke(i,k));
 
-        // Tracers are updated as a group. The tracers tke and qc act as separate inputs to shoc_main()
-        // and are therefore updated differently to the tracers group's monolithic field. Here, we make
-        // a copy if each of these tracers and pass to shoc_main() so that changes to the tracer group
-        // does not alter tke or qc  values. Then during post processing, we copy back correct values of
-        // tke and qc to tracer group in postprocessing.
+        // Tracers are diffused as a group. TKE and PDF-diagnosed qc use separate
+        // copies in shoc_main, whose values replace the transported tracers in
+        // postprocessing. In P3 condensation mode, shoc_main instead uses
+        // transported qc directly and qc_copy is unused.
         // TODO: remove *_copy views once SHOC can request a subset of tracers.
         tke_copy(i,k) = tke(i,k);
         qc_copy(i,k)  = qc(i,k);
@@ -316,9 +315,12 @@ public:
       Kokkos::parallel_for(Kokkos::TeamVectorRange(team, nlev_packs), [&] (const Int& k) {
         // See comment in SHOCPreprocess::operator() about the necessity of *_copy views
         tke(i,k) = tke_copy(i,k);
-        qc(i,k)  = qc_copy(i,k);
-
-        qv(i,k) = qw(i,k) - qc(i,k);
+        // P3 condensation mode retains transported qc, limited inside SHOC
+        // before cloud diagnostics and temperature reconstruction.
+        if (runtime_opts.use_shoc_condensation) {
+          qc(i,k)  = qc_copy(i,k);
+        }
+	qv(i,k) = qw(i,k) - qc(i,k);
 
         cldfrac_liq(i,k) = ekat::min(cldfrac_liq(i,k), 1);
 
@@ -384,7 +386,7 @@ public:
     view_1d heat_flux;
     view_2d_const um_pert, vm_pert;
     view_2d um_pert_diff, vm_pert_diff;
-
+    SHF::SHOCRuntime runtime_opts;
     // Assigning local variables
     void set_variables(const int ncol_, const int nlev_,
                        const view_2d_const& rrho_,
@@ -394,7 +396,7 @@ public:
                        const view_2d& T_mid_, const view_2d_const& dse_, const view_2d_const& z_mid_, const view_1d_const phis_,
                        const sview_2d_const& surf_mom_flux_, const view_1d& tau_est_,
                        const view_2d_const& um_pert_, const view_2d_const& vm_pert_,
-                       const view_2d& um_pert_diff_, const view_2d& vm_pert_diff_)
+                     const view_2d& um_pert_diff_, const view_2d& vm_pert_diff_, const SHF::SHOCRuntime& runtime_options)
     {
       ncol = ncol_;
       nlev = nlev_;
@@ -419,6 +421,7 @@ public:
       vm_pert = vm_pert_;
       um_pert_diff = um_pert_diff_;
       vm_pert_diff = vm_pert_diff_;
+      runtime_opts = runtime_options;
     } // set_variables
 
     void set_mass_and_energy_fluxes (const view_1d_const& surf_evap_, const view_1d_const surf_sens_flux_,

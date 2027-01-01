@@ -49,6 +49,7 @@ void Functions<S,D>::shoc_assumed_pdf(
   const uview_1d<const Pack>& qw_sec,
   const Scalar&                dtime,
   const bool&                  extra_diags,
+  const bool& use_shoc_condensation,
   const uview_1d<const Pack>& wthl_sec,
   const uview_1d<const Pack>& w_sec,
   const uview_1d<const Pack>& wqw_sec,
@@ -97,7 +98,10 @@ void Functions<S,D>::shoc_assumed_pdf(
   Kokkos::parallel_for(Kokkos::TeamVectorRange(team, nlev_pack), [&] (const Int& k) {
     // Initialize cloud variables to zero
     shoc_cldfrac(k) = 0;
-    if (k==0) { shoc_ql(k)[0] = 0; }
+    // Preserve incoming liquid when condensation is handled outside SHOC.
+    if (k == 0 && use_shoc_condensation) {
+      shoc_ql(k)[0] = 0;
+    }
     shoc_ql2(k) = 0;
 
     const auto pval = pres(k);
@@ -234,7 +238,22 @@ void Functions<S,D>::shoc_assumed_pdf(
 
       ql1 = ekat::min(qn1, qw1_1);
       ql2 = ekat::min(qn2, qw1_2);
+      // Deactivate SHOC condensation
+      if (!use_shoc_condensation){
+        // Do NOT modify shoc_ql, allow it to persist from previous processes.
+        //   Diagnose liquid cloud fraction based on an all-or-nothing approach.
+        const Mask is_cloud (shoc_ql(k) > 1.e-18);
+        shoc_cldfrac(k).set(is_cloud,1);
 
+        // Set other SHOC outputs that depend on sub-grid variability or
+        //  condensation to zero.
+        shoc_cond(k) = 0; // diagnostic
+        shoc_evap(k) = 0; // diagnostic
+        shoc_ql2(k) = 0; // no SGS variability
+        wqls(k) = 0; // no SGS condensation
+        wthv_sec(k) = 0; // no SGS variability or condensation
+      }
+      else{
       // Compute SGS cloud fraction
       shoc_cldfrac(k) = ekat::min(1, a*C1 + (1 - a)*C2);
 
@@ -259,6 +278,7 @@ void Functions<S,D>::shoc_assumed_pdf(
       // Compute the SGS buoyancy flux
       shoc_assumed_pdf_compute_buoyancy_flux(wthlsec, wqwsec, pval, wqls(k),
                                              wthv_sec(k));
+     }
   });
 
   // Release temporary variables from the workspace
