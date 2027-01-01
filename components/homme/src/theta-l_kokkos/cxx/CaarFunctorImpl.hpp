@@ -543,6 +543,24 @@ struct CaarFunctorImpl {
     bool ok = true;
 
     kv.team_barrier();
+
+    // Set the initial values of the pi_i and omega_i scans. The scans read
+    // them on every vector lane, so set them in a separate loop followed by a
+    // team barrier. (A team barrier inside a TeamThreadRange loop hangs or
+    // mismatches on CPU when the team size does not divide NP*NP.)
+    Kokkos::parallel_for(Kokkos::TeamThreadRange(kv.team,NP*NP),
+                         [&](const int idx) {
+      const int igp = idx / NP;
+      const int jgp = idx % NP;
+      auto omega_i = Homme::subview(m_buffers.grad_phinh_i,kv.team_idx,0,igp,jgp);
+      auto pi_i    = Homme::subview(m_buffers.grad_phinh_i,kv.team_idx,1,igp,jgp);
+      Kokkos::single(Kokkos::PerThread(kv.team),[&]() {
+        pi_i(0)[0] = m_hvcoord.ps0*m_hvcoord.hybrid_ai0;
+        omega_i(0)[0] = 0.0;
+      });
+    });
+    kv.team_barrier();
+
     Kokkos::parallel_for(Kokkos::TeamThreadRange(kv.team,NP*NP),
                          [&](const int idx) {
       const int igp = idx / NP;
@@ -567,19 +585,10 @@ struct CaarFunctorImpl {
       auto omega_i = Homme::subview(m_buffers.grad_phinh_i,kv.team_idx,0,igp,jgp);
       auto pi_i    = Homme::subview(m_buffers.grad_phinh_i,kv.team_idx,1,igp,jgp);
 
-      Kokkos::single(Kokkos::PerThread(kv.team),[&]() {
-        pi_i(0)[0] = m_hvcoord.ps0*m_hvcoord.hybrid_ai0;
-      });
-      kv.team_barrier(); // necessary to avoid race in column_scan_mid_to_int
-
+      // pi_i(0) and omega_i(0) were set above.
       ColumnOps::column_scan_mid_to_int<true>(kv,dp,pi_i);
 
       ColumnOps::compute_midpoint_values(kv,pi_i,pi);
-
-      Kokkos::single(Kokkos::PerThread(kv.team),[&]() {
-        omega_i(0)[0] = 0.0;
-      });
-      kv.team_barrier(); // necessary to avoid race in column_scan_mid_to_int
 
       ColumnOps::column_scan_mid_to_int<true>(kv,div_vdp,omega_i);
       // Average omega_i to midpoints, and change sign, since later

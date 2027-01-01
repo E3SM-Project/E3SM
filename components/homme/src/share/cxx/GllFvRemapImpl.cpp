@@ -473,6 +473,9 @@ void GllFvRemapImpl
       kv.team_barrier();
       limiter_clip_and_sum_real1(team, nf2, w_ff, fv_metdet_ie, qmin, qmax,
                                  evur1(rw1s.data(), nf2), evur1(phis_f_ie.data(), nf2));
+      // The limiter runs on one lane and uses rw1s as its weights; the T
+      // block below writes rw1 (w1gp) on all lanes.
+      kv.team_barrier();
     }
 
     { // T

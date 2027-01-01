@@ -416,7 +416,13 @@ struct ComposeTransportImpl {
     const auto f2 = [&] (const int idx) {
       const int i = idx / NP, j = idx % NP;
       const int kend = num_phys_lev - 1;
-      const Real dps = edds(i,j,kend) + divdps(i,j,kend);
+      // Read the column total on one lane and broadcast it. The broadcast
+      // synchronizes the vector lanes, so the lane that overwrites
+      // edd(kend) below cannot do so before the read.
+      Real dps;
+      Kokkos::single(Kokkos::PerThread(kv.team), [&] (Real& v) {
+        v = edds(i,j,kend) + divdps(i,j,kend);
+      }, dps);
       assert(hybrid_bi(0)[0] == 0);
       const auto s = [&] (const int kp) {
         edd(i,j,kp) = hybrid_bi(kp)*dps - edd(i,j,kp);
