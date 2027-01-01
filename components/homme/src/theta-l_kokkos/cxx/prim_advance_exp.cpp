@@ -213,8 +213,10 @@ void ttype7_imex_timestep(const TimeLevel& /* tl */,
                          const Real /* dt */,
                          const Real /* eta_ave_w */)
 {
-  // TODO
-  assert(false);
+  // TODO: not implemented. init_simulation_params_c rejects time_step_type=7,
+  // but abort here too, since assert(false) does nothing in release builds.
+  Errors::runtime_abort("ttype7_imex is not implemented in the C++ dycore.\n",
+                        Errors::err_not_implemented);
 }
 
 //note that ttype9 and ttype10 caqnnot be generalized easily into

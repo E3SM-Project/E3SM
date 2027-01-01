@@ -31,6 +31,8 @@
 #include "ErrorDefs.hpp"
 
 #include <assert.h>
+#include <cstdint>
+#include <limits>
 
 namespace Homme {
 
@@ -216,10 +218,18 @@ struct CaarFunctorImpl {
       }
     }
 
-    return num_scalar_mid_buf  *NP*NP*NUM_LEV  *VECTOR_SIZE*nslots
-         + num_scalar_int_buf  *NP*NP*NUM_LEV_P*VECTOR_SIZE*nslots
-         + num_vector_mid_buf*2*NP*NP*NUM_LEV  *VECTOR_SIZE*nslots
-         + num_vector_int_buf*2*NP*NP*NUM_LEV_P*VECTOR_SIZE*nslots;
+    // Compute in 64 bits: with many elements per GPU, the product can
+    // exceed INT_MAX, which FunctorsBuffersManager cannot represent.
+    const std::int64_t size =
+        static_cast<std::int64_t>(nslots)*NP*NP*VECTOR_SIZE*
+        ( num_scalar_mid_buf  *NUM_LEV
+        + num_scalar_int_buf  *NUM_LEV_P
+        + num_vector_mid_buf*2*NUM_LEV
+        + num_vector_int_buf*2*NUM_LEV_P);
+    Errors::runtime_check(size <= std::numeric_limits<int>::max(),
+                          "Error! CaarFunctor buffer size overflows int; "
+                          "use fewer elements per device.\n");
+    return static_cast<int>(size);
   }
 
   void init_buffers (const FunctorsBuffersManager& fbm) {

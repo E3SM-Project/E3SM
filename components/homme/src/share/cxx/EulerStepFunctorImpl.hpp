@@ -212,7 +212,9 @@ public:
     constexpr int num_scalars = Buffers::num_3d_scalar_mid_buf;
     constexpr int num_vectors = Buffers::num_3d_vector_mid_buf;
 
-    return m_geometry.num_elems() * (num_scalars*size_scalar + num_vectors*size_vector);
+    // Use m_num_elems, not m_geometry.num_elems(): with the num_elems
+    // constructor, this is called before setup() sets m_geometry.
+    return m_num_elems * (num_scalars*size_scalar + num_vectors*size_vector);
   }
 
   void init_buffers (const FunctorsBuffersManager& fbm) {

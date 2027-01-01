@@ -50,7 +50,7 @@ using Hommexx_OpenMP = Kokkos::OpenMP;
 using Hommexx_OpenMP = void;
 #endif
 
-#ifdef KOKKOS_ENABLE_PTHREADS
+#ifdef KOKKOS_ENABLE_THREADS
 using Hommexx_Threads = Kokkos::Threads;
 #else
 using Hommexx_Threads = void;

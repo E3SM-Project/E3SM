@@ -42,7 +42,9 @@ void CaarFunctorImpl::epoch1_blockOps(const SphereOuter::Team &team)
         Scalar dphi = b.zabove(&state_phinh_i(b.e,data_n0,b.x,b.y,b.z), phinh_above) - state_phinh_i(b.e,data_n0,b.x,b.y,b.z);
         const Scalar vtheta_dp = state_vtheta_dp(b.e,data_n0,b.x,b.y,b.z);
         for (int i = 0; i < VECTOR_SIZE; i++) {
-          if ((vtheta_dp[i] < 0) || (dphi[i] > 0)) {
+          // Same tests as EquationOfState::compute_pnh_and_exner's input check:
+          // zero vtheta_dp or dphi would give inf/NaN below.
+          if ((vtheta_dp[i] <= 0) || (dphi[i] >= 0)) {
             if (b.z * VECTOR_SIZE + i < NUM_PHYSICAL_LEV) abort();
           }
         }

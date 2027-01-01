@@ -6,6 +6,7 @@
 
 #include "Context.hpp"
 #include "CamForcing.hpp"
+#include "ErrorDefs.hpp"
 #include "ColumnOps.hpp"
 #include "ElementOps.hpp"
 #include "ElementsForcing.hpp"
@@ -163,11 +164,15 @@ public:
     constexpr int mid_size = NP*NP*NUM_LEV*VECTOR_SIZE;
     constexpr int int_size = NP*NP*NUM_LEV_P*VECTOR_SIZE;
 
-    // 3 persistent midlayers, 2 non-persistent midlayer, and 1 non-persistent interface
+    // 4 persistent midlayers (tn1, dp_adj, pnh, exner) per element, and
+    // 1 non-persistent midlayer (Rstar) and 1 non-persistent interface (pi_i) per slot
     return mid_size*(nelems*4+nslots) + int_size*nslots;
   }
 
   void init_buffers (const FunctorsBuffersManager& fbm) {
+    Errors::runtime_check(fbm.allocated_size()>=requested_buffer_size(),
+                          "Error! Buffers size not sufficient.\n");
+
     const int num_slots = num_ws_slots();
 
     constexpr int mid_size = NP*NP*NUM_LEV;

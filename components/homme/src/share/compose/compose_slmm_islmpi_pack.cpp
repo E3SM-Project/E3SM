@@ -214,7 +214,12 @@ void pack_dep_points_sendbuf_pass2 (IslMpi<MT>& cm, const DepPoints<MT>& dep_poi
   {
     ConstExceptGnu Int np2 = cm.np2, nlev = cm.nlev, qsize = cm.qsize;
     ConstExceptGnu Int ndim = trajectory ? cm.dep_points_ndim : 3;
-    ConstExceptGnu Int xsz = trajectory ? ndim+1 : ndim;
+    // Use the same per-point stride as pass1 and the receiver. With traj_3d,
+    // traj_msg_sz = ndim+1 = 5: the 3D point plus the next interface's eta.
+    // Otherwise traj_msg_sz = ndim = 3 and there is no extra eta.
+    ConstExceptGnu Int xsz = trajectory ? cm.traj_msg_sz : 3;
+    ConstExceptGnu bool send_eta = trajectory && cm.traj_3d;
+    slmm_assert( ! trajectory || xsz == ndim + (send_eta ? 1 : 0));
     ConstExceptGnu auto etai_end = cm.etai_end;
     const auto& ed_d = cm.ed_d;
     const auto& mylid_with_comm_d = cm.mylid_with_comm_d;
@@ -261,7 +266,7 @@ void pack_dep_points_sendbuf_pass2 (IslMpi<MT>& cm, const DepPoints<MT>& dep_poi
       slmm_kernel_assert_high(xptr > 0);
       for (Int i = 0; i < ndim; ++i)
         sb(xptr + i) = dep_points(tci,lev,k,i);
-      if (trajectory)
+      if (send_eta)
         sb(xptr + ndim) = (lev+1 == nlev ?
                            etai_end :
                            dep_points(tci,lev+1,k,ndim-1));

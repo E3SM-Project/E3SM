@@ -35,7 +35,8 @@ ComposeTransportImpl::ComposeTransportImpl (const int num_elems)
   : m_tp_ne(1,1,1), m_tp_ne_qsize(1,1,1), m_tp_ne_hv_q(1,1,1), // throwaway settings
     m_tu_ne(m_tp_ne), m_tu_ne_qsize(m_tp_ne_qsize), m_tu_ne_hv_q(m_tp_ne_hv_q)
 {
-  nslot = calc_nslot(m_geometry.num_elems());
+  // m_geometry is not set until setup(), so use the input num_elems.
+  nslot = calc_nslot(num_elems);
 }
 
 void ComposeTransportImpl::setup () {
@@ -139,6 +140,8 @@ int ComposeTransportImpl::requested_buffer_size () const {
 }
 
 void ComposeTransportImpl::init_buffers (const FunctorsBuffersManager& fbm) {
+  Errors::runtime_check(fbm.allocated_size() >= requested_buffer_size(),
+                        "Error! Buffers size not sufficient.\n");
   Scalar* mem = reinterpret_cast<Scalar*>(fbm.get_memory());
   for (int i = 0; i < m_data.n_buf1; ++i) {
     m_data.buf1o[i] = Buf1o(mem, nslot);
@@ -278,15 +281,20 @@ void ComposeTransportImpl::run (const TimeLevel& tl, const Real dt) {
   
   if ( ! run_cedr) {
     // For analysis purposes, property preservation was not run. Need to convert
-    // Q to qdp.
+    // the mixing ratio Q to qdp = Q*dp, with the dp that CEDR would have used:
+    // divdp with independent time steps (remap_q then remaps from divdp to
+    // dp3d), else dp3d(np1).
     const auto qdp = m_tracers.qdp;
     const auto Q = m_tracers.Q;
     const auto dp3d = m_state.m_dp3d;
-    const auto spheremp = m_geometry.m_spheremp;
+    const auto divdp = m_derived.m_divdp;
+    const bool use_divdp = m_data.independent_time_steps;
     const auto f = KOKKOS_LAMBDA (const int idx) {
       int ie, q, i, j, lev;
       idx_ie_q_ij_nlev<num_lev_pack>(qsize, idx, ie, q, i, j, lev);
-      qdp(ie,np1_qdp,q,i,j,lev) = Q(ie,q,i,j,lev)/dp3d(ie,np1,i,j,lev);
+      qdp(ie,np1_qdp,q,i,j,lev) = Q(ie,q,i,j,lev)*(use_divdp ?
+                                                    divdp(ie,i,j,lev) :
+                                                    dp3d(ie,np1,i,j,lev));
     };
     launch_ie_q_ij_nlev<num_lev_pack>(qsize, f);
   }

@@ -31,8 +31,9 @@ int all_reduce_HashType (MPI_Comm comm, const HashType* sendbuf, HashType* rcvbu
                 "HashType must have size sizeof(long long int).");
   MPI_Op op;
   MPI_Op_create(reduce_hash, true, &op);
-  return MPI_Allreduce(sendbuf, rcvbuf, count, MPI_LONG_LONG_INT, op, comm);
+  const int ret = MPI_Allreduce(sendbuf, rcvbuf, count, MPI_LONG_LONG_INT, op, comm);
   MPI_Op_free(&op);
+  return ret;
 }
 } // anon
 

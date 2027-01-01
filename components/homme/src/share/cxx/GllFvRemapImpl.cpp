@@ -551,7 +551,7 @@ void GllFvRemapImpl
     // omega
     remapd(team, nf2, np2, nlevpk, g2f_remapd, gll_metdet_ie, w_ff, fv_metdet_ie,
            evucs_np2_nlev(&omega_g(ie,0,0,0)), evus_np2_nlev(rw1.data()),
-           evus2(&omega(ie,0,0), nf2, nlevpk));
+           evus2(&omega(ie,0,0), nf2, omega.extent_int(2)));
     kv.team_barrier(); // rw1 scratch is reused below
 
     if (remap_strain) {
@@ -702,8 +702,8 @@ run_fv_phys_to_dyn (const int timeidx, const CPhys2T& Ts, const CPhys3T& uvs,
     if (remap_turb_diff) {
       using Homme::Scalar;
 
-      const evucs2 Km_f_ie(&Km(ie,0,0), nf2, nlevpk);
-      const evucs2 Kh_f_ie(&Kh(ie,0,0), nf2, nlevpk);
+      const evucs2 Km_f_ie(&Km(ie,0,0), nf2, Km.extent_int(2));
+      const evucs2 Kh_f_ie(&Kh(ie,0,0), nf2, Kh.extent_int(2));
 
       // GLL-side Km/Kh on this element: [NP*NP][nlevpk]
       evus_np2_nlev Km_g_ie(&Km_gll(ie,0,0,0));
@@ -736,7 +736,7 @@ run_fv_phys_to_dyn (const int timeidx, const CPhys2T& Ts, const CPhys3T& uvs,
       EVU<Scalar[3][NP*NP][NUM_LEV]> fm_ie(&fm(ie,0,0,0,0));
       remapd<true>(team, np2, nf2, nlevpk, f2g_remapd,
                    evur3(&Dinv_f(ie,0,0,0), nf2, 2, 2), 1, evur3(&D_g(ie,0,0,0), np2, 2, 2),
-                   evucs3(&uv(ie,0,0,0), nf2, uv_ndim, nlevpk), evus3(r2w.data(), nf2, 2, nlevpk),
+                   evucs3(&uv(ie,0,0,0), nf2, uv_ndim, uv.extent_int(3)), evus3(r2w.data(), nf2, 2, nlevpk),
                    fm_ie);
       if (uv_ndim == 3) {
         // FM in Homme includes a component for omega, but the physics don't
@@ -990,7 +990,7 @@ void GllFvRemapImpl
     
     g2f_mixing_ratio(
       kv, np2, nf2, nlevpk, g2f_remapd, gll_metdet_ie, w_ff, fv_metdet_ie,
-      evucs_np2_nlev(&dp_g(ie,timeidx,0,0,0)), dp_fv_ie, evucs_np2_nlev(&q_dyn(ie,iq,0,0)),
+      evucs_np2_nlev(&dp_g(ie,timeidx,0,0,0)), dp_fv_ie, evucs2(&q_dyn(ie,iq,0,0), np2, q_dyn.extent_int(3)),
       evus_np2_nlev(rw1.data()), evus_np2_nlev(rw2.data()), iq,
       evus3(&q_fv(ie,0,0,0), q_fv.extent_int(1), q_fv.extent_int(2), q_fv.extent_int(3)));
   };

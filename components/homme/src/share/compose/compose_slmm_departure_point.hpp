@@ -96,6 +96,7 @@ void make_continuous(const Plane& p, LocalMesh<ko::MachineTraits::HES>& m);
 
 template <typename ESD, typename ESS>
 void deep_copy (LocalMesh<ESD>& d, const LocalMesh<ESS>& s) {
+  d.geometry = s.geometry;
   siqk::resize_and_copy(d.p, s.p);
   siqk::resize_and_copy(d.nml, s.nml);
   siqk::resize_and_copy(d.e, s.e);

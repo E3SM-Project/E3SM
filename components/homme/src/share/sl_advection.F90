@@ -450,11 +450,20 @@ contains
        if (barrier) call perf_barrier(hybrid)
        call t_stopf('CEDR_local')
     else
+       ! No CDR: convert the mixing ratio Q to Qdp with the dp that CEDR would
+       ! have used. With independent time steps, that is the Lagrangian dp_star
+       ! in divdp, since sl_vertically_remap_tracers then remaps Qdp from divdp
+       ! to dp3d(np1).
        do ie = nets, nete
           do k = 1, nlev
              do q = 1, qsize
-                elem(ie)%state%Qdp(:,:,k,q,np1_qdp) = elem(ie)%state%Q(:,:,k,q) * &
-                     elem(ie)%state%dp3d(:,:,k,tl%np1)
+                if (independent_time_steps) then
+                   elem(ie)%state%Qdp(:,:,k,q,np1_qdp) = elem(ie)%state%Q(:,:,k,q) * &
+                        elem(ie)%derived%divdp(:,:,k)
+                else
+                   elem(ie)%state%Qdp(:,:,k,q,np1_qdp) = elem(ie)%state%Q(:,:,k,q) * &
+                        elem(ie)%state%dp3d(:,:,k,tl%np1)
+                end if
              enddo
           enddo
        end do

@@ -54,11 +54,14 @@ void init_simulation_params_c (const int& remap_alg, const int& limiter_option, 
   // Check that the simulation options are supported. This helps us in the future, since we
   // are currently 'assuming' some option have/not have certain values. As we support for more
   // options in the C++ build, we will remove some checks
-  Errors::check_option("init_simulation_params_c","vert_remap_q_alg",remap_alg,{1,3,10});
+  // The C++ remap implements only PPM_MIRRORED (1) and PPM_LIMITED_EXTRAP (10).
+  Errors::check_option("init_simulation_params_c","vert_remap_q_alg",remap_alg,{1,10});
   Errors::check_option("init_simulation_params_c","hypervis_order",hypervis_order,{2});
   Errors::check_option("init_simulation_params_c","hypervis_subcycle",hypervis_subcycle,0,Errors::ComparisonOp::GT);
   Errors::check_option("init_simulation_params_c","horiz_turb_subcycle",horiz_turb_subcycle,0,Errors::ComparisonOp::GT);
   Errors::check_option("init_simulation_params_c","transport_alg",transport_alg,{0,12});
+  // Only 5, 9 and 10 are implemented in C++. The others are accepted here
+  // because they are ignored with prescribed_wind; without it, they abort below.
   Errors::check_option("init_simulation_params_c","time_step_type",time_step_type,{1,4,5,6,7,9,10});
   Errors::check_option("init_simulation_params_c","qsize",qsize,0,Errors::ComparisonOp::GE);
   Errors::check_option("init_simulation_params_c","qsize",qsize,QSIZE_D,Errors::ComparisonOp::LE);
@@ -89,6 +92,10 @@ void init_simulation_params_c (const int& remap_alg, const int& limiter_option, 
     params.remap_alg = RemapAlg::PPM_MIRRORED;
   } else if (remap_alg == 10) {
     params.remap_alg = RemapAlg::PPM_LIMITED_EXTRAP;
+  } else {
+    Errors::runtime_abort("vert_remap_q_alg=" + std::to_string(remap_alg)
+                          + " is not supported in the C++ dycore; use 1 or 10.",
+                          Errors::err_not_implemented);
   }
 
   if (theta_adv_form==0) {
@@ -138,10 +145,6 @@ void init_simulation_params_c (const int& remap_alg, const int& limiter_option, 
   if (time_step_type==5) {
     //5 stage, 3rd order, explicit
     params.time_step_type = TimeStepType::ttype5;
-  } else if (time_step_type==7) {
-    //5 stage, based on 2nd order explicit KGU table
-    //1st order (BE) implicit part
-    params.time_step_type = TimeStepType::ttype7_imex;
   } else if (time_step_type==9) {
     //5 stage, based on 3rd order explicit KGU table
     //2nd order implicit table
@@ -151,8 +154,10 @@ void init_simulation_params_c (const int& remap_alg, const int& limiter_option, 
     //2nd order implicit table
     params.time_step_type = TimeStepType::ttype10_imex;
   } else if ( ! params.prescribed_wind) {
-    Errors::runtime_abort("Invalid time_step_type"
-                          + std::to_string(time_step_type), Errors::err_not_implemented);
+    // ttype7_imex (time_step_type=7) exists only as an unimplemented stub.
+    Errors::runtime_abort("time_step_type=" + std::to_string(time_step_type)
+                          + " is not supported in the C++ dycore; use 5, 9 or 10.",
+                          Errors::err_not_implemented);
   }
 
   //set nu_ratios values

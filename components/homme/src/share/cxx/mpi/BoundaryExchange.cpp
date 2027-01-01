@@ -191,6 +191,11 @@ void BoundaryExchange::clean_up()
   m_2d_fields = decltype(m_2d_fields)("m_2d_fields", 0, 0);
   alloc3d(m_3d_fields, m_3d_int_fields, 0, 0, 0);
 
+  // Clear the per-field level counts, so that a new registration does not
+  // append to stale entries or use a stale partial-column table.
+  m_3d_nlev_pack.clear();
+  m_3d_nlev_pack_d = decltype(m_3d_nlev_pack_d)();
+
   m_num_1d_fields = 0;
   m_num_2d_fields = 0;
   m_num_3d_fields = 0;

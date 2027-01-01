@@ -25,6 +25,11 @@ private:
                            >::type
     get_team_idx (const int /*team_size*/, const int /*league_rank*/)
     {
+      // Slot 0 is right only if a single team runs at a time (e.g. Serial).
+      // Kokkos::Threads runs teams concurrently, so all teams would share
+      // slot 0. It is not supported.
+      static_assert(!std::is_same<ExecSpaceType,Hommexx_Threads>::value,
+                    "Error! KernelVariables does not support Kokkos::Threads.\n");
       return 0;
     }
 
@@ -44,8 +49,16 @@ private:
     typename std::enable_if<std::is_same<ExecSpaceType,Kokkos::OpenMP>::value,int>::type
     get_team_idx (const int team_size, const int /*league_rank*/)
     {
-      // Kokkos puts consecutive threads into the same team.
-      return omp_get_thread_num() / team_size;
+      // Kokkos puts consecutive threads into the same team. It splits the
+      // pool into pool/team_size teams of pool/(pool/team_size) threads each,
+      // which is more than team_size if team_size does not divide the pool
+      // (see HostThreadTeamData::organize_team). TeamUtils<OpenMP> uses the
+      // same grouping. Inside a Kokkos OpenMP kernel, omp_get_num_threads()
+      // is the pool size.
+      const int pool = omp_get_num_threads();
+      const int num_teams = pool / team_size;
+      const int team_alloc = num_teams > 0 ? pool / num_teams : team_size;
+      return omp_get_thread_num() / team_alloc;
     }
 #endif
   };

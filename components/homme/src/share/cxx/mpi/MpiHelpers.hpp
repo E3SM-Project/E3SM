@@ -10,8 +10,9 @@
 namespace Homme
 {
 
-// The tags to assign to messages. We use tags close to MPI_TAG_UB to avoid clashes
-// with tags from Fortran (this is relevant only while refactoring is ongoing).
+// The tags to assign to messages. The communicator is shared with Fortran HOMME
+// (and EAMxx), so these tags must not clash with tags used there for messages
+// that can be in flight at the same time.
 // NOTE: you are NOT allowed to overlap two exchanges with the same tag
 
 enum ExchangeType : short int {

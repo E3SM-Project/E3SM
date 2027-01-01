@@ -533,8 +533,15 @@ struct PpmVertRemap : public VertRemapAlg {
         // threads to run in the remapping phase. It makes
         // sure there's an old interface value below the
         // domain that is larger.
-        assert(fabs(m_pio(kv.ie, igp, jgp, NUM_PHYSICAL_LEV) -
-                    m_pin(kv.ie, igp, jgp, NUM_PHYSICAL_LEV)) < 1.0);
+        // The interval search in compute_integral_bounds relies on this
+        // bound to stay in range, so check it in release builds too.
+        // (A NaN total does not trigger this; with NaNs the search below stops
+        // at once, so there is no out-of-bounds risk, and NaN handling is unchanged.)
+        if (fabs(m_pio(kv.ie, igp, jgp, NUM_PHYSICAL_LEV) -
+                 m_pin(kv.ie, igp, jgp, NUM_PHYSICAL_LEV)) >= 1.0) {
+          Kokkos::abort("Error! PpmVertRemap: source and target column "
+                        "pressure totals differ by 1 Pa or more.\n");
+        }
 
         pt_pio(_ppm_consts::PIO_PHYSICAL_LEV - 1) =
             pt_pio(_ppm_consts::PIO_PHYSICAL_LEV - 2) + 1.0;

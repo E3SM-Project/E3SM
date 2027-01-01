@@ -709,8 +709,11 @@ void size_mpi_buffers (IslMpi<MT>& cm, const Rank2Gids& rank2rmtgids,
   static_assert(sizeof(Real) >= sizeof(Int),
                 "For buffer packing, we require sizeof(Real) >= sizeof(Int)");
   const bool calc_trajectory = cm.traj_nsubstep > 0;
-  const Int ndim = calc_trajectory ? cm.dep_points_ndim : 3;
-  const Int qsize = calc_trajectory ? std::max(cm.dep_points_ndim, cm.qsize) : cm.qsize;
+  // Trajectory messages carry traj_msg_sz reals per point (5 with traj_3d:
+  // the 4D departure point plus the next interface's eta), both in the
+  // departure-point request and in the velocity reply.
+  const Int ndim = calc_trajectory ? cm.traj_msg_sz : 3;
+  const Int qsize = calc_trajectory ? std::max(cm.traj_msg_sz, cm.qsize) : cm.qsize;
   const auto xbufcnt = [&] (const std::set<Int>& rmtgids,
                             const std::set<Int>& owngids,
                             const bool include_bulk = true) -> Int {
@@ -744,7 +747,8 @@ void size_mpi_buffers (IslMpi<MT>& cm, const Rank2Gids& rank2rmtgids,
     cm.recvsz[ri] = bytes2real(std::max(xbufcnt(owngids, rmtgids),
                                         qbufcnt(rmtgids, owngids)));
     rmt_xs_sz  += 5*cm.np2*cm.nlev*rmtgids.size();
-    rmt_qse_sz += 4       *cm.nlev*rmtgids.size();
+    // One entry per (lid, lev) that rank ri requests; those lids are mine.
+    rmt_qse_sz += 4       *cm.nlev*owngids.size();
 #ifdef COMPOSE_PORT_SEPARATE_VIEWS
     cm.sendmetasz[ri] = bytes2real(xbufcnt(rmtgids, owngids));
     cm.recvmetasz[ri] = bytes2real(xbufcnt(owngids, rmtgids));
@@ -771,6 +775,15 @@ void alloc_mpi_buffers (IslMpi<MT>& cm, Real* sendbuf, Real* recvbuf) {
   cm.sendbuf_h = cm.sendbuf.mirror();
   cm.recvbuf_h = cm.recvbuf.mirror();
 #endif
+#ifdef COMPOSE_HORIZ_OPENMP
+  // Must precede nlid_per_rank.clear().
+  cm.ri_lidi_locks.init(nrmtrank, cm.nlid_per_rank.data());
+  for (Int ri = 0; ri < nrmtrank; ++ri) {
+    auto&& locks = cm.ri_lidi_locks(ri);
+    for (auto& lock: locks)
+      omp_init_lock(&lock);
+  }
+#endif
   cm.nlid_per_rank.clear();
   cm.sendsz.clear();
   cm.recvsz.clear();
@@ -782,14 +795,6 @@ void alloc_mpi_buffers (IslMpi<MT>& cm, Real* sendbuf, Real* recvbuf) {
   cm.sendbuf_meta_h = cm.sendbuf;
   cm.recvbuf_meta_h = cm.recvbuf;
 #endif
-#ifdef COMPOSE_HORIZ_OPENMP
-  cm.ri_lidi_locks.init(nrmtrank, cm.nlid_per_rank.data());
-  for (Int ri = 0; ri < nrmtrank; ++ri) {
-    auto&& locks = cm.ri_lidi_locks(ri);
-    for (auto& lock: locks)
-      omp_init_lock(&lock);
-  }
-#endif  
 }
 
 // At simulation initialization, set up a bunch of stuff to make the work at

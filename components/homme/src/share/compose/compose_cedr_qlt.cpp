@@ -177,6 +177,13 @@ QLT<ES>::QLT (const cedr::mpi::Parallel::Ptr& p, const cedr::Int& ncells,
               const cedr::Int& vertical_levels)
   : cedr::qlt::QLT<ES>(p, ncells, tree, options)
 {
+#ifdef COMPOSE_MPI_ON_HOST
+  // On GPU, QLT passes its device buffers directly to MPI, with no host
+  // staging (unlike CAAS, which stages through its reducer).
+  cedr_throw_if(ko::OnGpu<ES>::value,
+                "QLT on gpu requires GPU-aware MPI (HOMMEXX_MPI_ON_DEVICE=ON); "
+                "use semi_lagrange_cdr_alg=3 (CAAS) instead.");
+#endif
   if (vertical_levels) {
     if (ko::OnGpu<ES>::value)
       cedr_throw_if(ko::OnGpu<ES>::value,

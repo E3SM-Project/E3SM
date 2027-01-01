@@ -55,7 +55,7 @@ struct Request {
 template <typename T> MPI_Datatype get_type();
 template <> inline MPI_Datatype get_type<int>() { return MPI_INT; }
 template <> inline MPI_Datatype get_type<double>() { return MPI_DOUBLE; }
-template <> inline MPI_Datatype get_type<long>() { return MPI_LONG_INT; }
+template <> inline MPI_Datatype get_type<long>() { return MPI_LONG; }
 
 template <typename T>
 int isend (const Parallel& p, const T* buf, int count, int dest, int tag,

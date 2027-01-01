@@ -32,9 +32,9 @@ void Comm::reset_mpi_comm (MPI_Comm new_mpi_comm)
   MPI_Comm_size(m_mpi_comm,&m_size);
   MPI_Comm_rank(m_mpi_comm,&m_rank);
 
-#ifndef NDEBUG
-  MPI_Comm_set_errhandler(m_mpi_comm,MPI_ERRORS_RETURN);
-#endif
+  // Do not change the error handler: m_mpi_comm is not a duplicate, so it is
+  // shared with Fortran HOMME and EAMxx, whose MPI calls mostly do not check
+  // return codes. With the default MPI_ERRORS_ARE_FATAL, errors still abort.
 }
 
 void Comm::check_mpi_inited () const

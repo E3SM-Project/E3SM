@@ -456,7 +456,10 @@ protected:
   std::shared_ptr<BoundaryExchange> m_be, m_be_tom, m_be_sgs;
 
   ExecViewManaged<Scalar[NUM_LEV]> m_nu_scale_top;
-  int m_nu_scale_top_ilev_pack_lim;
+  int m_nu_scale_top_ilev_pack_lim = 0;
+
+  // With tom_sponge_start > 0, nu_scale_top comes from the ref states.
+  void set_nu_scale_top_from_ref_states ();
 }; //HVfunctorImpl
 
 } // namespace Homme

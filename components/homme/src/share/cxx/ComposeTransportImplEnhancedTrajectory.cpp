@@ -366,8 +366,9 @@ void calc_nodal_velocities (
   const auto& buf1c = d.buf1o[2]; const auto& buf1d = d.buf1o[3];
   const auto& buf2a = d.buf2 [0]; const auto& buf2b = d.buf2 [1];
   const auto& buf2c = d.buf2 [2]; const auto& buf2d = d.buf2 [3];
+  const auto tu_ne = c.m_tu_ne;
   const auto f = KOKKOS_LAMBDA (const cti::MT& team) {
-    KernelVariables kv(team);
+    KernelVariables kv(team, tu_ne);
     const int ie = kv.ie;
     const auto  wrk1 = Homme::subview(buf1a, kv.team_idx);
     const auto  wrk2 = Homme::subview(buf1b, kv.team_idx);
@@ -456,8 +457,9 @@ int interp_departure_points_to_floating_level_midpoints (const CTI& c, const int
   const auto& buf1a = d.buf1e[0]; const auto& buf1b = d.buf1e[1];
   const auto& buf1c = d.buf1e[2]; const auto& buf1d = d.buf1e[3];
   const auto& buf2a = d.buf2[0];
+  const auto tu_ne = c.m_tu_ne;
   const auto f = KOKKOS_LAMBDA (const cti::MT& team, int& limcnt) {
-    KernelVariables kv(team);
+    KernelVariables kv(team, tu_ne);
     const int ie = kv.ie;
     const auto wrk1 = Homme::subview(buf1a, kv.team_idx);
     const auto wrk2 = Homme::subview(buf1b, kv.team_idx);

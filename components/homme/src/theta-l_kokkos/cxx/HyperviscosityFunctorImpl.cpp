@@ -83,6 +83,9 @@ HyperviscosityFunctorImpl (const SimulationParams&     params,
 {
   init_params(params);
 
+  // This constructor does not call setup(), so get nu_scale_top here.
+  set_nu_scale_top_from_ref_states();
+
   // Make sure the sphere operators have buffers large enough to accommodate this functor's needs
   m_sphere_ops.allocate_buffers(m_tu);
 }
@@ -193,6 +196,14 @@ void HyperviscosityFunctorImpl::setup(const ElementsGeometry&     geometry,
   m_geometry = geometry;
   m_sphere_ops = Context::singleton().get<SphereOperators>();
 
+  set_nu_scale_top_from_ref_states();
+
+  // Make sure the sphere operators have buffers large enough to accommodate this functor's needs
+  m_sphere_ops.allocate_buffers(m_tu);
+}
+
+void HyperviscosityFunctorImpl::set_nu_scale_top_from_ref_states ()
+{
   // Update nu_scale_top from Fortran-initialized ref states if available.
   if (m_data.nu_top > 0 && m_state.m_ref_states.nu_scale_top.data() != nullptr && m_data.tom_sponge_start > 0.0) {
     m_nu_scale_top = m_state.m_ref_states.nu_scale_top;
@@ -203,9 +214,6 @@ void HyperviscosityFunctorImpl::setup(const ElementsGeometry&     geometry,
       Errors::runtime_abort(msg);
     }
   }
-
-  // Make sure the sphere operators have buffers large enough to accommodate this functor's needs
-  m_sphere_ops.allocate_buffers(m_tu);
 }
 
 int HyperviscosityFunctorImpl::requested_buffer_size () const {
@@ -279,6 +287,11 @@ void HyperviscosityFunctorImpl::init_boundary_exchanges () {
   m_be_tom->set_label("Hyperviscosity-TOM");
   m_be_sgs->set_label("Hyperviscosity-SGS");
   std::shared_ptr<BoundaryExchange> bes[] = {m_be, m_be_tom, m_be_sgs};
+  Errors::runtime_check(m_data.nu_top <= 0 ||
+                        (m_nu_scale_top.data() != nullptr && m_nu_scale_top_ilev_pack_lim > 0),
+                        "[HyperviscosityFunctorImpl] Error! nu_top > 0, but nu_scale_top is not set. "
+                        "With tom_sponge_start > 0, the reference states must be initialized "
+                        "before the functor is set up.\n");
   const int nlevs[] = {NUM_LEV, m_nu_scale_top_ilev_pack_lim, NUM_LEV};
   for (int i = 0; i < 3; ++i) {
     if (i == 1 && m_data.nu_top <= 0) continue;
