@@ -165,7 +165,7 @@ contains
       real(kind=RKIND) :: slopeMag, eddyEnergy, kGeometric, drhoDz, hgrad_rho, M2N, N2_ref
       real(kind=RKIND) :: eddyEnergyEdge, M2NInteg, eke,epe, BVFref
       real(kind=RKIND) :: bvfML, gradBuoy, bvfAv, hML, hAv, indMLDedge
-      real(kind=RKIND), dimension(:), allocatable :: dzTop, dTdzTop, dSdzTop, k33Norm
+      real(kind=RKIND), dimension(:), allocatable :: dzTop, dTdzTop, dSdzTop
       real(kind=RKIND), dimension(:), allocatable :: RossbyRadiusTaper
       real(kind=RKIND) :: c_Visbeck   ! baroclinic wave speed from Visbeck parameterization
       real(kind=RKIND) :: c_mode1, resolution, dc_Lr
@@ -252,7 +252,6 @@ contains
          allocate(dzTop(nVertLevels + 1))
          allocate(dTdzTop(nVertLevels + 1))
          allocate(dSdzTop(nVertLevels + 1))
-         allocate(k33Norm(nVertLevels + 1))
 
          if (config_Redi_use_surface_taper) then
             !$omp parallel
@@ -272,13 +271,12 @@ contains
          nCells = nCellsArray(3)
          !$omp parallel
          !$omp do schedule(runtime)  &
-         !$omp private(invAreaCell, k33Norm, k, dzTop, dTdzTop, dSdzTop, i, iEdge, cell1, cell2, &
+         !$omp private(invAreaCell, k, dzTop, dTdzTop, dSdzTop, i, iEdge, cell1, cell2, &
          !$omp         iCellSelf, dcEdgeInv, areaEdge, drhoDT, drhoDS, dTdx, dSdx, drhoDx, &
          !$omp         slopeTaperUp, slopeTaperDown, sfcTaperUp, sfcTaperDown, sfcTaper)
          do iCell = 1, nCells
             invAreaCell = 1.0_RKIND/areaCell(iCell)
             k33(1:maxLevelCell(iCell) + 1, iCell) = 0.0_RKIND
-            k33Norm(1:maxLevelCell(iCell) + 1) = epsGM
             ! prep dz, dTdz and dSdz for this column
             do k = minLevelCell(iCell)+1, maxLevelCell(iCell)
                dzTop(k) = 0.5_RKIND*(layerThickness(k - 1, iCell) + layerThickness(k, iCell))
@@ -364,21 +362,23 @@ contains
                   sfcTaperUp = 1.0_RKIND + sfcTaperFactor*(sfcTaper - 1.0_RKIND)
                   sfcTaperDown = 1.0_RKIND + sfcTaperFactor*(sfcTaper - 1.0_RKIND)
 
-!                  ! Griffies 1998 eqn 34
-                  if (k > minLevelCell(iCell)) then
-                     k33(k, iCell) = k33(k, iCell) +  &
-                                     slopeTaperUp*sfcTaperUp*areaEdge*dzTop(k)*slopeTriadUp(k, iCellSelf, iEdge)**2
-                     k33Norm(k) = k33Norm(k) + areaEdge*dzTop(k)
+                  ! Griffies 1998 eqn 34: |S|^2 at the cell center, tapered like the slopes.
+                  ! The edges and edge-to-cell weights must be the same as for term 3 in
+                  ! ocn_tracer_hmix_Redi_tend, otherwise Redi mixes density: the sum over edges
+                  ! of 1/2*dvEdge*dcEdge*S_n**2/areaCell; the other 1/2 averages the two triads.
+                  if (k > minLevelEdgeBot(iEdge)) then
+                     k33(k, iCell) = k33(k, iCell) + 0.25_RKIND*areaEdge*invAreaCell* &
+                                     slopeTaperUp*sfcTaperUp*slopeTriadUp(k, iCellSelf, iEdge)**2
                   end if
-
-!                  !Taper Redi by tapering the slopes
-                  k33(k + 1, iCell) = k33(k + 1, iCell) +  &
-                                      slopeTaperDown*sfcTaperDown*areaEdge*dzTop(k + 1)*slopeTriadDown(k, iCellSelf, iEdge)**2
-                  k33Norm(k + 1) = k33Norm(k + 1) + areaEdge*dzTop(k + 1)
+                  if (k < maxLevelEdgeTop(iEdge)) then
+                     k33(k + 1, iCell) = k33(k + 1, iCell) + 0.25_RKIND*areaEdge*invAreaCell* &
+                                         slopeTaperDown*sfcTaperDown*slopeTriadDown(k, iCellSelf, iEdge)**2
+                  end if
 
                   limiterUp(k,iCellSelf,iEdge) = slopeTaperUp*sfcTaperUp
                   limiterDown(k,iCellSelf,iEdge) = slopeTaperDown*sfcTaperDown
 
+                  ! Taper Redi by tapering the slopes
                   slopeTriadUp(k, iCellSelf, iEdge) = &
                      slopeTaperUp*sfcTaperUp*slopeTriadUp(k, iCellSelf, iEdge)
                   slopeTriadDown(k, iCellSelf, iEdge) = &
@@ -387,10 +387,6 @@ contains
                end do ! maxLevelEdgeTop(iEdge)
             end do ! nEdgesOnCell(iCell)
 
-!            ! Normalize k33
-            do k = minLevelCell(iCell)+1, maxLevelCell(iCell)
-               k33(k, iCell) = k33(k, iCell)/k33Norm(k)
-            end do
             k33(1:minLevelCell(iCell), iCell) = 0.0_RKIND
             k33(maxLevelCell(iCell) + 1, iCell) = 0.0_RKIND
          end do ! iCell
@@ -400,7 +396,6 @@ contains
          deallocate (dzTop)
          deallocate (dTdzTop)
          deallocate (dSdzTop)
-         deallocate (k33Norm)
 
       endif  !config_use_Redi
 
