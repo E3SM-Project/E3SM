@@ -366,11 +366,11 @@ contains
                   ! The edges and edge-to-cell weights must be the same as for term 3 in
                   ! ocn_tracer_hmix_Redi_tend, otherwise Redi mixes density: the sum over edges
                   ! of 1/2*dvEdge*dcEdge*S_n**2/areaCell; the other 1/2 averages the two triads.
-                  if (k > minLevelEdgeBot(iEdge)) then
+                  if (k > minLevelCell(iCell)) then
                      k33(k, iCell) = k33(k, iCell) + 0.25_RKIND*areaEdge*invAreaCell* &
                                      slopeTaperUp*sfcTaperUp*slopeTriadUp(k, iCellSelf, iEdge)**2
                   end if
-                  if (k < maxLevelEdgeTop(iEdge)) then
+                  if (k < maxLevelCell(iCell)) then
                      k33(k + 1, iCell) = k33(k + 1, iCell) + 0.25_RKIND*areaEdge*invAreaCell* &
                                          slopeTaperDown*sfcTaperDown*slopeTriadDown(k, iCellSelf, iEdge)**2
                   end if

@@ -330,7 +330,12 @@ contains
                redi_term2(iTr, k, iCell) = redi_term2(iTr, k, iCell) - edgeSignOnCell(i, iCell)*flux_term2*invAreaCell
                redi_term2_edge(iTr, k, iEdge) = -flux_term2
 
-               ! term 3: zero at surface
+               ! term 3: zero at surface. Where the neighbor starts at a deeper layer, the upward
+               ! triad of term 2 also needs its vertical flux.
+               if (minLevelCell(iCell) < minLevelEdgeBot(iEdge)) then
+                  fluxRediZTop(iTr, k) = fluxRediZTop(iTr, k) + 0.25_RKIND*dvEdge(iEdge)* &
+                     slopeTriadUp(k, iCellSelf, iEdge)*tracer_turb_flux
+               endif
             end do
 
             do k = minLevelEdgeBot(iEdge) + 1, maxLevelEdgeTop(iEdge) - 1
@@ -415,6 +420,12 @@ contains
                fluxRediZTop(iTr, k) = fluxRediZTop(iTr, k) + 0.25_RKIND*dvEdge(iEdge)*( &
                   slopeTriadDown(k - 1, iCellSelf, iEdge)*(tracers(iTr, k - 1, cell2) - tracers(iTr, k - 1, cell1)) + &
                   slopeTriadUp(k, iCellSelf, iEdge)*(tracers(iTr, k, cell2) - tracers(iTr, k, cell1)))
+               ! Where the neighbor is shallower, the downward triad of term 2 also needs its
+               ! vertical flux.
+               if (maxLevelCell(iCell) > maxLevelEdgeTop(iEdge)) then
+                  fluxRediZTop(iTr, k + 1) = fluxRediZTop(iTr, k + 1) + 0.25_RKIND*dvEdge(iEdge)* &
+                     slopeTriadDown(k, iCellSelf, iEdge)*tracer_turb_flux
+               endif
             end do
          end do ! nEdgesOnCell(iCell)
 
