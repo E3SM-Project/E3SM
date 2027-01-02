@@ -43,6 +43,7 @@ module ColumnDataType
   use decompMod       , only : bounds_type
   use spmdMod         , only : masterproc
   use restUtilMod
+  use restCompactMod  , only : restCompact_set_col_changed
   use CNStateType     , only: cnstate_type
   use CNDecompCascadeConType , only : decomp_cascade_con
   use ColumnType      , only : col_pp
@@ -1891,6 +1892,9 @@ contains
     real(r8):: maxwatsat    ! maximum porosity
     real(r8):: excess       ! excess volumetric soil water
     real(r8):: totwat       ! total soil water (mm)
+    real(r8):: liq_read     ! h2osoi_liq as read, before bounding (mm)
+    real(r8):: ice_read     ! h2osoi_ice as read, before bounding (mm)
+    logical :: bounded      ! true => bounding changed the water of the column
     !-----------------------------------------------------------------------
 
     call restartvar(ncid=ncid, flag=flag, varname='H2OSFC', xtype=ncd_double,  &
@@ -2073,9 +2077,12 @@ contains
              else
                 nlevs = nlevgrnd
              end if
+             bounded = .false.
              do j = 1,nlevs
                 l = col_pp%landunit(c)
                 if (col_pp%is_soil(c) .or. col_pp%is_crop(c)) then
+                   liq_read = this%h2osoi_liq(c,j)
+                   ice_read = this%h2osoi_ice(c,j)
                    this%h2osoi_liq(c,j) = max(0._r8,this%h2osoi_liq(c,j))
                    this%h2osoi_ice(c,j) = max(0._r8,this%h2osoi_ice(c,j))
                    this%h2osoi_vol(c,j) = this%h2osoi_liq(c,j)/(col_pp%dz(c,j)*denh2o) &
@@ -2097,8 +2104,14 @@ contains
                    this%h2osoi_ice(c,j) = max(watmin,this%h2osoi_ice(c,j))
                    this%h2osoi_vol(c,j) = this%h2osoi_liq(c,j)/(col_pp%dz(c,j)*denh2o) &
                                              + this%h2osoi_ice(c,j)/(col_pp%dz(c,j)*denice)
+                   if (this%h2osoi_liq(c,j) /= liq_read .or. this%h2osoi_ice(c,j) /= ice_read) then
+                      bounded = .true.
+                   end if
                 end if
              end do
+             ! Inactive columns are bounded too; compact restart files must hold
+             ! them, as they no longer have the values of the file just read.
+             if (bounded) call restCompact_set_col_changed(c)
           end do
        end if
 
